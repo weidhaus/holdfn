@@ -1,0 +1,16 @@
+.build/
+.swiftpm/
+*.xcodeproj
+*.xcworkspace
+.DS_Store
+
+# kdb auto-rendered task index (regenerate with `kdb render`)
+.tasks/
+
+# Local agent scaffolding: keep out of shared remotes
+AGENTS.md
+CLAUDE.md
+.claude/
+.grok/
+.mcp.json
+.commitmsg
