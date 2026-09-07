@@ -11,9 +11,14 @@ git clone git@github.com:El-Patronum/parrot.git
 cd parrot
 swift build -c release
 sudo cp .build/release/parrot /usr/local/bin/parrot
-parrot setup                       # grants mic + accessibility, downloads the model
+parrot setup                       # grants mic + accessibility + input monitoring
+parrot models download parakeet-tdt-0.6b   # optional — otherwise the first run fetches it
 parrot install --launch-at-login   # optional — runs in the background on login
 ```
+
+The model (~480 MB) downloads on first run if you skip the explicit step. It
+lands in a shared per-machine cache, so installing [quill](https://github.com/El-Patronum/quill)
+too costs one download, not two.
 
 **Requires:** macOS 14+ on Apple Silicon (M1 or newer). Transcription runs on the Apple Neural Engine via CoreML — so the installer refuses to run on Intel.
 
@@ -37,13 +42,131 @@ That's it. There is no record button, no stop button, no "send" — `fn` is the 
 Filler words (um, uh) are stripped from transcripts automatically
 (`--keep-fillers` to keep them).
 
+## Choosing a different key
+
+`fn` is the default, but macOS claims it for input-source switching and the
+emoji picker, and if you use it to swap keyboard layouts you will want parrot
+somewhere else:
+
+```sh
+parrot --hotkey right-option                        # try it
+parrot install --launch-at-login --hotkey right-option   # make it stick
+```
+
+Available: `fn`, `right-option`, `left-option`, `right-command`,
+`right-control`, `right-shift`.
+
+Left and right variants are distinguished by keycode, so `right-option` will
+not fire on ⌥-shortcuts typed with the left key. The hotkey is baked into the
+LaunchAgent when you install it — changing it means re-running `install`.
+Shift-to-lock works with every hotkey except `right-shift`, where shift is
+already the key itself.
+
+## The menu bar
+
+The feather icon is the whole UI. It shows state at a glance — idle with your
+current key named, `● recording`, `transcribing…` — and its menu changes the
+settings you actually reach for:
+
+- **Push-to-talk key** — any of the six, applied immediately
+- **Microphone** — system default or a specific device, re-enumerated each time
+  you open the menu so a plugged-in interface shows up
+- **Keep mic open** — only during a take, 30s, 2 minutes, or always on
+- **Copy Last Transcript** — the recovery path, one click
+- **Open Config File…**
+
+Every change applies live *and* writes to the config file, so it survives a
+restart without re-running `parrot install`.
+
+## Config
+
+Everything lives in `~/.config/parrot/config.json`. Resolution order is
+**flag > config file > default**, so a flag is always a one-off override.
+
+```json
+{
+  "hotkey": "right-option",
+  "input_device": "BuiltInMicrophoneDevice",
+  "mic_idle": 30,
+  "mic_always_on": false,
+  "stop_phrase": "over and out",
+  "clipboard": true,
+  "transcript_recall": true
+}
+```
+
+```sh
+parrot config                  # effective settings, and where each came from
+```
+
+`parrot install` writes your choices here rather than baking them into the
+LaunchAgent, so changing one is editing a file and restarting — not
+reinstalling and remembering every flag you had set:
+
+```sh
+launchctl kickstart -k gui/$UID/com.digimata.parrot
+```
+
+## Recovering a transcript
+
+Injection is fire-and-forget: parrot synthesizes key events and cannot tell
+whether anything received them. Electron apps drop characters, secure fields
+swallow them, and a hands-free take types wherever the cursor happens to be
+when it ends. So every transcript is also **copied to the clipboard** — ⌘V puts
+it right — and the most recent one is kept on disk:
+
+```sh
+parrot last              # print it
+parrot last --copy       # put it back on the clipboard
+parrot last --clear      # delete it
+```
+
+That is one file, overwritten each take — the last transcript, not a history —
+written `0600`. Turn either half off with `--no-clipboard` / `--no-recall`, or
+`"clipboard": false` / `"transcript_recall": false`.
+
+## Microphone
+
+```sh
+parrot devices                              # list inputs; * marks the system default
+parrot --input-device "Yeti"                # name, prefix, or uid
+```
+
+By default parrot follows the system input. Pick a device by name, name prefix,
+or uid — `parrot install` stores the **uid**, since names are not unique and
+change with the port a device is plugged into.
+
+### How long the mic stays open
+
+`AVAudioEngine` needs ~200 ms to spin up, so a mic opened at key-down clips the
+first moment of every take. parrot keeps it open briefly between takes instead:
+
+| Setting | Behaviour | Recording indicator |
+|---|---|---|
+| `--mic-idle 30` *(default)* | Opens on your first take, closes 30s after your last | Lit while dictating and for 30s after |
+| `--mic-idle 0` | Opens and closes with each take | Lit only during a take |
+| `--mic-always-on` | Open the whole session | **Lit the entire time parrot runs** |
+
+`--mic-always-on` makes every take instant, and it is the honest trade: the
+microphone really is open, and macOS shows that in the menu bar the whole time.
+It is opt-in for that reason. Audio captured while the mic is warm but no take
+is active is read and dropped — never accumulated, never transcribed, never
+written anywhere — but "the mic is on" is a fact about your machine, not a
+detail, so parrot prints its mic policy at startup and never turns this on for
+you.
+
+None of these settings change where audio goes. Nothing leaves the machine in
+any of them.
+
 > **Note:** on most modern Macs the `fn` key is the bottom-left key. If yours is set to "Change input source" or "Show emoji & symbols," `parrot setup` will tell you how to flip it back to plain `fn`.
 
 ## CLI
 
 ```sh
 parrot                                 # run in the foreground (^C to quit)
-parrot setup                           # one-time setup: permissions + model download
+parrot setup                           # one-time setup: permissions
+parrot doctor --hotkey right-option    # check permissions for a specific hotkey
+parrot doctor --mic                    # prove the microphone is actually hearing you
 parrot install --launch-at-login       # register a LaunchAgent (background daemon)
 parrot install --uninstall             # remove the LaunchAgent
 parrot doctor                          # check permissions + fn key setting
@@ -53,6 +176,14 @@ parrot --model whisper-large-v3-turbo  # bigger, multilingual, slower first-run
 parrot --model parakeet-tdt-0.6b       # NVIDIA Parakeet TDT v3 via FluidAudio — fast on ANE, 25 languages
 parrot --no-overlay                    # disable the bottom-of-screen pill
 parrot --no-preview                    # keep the pill, but without live words
+parrot --hotkey right-option           # use a different push-to-talk key
+parrot devices                         # list microphone inputs
+parrot --input-device "Yeti"           # record from a specific mic
+parrot --mic-idle 0                    # close the mic between takes
+parrot --mic-always-on                 # keep the mic open (indicator stays lit)
+parrot config                          # show effective settings
+parrot last                            # print the most recent transcript
+parrot doctor --mic                    # open the mic and show the live level
 ```
 
 ## Stack
@@ -61,13 +192,42 @@ parrot --no-preview                    # keep the pill, but without live words
 - **WhisperKit** — Whisper inference via CoreML, ANE-accelerated
 - **FluidAudio** — NVIDIA Parakeet TDT inference via CoreML, ANE-accelerated
 - **AVAudioEngine** — mic capture
-- **CGEventTap** — global hotkey
+- **CGEventTap** — global hotkey (needs Input Monitoring, separate from Accessibility)
 - **CGEvent** — text injection at cursor
 - **NSWindow** (borderless, click-through) — recording-indicator pill
 
+## Credits
+
+Transcription models are downloaded from Hugging Face on first use and are not
+redistributed here. Parakeet TDT 0.6B (v2/v3) is by **NVIDIA**, used under
+[CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/), converted to Core ML
+by [FluidInference](https://github.com/FluidInference/FluidAudio). Whisper is by
+**OpenAI** (MIT), converted to Core ML by [Argmax](https://github.com/argmaxinc/WhisperKit).
+
+Third-party code licences are in [NOTICE](NOTICE); model weight terms are in
+[MODELS.md](MODELS.md).
+
 ## Build from source
+
+Needs Swift 6 (Xcode 16+). Both targets build in the Swift 6 language mode with
+strict concurrency on — a wrong-actor bug is a compile error here, not a crash
+at launch.
 
 ```sh
 swift build -c release
 .build/release/parrot --help
 ```
+
+## Licence
+
+[Functional Source License 1.1, Apache 2.0 future licence](LICENSE)
+(`FSL-1.1-ALv2`). Read it, build it, run it — personally or commercially,
+inside your company, in client work. The one thing it forbids is shipping a
+competing product built on it. Each release converts to the plain Apache
+License 2.0 two years after it is published.
+
+Commit `e161054` predates this change and was published under the MIT
+Licence. It stays MIT: anyone may fork from that commit under those terms.
+
+Third-party code licences are in [NOTICE](NOTICE). Model weight terms — and
+what CC-BY-4.0 obliges us to credit — are in [MODELS.md](MODELS.md).

@@ -4,10 +4,13 @@ import Foundation
 /// Captures microphone audio while recording is active and returns a 16 kHz
 /// mono Float32 buffer when stopped. Format-converts on the fly so callers
 /// don't have to worry about the input device's native rate.
-final class AudioCapture {
+/// Thread-safe by construction: the sample buffer is only ever touched under
+/// `lock`, so the tap thread and the main thread can share one instance.
+final class AudioCapture: @unchecked Sendable {
     enum CaptureError: Error {
         case engineStartFailed(Error)
         case converterCreationFailed
+        case deviceSelectionFailed(Error)
     }
 
     static let targetSampleRate: Double = 16_000
@@ -15,18 +18,121 @@ final class AudioCapture {
     private let engine = AVAudioEngine()
     private var converter: AVAudioConverter?
     private var samples: [Float] = []
-    private(set) var isRecording = false
     private let lock = NSLock()
+
+    /// Buffers the tap has delivered during this take. Zero after a take means
+    /// the engine never produced audio at all, which is a different problem
+    /// from capturing silence — worth telling them apart in diagnostics.
+    private var buffers = 0
+
+    /// Guarded by `lock`: the tap callback reads it on the audio thread while
+    /// start/stop write it on main.
+    private var recording = false
+
+    /// Main-thread only: whether the engine is spun up and the tap installed.
+    private var engineRunning = false
+    private var idleShutdown: DispatchWorkItem?
+
+    /// Set to log the input format and buffer flow.
+    var debug = false
+
+    /// How long to keep the mic open after a take. Keeping it warm removes the
+    /// ~200ms spin-up that otherwise clips the start of every take. Zero closes
+    /// it immediately, which is the most private setting and the least snappy.
+    var idleSeconds: TimeInterval = 30
+
+    /// Hold the mic open for the whole session. Fastest, but the macOS
+    /// recording indicator stays lit the entire time parrot runs — an
+    /// always-hot mic is a real thing to opt into, never a default.
+    var alwaysOn = false
+
+    /// Input device to record from, or nil to follow the system default.
+    var inputDevice: AudioDevices.Device?
 
     /// Called for every audio buffer with the buffer's RMS level (0…~1).
     /// Invoked on an arbitrary thread; hop to main if you touch UI.
     var onLevel: ((Float) -> Void)?
 
-    /// Begin recording. Idempotent — calling while already recording is a no-op.
+    var isRecording: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return recording
+    }
+
+    /// True while the mic is open — recording or merely kept warm. This is what
+    /// the macOS recording indicator reflects, so it is what an honest UI
+    /// should show.
+    var isMicOpen: Bool { engineRunning }
+
+    /// Open the mic ahead of any take. Only used for `alwaysOn`.
+    func warmUp() throws {
+        guard alwaysOn else { return }
+        try startEngine()
+    }
+
+    /// Begin a take. Idempotent — calling while already recording is a no-op.
     func start() throws {
         guard !isRecording else { return }
+        idleShutdown?.cancel()
+        idleShutdown = nil
+        try startEngine()
+
+        lock.lock()
+        samples.removeAll(keepingCapacity: true)
+        buffers = 0
+        recording = true
+        lock.unlock()
+    }
+
+    /// End the take and return its samples (16 kHz mono Float32). The mic stays
+    /// open for `idleSeconds` so the next take starts instantly.
+    @discardableResult
+    func stop() -> [Float] {
+        guard isRecording else { return [] }
+
+        lock.lock()
+        recording = false
+        let captured = samples
+        let delivered = buffers
+        samples.removeAll(keepingCapacity: true)
+        lock.unlock()
+
+        if debug {
+            FileHandle.standardError.write(Data("  [audio] \(delivered) buffers\n".utf8))
+        }
+        scheduleIdleShutdown()
+        return captured
+    }
+
+    /// Close the mic now, cancelling any pending idle shutdown.
+    func shutdown() {
+        idleShutdown?.cancel()
+        idleShutdown = nil
+        stopEngine()
+    }
+
+    private func scheduleIdleShutdown() {
+        guard !alwaysOn else { return }
+        guard idleSeconds > 0 else {
+            stopEngine()
+            return
+        }
+        let work = DispatchWorkItem { [weak self] in self?.stopEngine() }
+        idleShutdown = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + idleSeconds, execute: work)
+    }
+
+    private func startEngine() throws {
+        guard !engineRunning else { return }
 
         let input = engine.inputNode
+        if let device = inputDevice {
+            do {
+                try input.auAudioUnit.setDeviceID(device.id)
+            } catch {
+                throw CaptureError.deviceSelectionFailed(error)
+            }
+        }
         let inputFormat = input.outputFormat(forBus: 0)
 
         let targetFormat = AVAudioFormat(
@@ -41,9 +147,12 @@ final class AudioCapture {
         }
         self.converter = converter
 
-        lock.lock()
-        samples.removeAll(keepingCapacity: true)
-        lock.unlock()
+        if debug {
+            let name = inputDevice?.name ?? "system default"
+            FileHandle.standardError.write(Data(
+                "  [audio] opening \(name) — \(inputFormat.sampleRate)Hz \(inputFormat.channelCount)ch\n"
+                    .utf8))
+        }
 
         // Tap with input format; convert inside the callback.
         input.installTap(onBus: 0, bufferSize: 4096, format: inputFormat) { [weak self] buffer, _ in
@@ -57,23 +166,17 @@ final class AudioCapture {
             input.removeTap(onBus: 0)
             throw CaptureError.engineStartFailed(error)
         }
-
-        isRecording = true
+        engineRunning = true
     }
 
-    /// Stop recording and return all captured samples (16 kHz mono Float32).
-    @discardableResult
-    func stop() -> [Float] {
-        guard isRecording else { return [] }
+    private func stopEngine() {
+        guard engineRunning else { return }
         engine.stop()
         engine.inputNode.removeTap(onBus: 0)
-        isRecording = false
-
-        lock.lock()
-        let captured = samples
-        samples.removeAll(keepingCapacity: true)
-        lock.unlock()
-        return captured
+        engineRunning = false
+        if debug {
+            FileHandle.standardError.write(Data("  [audio] mic closed\n".utf8))
+        }
     }
 
     /// A copy of everything captured so far (16 kHz mono Float32), without
@@ -99,7 +202,8 @@ final class AudioCapture {
             frameCapacity: outCapacity
         ) else { return }
 
-        var consumed = false
+        nonisolated(unsafe) var consumed = false
+        nonisolated(unsafe) let source = buffer
         let inputBlock: AVAudioConverterInputBlock = { _, status in
             if consumed {
                 status.pointee = .noDataNow
@@ -107,7 +211,7 @@ final class AudioCapture {
             }
             consumed = true
             status.pointee = .haveData
-            return buffer
+            return source
         }
 
         var error: NSError?
@@ -119,12 +223,17 @@ final class AudioCapture {
         let chunk = Array(UnsafeBufferPointer(start: ptr, count: count))
 
         lock.lock()
-        samples.append(contentsOf: chunk)
+        // The mic stays warm between takes; those buffers are read and dropped
+        // here, never accumulated and never seen by anything downstream.
+        let wanted = recording
+        if wanted {
+            samples.append(contentsOf: chunk)
+            buffers += 1
+        }
         lock.unlock()
 
-        if let onLevel {
-            onLevel(computeRMS(chunk))
-        }
+        guard wanted, let onLevel else { return }
+        onLevel(computeRMS(chunk))
     }
 }
 

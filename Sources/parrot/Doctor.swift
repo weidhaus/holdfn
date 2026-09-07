@@ -2,6 +2,7 @@ import AVFoundation
 import AppKit
 import ApplicationServices
 import Foundation
+import IOKit.hid
 
 enum CheckStatus {
     case ok
@@ -16,15 +17,18 @@ struct Check {
 }
 
 enum DoctorReport {
-    static func run() -> [Check] {
-        [
-            checkMicrophone(),
-            checkAccessibility(),
-            checkFnKeyMapping(),
+    static func run(hotkey: Hotkey = .default) -> [Check] {
+        var checks = [
+            checkMicrophone(hotkey: hotkey), checkAccessibility(), checkInputMonitoring(),
+            checkSecureInput(),
         ]
+        // Only worth checking when fn is the key we listen for; on any other
+        // hotkey the system's fn mapping is none of our business.
+        if hotkey == .default { checks.append(checkFnKeyMapping()) }
+        return checks
     }
 
-    static func checkMicrophone() -> Check {
+    static func checkMicrophone(hotkey: Hotkey = .default) -> Check {
         let status = AVCaptureDevice.authorizationStatus(for: .audio)
         switch status {
         case .authorized:
@@ -33,17 +37,55 @@ enum DoctorReport {
             return Check(
                 name: "microphone",
                 status: .warn("not yet requested — will prompt on first recording"),
-                remediation: "run parrot and hold Fn once; macOS will prompt"
+                remediation: "run parrot and hold \(hotkey.name) once; macOS will prompt"
             )
         case .denied, .restricted:
             return Check(
                 name: "microphone",
                 status: .fail("denied"),
-                remediation: "System Settings → Privacy & Security → Microphone → enable for your terminal"
+                remediation: "System Settings → Privacy & Security → Microphone → enable for parrot (or your terminal, if running from one)"
             )
         @unknown default:
             return Check(name: "microphone", status: .fail("unknown state"), remediation: nil)
         }
+    }
+
+    /// Listening to keys through a CGEventTap needs Input Monitoring, which is
+    /// a *separate* grant from Accessibility. Without it tapCreate still
+    /// succeeds and the tap simply never receives an event — parrot looks like
+    /// it is running and silently hears nothing, so this check is not optional.
+    static func checkInputMonitoring() -> Check {
+        let parent = parentProcessName() ?? "your terminal"
+        let remediation =
+            "System Settings → Privacy & Security → Input Monitoring → enable for parrot (or \(parent), if running from one)"
+        switch IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) {
+        case kIOHIDAccessTypeGranted:
+            return Check(name: "input monitoring", status: .ok, remediation: nil)
+        case kIOHIDAccessTypeDenied:
+            return Check(
+                name: "input monitoring", status: .fail("denied — the hotkey will never fire"),
+                remediation: remediation)
+        default:
+            return Check(
+                name: "input monitoring",
+                status: .fail("not yet granted — the hotkey will never fire"),
+                remediation: "run `parrot setup`, or: \(remediation)")
+        }
+    }
+
+    /// Secure input blocks both halves of parrot at once — the tap stops
+    /// receiving keys and injection stops working — and it does so silently,
+    /// which is why it is worth a check rather than a support email.
+    static func checkSecureInput() -> Check {
+        guard let holder = SecureInput.holderName() else {
+            return Check(name: "secure input", status: .ok, remediation: nil)
+        }
+        return Check(
+            name: "secure input",
+            status: .warn("active — held by \(holder)"),
+            remediation:
+                "the hotkey and text injection are both blocked while this is on. Quit or click away from \(holder), often a password field left focused."
+        )
     }
 
     static func checkAccessibility() -> Check {
@@ -54,7 +96,7 @@ enum DoctorReport {
         return Check(
             name: "accessibility",
             status: .fail("not granted"),
-            remediation: "System Settings → Privacy & Security → Accessibility → enable for \(parent)"
+            remediation: "System Settings → Privacy & Security → Accessibility → enable for parrot (or \(parent), if running from one)"
         )
     }
 
@@ -159,14 +201,6 @@ enum DoctorReport {
         checks.allSatisfy {
             if case .fail = $0.status { return false }
             return true
-        }
-    }
-
-    /// True only if every check passed cleanly (used by `parrot doctor` exit code).
-    static func allClean(_ checks: [Check]) -> Bool {
-        checks.allSatisfy {
-            if case .ok = $0.status { return true }
-            return false
         }
     }
 }

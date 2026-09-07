@@ -1,6 +1,6 @@
 import Foundation
 
-protocol Transcriber {
+protocol Transcriber: Sendable {
     var modelID: String { get }
     /// Loads the model into memory; downloads first if not already on disk.
     /// Call once at startup so the first hotkey press isn't blocked on model

@@ -1,3 +1,5 @@
+import AVFoundation
+import IOKit.hid
 import AppKit
 import ArgumentParser
 import Foundation
@@ -7,7 +9,7 @@ struct Parrot: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "parrot",
         abstract: "Minimal macOS dictation daemon. Hold Fn, speak, release. Fn+Shift locks the mic open; tap Fn to finish.",
-        subcommands: [Run.self, Setup.self, Doctor.self, Models.self, Install.self, Transcribe.self, OverlayTest.self],
+        subcommands: [Run.self, Setup.self, Doctor.self, Models.self, Devices.self, Last.self, ConfigCommand.self, Install.self, Transcribe.self, OverlayTest.self, SelfTest.self],
         defaultSubcommand: Run.self
     )
 }
@@ -24,7 +26,7 @@ struct Run: ParsableCommand {
     @Flag(name: .long, help: "Print every keyboard event the tap sees (debug).")
     var debugHotkey: Bool = false
 
-    @Flag(name: .long, help: "Write each capture to /tmp/parrot-last.wav for inspection.")
+    @Flag(name: .long, help: "Write each capture to ~/Library/Caches/parrot/last-capture.wav for inspection.")
     var dumpWav: Bool = false
 
     @Flag(name: .long, help: "Disable the on-screen recording overlay.")
@@ -33,8 +35,8 @@ struct Run: ParsableCommand {
     @Flag(name: .long, help: "Disable the live transcript preview in the overlay.")
     var noPreview: Bool = false
 
-    @Option(name: .long, help: "Spoken phrase that finishes a hands-free (fn+shift) take.")
-    var stopPhrase: String = "over and out"
+    @Option(name: .long, help: "Spoken phrase that finishes a hands-free take.")
+    var stopPhrase: String?
 
     @Flag(name: .long, help: "Disable the spoken stop phrase.")
     var noStopPhrase: Bool = false
@@ -42,12 +44,73 @@ struct Run: ParsableCommand {
     @Flag(name: .long, help: "Keep filler words (um, uh) instead of stripping them.")
     var keepFillers: Bool = false
 
+    @Flag(name: .long, help: "Log each transcript to stderr. Off by default — under the LaunchAgent stderr is a file on disk, and transcripts are the most sensitive thing parrot touches.")
+    var logTranscripts: Bool = false
+
     @Option(name: .long, help: "Model id to use. Defaults to the recommended model.")
     var model: String?
 
+    @Option(name: .long, help: "Push-to-talk key. One of: \(Hotkey.names).")
+    var hotkey: String?
+
+    @Option(name: .long, help: "Microphone to record from — name or uid. Defaults to the system input. See `parrot devices`.")
+    var inputDevice: String?
+
+    @Option(name: .long, help: "Seconds to keep the mic open after a take, so the next one starts instantly. 0 closes it immediately.")
+    var micIdle: Double?
+
+    @Flag(name: .long, help: "Keep the mic open the whole session — snappiest, but the macOS recording indicator stays lit while parrot runs.")
+    var micAlwaysOn: Bool = false
+
+    @Flag(name: .long, help: "Don't copy transcripts to the clipboard.")
+    var noClipboard: Bool = false
+
+    @Flag(name: .long, help: "Don't keep the last transcript on disk for `parrot last`.")
+    var noRecall: Bool = false
+
     func run() throws {
+        // Synchronous entry on purpose — see RunBlocking.swift. assumeIsolated
+        // promotes the fact that ArgumentParser called us on the main thread
+        // into the type system, so the AppKit setup below is cleanly isolated
+        // without ever entering a Task.
+        try MainActor.assumeIsolated { try runMain() }
+    }
+
+    @MainActor
+    private func runMain() throws {
+        // Resolution order for every setting: flag > config file > default.
+        let hotkeyName = hotkey ?? Config.string("hotkey") ?? Hotkey.default.name
+        let modelID = model ?? Config.string("model")
+        let deviceQuery = inputDevice ?? Config.string("input_device")
+        let idleSeconds = micIdle ?? Config.double("mic_idle") ?? 30
+        let alwaysOn = micAlwaysOn || (Config.bool("mic_always_on") ?? false)
+        let wantOverlay = !noOverlay && (Config.bool("overlay") ?? true)
+        let wantPreview = !noPreview && (Config.bool("preview") ?? true)
+        let keepFillers = self.keepFillers || (Config.bool("keep_fillers") ?? false)
+        let logTranscripts = self.logTranscripts || (Config.bool("log_transcripts") ?? false)
+        let useClipboard = !noClipboard && (Config.bool("clipboard") ?? true)
+        let useRecall = !noRecall && (Config.bool("transcript_recall") ?? true)
+        let phraseText = stopPhrase ?? Config.string("stop_phrase") ?? "over and out"
+        let wantStopPhrase = !noStopPhrase && !phraseText.isEmpty
+
+        guard let key = Hotkey.named(hotkeyName) else {
+            FileHandle.standardError.write(Data("unknown hotkey: \(hotkeyName)\n".utf8))
+            FileHandle.standardError.write(Data("choose one of: \(Hotkey.names)\n".utf8))
+            throw ExitCode(1)
+        }
+
+        var device: AudioDevices.Device?
+        if let query = deviceQuery {
+            guard let found = AudioDevices.find(query) else {
+                FileHandle.standardError.write(Data("unknown input device: \(query)\n".utf8))
+                FileHandle.standardError.write(Data("run `parrot devices` to see options.\n".utf8))
+                throw ExitCode(1)
+            }
+            device = found
+        }
+
         if !skipDoctor {
-            let checks = DoctorReport.run()
+            let checks = DoctorReport.run(hotkey: key)
             if !DoctorReport.allOK(checks) {
                 FileHandle.standardError.write(Data("startup checks failed:\n".utf8))
                 DoctorReport.print(checks)
@@ -57,7 +120,7 @@ struct Run: ParsableCommand {
         }
 
         let chosenModel: TranscriptionModel
-        if let id = model {
+        if let id = modelID {
             guard let m = ModelRegistry.find(id) else {
                 FileHandle.standardError.write(Data("unknown model: \(id)\n".utf8))
                 FileHandle.standardError.write(Data("run `parrot models list` to see options.\n".utf8))
@@ -73,36 +136,82 @@ struct Run: ParsableCommand {
         }
 
         let transcriber = TranscriberFactory.make(for: chosenModel)
-        let warmupSemaphore = DispatchSemaphore(value: 0)
-        var warmupError: Error?
-        Task.detached {
-            do {
-                try await transcriber.warmUp()
-            } catch {
-                warmupError = error
-            }
-            warmupSemaphore.signal()
-        }
-        warmupSemaphore.wait()
-        if let warmupError {
-            FileHandle.standardError.write(Data("warmup failed: \(warmupError)\n".utf8))
+        let transcribers = TranscriberHolder(transcriber, modelID: chosenModel.id)
+        do {
+            try runBlocking { try await transcriber.warmUp() }
+        } catch {
+            FileHandle.standardError.write(Data("warmup failed: \(error)\n".utf8))
             throw ExitCode(1)
         }
 
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
 
-        let monitor = HotkeyMonitor(debug: debugHotkey)
+        let monitor = HotkeyMonitor(hotkey: key, debug: debugHotkey)
         let capture = AudioCapture()
+        capture.debug = debugHotkey
+        capture.inputDevice = device
+        capture.idleSeconds = idleSeconds
+        capture.alwaysOn = alwaysOn
+        do {
+            try capture.warmUp()
+        } catch {
+            FileHandle.standardError.write(Data("could not open the microphone: \(error)\n".utf8))
+            throw ExitCode(1)
+        }
         let dumpWav = self.dumpWav
-        let overlay: RecordingOverlay? = noOverlay ? nil : MainActor.assumeIsolated { RecordingOverlay() }
+        let overlay: RecordingOverlay? = wantOverlay ? RecordingOverlay() : nil
         if let overlay {
             capture.onLevel = { level in overlay.pushLevel(level) }
         }
-        let menuBar = MainActor.assumeIsolated { MenuBarController(modelID: chosenModel.id) }
-        let preview: StreamingPreview? = noPreview ? nil : StreamingPreview()
-        let phrase: StopPhrase? = noStopPhrase ? nil : StopPhrase(stopPhrase)
-        let keepFillers = self.keepFillers
+        let menuBar = MenuBarController(
+            settings: .init(
+                hotkey: key, device: device, idleSeconds: idleSeconds, alwaysOn: alwaysOn,
+                modelID: chosenModel.id))
+
+        // Loading a model can take minutes on first use, so warm the new one on
+        // a background task and only swap once it is ready — the current model
+        // keeps serving takes until then.
+        menuBar.onModelChange = { [weak menuBar] model in
+            Task.detached {
+                let replacement = TranscriberFactory.make(for: model)
+                do {
+                    try await replacement.warmUp()
+                    transcribers.swap(to: replacement, modelID: model.id)
+                    await MainActor.run { menuBar?.setModel(model.id) }
+                } catch {
+                    FileHandle.standardError.write(Data(
+                        "model \(model.id) failed to load: \(error)\n".utf8))
+                    await MainActor.run {
+                        menuBar?.setModel(transcribers.modelID, failed: true)
+                    }
+                }
+            }
+        }
+
+        // Menu changes apply live. The hotkey swap is just a property; the mic
+        // ones close the current device so the next take reopens the new one.
+        menuBar.onApply = { [weak monitor, weak capture] updated in
+            monitor?.hotkey = updated.hotkey
+            guard let capture else { return }
+            let deviceChanged = capture.inputDevice?.uid != updated.device?.uid
+            let wasAlwaysOn = capture.alwaysOn
+            capture.inputDevice = updated.device
+            capture.idleSeconds = updated.idleSeconds
+            capture.alwaysOn = updated.alwaysOn
+
+            // Close the mic only when it must be reopened differently, or when
+            // always-on was switched off — otherwise there is no pending idle
+            // timer and it would stay open forever.
+            if deviceChanged || (wasAlwaysOn && !updated.alwaysOn) {
+                capture.shutdown()
+            }
+            if updated.alwaysOn {
+                try? capture.warmUp()
+            }
+        }
+        let preview: StreamingPreview? = wantPreview ? StreamingPreview() : nil
+        let phrase: StopPhrase? = wantStopPhrase ? StopPhrase(phraseText) : nil
         let polish: (String) -> String = { raw in
             keepFillers ? raw : TextCleaner.removeFillers(raw)
         }
@@ -123,13 +232,21 @@ struct Run: ParsableCommand {
                 String(format: "○ captured %.2fs · rms %.3f\n", seconds, rms).utf8
             ))
             if dumpWav, !samples.isEmpty {
-                let path = "/tmp/parrot-last.wav"
+                let dir = FileManager.default.homeDirectoryForCurrentUser
+                    .appendingPathComponent("Library/Caches/parrot", isDirectory: true)
+                try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                let path = dir.appendingPathComponent("last-capture.wav").path
                 do {
                     try WAVWriter.write(samples: samples, sampleRate: 16_000, to: path)
                     FileHandle.standardError.write(Data("  wrote \(path)\n".utf8))
                 } catch {
                     FileHandle.standardError.write(Data("  wav write failed: \(error)\n".utf8))
                 }
+            }
+            if samples.isEmpty {
+                FileHandle.standardError.write(Data(
+                    "  no audio arrived — the mic needs ~200ms to spin up, so a quick tap captures nothing. Hold the key while you speak.\n"
+                        .utf8))
             }
             guard !samples.isEmpty else {
                 MainActor.assumeIsolated {
@@ -141,14 +258,26 @@ struct Run: ParsableCommand {
             Task {
                 let started = Date()
                 do {
-                    var text = try await transcriber.transcribe(samples)
-                    if let phrase { text = phrase.strip(from: text) }
-                    text = polish(text)
+                    var draft = try await transcribers.current.transcribe(samples)
+                    if let phrase { draft = phrase.strip(from: draft) }
+                    let text = polish(draft)
                     let elapsed = Date().timeIntervalSince(started)
                     FileHandle.standardError.write(Data(
-                        String(format: "→ %.2fs · %@\n", elapsed, text).utf8
+                        logTranscripts
+                            ? String(format: "→ %.2fs · %@\n", elapsed, text).utf8
+                            : String(format: "→ %.2fs · %d chars\n", elapsed, text.count).utf8
                     ))
+                    if useRecall { TranscriptRecall.save(text) }
                     await MainActor.run {
+                        // Clipboard first — injection is the step that can
+                        // silently drop the text, so the fallback has to be in
+                        // place before we attempt it.
+                        if useClipboard { TranscriptRecall.copyToClipboard(text) }
+                        if let holder = SecureInput.holderName() {
+                            FileHandle.standardError.write(Data(
+                                "  secure input is active (\(holder)) — injection will be dropped. The transcript is on the clipboard.\n"
+                                    .utf8))
+                        }
                         TextInjector.inject(text)
                         overlay?.hide()
                         menuBar.setRecording(false)
@@ -163,65 +292,289 @@ struct Run: ParsableCommand {
             }
         }
 
-        do {
-            try monitor.start { event in
-                switch event {
-                case .pressed:
-                    do {
-                        try capture.start()
-                        FileHandle.standardError.write(Data("● recording\n".utf8))
-                        MainActor.assumeIsolated {
-                            overlay?.show(.recording)
-                            menuBar.setRecording(true)
-                        }
-                        preview?.start(snapshot: { capture.snapshot() }, transcriber: transcriber) { text in
-                            overlay?.pushLiveText(polish(text))
-                            if let phrase, monitor.isLocked, phrase.matchesTail(of: text) {
-                                FileHandle.standardError.write(Data("stop phrase heard — finishing take\n".utf8))
+        // Wrapped so it can be retried: granting Input Monitoring from the menu
+        // should actually bring the hotkey up, not just clear a warning label.
+        let startHotkey: () -> Bool = {
+            do {
+                try monitor.start { event in
+                    switch event {
+                    case .pressed:
+                        do {
+                            try capture.start()
+                            FileHandle.standardError.write(Data("● recording\n".utf8))
+                            MainActor.assumeIsolated {
+                                overlay?.show(.recording)
+                                menuBar.setRecording(true)
+                            }
+                            preview?.start(snapshot: { capture.snapshot() }, transcriber: transcribers.current) { text in
+                                overlay?.pushLiveText(polish(text))
+                                guard let phrase, phrase.matchesTail(of: text) else { return }
+                                // The lock state is main-thread-owned; this closure
+                                // runs on the preview's detached task, so read and
+                                // clear it over there rather than racing it here.
                                 Task { @MainActor in
+                                    guard monitor.isLocked else { return }
+                                    FileHandle.standardError.write(Data("stop phrase heard — finishing take\n".utf8))
                                     monitor.endLock()
                                     finishTake()
                                 }
                             }
+                        } catch {
+                            FileHandle.standardError.write(Data("capture failed: \(error)\n".utf8))
                         }
-                    } catch {
-                        FileHandle.standardError.write(Data("capture failed: \(error)\n".utf8))
+                    case .released:
+                        finishTake()
                     }
-                case .released:
-                    finishTake()
                 }
+                return true
+            } catch {
+                FileHandle.standardError.write(Data(
+                    "failed to register hotkey tap: \(error)\n".utf8))
+                return false
             }
-        } catch {
-            FileHandle.standardError.write(Data("failed to register hotkey tap: \(error)\n".utf8))
-            FileHandle.standardError.write(Data("run `parrot setup` to configure permissions.\n".utf8))
-            throw ExitCode(1)
+        }
+
+        // Stay up rather than exiting. As a LaunchAgent the only evidence of an
+        // exit is a log file nobody reads — the icon simply never appears and
+        // parrot looks broken. Keeping the menu bar alive puts the reason
+        // where it can be seen, and lets the retry below actually fix it.
+        if startHotkey() {
+            menuBar.clearBlocked()
+        } else {
+            FileHandle.standardError.write(Data(
+                "run `parrot setup` to configure permissions.\n".utf8))
+            let missing: MenuBarController.Blocked =
+                IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted
+                ? .accessibility : .inputMonitoring
+            menuBar.setBlocked(missing)
+        }
+
+        menuBar.onRecheck = {
+            guard startHotkey() else { return false }
+            FileHandle.standardError.write(Data(
+                "permission granted — hotkey is live\n".utf8))
+            return true
         }
 
         let sigint = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
         sigint.setEventHandler {
             FileHandle.standardError.write(Data("\nshutting down\n".utf8))
             monitor.stop()
+            capture.shutdown()
             NSApp.terminate(nil)
         }
         sigint.resume()
         signal(SIGINT, SIG_IGN)
 
-        FileHandle.standardError.write(Data("listening on fn hold · model: \(chosenModel.id) · ^C to quit\n".utf8))
+        let micPolicy =
+            alwaysOn
+            ? "mic: always on"
+            : (idleSeconds > 0
+                ? String(format: "mic: opens on demand, closes after %.0fs idle", idleSeconds)
+                : "mic: opens only during a take")
+        FileHandle.standardError.write(Data(
+            "listening on \(key.name) hold · \(device?.name ?? "default mic") · \(micPolicy) · model: \(chosenModel.id) · ^C to quit\n"
+                .utf8))
         app.run()
+    }
+}
+
+struct ConfigCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "config",
+        abstract: "Show the effective settings and where each one came from."
+    )
+
+    func run() throws {
+        let file = Config.load()
+        print("config: \(Config.path.path)\(file == nil ? "  (not present)" : "")")
+        print()
+
+        func row(_ key: String, _ value: String, _ fromFile: Bool) {
+            print("  \(key.padding(toLength: 18, withPad: " ", startingAt: 0)) \(value.padding(toLength: 26, withPad: " ", startingAt: 0)) \(fromFile ? "config" : "default")")
+        }
+        print("  \("setting".padding(toLength: 18, withPad: " ", startingAt: 0)) \("value".padding(toLength: 26, withPad: " ", startingAt: 0)) source")
+        row("hotkey", Config.string("hotkey") ?? Hotkey.default.name, Config.string("hotkey") != nil)
+        row("model", Config.string("model") ?? "recommended", Config.string("model") != nil)
+        let dev = Config.string("input_device")
+        row("input_device", dev.flatMap { AudioDevices.find($0)?.name } ?? dev ?? "system default", dev != nil)
+        row("mic_idle", "\(Config.double("mic_idle") ?? 30)s", Config.double("mic_idle") != nil)
+        row("mic_always_on", "\(Config.bool("mic_always_on") ?? false)", Config.bool("mic_always_on") != nil)
+        row("overlay", "\(Config.bool("overlay") ?? true)", Config.bool("overlay") != nil)
+        row("preview", "\(Config.bool("preview") ?? true)", Config.bool("preview") != nil)
+        row("stop_phrase", Config.string("stop_phrase") ?? "over and out", Config.string("stop_phrase") != nil)
+        row("keep_fillers", "\(Config.bool("keep_fillers") ?? false)", Config.bool("keep_fillers") != nil)
+        row("log_transcripts", "\(Config.bool("log_transcripts") ?? false)", Config.bool("log_transcripts") != nil)
+        row("clipboard", "\(Config.bool("clipboard") ?? true)", Config.bool("clipboard") != nil)
+        row("transcript_recall", "\(Config.bool("transcript_recall") ?? true)", Config.bool("transcript_recall") != nil)
+        print()
+        print("Command-line flags override both. Edit the file, then restart the daemon.")
+    }
+}
+
+struct Last: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "last",
+        abstract: "Print the most recent transcript (recover one that went to the wrong window)."
+    )
+
+    @Flag(name: .long, help: "Copy it to the clipboard instead of printing.")
+    var copy: Bool = false
+
+    @Flag(name: .long, help: "Delete the stored transcript.")
+    var clear: Bool = false
+
+    func run() throws {
+        if clear {
+            try TranscriptRecall.clear()
+            print("cleared")
+            return
+        }
+        guard let text = TranscriptRecall.load() else {
+            FileHandle.standardError.write(Data("no transcript stored yet\n".utf8))
+            throw ExitCode(1)
+        }
+        if copy {
+            MainActor.assumeIsolated { TranscriptRecall.copyToClipboard(text) }
+            FileHandle.standardError.write(Data("copied \(text.count) chars\n".utf8))
+        } else {
+            print(text)
+        }
+    }
+}
+
+struct Devices: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "devices",
+        abstract: "List microphone input devices."
+    )
+
+    func run() throws {
+        let devices = AudioDevices.inputs()
+        guard !devices.isEmpty else {
+            print("no input devices found")
+            return
+        }
+        let current = AudioDevices.defaultInput()
+        for d in devices {
+            print("\(d == current ? "*" : " ") \(d.name)")
+            print("    uid: \(d.uid)")
+        }
+        print()
+        print("* = system default. Pass any name or uid to --input-device.")
     }
 }
 
 struct Doctor: ParsableCommand {
     static let configuration = CommandConfiguration(
-        abstract: "Check microphone, accessibility, and Fn key configuration."
+        abstract: "Check microphone, accessibility, input monitoring, and hotkey configuration."
     )
 
+    @Option(name: .long, help: "Hotkey to check for. Defaults to the configured one.")
+    var hotkey: String?
+
+    @Flag(name: .long, help: "Open the mic for a few seconds and show the level, to prove it hears you.")
+    var mic: Bool = false
+
+    @Option(name: .long, help: "Microphone to test — name or uid. Defaults to the configured or system input.")
+    var inputDevice: String?
+
     func run() throws {
-        let checks = DoctorReport.run()
+        if mic {
+            try micCheck()
+            return
+        }
+        // Same resolution order as `run` — otherwise doctor reports on a
+        // hotkey you are not using and flags an fn mapping that is irrelevant.
+        let name = hotkey ?? Config.string("hotkey") ?? Hotkey.default.name
+        let checks = DoctorReport.run(hotkey: Hotkey.named(name) ?? .default)
         DoctorReport.print(checks)
         if !DoctorReport.allOK(checks) {
             throw ExitCode(1)
         }
+    }
+
+    /// Answers "is the microphone actually hearing me" without needing a full
+    /// dictation take — the question that is otherwise only answerable by
+    /// speaking into the void and seeing whether text appears.
+    private func micCheck() throws {
+        final class Level: @unchecked Sendable {
+            private let lock = NSLock()
+            private var latest: Float = 0
+            private var peak: Float = 0
+            func push(_ v: Float) {
+                lock.lock(); defer { lock.unlock() }
+                latest = v
+                peak = max(peak, v)
+            }
+            func read() -> (Float, Float) {
+                lock.lock(); defer { lock.unlock() }
+                return (latest, peak)
+            }
+        }
+
+        let query = inputDevice ?? Config.string("input_device")
+        var device: AudioDevices.Device?
+        if let query {
+            guard let found = AudioDevices.find(query) else {
+                FileHandle.standardError.write(Data("unknown input device: \(query)\n".utf8))
+                throw ExitCode(1)
+            }
+            device = found
+        }
+
+        // Without this, an undetermined permission makes engine.start() block
+        // on a prompt with no explanation printed — the command just hangs.
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .denied, .restricted:
+            print("✗ microphone access denied")
+            print("  → System Settings → Privacy & Security → Microphone")
+            throw ExitCode(1)
+        case .notDetermined:
+            print("macOS is about to ask for microphone access — approve the prompt to continue.")
+            guard try runBlocking({ await AVCaptureDevice.requestAccess(for: .audio) }) else {
+                print("✗ microphone access refused")
+                throw ExitCode(1)
+            }
+        default:
+            break
+        }
+
+        let capture = AudioCapture()
+        capture.inputDevice = device
+        capture.idleSeconds = 0
+        let level = Level()
+        capture.onLevel = { level.push($0) }
+
+        print("listening on \(device?.name ?? "the system default") for 4s — say something\n")
+        try capture.start()
+        for _ in 0..<40 {
+            Thread.sleep(forTimeInterval: 0.1)
+            let (latest, peak) = level.read()
+            let bars = Int((min(latest, 0.5) / 0.5) * 40)
+            let meter = String(repeating: "█", count: bars)
+                + String(repeating: "·", count: 40 - bars)
+            FileHandle.standardError.write(
+                Data("\r  \(meter)  peak \(String(format: "%.3f", peak))".utf8))
+        }
+        let samples = capture.stop()
+        capture.shutdown()
+        FileHandle.standardError.write(Data("\n\n".utf8))
+
+        let (_, peak) = level.read()
+        let seconds = Double(samples.count) / AudioCapture.targetSampleRate
+        print(String(format: "captured %.2fs, peak level %.3f", seconds, peak))
+        if samples.isEmpty {
+            print("✗ no audio at all — the device produced no buffers")
+            print("  → check Privacy & Security → Microphone, and `parrot devices`")
+            throw ExitCode(1)
+        }
+        if peak < 0.01 {
+            print("✗ silence — buffers arrived but carried no signal")
+            print("  → is the input muted, or is this the wrong device? `parrot devices`")
+            throw ExitCode(1)
+        }
+        print("✓ the microphone is working")
     }
 }
 
@@ -253,15 +606,7 @@ struct Models: ParsableCommand {
                 throw ExitCode(1)
             }
             let t = TranscriberFactory.make(for: m)
-
-            let sem = DispatchSemaphore(value: 0)
-            var capturedError: Error?
-            Task.detached {
-                do { try await t.warmUp() } catch { capturedError = error }
-                sem.signal()
-            }
-            sem.wait()
-            if let e = capturedError { throw e }
+            try runBlocking { try await t.warmUp() }
         }
     }
 }

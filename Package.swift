@@ -1,4 +1,4 @@
-// swift-tools-version:5.9
+// swift-tools-version:6.0
 import PackageDescription
 
 let package = Package(
@@ -18,6 +18,10 @@ let package = Package(
                 .product(name: "FluidAudio", package: "FluidAudio"),
             ],
             exclude: ["Info.plist"],
+            // Stated explicitly rather than inherited from the tools version:
+            // strict concurrency is the check that turns a wrong-actor bug
+            // into a compile error instead of a SIGTRAP at launch.
+            swiftSettings: [.swiftLanguageMode(.v6)],
             linkerSettings: [
                 // Embed Info.plist into the binary so TCC can attribute the
                 // accessibility + microphone permissions to parrot itself
