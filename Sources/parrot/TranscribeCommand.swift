@@ -45,42 +45,47 @@ struct Transcribe: ParsableCommand {
 
         let transcriber = TranscriberFactory.make(for: chosen)
         let live = self.live
-        let sem = DispatchSemaphore(value: 0)
-        var outcome: Result<String, Error> = .failure(TranscriberError.notLoaded)
-        Task.detached {
-            do {
-                try await transcriber.warmUp()
-                if live {
-                    await Self.simulateLive(samples: samples, transcriber: transcriber)
-                }
-                let started = Date()
-                var text = try await transcriber.transcribe(samples)
-                text = TextCleaner.removeFillers(text)
-                let elapsed = Date().timeIntervalSince(started)
-                FileHandle.standardError.write(Data(String(format: "→ %.2fs\n", elapsed).utf8))
-                outcome = .success(text)
-            } catch {
-                outcome = .failure(error)
+        let text = try runBlocking { () -> String in
+            try await transcriber.warmUp()
+            if live {
+                await Self.simulateLive(samples: samples, transcriber: transcriber)
             }
-            sem.signal()
+            let started = Date()
+            let out = TextCleaner.removeFillers(try await transcriber.transcribe(samples))
+            FileHandle.standardError.write(
+                Data(String(format: "→ %.2fs\n", Date().timeIntervalSince(started)).utf8))
+            return out
         }
-        sem.wait()
-        print(try outcome.get())
+        print(text)
     }
 
     /// Drive the daemon's exact preview loop against a growing buffer, as if
     /// the file were being spoken (fed at ~3x real time). Hypotheses print to
     /// stderr — verifies the streaming path with no microphone or overlay.
+    /// Lock-guarded stand-in for AudioCapture's growing sample buffer: the
+    /// preview polls it from a detached task while the feeder appends here.
+    private final class FedBuffer: @unchecked Sendable {
+        private let lock = NSLock()
+        private var samples: [Float] = []
+
+        func append(_ more: ArraySlice<Float>) {
+            lock.lock()
+            defer { lock.unlock() }
+            samples.append(contentsOf: more)
+        }
+
+        func snapshot() -> [Float] {
+            lock.lock()
+            defer { lock.unlock() }
+            return samples
+        }
+    }
+
     private static func simulateLive(samples: [Float], transcriber: any Transcriber) async {
-        let lock = NSLock()
-        var fed: [Float] = []
+        let fed = FedBuffer()
         let preview = StreamingPreview()
         preview.start(
-            snapshot: {
-                lock.lock()
-                defer { lock.unlock() }
-                return fed
-            },
+            snapshot: { fed.snapshot() },
             transcriber: transcriber
         ) { text in
             FileHandle.standardError.write(Data("preview → \(text)\n".utf8))
@@ -89,9 +94,7 @@ struct Transcribe: ParsableCommand {
         var i = 0
         while i < samples.count {
             let end = min(i + chunk, samples.count)
-            lock.lock()
-            fed.append(contentsOf: samples[i..<end])
-            lock.unlock()
+            fed.append(samples[i..<end])
             i = end
             try? await Task.sleep(nanoseconds: 150_000_000)
         }

@@ -45,7 +45,8 @@ enum AudioFileLoader {
         let ratio = targetFormat.sampleRate / inFormat.sampleRate
         let chunkCapacity = AVAudioFrameCount(Double(inBuffer.frameLength) * ratio) + 1024
 
-        var supplied = false
+        nonisolated(unsafe) var supplied = false
+        nonisolated(unsafe) let source = inBuffer
         let inputBlock: AVAudioConverterInputBlock = { _, status in
             if supplied {
                 status.pointee = .endOfStream
@@ -53,7 +54,7 @@ enum AudioFileLoader {
             }
             supplied = true
             status.pointee = .haveData
-            return inBuffer
+            return source
         }
 
         var samples: [Float] = []

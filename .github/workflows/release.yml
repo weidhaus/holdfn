@@ -33,6 +33,9 @@ jobs:
       - name: build
         run: swift build -c release --arch arm64
 
+      - name: selftest
+        run: swift run -c release --arch arm64 parrot selftest
+
       - name: stage
         run: |
           BIN=.build/arm64-apple-macosx/release/parrot

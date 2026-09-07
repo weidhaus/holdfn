@@ -27,9 +27,12 @@ actor WhisperKitTranscriber: Transcriber {
 
     func transcribe(_ audio: [Float]) async throws -> String {
         if pipeline == nil { try await warmUp() }
-        guard let pipeline else { throw TranscriberError.notLoaded }
+        // Only this actor ever reads or writes `pipeline`, so handing it to
+        // its own async method cannot race — WhisperKit is simply not Sendable.
+        guard let loaded = pipeline else { throw TranscriberError.notLoaded }
+        nonisolated(unsafe) let engine = loaded
 
-        let results = try await pipeline.transcribe(audioArray: audio)
+        let results = try await engine.transcribe(audioArray: audio)
         let raw = results.map(\.text).joined(separator: " ")
         return Self.sanitize(raw)
     }

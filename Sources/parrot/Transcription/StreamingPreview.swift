@@ -15,7 +15,7 @@ final class StreamingPreview {
     func start(
         snapshot: @escaping @Sendable () -> [Float],
         transcriber: any Transcriber,
-        onText: @escaping @Sendable (String) -> Void
+        onText: @escaping @MainActor (String) -> Void
     ) {
         stop()
         task = Task.detached {
@@ -38,7 +38,7 @@ final class StreamingPreview {
                             announced = true
                             FileHandle.standardError.write(Data("preview live\n".utf8))
                         }
-                        onText(text)
+                        await onText(text)
                     }
                 } catch is CancellationError {
                     // In-flight pass cancelled at take end — expected, not an error.

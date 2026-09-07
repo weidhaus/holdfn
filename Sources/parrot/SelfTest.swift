@@ -1,0 +1,300 @@
+import ArgumentParser
+import CoreGraphics
+import Foundation
+
+/// Tiny assertion accumulator: prints one line per check and remembers how
+/// many failed, so `run()` can set the exit code.
+private final class Checks {
+    private(set) var failures = 0
+
+    func expect<T: Equatable>(_ actual: T, _ expected: T, _ label: String) {
+        let ok = actual == expected
+        if !ok { failures += 1 }
+        print("\(ok ? "✓" : "✗") \(label)")
+        if !ok { print("    expected: \(expected)\n    actual:   \(actual)") }
+    }
+}
+
+/// Hidden self-check for the pure text path between the model and the cursor:
+/// stop-phrase matching, filler removal, and Whisper's non-speech token
+/// stripping. No microphone, model, or accessibility permission needed — these
+/// are the parts that can silently corrupt the text parrot types for you.
+///
+/// A SwiftPM test target would be the usual home for this, but XCTest and
+/// swift-testing ship with Xcode, not the Command Line Tools, so a subcommand
+/// is what actually runs everywhere the binary does.
+struct SelfTest: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "selftest",
+        abstract: "Check the text pipeline against known cases (debug).",
+        shouldDisplay: false
+    )
+
+    func run() throws {
+        let c = Checks()
+        stopPhrase(c)
+        hotkeys(c)
+        audioDevices(c)
+        try transcriptRecall(c)
+        try config(c)
+        hotkeyStateMachine(c)
+        textCleaner(c)
+        whisperSanitize(c)
+
+        print()
+        if c.failures > 0 {
+            print("✗ \(c.failures) check(s) failed")
+            throw ExitCode(1)
+        }
+        print("✓ all checks passed")
+    }
+
+    // MARK: -
+
+    private func stopPhrase(_ c: Checks) {
+        print("StopPhrase")
+        guard let phrase = StopPhrase("over and out") else {
+            c.expect(false, true, "the default stop phrase builds")
+            return
+        }
+
+        c.expect(
+            phrase.matchesTail(of: "so that's the plan over and out"), true,
+            "matches a plain tail")
+        c.expect(
+            phrase.matchesTail(of: "so that's the plan, Over And Out!"), true,
+            "matches ignoring case and punctuation")
+        c.expect(phrase.matchesTail(of: "over and out we go"), false, "does not match mid-sentence")
+        c.expect(phrase.matchesTail(of: "and out"), false, "does not match a partial phrase")
+        c.expect(phrase.matchesTail(of: "out"), false, "does not match text shorter than the phrase")
+
+        c.expect(phrase.strip(from: "ship it over and out"), "ship it", "strips the trailing phrase")
+        c.expect(
+            phrase.strip(from: "ship it, over and out."), "ship it",
+            "strips the phrase with its surrounding punctuation")
+        c.expect(
+            phrase.strip(from: "no phrase here"), "no phrase here",
+            "leaves non-matching text alone")
+        c.expect(
+            phrase.strip(from: "over and out we go"), "over and out we go",
+            "leaves a mid-sentence occurrence alone")
+
+        c.expect(StopPhrase("") == nil, true, "rejects an empty phrase")
+        c.expect(StopPhrase("...") == nil, true, "rejects a phrase with no words")
+    }
+
+    private func hotkeys(_ c: Checks) {
+        print("\nHotkey")
+        c.expect(Hotkey.named("fn"), Hotkey.default, "fn resolves to the default")
+        c.expect(Hotkey.named("RIGHT-Option")?.name, "right-option", "names are case-insensitive")
+        c.expect(Hotkey.named("banana") == nil, true, "an unknown name is rejected, not defaulted")
+
+        // Left and right variants share a flag, so the keycode is the only
+        // thing keeping them apart — a duplicate would silently merge two keys.
+        let codes = Hotkey.all.map(\.keyCode)
+        c.expect(Set(codes).count, codes.count, "every hotkey has a distinct keycode")
+        let names = Hotkey.all.map(\.name)
+        c.expect(Set(names).count, names.count, "every hotkey has a distinct name")
+
+        c.expect(Hotkey.default.supportsShiftLock, true, "fn can be shift-locked")
+        c.expect(
+            Hotkey.named("right-shift")?.supportsShiftLock, false,
+            "a shift hotkey cannot also use shift to lock")
+    }
+
+    private func hotkeyStateMachine(_ c: Checks) {
+        print("\nHotkeyMonitor.step")
+        let ropt = Hotkey.named("right-option")!
+        let lopt = Hotkey.named("left-option")!
+
+        // Real macOS flagsChanged events always carry maskNonCoalesced; if a
+        // bare `==` ever creeps in where `.contains` belongs, this catches it.
+        let noncoalesced = CGEventFlags(rawValue: 0x100)
+        func press(_ h: Hotkey) -> CGEventFlags { [h.flag, noncoalesced] }
+        let up: CGEventFlags = noncoalesced
+
+        var st = HotkeyMonitor.State()
+        c.expect(
+            HotkeyMonitor.step(state: &st, hotkey: ropt, keyCode: 61, flags: press(ropt)),
+            .pressed, "right-option down starts a take")
+        c.expect(
+            HotkeyMonitor.step(state: &st, hotkey: ropt, keyCode: 61, flags: up),
+            .released, "right-option up ends it")
+        c.expect(st.mode, .idle, "and lands back in idle")
+
+        // The whole point of matching on keycode: the left key sets the same
+        // flag, and must not drive a right-option hotkey.
+        st = HotkeyMonitor.State()
+        c.expect(
+            HotkeyMonitor.step(state: &st, hotkey: ropt, keyCode: 58, flags: press(lopt)) == nil,
+            true, "left-option does not trigger a right-option hotkey")
+        c.expect(st.mode, .idle, "and leaves the state untouched")
+
+        // fn behaves as before.
+        let fn = Hotkey.default
+        st = HotkeyMonitor.State()
+        c.expect(
+            HotkeyMonitor.step(state: &st, hotkey: fn, keyCode: 63, flags: press(fn)),
+            .pressed, "fn down starts a take")
+        c.expect(
+            HotkeyMonitor.step(state: &st, hotkey: fn, keyCode: 63, flags: up),
+            .released, "fn up ends it")
+
+        // Hands-free: hotkey+shift locks, a later tap ends it.
+        st = HotkeyMonitor.State()
+        _ = HotkeyMonitor.step(
+            state: &st, hotkey: ropt, keyCode: 61, flags: [ropt.flag, .maskShift, noncoalesced])
+        c.expect(st.mode, .locked, "hotkey with shift held locks the take")
+        c.expect(
+            HotkeyMonitor.step(state: &st, hotkey: ropt, keyCode: 61, flags: up) == nil,
+            true, "releasing the hotkey does not end a locked take")
+        c.expect(
+            HotkeyMonitor.step(state: &st, hotkey: ropt, keyCode: 61, flags: press(ropt)),
+            .released, "the next press ends a locked take")
+
+        // A release we never saw must not latch the key down forever.
+        st = HotkeyMonitor.State()
+        _ = HotkeyMonitor.step(state: &st, hotkey: ropt, keyCode: 61, flags: press(ropt))
+        c.expect(
+            HotkeyMonitor.step(state: &st, hotkey: ropt, keyCode: 56, flags: up),
+            .released, "an unrelated event showing the flag clear releases the take")
+    }
+
+    private func audioDevices(_ c: Checks) {
+        print("\nAudioDevices.find")
+        let devices = [
+            AudioDevices.Device(id: 1, uid: "BuiltInMicrophoneDevice", name: "MacBook Pro Microphone"),
+            AudioDevices.Device(id: 2, uid: "BGMDevice", name: "Background Music"),
+            AudioDevices.Device(id: 3, uid: "AppleUSBAudioEngine:X", name: "Yeti Stereo Microphone"),
+        ]
+        func find(_ q: String) -> String? { AudioDevices.find(q, in: devices)?.name }
+
+        c.expect(find("BGMDevice"), "Background Music", "an exact uid matches")
+        c.expect(find("Yeti Stereo Microphone"), "Yeti Stereo Microphone", "an exact name matches")
+        c.expect(find("yeti"), "Yeti Stereo Microphone", "a name prefix matches, case-insensitively")
+        c.expect(find("Music"), "Background Music", "a substring matches when nothing better does")
+        c.expect(find("nope") == nil, true, "an unknown device is rejected, not guessed at")
+
+        // Specificity order matters: "Background Music" is a substring of
+        // nothing here, but an exact name must never lose to an earlier
+        // device that merely contains the query.
+        let ambiguous = [
+            AudioDevices.Device(id: 1, uid: "u1", name: "Studio Microphone Pro"),
+            AudioDevices.Device(id: 2, uid: "u2", name: "Studio"),
+        ]
+        c.expect(
+            AudioDevices.find("Studio", in: ambiguous)?.name, "Studio",
+            "an exact name beats an earlier device that only contains the query")
+    }
+
+    private func transcriptRecall(_ c: Checks) throws {
+        print("\nTranscriptRecall")
+        let original = TranscriptRecall.load()
+        defer {
+            if let original { TranscriptRecall.save(original) } else { try? TranscriptRecall.clear() }
+        }
+
+        try TranscriptRecall.clear()
+        c.expect(TranscriptRecall.load() == nil, true, "nothing stored reads as nil")
+
+        TranscriptRecall.save("hello world")
+        c.expect(TranscriptRecall.load(), "hello world", "a saved transcript round-trips")
+
+        // It is the most sensitive thing parrot writes; anything looser than
+        // 0600 would expose every dictation to other users on the machine.
+        let perms = try FileManager.default
+            .attributesOfItem(atPath: TranscriptRecall.fileURL.path)[.posixPermissions] as? NSNumber
+        c.expect(perms?.intValue, 0o600, "stored transcript is owner-only")
+
+        TranscriptRecall.save("replaced")
+        c.expect(
+            TranscriptRecall.load(), "replaced",
+            "saving overwrites — it is a last transcript, not a history")
+
+        try TranscriptRecall.clear()
+        c.expect(TranscriptRecall.load() == nil, true, "clear removes it")
+    }
+
+    private func config(_ c: Checks) throws {
+        print("\nConfig")
+        // The settings menu writes through these, so they run against the real
+        // path. Preserve whatever is actually there and put it back after.
+        let saved = try? Data(contentsOf: Config.path)
+        defer {
+            if let saved {
+                try? saved.write(to: Config.path, options: .atomic)
+            } else {
+                try? FileManager.default.removeItem(at: Config.path)
+            }
+        }
+        try? FileManager.default.removeItem(at: Config.path)
+
+        c.expect(Config.string("hotkey") == nil, true, "a missing file reads as no value")
+
+        try Config.set("hotkey", to: "right-option")
+        c.expect(Config.string("hotkey"), "right-option", "a string round-trips")
+
+        try Config.set("mic_idle", to: 60.0)
+        c.expect(Config.double("mic_idle"), 60, "a number round-trips")
+        c.expect(
+            Config.string("hotkey"), "right-option",
+            "writing one key preserves the others")
+
+        try Config.set("mic_always_on", to: true)
+        c.expect(Config.bool("mic_always_on"), true, "a bool round-trips")
+
+        // Whole numbers come back from JSON as Int, not Double.
+        try Config.set("mic_idle", to: 15)
+        c.expect(Config.double("mic_idle"), 15, "an integer reads as a double")
+
+        try Config.remove("hotkey")
+        c.expect(Config.string("hotkey") == nil, true, "remove falls back to the default")
+        c.expect(Config.double("mic_idle"), 15, "and leaves the other keys alone")
+
+        try Data("not json".utf8).write(to: Config.path)
+        c.expect(Config.string("hotkey") == nil, true, "a corrupt file is ignored, not fatal")
+    }
+
+    private func textCleaner(_ c: Checks) {
+        print("\nTextCleaner")
+        c.expect(
+            TextCleaner.removeFillers("um, so I think uh it works"), "So I think it works",
+            "removes fillers and re-capitalizes")
+        // The \b in the filler pattern is what stops these from being eaten.
+        c.expect(TextCleaner.removeFillers("umbrella"), "Umbrella", "keeps words that start with um")
+        c.expect(
+            TextCleaner.removeFillers("uhura called"), "Uhura called",
+            "keeps words that start with uh")
+        c.expect(
+            TextCleaner.removeFillers("hello um , world"), "Hello, world",
+            "collapses the spacing a removed filler leaves behind")
+        c.expect(
+            TextCleaner.removeFillers("Uh... okay"), "Okay",
+            "eats an ellipsis trailing a filler, not just one dot")
+        c.expect(
+            TextCleaner.removeFillers("um. So it goes"), "So it goes",
+            "eats a full stop trailing a filler")
+
+        c.expect(TextCleaner.capitalizeFirst("hello"), "Hello", "capitalizes a leading letter")
+        c.expect(
+            TextCleaner.capitalizeFirst("123 abc"), "123 Abc",
+            "capitalizes the first letter past a number")
+        c.expect(
+            TextCleaner.capitalizeFirst("Already up"), "Already up",
+            "leaves already-capitalized text alone")
+        c.expect(TextCleaner.capitalizeFirst(""), "", "handles empty text")
+    }
+
+    private func whisperSanitize(_ c: Checks) {
+        print("\nWhisperKitTranscriber.sanitize")
+        c.expect(
+            WhisperKitTranscriber.sanitize(
+                "[BLANK_AUDIO] hello (silence) world <|nospeech|> *background noise*"),
+            "hello world",
+            "strips every non-speech token shape")
+        c.expect(
+            WhisperKitTranscriber.sanitize("[BLANK_AUDIO]"), "",
+            "silence alone becomes empty text")
+        c.expect(WhisperKitTranscriber.sanitize("   "), "", "whitespace alone becomes empty text")
+    }
+}
