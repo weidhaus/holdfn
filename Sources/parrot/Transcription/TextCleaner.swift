@@ -5,7 +5,7 @@ enum TextCleaner {
     /// Spoken disfluencies worth deleting. Deliberately short and
     /// conservative — "er"/"ah"/"hmm" are left alone because they collide
     /// with real words and intentional interjections.
-    private static let fillerPattern = #"(?i)\b(?:um+|uh+|uhm|erm)\b[,.]?\s*"#
+    private static let fillerPattern = #"(?i)\b(?:um+|uh+|uhm|erm)\b[,.…]*\s*"#
 
     /// Strip filler words, tidy the punctuation/spacing damage that leaves
     /// behind, and re-capitalize the first letter (a leading "Um, so…"

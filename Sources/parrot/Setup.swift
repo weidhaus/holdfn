@@ -1,6 +1,7 @@
 import ApplicationServices
 import ArgumentParser
 import AVFoundation
+import IOKit.hid
 import Foundation
 
 struct Setup: ParsableCommand {
@@ -12,14 +13,19 @@ struct Setup: ParsableCommand {
         print("parrot setup")
         print("============")
         print()
-        print("Parrot needs two permissions:")
+        print("Parrot needs three permissions:")
         print("  1. Accessibility — to detect the Fn key globally and inject text at the cursor.")
-        print("  2. Microphone — to record audio while you hold Fn.")
+        print("  2. Input Monitoring — to actually receive those key events.")
+        print("  3. Microphone — to record audio while you hold Fn.")
         print()
-        print("These attach to your terminal app (Terminal/iTerm/Ghostty/etc.), not parrot itself.")
+        print("Run from a terminal, these attach to the terminal app (Terminal/iTerm/Ghostty/etc.).")
+        print("Run as a LaunchAgent (`parrot install --launch-at-login`), they attach to parrot")
+        print("itself — the binary embeds its own Info.plist, so it has a stable TCC identity.")
         print()
 
         try waitForAccessibility()
+        print()
+        try waitForInputMonitoring()
         print()
         try waitForMicrophone()
         print()
@@ -33,13 +39,38 @@ struct Setup: ParsableCommand {
         }
 
         print("→ opening accessibility prompt...")
-        let promptKey = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        let promptKey = "AXTrustedCheckOptionPrompt"  // == kAXTrustedCheckOptionPrompt, which imports as a mutable global
         _ = AXIsProcessTrustedWithOptions([promptKey: true] as CFDictionary)
 
         print()
         print("  1. Toggle your terminal on in the Accessibility list.")
         print("  2. Re-run `parrot setup` — macOS only picks up the grant on a fresh process.")
         throw ExitCode(0)
+    }
+
+    /// Separate from Accessibility, and the one people miss: without it the
+    /// event tap is created successfully and then never delivers an event.
+    private func waitForInputMonitoring() throws {
+        switch IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) {
+        case kIOHIDAccessTypeGranted:
+            print("✓ input monitoring already granted")
+            return
+        case kIOHIDAccessTypeDenied:
+            print("✗ input monitoring denied")
+            print("  System Settings → Privacy & Security → Input Monitoring — enable it there,")
+            print("  then re-run `parrot setup`.")
+            throw ExitCode(1)
+        default:
+            print("→ requesting input monitoring...")
+            if IOHIDRequestAccess(kIOHIDRequestTypeListenEvent) {
+                print("  ✓ input monitoring granted")
+                return
+            }
+            print()
+            print("  1. Toggle your terminal on in the Input Monitoring list.")
+            print("  2. Re-run `parrot setup` — macOS only picks up the grant on a fresh process.")
+            throw ExitCode(0)
+        }
     }
 
     private func waitForMicrophone() throws {
@@ -56,14 +87,7 @@ struct Setup: ParsableCommand {
             throw ExitCode(1)
         case .notDetermined:
             print("→ requesting microphone access...")
-            let semaphore = DispatchSemaphore(value: 0)
-            var granted = false
-            AVCaptureDevice.requestAccess(for: .audio) { ok in
-                granted = ok
-                semaphore.signal()
-            }
-            semaphore.wait()
-            if granted {
+            if try runBlocking({ await AVCaptureDevice.requestAccess(for: .audio) }) {
                 print("  ✓ microphone granted")
             } else {
                 print("  ✗ microphone denied")

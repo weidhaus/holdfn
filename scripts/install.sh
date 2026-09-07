@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # parrot installer.
-#   curl -fsSL https://raw.githubusercontent.com/El-Patronum/parrot/main/scripts/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/El-Patronum/parrot/main/scripts/install.sh | bash
 #
 # Fetches the latest arm64 macOS binary from GitHub Releases, drops it
 # in /usr/local/bin, and strips the quarantine xattr so Gatekeeper doesn't
@@ -33,7 +33,7 @@ if [ "$ARCH" != "arm64" ]; then
     exit 1
 fi
 
-for cmd in curl tar; do
+for cmd in curl tar shasum; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
         red "missing dependency: $cmd"
         exit 1
@@ -61,6 +61,21 @@ trap 'rm -rf "$TMP"' EXIT
 
 dim "→ downloading ${ASSET}..."
 curl -fsSL "$URL" -o "$TMP/${ASSET}"
+
+# The release publishes a checksum; refusing to use it would make the download
+# the weakest link in a chain that ends with an unsigned binary being granted
+# Accessibility. shasum is in the macOS base install.
+dim "→ verifying checksum..."
+if ! curl -fsSL "${URL}.sha256" -o "$TMP/${ASSET}.sha256"; then
+    red "couldn't download ${ASSET}.sha256 — refusing to install unverified"
+    exit 1
+fi
+if ! (cd "$TMP" && shasum -a 256 -c "${ASSET}.sha256" >/dev/null 2>&1); then
+    red "checksum mismatch for ${ASSET} — refusing to install"
+    red "expected: $(cut -d' ' -f1 <"$TMP/${ASSET}.sha256")"
+    red "actual:   $(shasum -a 256 "$TMP/${ASSET}" | cut -d' ' -f1)"
+    exit 1
+fi
 
 dim "→ extracting..."
 tar -xzf "$TMP/${ASSET}" -C "$TMP"

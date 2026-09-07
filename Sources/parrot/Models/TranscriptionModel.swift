@@ -1,11 +1,11 @@
 import Foundation
 
-enum Engine: String, Codable {
+enum Engine: String {
     case whisperKit
     case parakeet
 }
 
-struct TranscriptionModel: Codable {
+struct TranscriptionModel {
     let id: String
     let displayName: String
     let engine: Engine
@@ -14,8 +14,4 @@ struct TranscriptionModel: Codable {
     let sizeMB: Int
     let languages: [String]
     let recommended: Bool
-}
-
-struct ModelsManifest: Codable {
-    let models: [TranscriptionModel]
 }
