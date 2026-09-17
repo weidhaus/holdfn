@@ -40,6 +40,8 @@ struct SelfTest: ParsableCommand {
         hotkeyStateMachine(c)
         textCleaner(c)
         whisperSanitize(c)
+        audioFormat(c)
+        try vocabulary(c)
 
         print()
         if c.failures > 0 {
@@ -200,6 +202,20 @@ struct SelfTest: ParsableCommand {
         TranscriptRecall.save("hello world")
         c.expect(TranscriptRecall.load(), "hello world", "a saved transcript round-trips")
 
+        TranscriptRecall.save("")
+        c.expect(
+            TranscriptRecall.load(), "hello world",
+            "an empty save does not wipe the last real transcript")
+
+        try TranscriptRecall.clear()
+        TranscriptRecall.save("")
+        c.expect(
+            TranscriptRecall.load() == nil, true,
+            "an empty save does not create a stored transcript")
+
+        TranscriptRecall.save("hello world")
+        c.expect(TranscriptRecall.load(), "hello world", "a later real save still lands")
+
         // It is the most sensitive thing parrot writes; anything looser than
         // 0600 would expose every dictation to other users on the machine.
         let perms = try FileManager.default
@@ -283,6 +299,75 @@ struct SelfTest: ParsableCommand {
             TextCleaner.capitalizeFirst("Already up"), "Already up",
             "leaves already-capitalized text alone")
         c.expect(TextCleaner.capitalizeFirst(""), "", "handles empty text")
+    }
+
+    private func audioFormat(_ c: Checks) {
+        print("\nAudioCapture.isUsableInput")
+        c.expect(
+            AudioCapture.isUsableInput(sampleRate: 48_000, channelCount: 1), true,
+            "a real device format is usable")
+        c.expect(
+            AudioCapture.isUsableInput(sampleRate: 0, channelCount: 1), false,
+            "0 Hz is what installTap aborts on after sleep")
+        c.expect(
+            AudioCapture.isUsableInput(sampleRate: 48_000, channelCount: 0), false,
+            "0 channels is equally invalid")
+
+        print("\nAudioCapture.shouldReuseWarmGraph")
+        c.expect(
+            AudioCapture.shouldReuseWarmGraph(
+                flaggedRunning: true, hardwareRunning: true, formatUsable: true),
+            true, "a live warm graph is reused")
+        c.expect(
+            AudioCapture.shouldReuseWarmGraph(
+                flaggedRunning: true, hardwareRunning: false, formatUsable: true),
+            false,
+            "a self-stopped engine is not reused even if the format still looks valid")
+        c.expect(
+            AudioCapture.shouldReuseWarmGraph(
+                flaggedRunning: true, hardwareRunning: true, formatUsable: false),
+            false, "a 0 Hz warm graph is not reused")
+        c.expect(
+            AudioCapture.shouldReuseWarmGraph(
+                flaggedRunning: false, hardwareRunning: false, formatUsable: true),
+            false, "a cold engine is not treated as warm")
+    }
+
+    private func vocabulary(_ c: Checks) throws {
+        print("\nVocabularyCorrector")
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("parrot-vocab-selftest.txt")
+        let contents = """
+            EDEL: edel, edle, edl, a dell, Adele, adl, idle, adle, Ed L
+            Moltgraph: moltgraph, multgraph, multcraft
+            Canton
+            """
+        try contents.write(to: url, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        guard let vocab = VocabularyCorrector(url: url) else {
+            c.expect(false, true, "a vocabulary file loads")
+            return
+        }
+        c.expect(vocab.count, 3, "loads every term")
+
+        c.expect(vocab.correct("talk to adl about it"), "talk to EDEL about it", "rewrites adl")
+        c.expect(vocab.correct("the idle token"), "the EDEL token", "rewrites idle")
+        c.expect(vocab.correct("adle shipped it"), "EDEL shipped it", "rewrites adle")
+        c.expect(vocab.correct("ask Ed L next"), "ask EDEL next", "rewrites Ed L")
+        c.expect(vocab.correct("edle and a dell"), "EDEL and EDEL", "rewrites listed aliases")
+        c.expect(
+            vocab.correct("open Moltgraph and the multcraft graph"),
+            "open Moltgraph and the Moltgraph graph",
+            "rewrites multcraft")
+        c.expect(
+            vocab.correct("the multgraph view"), "the Moltgraph view",
+            "rewrites multgraph")
+        c.expect(vocab.correct("cantun later"), "Canton later", "fuzzy-matches a close misspelling")
+        c.expect(
+            vocab.correct("leave idle thoughts? no: the idle release"),
+            "leave EDEL thoughts? no: the EDEL release",
+            "rewrites every idle, not just one")
     }
 
     private func whisperSanitize(_ c: Checks) {

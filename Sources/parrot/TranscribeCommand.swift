@@ -52,9 +52,10 @@ struct Transcribe: ParsableCommand {
             }
             let started = Date()
             let out = TextCleaner.removeFillers(try await transcriber.transcribe(samples))
+            let polished = VocabularyCorrector()?.correct(out) ?? out
             FileHandle.standardError.write(
                 Data(String(format: "→ %.2fs\n", Date().timeIntervalSince(started)).utf8))
-            return out
+            return polished
         }
         print(text)
     }

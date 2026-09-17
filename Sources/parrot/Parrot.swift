@@ -212,8 +212,17 @@ struct Run: ParsableCommand {
         }
         let preview: StreamingPreview? = wantPreview ? StreamingPreview() : nil
         let phrase: StopPhrase? = wantStopPhrase ? StopPhrase(phraseText) : nil
+        let vocabulary = VocabularyCorrector()
+        if let vocabulary {
+            FileHandle.standardError.write(Data(
+                "vocabulary: \(vocabulary.count) term(s) from \(VocabularyCorrector.defaultURL.path)\n"
+                    .utf8
+            ))
+        }
         let polish: (String) -> String = { raw in
-            keepFillers ? raw : TextCleaner.removeFillers(raw)
+            var text = keepFillers ? raw : TextCleaner.removeFillers(raw)
+            if let vocabulary { text = vocabulary.correct(text) }
+            return text
         }
 
         // Single exit path for a take, shared by the fn edge and the spoken
