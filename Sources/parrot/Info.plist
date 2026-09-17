@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleIdentifier</key>
-    <string>com.digimata.parrot</string>
+    <string>com.patronum.parrot</string>
     <key>CFBundleName</key>
     <string>parrot</string>
     <key>NSMicrophoneUsageDescription</key>

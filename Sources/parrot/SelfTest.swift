@@ -338,7 +338,7 @@ struct SelfTest: ParsableCommand {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("parrot-vocab-selftest.txt")
         let contents = """
-            EDEL: edel, edle, edl, a dell, Adele, adl, idle, adle, Ed L
+            EDEL: edel, edle, edl, a dell, Adele, adl, adle, Ed L
             Moltgraph: moltgraph, multgraph, multcraft
             Canton
             """
@@ -352,7 +352,6 @@ struct SelfTest: ParsableCommand {
         c.expect(vocab.count, 3, "loads every term")
 
         c.expect(vocab.correct("talk to adl about it"), "talk to EDEL about it", "rewrites adl")
-        c.expect(vocab.correct("the idle token"), "the EDEL token", "rewrites idle")
         c.expect(vocab.correct("adle shipped it"), "EDEL shipped it", "rewrites adle")
         c.expect(vocab.correct("ask Ed L next"), "ask EDEL next", "rewrites Ed L")
         c.expect(vocab.correct("edle and a dell"), "EDEL and EDEL", "rewrites listed aliases")
@@ -364,10 +363,7 @@ struct SelfTest: ParsableCommand {
             vocab.correct("the multgraph view"), "the Moltgraph view",
             "rewrites multgraph")
         c.expect(vocab.correct("cantun later"), "Canton later", "fuzzy-matches a close misspelling")
-        c.expect(
-            vocab.correct("leave idle thoughts? no: the idle release"),
-            "leave EDEL thoughts? no: the EDEL release",
-            "rewrites every idle, not just one")
+        c.expect(vocab.correct("the idle token"), "the idle token", "leaves ordinary idle alone")
     }
 
     private func whisperSanitize(_ c: Checks) {
