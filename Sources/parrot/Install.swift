@@ -10,6 +10,13 @@ import Foundation
 /// We deliberately do NOT use SMAppService.mainApp here — that requires a full
 /// .app bundle. Since parrot ships as a single binary in /usr/local/bin, a
 /// plain LaunchAgent plist is the simpler, more honest mechanism.
+///
+/// The agent does run out of a minimal .app wrapper, though. The embedded
+/// __TEXT,__info_plist section gives AppKit and codesign our bundle id, but
+/// Launch Services ignores it — `lsappinfo` reports CFBundleIdentifier=NULL for
+/// a bare executable. Control Center keys menu-bar rows off the Launch Services
+/// identity, so without a real bundle our status item shows up under an invented
+/// name and its visibility toggle never persists.
 struct Install: ParsableCommand {
     static let configuration = CommandConfiguration(
         abstract: "Install or remove the launch-at-login LaunchAgent."
@@ -50,17 +57,23 @@ struct Install: ParsableCommand {
 
     // MARK: -
 
-    private static let label = "com.digimata.parrot"
+    private static let label = "com.patronum.parrot"
+    /// Earlier installs used this label. Boot it out so the old job cannot
+    /// keep a stale binary alive next to the new one.
+    private static let formerLabels = ["com.digimata.parrot"]
 
-    private var plistURL: URL {
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        return home
+    private var plistURL: URL { agentPlist(for: Self.label) }
+
+    private func agentPlist(for label: String) -> URL {
+        FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/LaunchAgents", isDirectory: true)
-            .appendingPathComponent("\(Self.label).plist")
+            .appendingPathComponent("\(label).plist")
     }
 
     private func writeAgent() throws {
         let binary = try resolveBinaryPath()
+        let retiredOld = retireFormerAgents()
+        let bundled = try installAppBundle(binary: binary)
 
         guard let key = Hotkey.named(hotkey) else {
             FileHandle.standardError.write(Data(
@@ -86,7 +99,7 @@ struct Install: ParsableCommand {
         if micIdle != 30 { try Config.set("mic_idle", to: micIdle) }
         if micAlwaysOn { try Config.set("mic_always_on", to: true) }
 
-        let arguments = [binary, "run", "--skip-doctor"]
+        let arguments = [bundled, "run", "--skip-doctor"]
 
         let logDir = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Logs", isDirectory: true)
@@ -127,16 +140,22 @@ struct Install: ParsableCommand {
 
         print("✓ launch-at-login installed")
         print("  plist:  \(url.path)")
-        print("  binary: \(binary)")
+        print("  binary: \(bundled)")
         print("  config: \(Config.path.path)")
         print("  logs:   \(outLog), \(errLog)")
         print("  hotkey: \(Config.string("hotkey") ?? Hotkey.default.name)")
         print()
         print("Settings live in the config file — edit it and restart the agent:")
         print("  launchctl kickstart -k gui/$UID/\(Self.label)")
+        if retiredOld {
+            print()
+            print("Privacy grants follow the bundle id. Re-enable Microphone,")
+            print("Accessibility, and Input Monitoring for parrot.")
+        }
     }
 
     private func removeAgent() throws {
+        _ = retireFormerAgents()
         let url = plistURL
         if FileManager.default.fileExists(atPath: url.path) {
             _ = runLaunchctl(["bootout", "gui/\(uid())", url.path])
@@ -145,25 +164,164 @@ struct Install: ParsableCommand {
         } else {
             print("nothing to remove (no agent at \(url.path))")
         }
+
+        if FileManager.default.fileExists(atPath: appBundleURL.path) {
+            // Only ever delete a bundle this installer owns. `parrot.app` is a
+            // plausible name for something the user put there by hand, and
+            // "remove launch-at-login" must not take an unrelated app with it.
+            let id = Bundle(url: appBundleURL)?.bundleIdentifier
+            if id == Self.label || Self.formerLabels.contains(id ?? "") {
+                try FileManager.default.removeItem(at: appBundleURL)
+                print("✓ removed \(appBundleURL.path)")
+            } else {
+                print("left \(appBundleURL.path) alone (not ours)")
+            }
+        }
+    }
+
+    /// Stop leftover jobs from a previous identity and delete their plists.
+    /// Returns true if at least one former agent was present.
+    @discardableResult
+    private func retireFormerAgents() -> Bool {
+        var retired = false
+        for former in Self.formerLabels {
+            let url = agentPlist(for: former)
+            if FileManager.default.fileExists(atPath: url.path) {
+                _ = runLaunchctl(["bootout", "gui/\(uid())", url.path])
+                try? FileManager.default.removeItem(at: url)
+                retired = true
+            } else if runLaunchctl(["print", "gui/\(uid())/\(former)"]).status == 0 {
+                _ = runLaunchctl(["bootout", "gui/\(uid())/\(former)"])
+                retired = true
+            }
+        }
+        return retired
+    }
+
+    // MARK: - App bundle
+
+    private var appBundleURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Applications", isDirectory: true)
+            .appendingPathComponent("parrot.app", isDirectory: true)
+    }
+
+    /// Wrap `binary` in a minimal LSUIElement .app so Launch Services (and
+    /// therefore Control Center's menu-bar list) sees our real bundle id.
+    /// Returns the path of the executable inside the bundle.
+    ///
+    /// Built in a staging directory and swapped in only once signed and
+    /// verified: a half-written bundle would leave the LaunchAgent pointing at
+    /// an executable that no longer starts.
+    private func installAppBundle(binary: String) throws -> String {
+        let exe = appBundleURL.appendingPathComponent("Contents/MacOS/parrot")
+
+        // Already running from inside the bundle: nothing to copy.
+        guard URL(fileURLWithPath: binary).standardizedFileURL != exe.standardizedFileURL else {
+            return exe.path
+        }
+
+        let fm = FileManager.default
+        let staging = appBundleURL
+            .deletingLastPathComponent()
+            .appendingPathComponent(".parrot.app.staging", isDirectory: true)
+        if fm.fileExists(atPath: staging.path) {
+            try fm.removeItem(at: staging)
+        }
+        try fm.createDirectory(
+            at: staging.appendingPathComponent("Contents/MacOS", isDirectory: true),
+            withIntermediateDirectories: true
+        )
+        defer { try? fm.removeItem(at: staging) }
+
+        try fm.copyItem(
+            at: URL(fileURLWithPath: binary),
+            to: staging.appendingPathComponent("Contents/MacOS/parrot")
+        )
+
+        // The embedded __TEXT,__info_plist section is the source of truth for
+        // our identity and usage strings; the bundle plist only adds the keys
+        // that are meaningless inside a bare executable.
+        var info = Bundle.main.infoDictionary ?? [:]
+        info["CFBundleIdentifier"] = Self.label
+        info["CFBundleExecutable"] = "parrot"
+        info["CFBundlePackageType"] = "APPL"
+        info["LSUIElement"] = true
+
+        let plist = try PropertyListSerialization.data(
+            fromPropertyList: info,
+            format: .xml,
+            options: 0
+        )
+        try plist.write(
+            to: staging.appendingPathComponent("Contents/Info.plist"),
+            options: .atomic
+        )
+
+        // Ad-hoc signature with an identifier-pinned designated requirement.
+        // Signing the bundle signs its main executable in place, so this is
+        // what gives the running process a stable code identity; the default
+        // cdhash-only DR would make every reinstall look like new code and
+        // drop the microphone/accessibility grants.
+        let signed = run("/usr/bin/codesign", [
+            "--force",
+            "--sign", "-",
+            "--identifier", Self.label,
+            "--requirements", "=designated => identifier \"\(Self.label)\"",
+            staging.path,
+        ])
+        guard signed.status == 0 else {
+            FileHandle.standardError.write(Data(
+                "codesign exited \(signed.status):\n\(signed.stderr)\n".utf8
+            ))
+            throw ExitCode(1)
+        }
+
+        // Postconditions, because a bundle that merely parses is not enough:
+        // the signature must verify and the identity must be the one we pinned.
+        let verified = run("/usr/bin/codesign", ["--verify", "--strict", staging.path])
+        guard verified.status == 0 else {
+            FileHandle.standardError.write(Data(
+                "codesign --verify failed:\n\(verified.stderr)\n".utf8
+            ))
+            throw ExitCode(1)
+        }
+        guard Bundle(url: staging)?.bundleIdentifier == Self.label else {
+            FileHandle.standardError.write(Data(
+                "staged bundle has no usable bundle identifier\n".utf8
+            ))
+            throw ExitCode(1)
+        }
+
+        if fm.fileExists(atPath: appBundleURL.path) {
+            // ponytail: install claims the path unconditionally; only uninstall
+            // checks ownership. Guard here too if parrot.app ever collides with
+            // something a user put there deliberately.
+            _ = try fm.replaceItemAt(appBundleURL, withItemAt: staging)
+        } else {
+            try fm.moveItem(at: staging, to: appBundleURL)
+        }
+
+        return exe.path
     }
 
     private func resolveBinaryPath() throws -> String {
-        // /usr/local/bin/parrot is the canonical install path. Honor a real
-        // location if running from elsewhere (e.g. dev).
+        // The running binary is the one we just built. Prefer it over a leftover
+        // /usr/local/bin/parrot from an older install.
+        if let running = Bundle.main.executablePath,
+           FileManager.default.isExecutableFile(atPath: running) {
+            return running
+        }
+        let argv0 = CommandLine.arguments.first ?? "parrot"
+        if argv0.hasPrefix("/"), FileManager.default.isExecutableFile(atPath: argv0) {
+            return argv0
+        }
         let candidate = "/usr/local/bin/parrot"
         if FileManager.default.isExecutableFile(atPath: candidate) {
             return candidate
         }
-        // Fall back to the running executable's resolved path.
-        let argv0 = CommandLine.arguments.first ?? "parrot"
-        if argv0.hasPrefix("/"), FileManager.default.isExecutableFile(atPath: argv0) {
-            FileHandle.standardError.write(Data(
-                "note: /usr/local/bin/parrot not found; using \(argv0)\n".utf8
-            ))
-            return argv0
-        }
         FileHandle.standardError.write(Data(
-            "couldn't locate the parrot binary. install it to /usr/local/bin/parrot first.\n".utf8
+            "couldn't locate the parrot binary.\n".utf8
         ))
         throw ExitCode(1)
     }
@@ -171,8 +329,12 @@ struct Install: ParsableCommand {
     private func uid() -> uid_t { getuid() }
 
     private func runLaunchctl(_ args: [String]) -> (status: Int32, stderr: String) {
+        run("/bin/launchctl", args)
+    }
+
+    private func run(_ path: String, _ args: [String]) -> (status: Int32, stderr: String) {
         let task = Process()
-        task.launchPath = "/bin/launchctl"
+        task.executableURL = URL(fileURLWithPath: path)
         task.arguments = args
         let errPipe = Pipe()
         task.standardError = errPipe
@@ -182,11 +344,13 @@ struct Install: ParsableCommand {
         } catch {
             return (-1, "\(error)")
         }
-        task.waitUntilExit()
+        // Read before waiting: a chatty child can fill the pipe buffer and
+        // deadlock against waitUntilExit().
         let err = String(
             data: errPipe.fileHandleForReading.readDataToEndOfFile(),
             encoding: .utf8
         ) ?? ""
+        task.waitUntilExit()
         return (task.terminationStatus, err)
     }
 }
