@@ -372,13 +372,13 @@ struct Install: ParsableCommand {
         run("/bin/launchctl", args)
     }
 
-    private func run(_ path: String, _ args: [String]) -> (status: Int32, stderr: String) {
+    func run(_ path: String, _ args: [String]) -> (status: Int32, stderr: String) {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: path)
         task.arguments = args
         let errPipe = Pipe()
         task.standardError = errPipe
-        task.standardOutput = Pipe()
+        task.standardOutput = FileHandle.nullDevice
         do {
             try task.run()
         } catch {

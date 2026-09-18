@@ -43,6 +43,8 @@ struct SelfTest: ParsableCommand {
         whisperSanitize(c)
         audioFormat(c)
         try vocabulary(c)
+        parakeetInput(c)
+        installerOutput(c)
 
         print()
         if c.failures > 0 {
@@ -50,6 +52,34 @@ struct SelfTest: ParsableCommand {
             throw ExitCode(1)
         }
         print("✓ all checks passed")
+    }
+
+    private func installerOutput(_ c: Checks) {
+        print("\nInstall.run")
+        let installer = Install()
+        for stream in ["stdout", "stderr"] {
+            let redirect = stream == "stderr" ? " >&2" : ""
+            // The watchdog makes a full-pipe deadlock fail instead of hanging CI.
+            let script = """
+                (sleep 3; kill -TERM $$ 2>/dev/null) &
+                watchdog=$!
+                i=0
+                while [ "$i" -lt 8192 ]; do
+                    printf 'installer-output-buffer-test\\n'\(redirect)
+                    i=$((i + 1))
+                done
+                exec 2>/dev/null
+                kill "$watchdog" 2>/dev/null
+                wait "$watchdog" 2>/dev/null
+                exit 7
+                """
+            let result = installer.run("/bin/sh", ["-c", script])
+            c.expect(result.status, 7, "drains \(stream) before waiting for exit")
+            c.expect(result.stderr.count, stream == "stderr" ? 237_568 : 0,
+                     "captures stderr and discards stdout")
+        }
+        c.expect(installer.run("/nonexistent-parrot-test", []).status, -1,
+                 "reports failure to launch a tool")
     }
 
     // MARK: -
@@ -416,6 +446,27 @@ struct SelfTest: ParsableCommand {
             "rewrites multgraph")
         c.expect(vocab.correct("cantun later"), "Canton later", "fuzzy-matches a close misspelling")
         c.expect(vocab.correct("the idle token"), "the idle token", "leaves ordinary idle alone")
+    }
+
+    private func parakeetInput(_ c: Checks) {
+        print("\nParakeetTranscriber.validateSampleCount")
+        for count in [0, 1_440, 4_799] {
+            do {
+                try ParakeetTranscriber.validateSampleCount(count)
+                c.expect(false, true, "rejects \(count) samples before loading a model")
+            } catch {
+                c.expect(String(describing: error).contains("0.3"), true,
+                         "explains the minimum recording duration")
+            }
+        }
+        for count in [4_800, 16_000] {
+            do {
+                try ParakeetTranscriber.validateSampleCount(count)
+                c.expect(true, true, "accepts \(count) samples without a volume threshold")
+            } catch {
+                c.expect(false, true, "accepts \(count) samples")
+            }
+        }
     }
 
     private func whisperSanitize(_ c: Checks) {

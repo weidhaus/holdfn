@@ -1,3 +1,4 @@
+import ArgumentParser
 import FluidAudio
 import Foundation
 
@@ -29,7 +30,14 @@ actor ParakeetTranscriber: Transcriber {
         FileHandle.standardError.write(Data("✓ \(model.id) ready\n".utf8))
     }
 
+    nonisolated static func validateSampleCount(_ count: Int) throws {
+        guard count >= ASRConstants.minimumRequiredSamples(forSampleRate: ASRConstants.sampleRate) else {
+            throw ValidationError("Recording too short: Parakeet needs at least \(ASRConstants.minimumAudioDurationSeconds)s of audio. Hold the key while you speak.")
+        }
+    }
+
     func transcribe(_ audio: [Float]) async throws -> String {
+        try Self.validateSampleCount(audio.count)
         if manager == nil { try await warmUp() }
         guard let manager, let models else { throw TranscriberError.notLoaded }
 
