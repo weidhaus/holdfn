@@ -213,6 +213,19 @@ struct Install: ParsableCommand {
     /// Built in a staging directory and swapped in only once signed and
     /// verified: a half-written bundle would leave the LaunchAgent pointing at
     /// an executable that no longer starts.
+    /// The certificate the installer signs the bare binary with, when present;
+    /// ad-hoc otherwise.
+    ///
+    /// Matters because TCC matches on the whole designated requirement. Signing
+    /// the wrapper ad-hoc while the binary carries a certificate produces two
+    /// different requirements for the same app, so granting Accessibility or
+    /// Input Monitoring to one leaves the other — the copy that actually runs —
+    /// still blocked.
+    private func signingIdentity() -> String {
+        run("/usr/bin/security", ["find-certificate", "-c", "parrot-dev"]).status == 0
+            ? "parrot-dev" : "-"
+    }
+
     private func installAppBundle(binary: String) throws -> String {
         let exe = appBundleURL.appendingPathComponent("Contents/MacOS/parrot")
 
@@ -265,7 +278,7 @@ struct Install: ParsableCommand {
         // drop the microphone/accessibility grants.
         let signed = run("/usr/bin/codesign", [
             "--force",
-            "--sign", "-",
+            "--sign", signingIdentity(),
             "--identifier", Self.label,
             "--requirements", "=designated => identifier \"\(Self.label)\"",
             staging.path,
