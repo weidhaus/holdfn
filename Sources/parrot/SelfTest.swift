@@ -1,5 +1,6 @@
 import ArgumentParser
 import CoreGraphics
+import AVFoundation
 import Foundation
 
 /// Tiny assertion accumulator: prints one line per check and remembers how
@@ -301,6 +302,18 @@ struct SelfTest: ParsableCommand {
         c.expect(TextCleaner.capitalizeFirst(""), "", "handles empty text")
     }
 
+    /// What the input node reports after sleep/wake. AVAudioFormat has no
+    /// initializer that accepts 0 Hz, so it has to be built from an ASBD.
+    private func zeroHzFormat() -> AVAudioFormat? {
+        var asbd = AudioStreamBasicDescription(
+            mSampleRate: 0,
+            mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
+            mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4,
+            mChannelsPerFrame: 1, mBitsPerChannel: 32, mReserved: 0)
+        return AVAudioFormat(streamDescription: &asbd)
+    }
+
     private func audioFormat(_ c: Checks) {
         print("\nAudioCapture.isUsableInput")
         c.expect(
@@ -312,6 +325,25 @@ struct SelfTest: ParsableCommand {
         c.expect(
             AudioCapture.isUsableInput(sampleRate: 48_000, channelCount: 0), false,
             "0 channels is equally invalid")
+
+        print("\nAudioCapture.tapFormat")
+        let hz16 = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
+        let hz48 = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
+        let dead = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)!
+        c.expect(
+            AudioCapture.tapFormat(hardware: hz16, nodeOutput: hz48)?.sampleRate, 16_000,
+            "the hardware format wins — tapping the node's stale 48k aborts on a 16k headset")
+        c.expect(
+            AudioCapture.tapFormat(hardware: dead, nodeOutput: hz48)?.channelCount, 2,
+            "channel count comes from the hardware too — a 1ch tap on a 2ch device gets no buffers")
+        if let zero = zeroHzFormat() {
+            c.expect(
+                AudioCapture.tapFormat(hardware: zero, nodeOutput: hz48)?.sampleRate, 48_000,
+                "a 0 Hz hardware format after wake falls back to the node's format")
+            c.expect(
+                AudioCapture.tapFormat(hardware: zero, nodeOutput: zero) == nil, true,
+                "neither usable means don't tap at all")
+        }
 
         print("\nAudioCapture.shouldReuseWarmGraph")
         c.expect(
