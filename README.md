@@ -42,6 +42,12 @@ That's it. There is no record button, no stop button, no "send" — `fn` is the 
 Filler words (um, uh) are stripped from transcripts automatically
 (`--keep-fillers` to keep them).
 
+Parakeet often writes `adl` for `Edel` and `multcraft` for `Moltgraph`.
+A list at `~/.config/parrot/vocabulary.txt` rewrites those to your spelling:
+one term per line, optionally `Term: alias1, alias2`. Longer terms also
+match a one-letter misspelling. Short or unrelated-looking misses need an
+alias.
+
 ## Choosing a different key
 
 `fn` is the default, but macOS claims it for input-source switching and the
@@ -104,7 +110,7 @@ LaunchAgent, so changing one is editing a file and restarting — not
 reinstalling and remembering every flag you had set:
 
 ```sh
-launchctl kickstart -k gui/$UID/com.digimata.parrot
+launchctl kickstart -k gui/$UID/com.patronum.parrot
 ```
 
 ## Recovering a transcript

@@ -21,6 +21,7 @@ enum TranscriptRecall {
     /// if injection lands somewhere wrong, ⌘V puts it right.
     @MainActor
     static func copyToClipboard(_ text: String) {
+        guard !text.isEmpty else { return }
         let board = NSPasteboard.general
         board.clearContents()
         board.setString(text, forType: .string)
@@ -28,7 +29,9 @@ enum TranscriptRecall {
 
     /// Persist the transcript so `parrot last` can reach it from another
     /// process. Written 0600 — it is the most sensitive thing parrot handles.
+    /// Empty text is ignored: a silent take must not erase the last real one.
     static func save(_ text: String) {
+        guard !text.isEmpty else { return }
         let url = fileURL
         do {
             try FileManager.default.createDirectory(

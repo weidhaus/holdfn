@@ -11,12 +11,20 @@ final class AudioCapture: @unchecked Sendable {
         case engineStartFailed(Error)
         case converterCreationFailed
         case deviceSelectionFailed(Error)
+        case invalidInputFormat
     }
 
     static let targetSampleRate: Double = 16_000
 
-    private let engine = AVAudioEngine()
+    /// `installTap` raises NSException (uncaught in Swift → abort) when the
+    /// format is 0 Hz / 0 ch — what a reused graph returns after sleep/wake.
+    static func isUsableInput(sampleRate: Double, channelCount: AVAudioChannelCount) -> Bool {
+        sampleRate > 0 && channelCount > 0
+    }
+
+    private var engine = AVAudioEngine()
     private var converter: AVAudioConverter?
+    private var tapInstalled = false
     private var samples: [Float] = []
     private let lock = NSLock()
 
@@ -75,6 +83,19 @@ final class AudioCapture: @unchecked Sendable {
         guard !isRecording else { return }
         idleShutdown?.cancel()
         idleShutdown = nil
+        // A warm graph can die across sleep while engineRunning stays true:
+        // either the format goes 0 Hz (installTap abort) or the engine stops
+        // itself and keeps a look-valid format (silent buffers).
+        if engineRunning,
+            !Self.shouldReuseWarmGraph(
+                flaggedRunning: engineRunning,
+                hardwareRunning: engine.isRunning,
+                formatUsable: isCurrentInputUsable)
+        {
+            FileHandle.standardError.write(Data(
+                "  input graph went stale — reopening the mic\n".utf8))
+            stopEngine()
+        }
         try startEngine()
 
         lock.lock()
@@ -122,8 +143,41 @@ final class AudioCapture: @unchecked Sendable {
         DispatchQueue.main.asyncAfter(deadline: .now() + idleSeconds, execute: work)
     }
 
+    private var isCurrentInputUsable: Bool {
+        Self.isUsableInputFormat(engine.inputNode.outputFormat(forBus: 0))
+    }
+
+    static func isUsableInputFormat(_ format: AVAudioFormat) -> Bool {
+        isUsableInput(sampleRate: format.sampleRate, channelCount: format.channelCount)
+    }
+
+    /// A warm graph is only reusable if the hardware engine is still running
+    /// *and* the format is still valid. After sleep, AVAudioEngine can stop
+    /// itself while leaving our flag and the cached format looking fine —
+    /// reusing it records zeros for the whole take.
+    static func shouldReuseWarmGraph(
+        flaggedRunning: Bool, hardwareRunning: Bool, formatUsable: Bool
+    ) -> Bool {
+        flaggedRunning && hardwareRunning && formatUsable
+    }
+
+    /// Drop the current graph. A reused AVAudioEngine keeps an invalid input
+    /// format after sleep; the next installTap then aborts the process.
+    private func replaceEngine() {
+        engine.stop()
+        if tapInstalled {
+            engine.inputNode.removeTap(onBus: 0)
+            tapInstalled = false
+        }
+        converter = nil
+        engine = AVAudioEngine()
+        engineRunning = false
+    }
+
     private func startEngine() throws {
         guard !engineRunning else { return }
+
+        replaceEngine()
 
         let input = engine.inputNode
         if let device = inputDevice {
@@ -133,7 +187,29 @@ final class AudioCapture: @unchecked Sendable {
                 throw CaptureError.deviceSelectionFailed(error)
             }
         }
-        let inputFormat = input.outputFormat(forBus: 0)
+
+        engine.prepare()
+        do {
+            try engine.start()
+        } catch {
+            throw CaptureError.engineStartFailed(error)
+        }
+
+        // Format is only trustworthy once the graph is running. Querying it
+        // before start() is what produced the 0 Hz tap crashes after wake.
+        var inputFormat = input.outputFormat(forBus: 0)
+        if !Self.isUsableInputFormat(inputFormat) {
+            inputFormat = input.inputFormat(forBus: 0)
+        }
+        guard Self.isUsableInputFormat(inputFormat) else {
+            engine.stop()
+            FileHandle.standardError.write(Data(
+                String(
+                    format: "  input format unusable (%.0f Hz, %d ch)\n",
+                    inputFormat.sampleRate, Int(inputFormat.channelCount)
+                ).utf8))
+            throw CaptureError.invalidInputFormat
+        }
 
         let targetFormat = AVAudioFormat(
             commonFormat: .pcmFormatFloat32,
@@ -143,6 +219,7 @@ final class AudioCapture: @unchecked Sendable {
         )!
 
         guard let converter = AVAudioConverter(from: inputFormat, to: targetFormat) else {
+            engine.stop()
             throw CaptureError.converterCreationFailed
         }
         self.converter = converter
@@ -154,25 +231,22 @@ final class AudioCapture: @unchecked Sendable {
                     .utf8))
         }
 
-        // Tap with input format; convert inside the callback.
+        // Tap with the realized format; convert inside the callback.
         input.installTap(onBus: 0, bufferSize: 4096, format: inputFormat) { [weak self] buffer, _ in
             self?.process(buffer: buffer, converter: converter, targetFormat: targetFormat)
         }
-
-        engine.prepare()
-        do {
-            try engine.start()
-        } catch {
-            input.removeTap(onBus: 0)
-            throw CaptureError.engineStartFailed(error)
-        }
+        tapInstalled = true
         engineRunning = true
     }
 
     private func stopEngine() {
-        guard engineRunning else { return }
+        guard engineRunning || tapInstalled else { return }
         engine.stop()
-        engine.inputNode.removeTap(onBus: 0)
+        if tapInstalled {
+            engine.inputNode.removeTap(onBus: 0)
+            tapInstalled = false
+        }
+        converter = nil
         engineRunning = false
         if debug {
             FileHandle.standardError.write(Data("  [audio] mic closed\n".utf8))
