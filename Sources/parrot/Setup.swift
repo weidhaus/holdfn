@@ -4,105 +4,75 @@ import AVFoundation
 import IOKit.hid
 import Foundation
 
+/// First-run guide. Deliberately does not ask for anything.
+///
+/// macOS attributes a permission — and a permission *check* — to the process
+/// that made the call. A binary run from a terminal is attributed to the
+/// terminal, so asking here put Accessibility, Input Monitoring and Microphone
+/// on iTerm. The daemon, which is what actually listens for the hotkey, was
+/// left blocked while the Settings panes showed everything switched on. That
+/// is the shape of every permission problem parrot has had.
+///
+/// The daemon already asks for itself: `HotkeyMonitor.start` requests
+/// Accessibility and Input Monitoring, and opening the mic requests Microphone
+/// — all as parrot.app, which is the identity that needs them. So this command
+/// reports and directs, and leaves the asking to the app.
 struct Setup: ParsableCommand {
     static let configuration = CommandConfiguration(
-        abstract: "Walk through first-run permission setup."
+        abstract: "Explain first-run permissions and show who currently holds them."
     )
 
     func run() throws {
         print("parrot setup")
         print("============")
         print()
-        print("Parrot needs three permissions:")
-        print("  1. Accessibility — to detect the Fn key globally and inject text at the cursor.")
+        print("parrot needs three permissions:")
+        print("  1. Accessibility — to detect the hotkey globally and inject text at the cursor.")
         print("  2. Input Monitoring — to actually receive those key events.")
-        print("  3. Microphone — to record audio while you hold Fn.")
+        print("  3. Microphone — to record audio while you hold the key.")
         print()
-        print("Run from a terminal, these attach to the terminal app (Terminal/iTerm/Ghostty/etc.).")
-        print("Run as a LaunchAgent (`parrot install --launch-at-login`), they attach to parrot")
-        print("itself — the binary embeds its own Info.plist, so it has a stable TCC identity.")
+        print("They belong to parrot.app, not to this terminal.")
         print()
-
-        try waitForAccessibility()
+        print("macOS attributes a permission to the process that asks. Asking from here would")
+        print("attach all three to \(Responsible.describe()), and the background agent — which is what")
+        print("listens for the hotkey — would stay blocked while the Settings panes showed")
+        print("everything switched on. So parrot asks for itself instead:")
         print()
-        try waitForInputMonitoring()
+        print("  1. parrot install --launch-at-login")
+        print("  2. Approve the prompts parrot.app raises.")
+        print("  3. Anything still missing appears in the menu bar with a link to the pane.")
         print()
-        try waitForMicrophone()
-        print()
-        print("✓ all set. Run `parrot` to start the daemon.")
+        report()
     }
 
-    private func waitForAccessibility() throws {
-        if AXIsProcessTrusted() {
-            print("✓ accessibility already granted")
-            return
-        }
+    // MARK: -
 
-        print("→ opening accessibility prompt...")
-        let promptKey = "AXTrustedCheckOptionPrompt"  // == kAXTrustedCheckOptionPrompt, which imports as a mutable global
-        _ = AXIsProcessTrustedWithOptions([promptKey: true] as CFDictionary)
-
+    /// Read-only, and labelled: these calls report the *caller's* grants, so
+    /// from a terminal they describe the terminal. Printing them without saying
+    /// whose they are is how "doctor says fine, daemon says blocked" happens.
+    private func report() {
+        print("current grants for \(Responsible.describe()) — parrot.app has its own, which may differ:")
         print()
-        print("  1. Toggle your terminal on in the Accessibility list.")
-        print("  2. Re-run `parrot setup` — macOS only picks up the grant on a fresh process.")
-        throw ExitCode(0)
+        print("  accessibility:    \(AXIsProcessTrusted() ? "granted" : "not granted")")
+        print("  input monitoring: \(inputMonitoring())")
+        print("  microphone:       \(microphone())")
     }
 
-    /// Separate from Accessibility, and the one people miss: without it the
-    /// event tap is created successfully and then never delivers an event.
-    private func waitForInputMonitoring() throws {
+    private func inputMonitoring() -> String {
         switch IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) {
-        case kIOHIDAccessTypeGranted:
-            print("✓ input monitoring already granted")
-            return
-        case kIOHIDAccessTypeDenied:
-            print("✗ input monitoring denied")
-            print("  System Settings → Privacy & Security → Input Monitoring — enable it there,")
-            print("  then re-run `parrot setup`.")
-            throw ExitCode(1)
-        default:
-            print("→ requesting input monitoring...")
-            if IOHIDRequestAccess(kIOHIDRequestTypeListenEvent) {
-                print("  ✓ input monitoring granted")
-                return
-            }
-            print()
-            print("  1. Toggle your terminal on in the Input Monitoring list.")
-            print("  2. Re-run `parrot setup` — macOS only picks up the grant on a fresh process.")
-            throw ExitCode(0)
+        case kIOHIDAccessTypeGranted: return "granted"
+        case kIOHIDAccessTypeDenied: return "denied"
+        default: return "not determined"
         }
     }
 
-    private func waitForMicrophone() throws {
-        let status = AVCaptureDevice.authorizationStatus(for: .audio)
-        switch status {
-        case .authorized:
-            print("✓ microphone already granted")
-            return
-        case .denied, .restricted:
-            print("✗ microphone is denied — macOS won't re-prompt once denied.")
-            print("  opening Settings → Privacy & Security → Microphone...")
-            openSettings("Privacy_Microphone")
-            print("  enable your terminal, then re-run `parrot setup`.")
-            throw ExitCode(1)
-        case .notDetermined:
-            print("→ requesting microphone access...")
-            if try runBlocking({ await AVCaptureDevice.requestAccess(for: .audio) }) {
-                print("  ✓ microphone granted")
-            } else {
-                print("  ✗ microphone denied")
-                throw ExitCode(1)
-            }
-        @unknown default:
-            print("? microphone in unknown state")
+    private func microphone() -> String {
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized: return "granted"
+        case .denied: return "denied"
+        case .restricted: return "restricted"
+        case .notDetermined: return "not determined"
+        @unknown default: return "unknown"
         }
-    }
-
-    private func openSettings(_ pane: String) {
-        let url = "x-apple.systempreferences:com.apple.preference.security?\(pane)"
-        let task = Process()
-        task.launchPath = "/usr/bin/open"
-        task.arguments = [url]
-        try? task.run()
     }
 }
