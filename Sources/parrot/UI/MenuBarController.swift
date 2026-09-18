@@ -12,7 +12,7 @@ final class MenuBarController: NSObject {
     /// without anyone re-running `parrot install`.
     struct Settings {
         var hotkey: Hotkey
-        var device: AudioDevices.Device?
+        var deviceUID: String?
         var idleSeconds: Double
         var alwaysOn: Bool
         var modelID: String
@@ -153,17 +153,33 @@ final class MenuBarController: NSObject {
             title: "System default", action: #selector(devicePicked(_:)), keyEquivalent: "")
         systemDefault.target = self
         systemDefault.representedObject = ""
-        systemDefault.state = settings.device == nil ? .on : .off
+        systemDefault.state = settings.deviceUID == nil ? .on : .off
         deviceMenu.addItem(systemDefault)
         deviceMenu.addItem(.separator())
-        // Enumerated fresh each rebuild: devices come and go while parrot runs.
-        for device in AudioDevices.inputs() {
+        // Enumerated fresh each time the menu opens: devices come and go.
+        let available = AudioDevices.inputs()
+        for device in available {
             let item = NSMenuItem(
                 title: device.name, action: #selector(devicePicked(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = device.uid
-            item.state = device.uid == settings.device?.uid ? .on : .off
+            item.state = device.uid == settings.deviceUID ? .on : .off
             deviceMenu.addItem(item)
+        }
+        // Show a remembered device that is currently absent, rather than
+        // silently appearing to fall back to the default forever.
+        if let uid = settings.deviceUID, !available.contains(where: { $0.uid == uid }) {
+            deviceMenu.addItem(.separator())
+            let missing = NSMenuItem(
+                title: "⚠ remembered device not connected", action: nil, keyEquivalent: "")
+            missing.isEnabled = false
+            deviceMenu.addItem(missing)
+            let forget = NSMenuItem(
+                title: "Forget it, use system default", action: #selector(devicePicked(_:)),
+                keyEquivalent: "")
+            forget.target = self
+            forget.representedObject = ""
+            deviceMenu.addItem(forget)
         }
 
         micMenu.removeAllItems()
@@ -334,11 +350,11 @@ final class MenuBarController: NSObject {
     @objc private func devicePicked(_ sender: NSMenuItem) {
         guard let uid = sender.representedObject as? String else { return }
         if uid.isEmpty {
-            settings.device = nil
+            settings.deviceUID = nil
             persist("input_device", nil)
         } else {
             guard let device = AudioDevices.find(uid) else { return }
-            settings.device = device
+            settings.deviceUID = device.uid
             // Store the uid: names are not unique and change with the port.
             persist("input_device", device.uid)
         }
