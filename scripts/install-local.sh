@@ -86,10 +86,19 @@ if [ "$built" != "$installed" ]; then
 fi
 echo "✓ installed ${built:0:12}"
 
+# An unloaded orphan plist is still picked up at the next login, quietly
+# resurrecting the old label, so remove it regardless of the branch below.
+if [ -f "$HOME/Library/LaunchAgents/$FORMER_LABEL.plist" ] \
+    && ! launchctl print "gui/$UID/$FORMER_LABEL" >/dev/null 2>&1; then
+    dim "  removing stale $FORMER_LABEL.plist"
+    rm -f "$HOME/Library/LaunchAgents/$FORMER_LABEL.plist"
+fi
+
 # A running agent keeps executing the old code from memory until restarted.
 if launchctl print "gui/$UID/$FORMER_LABEL" >/dev/null 2>&1; then
     bold "→ retiring $FORMER_LABEL"
     launchctl bootout "gui/$UID/$FORMER_LABEL" >/dev/null 2>&1 || true
+    rm -f "$HOME/Library/LaunchAgents/$FORMER_LABEL.plist"
     dim "  run \`$NAME install --launch-at-login\` to load $LABEL"
 elif launchctl print "gui/$UID/$LABEL" >/dev/null 2>&1; then
     bold "→ restarting $LABEL"
