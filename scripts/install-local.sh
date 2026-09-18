@@ -86,23 +86,46 @@ if [ "$built" != "$installed" ]; then
 fi
 echo "✓ installed ${built:0:12}"
 
-# An unloaded orphan plist is still picked up at the next login, quietly
-# resurrecting the old label, so remove it regardless of the branch below.
-if [ -f "$HOME/Library/LaunchAgents/$FORMER_LABEL.plist" ] \
-    && ! launchctl print "gui/$UID/$FORMER_LABEL" >/dev/null 2>&1; then
+# A running agent keeps executing the old code from memory until restarted —
+# and it runs out of ~/Applications/$NAME.app, not $DEST. Refreshing the binary
+# in /usr/local/bin therefore does NOT change what the daemon executes: without
+# rebuilding the wrapper, a restart just relaunches the old code and the
+# install silently has no effect on the running app.
+if launchctl print "gui/$UID/$FORMER_LABEL" >/dev/null 2>&1; then
+    bold "→ retiring $FORMER_LABEL"
+    launchctl bootout "gui/$UID/$FORMER_LABEL" >/dev/null 2>&1 || true
+fi
+# Remove the plist whether or not the job was loaded: an unloaded orphan is
+# still read at the next login, quietly resurrecting the old label.
+if [ -f "$HOME/Library/LaunchAgents/$FORMER_LABEL.plist" ]; then
     dim "  removing stale $FORMER_LABEL.plist"
     rm -f "$HOME/Library/LaunchAgents/$FORMER_LABEL.plist"
 fi
 
-# A running agent keeps executing the old code from memory until restarted.
-if launchctl print "gui/$UID/$FORMER_LABEL" >/dev/null 2>&1; then
-    bold "→ retiring $FORMER_LABEL"
-    launchctl bootout "gui/$UID/$FORMER_LABEL" >/dev/null 2>&1 || true
-    rm -f "$HOME/Library/LaunchAgents/$FORMER_LABEL.plist"
-    dim "  run \`$NAME install --launch-at-login\` to load $LABEL"
-elif launchctl print "gui/$UID/$LABEL" >/dev/null 2>&1; then
-    bold "→ restarting $LABEL"
-    launchctl kickstart -k "gui/$UID/$LABEL"
+if [ -d "$HOME/Applications/$NAME.app" ] || launchctl print "gui/$UID/$LABEL" >/dev/null 2>&1; then
+    bold "→ refreshing $NAME.app and reloading $LABEL"
+    "$DEST" install --launch-at-login >/dev/null || {
+        red "could not reinstall the agent"
+        exit 1
+    }
+    # Not a hash comparison: creating the bundle re-signs its copy of the
+    # binary with an identifier-pinned requirement, so the bundled file never
+    # matches $DEST byte for byte. What matters is that it was rebuilt from the
+    # binary we just installed, so compare modification times instead.
+    BUNDLED="$HOME/Applications/$NAME.app/Contents/MacOS/$NAME"
+    if [ ! -f "$BUNDLED" ]; then
+        red "✗ $NAME.app has no executable — the agent has nothing to run"
+        exit 1
+    fi
+    if [ "$BUNDLED" -ot "$DEST" ]; then
+        red "✗ $NAME.app is older than $DEST — the daemon would run old code"
+        exit 1
+    fi
+    codesign --verify "$BUNDLED" 2>/dev/null || {
+        red "✗ $NAME.app failed signature verification"
+        exit 1
+    }
+    echo "✓ $NAME.app rebuilt from the new binary"
 else
     dim "  $LABEL is not loaded — \`$NAME install --launch-at-login\` starts it"
 fi
