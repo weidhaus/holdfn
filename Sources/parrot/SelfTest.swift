@@ -326,6 +326,26 @@ struct SelfTest: ParsableCommand {
             AudioCapture.isUsableInput(sampleRate: 48_000, channelCount: 0), false,
             "0 channels is equally invalid")
 
+        print("\nResponsible.appName(fromExecutablePath:)")
+        c.expect(
+            Responsible.appName(fromExecutablePath: "/Applications/iTerm.app/Contents/MacOS/iTerm2"),
+            "iTerm.app", "a plain app is itself")
+        c.expect(
+            Responsible.appName(
+                fromExecutablePath:
+                    "/Applications/Claude.app/Contents/Frameworks/Claude Helper.app/Contents/MacOS/Claude Helper"),
+            "Claude.app",
+            "a nested helper collapses to the app macOS actually holds responsible")
+        c.expect(
+            Responsible.appName(fromExecutablePath: "/bin/zsh"), nil,
+            "a shell is not an app, and naming it helps nobody")
+        c.expect(
+            Responsible.appName(fromExecutablePath: "/usr/local/bin/parrot"), nil,
+            "neither is our own bare binary")
+        c.expect(
+            Responsible.appName(fromExecutablePath: "/Users/me/My.app.backup/bin/tool"), nil,
+            "a directory that merely ends in .app is not a bundle")
+
         print("\nAudioCapture.tapFormat")
         let hz16 = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
         let hz48 = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
