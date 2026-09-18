@@ -163,6 +163,29 @@ final class AudioCapture: @unchecked Sendable {
         isUsableInput(sampleRate: format.sampleRate, channelCount: format.channelCount)
     }
 
+    /// Which of the input node's two formats to tap with, or nil if neither
+    /// can be used.
+    ///
+    /// The hardware format wins. Reading `engine.inputNode` materializes the
+    /// node against whatever the system default input was, and `setDeviceID`
+    /// does not restate the node's *output* format — so after switching
+    /// devices, `outputFormat` still describes the previous one. `installTap`
+    /// asserts `format.sampleRate == inputHWFormat.sampleRate`, and an
+    /// NSException is an abort in Swift rather than a catchable error, so
+    /// selecting a 16 kHz headset while the built-in mic ran at 48 kHz killed
+    /// the daemon on the very next keypress. Where the rates happen to agree
+    /// but the channel counts do not — a 48 kHz stereo webcam against a 48 kHz
+    /// mono built-in — it does not crash, it just delivers no buffers: the same
+    /// bug wearing a quieter hat.
+    ///
+    /// `outputFormat` is still the fallback, for the post-wake case where the
+    /// hardware format reads back as 0 Hz.
+    static func tapFormat(hardware: AVAudioFormat, nodeOutput: AVAudioFormat) -> AVAudioFormat? {
+        if isUsableInputFormat(hardware) { return hardware }
+        if isUsableInputFormat(nodeOutput) { return nodeOutput }
+        return nil
+    }
+
     /// A warm graph is only reusable if the hardware engine is still running
     /// *and* the format is still valid. After sleep, AVAudioEngine can stop
     /// itself while leaving our flag and the cached format looking fine —
@@ -227,16 +250,15 @@ final class AudioCapture: @unchecked Sendable {
 
         // Format is only trustworthy once the graph is running. Querying it
         // before start() is what produced the 0 Hz tap crashes after wake.
-        var inputFormat = input.outputFormat(forBus: 0)
-        if !Self.isUsableInputFormat(inputFormat) {
-            inputFormat = input.inputFormat(forBus: 0)
-        }
-        guard Self.isUsableInputFormat(inputFormat) else {
+        let hardware = input.inputFormat(forBus: 0)
+        guard let inputFormat = Self.tapFormat(
+            hardware: hardware, nodeOutput: input.outputFormat(forBus: 0))
+        else {
             engine.stop()
             FileHandle.standardError.write(Data(
                 String(
                     format: "  input format unusable (%.0f Hz, %d ch)\n",
-                    inputFormat.sampleRate, Int(inputFormat.channelCount)
+                    hardware.sampleRate, Int(hardware.channelCount)
                 ).utf8))
             throw CaptureError.invalidInputFormat
         }
