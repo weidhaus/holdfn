@@ -81,7 +81,6 @@ struct Run: ParsableCommand {
         // Resolution order for every setting: flag > config file > default.
         let hotkeyName = hotkey ?? Config.string("hotkey") ?? Hotkey.default.name
         let modelID = model ?? Config.string("model")
-        let deviceQuery = inputDevice ?? Config.string("input_device")
         let idleSeconds = micIdle ?? Config.double("mic_idle") ?? 30
         let alwaysOn = micAlwaysOn || (Config.bool("mic_always_on") ?? false)
         let wantOverlay = !noOverlay && (Config.bool("overlay") ?? true)
@@ -99,14 +98,20 @@ struct Run: ParsableCommand {
             throw ExitCode(1)
         }
 
-        var device: AudioDevices.Device?
-        if let query = deviceQuery {
+        var deviceUID: String?
+        if let query = inputDevice {
+            // Typed just now, so an unknown name is a mistake worth stopping for.
             guard let found = AudioDevices.find(query) else {
                 FileHandle.standardError.write(Data("unknown input device: \(query)\n".utf8))
                 FileHandle.standardError.write(Data("run `parrot devices` to see options.\n".utf8))
                 throw ExitCode(1)
             }
-            device = found
+            deviceUID = found.uid
+        } else if let query = Config.string("input_device") {
+            // Remembered from a previous session. A Bluetooth headset that is
+            // off, or a USB mic unplugged, must not stop parrot starting —
+            // keep the preference so it is used again when it reappears.
+            deviceUID = AudioDevices.find(query)?.uid ?? query
         }
 
         if !skipDoctor {
@@ -150,7 +155,7 @@ struct Run: ParsableCommand {
         let monitor = HotkeyMonitor(hotkey: key, debug: debugHotkey)
         let capture = AudioCapture()
         capture.debug = debugHotkey
-        capture.inputDevice = device
+        capture.preferredDeviceUID = deviceUID
         capture.idleSeconds = idleSeconds
         capture.alwaysOn = alwaysOn
         do {
@@ -166,7 +171,7 @@ struct Run: ParsableCommand {
         }
         let menuBar = MenuBarController(
             settings: .init(
-                hotkey: key, device: device, idleSeconds: idleSeconds, alwaysOn: alwaysOn,
+                hotkey: key, deviceUID: deviceUID, idleSeconds: idleSeconds, alwaysOn: alwaysOn,
                 modelID: chosenModel.id))
 
         // Loading a model can take minutes on first use, so warm the new one on
@@ -194,9 +199,9 @@ struct Run: ParsableCommand {
         menuBar.onApply = { [weak monitor, weak capture] updated in
             monitor?.hotkey = updated.hotkey
             guard let capture else { return }
-            let deviceChanged = capture.inputDevice?.uid != updated.device?.uid
+            let deviceChanged = capture.preferredDeviceUID != updated.deviceUID
             let wasAlwaysOn = capture.alwaysOn
-            capture.inputDevice = updated.device
+            capture.preferredDeviceUID = updated.deviceUID
             capture.idleSeconds = updated.idleSeconds
             capture.alwaysOn = updated.alwaysOn
 
@@ -373,7 +378,7 @@ struct Run: ParsableCommand {
                 ? String(format: "mic: opens on demand, closes after %.0fs idle", idleSeconds)
                 : "mic: opens only during a take")
         FileHandle.standardError.write(Data(
-            "listening on \(key.name) hold · \(device?.name ?? "default mic") · \(micPolicy) · model: \(chosenModel.id) · ^C to quit\n"
+            "listening on \(key.name) hold · \(deviceUID.flatMap { AudioDevices.find($0)?.name } ?? "default mic") · \(micPolicy) · model: \(chosenModel.id) · ^C to quit\n"
                 .utf8))
         app.run()
     }
@@ -541,7 +546,7 @@ struct Doctor: ParsableCommand {
         }
 
         let capture = AudioCapture()
-        capture.inputDevice = device
+        capture.preferredDeviceUID = device?.uid
         capture.idleSeconds = 0
         let level = Level()
         capture.onLevel = { level.push($0) }

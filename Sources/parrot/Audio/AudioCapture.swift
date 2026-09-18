@@ -46,8 +46,20 @@ final class AudioCapture: @unchecked Sendable {
     /// always-hot mic is a real thing to opt into, never a default.
     var alwaysOn = false
 
-    /// Input device to record from, or nil to follow the system default.
-    var inputDevice: AudioDevices.Device?
+    /// Preferred input device, by uid, or nil to follow the system default.
+    ///
+    /// Held as a uid and resolved at each engine start rather than once at
+    /// launch: a Bluetooth headset that is off at login, or a USB mic unplugged
+    /// mid-session, must not stop parrot working — and must be picked up again
+    /// when it comes back, without restarting the daemon.
+    var preferredDeviceUID: String?
+
+    /// The device actually opened, or nil when following the system default.
+    private(set) var activeDevice: AudioDevices.Device?
+
+    /// So the "not connected" warning is logged once per disappearance rather
+    /// than on every take.
+    private var warnedMissingUID: String?
 
     /// Called for every audio buffer with the buffer's RMS level (0…~1).
     /// Invoked on an arbitrary thread; hop to main if you touch UI.
@@ -126,7 +138,25 @@ final class AudioCapture: @unchecked Sendable {
         guard !engineRunning else { return }
 
         let input = engine.inputNode
-        if let device = inputDevice {
+
+        // Resolve now, not at launch — the set of devices changes underfoot.
+        var resolved: AudioDevices.Device?
+        if let uid = preferredDeviceUID {
+            resolved = AudioDevices.find(uid)
+            if resolved == nil {
+                if warnedMissingUID != uid {
+                    warnedMissingUID = uid
+                    FileHandle.standardError.write(Data(
+                        "configured microphone is not connected (\(uid)) — using the system default until it returns\n"
+                            .utf8))
+                }
+            } else {
+                warnedMissingUID = nil
+            }
+        }
+        activeDevice = resolved
+
+        if let device = resolved {
             do {
                 try input.auAudioUnit.setDeviceID(device.id)
             } catch {
@@ -148,7 +178,7 @@ final class AudioCapture: @unchecked Sendable {
         self.converter = converter
 
         if debug {
-            let name = inputDevice?.name ?? "system default"
+            let name = activeDevice?.name ?? "system default"
             FileHandle.standardError.write(Data(
                 "  [audio] opening \(name) — \(inputFormat.sampleRate)Hz \(inputFormat.channelCount)ch\n"
                     .utf8))
