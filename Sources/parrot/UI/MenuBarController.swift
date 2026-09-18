@@ -123,6 +123,14 @@ final class MenuBarController: NSObject {
 
     // MARK: - Submenus
 
+    /// Set by `rebuildSubmenus` from the device list it already enumerates: a
+    /// specific microphone is remembered but is not currently connected, so
+    /// parrot is recording through the system default instead. Buried in a
+    /// submenu this was easy to miss — a Bluetooth dongle drops off the moment
+    /// the headset idles, and the take that follows records the wrong mic, or
+    /// nothing at all.
+    private var deviceMissing = false
+
     private func rebuildSubmenus() {
         hotkeyMenu.removeAllItems()
         for key in Hotkey.all {
@@ -168,7 +176,10 @@ final class MenuBarController: NSObject {
         }
         // Show a remembered device that is currently absent, rather than
         // silently appearing to fall back to the default forever.
-        if let uid = settings.deviceUID, !available.contains(where: { $0.uid == uid }) {
+        deviceMissing = settings.deviceUID.map { uid in
+            !available.contains { $0.uid == uid }
+        } ?? false
+        if deviceMissing {
             deviceMenu.addItem(.separator())
             let missing = NSMenuItem(
                 title: "⚠ remembered device not connected", action: nil, keyEquivalent: "")
@@ -417,6 +428,8 @@ final class MenuBarController: NSObject {
             stateLabel.title = blocked.label
         } else if isRecording {
             stateLabel.title = "● recording"
+        } else if deviceMissing {
+            stateLabel.title = "⚠ chosen mic not connected · using system default"
         } else {
             stateLabel.title = "idle · hold \(settings.hotkey.name) to dictate"
         }
@@ -472,5 +485,12 @@ extension MenuBarController: NSMenuDelegate {
     /// warning gone, without waiting for a poll or restarting parrot.
     func menuWillOpen(_ menu: NSMenu) {
         recheckNow()
+        // Devices come and go while the menu is closed, so the list and the
+        // "not connected" warning are only true at the moment they are built.
+        // Without this, `recheckNow` returns early whenever nothing is blocked
+        // and the menu shows whatever was true when it was last rebuilt —
+        // which is what made the comment above the device list a lie.
+        rebuildSubmenus()
+        refreshStateLabel()
     }
 }
