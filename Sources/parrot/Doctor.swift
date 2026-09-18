@@ -55,7 +55,7 @@ enum DoctorReport {
     /// succeeds and the tap simply never receives an event — parrot looks like
     /// it is running and silently hears nothing, so this check is not optional.
     static func checkInputMonitoring() -> Check {
-        let parent = parentProcessName() ?? "your terminal"
+        let parent = Responsible.appName() ?? "your terminal"
         let remediation =
             "System Settings → Privacy & Security → Input Monitoring → enable for parrot (or \(parent), if running from one)"
         switch IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) {
@@ -92,7 +92,7 @@ enum DoctorReport {
         if AXIsProcessTrusted() {
             return Check(name: "accessibility", status: .ok, remediation: nil)
         }
-        let parent = parentProcessName() ?? "your terminal"
+        let parent = Responsible.appName() ?? "your terminal"
         return Check(
             name: "accessibility",
             status: .fail("not granted"),
@@ -159,26 +159,6 @@ enum DoctorReport {
         return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private static func parentProcessName() -> String? {
-        let ppid = getppid()
-        let task = Process()
-        task.launchPath = "/bin/ps"
-        task.arguments = ["-p", String(ppid), "-o", "comm="]
-        let pipe = Pipe()
-        task.standardOutput = pipe
-        task.standardError = Pipe()
-        do {
-            try task.run()
-        } catch {
-            return nil
-        }
-        task.waitUntilExit()
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        guard let s = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty else {
-            return nil
-        }
-        return (s as NSString).lastPathComponent
-    }
 
     /// Whose permissions these checks actually describe.
     ///
@@ -187,8 +167,8 @@ enum DoctorReport {
     /// "ok" for the wrong identity is how a daemon ends up blocked while
     /// doctor says everything is fine.
     static func identityNote() -> String {
-        if let parent = parentProcessName(), !parent.isEmpty, parent != "launchd" {
-            return "checking permissions for \(parent) — the background parrot agent has its own, which may differ"
+        if let app = Responsible.appName() {
+            return "checking permissions for \(app) — the background parrot agent has its own, which may differ"
         }
         return "checking permissions for parrot itself"
     }
