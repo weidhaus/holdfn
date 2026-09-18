@@ -180,7 +180,22 @@ enum DoctorReport {
         return (s as NSString).lastPathComponent
     }
 
+    /// Whose permissions these checks actually describe.
+    ///
+    /// TCC grants attach to the process that asked. Run from a terminal, these
+    /// report the terminal's grants; run under launchd, parrot's own. Reporting
+    /// "ok" for the wrong identity is how a daemon ends up blocked while
+    /// doctor says everything is fine.
+    static func identityNote() -> String {
+        if let parent = parentProcessName(), !parent.isEmpty, parent != "launchd" {
+            return "checking permissions for \(parent) — the background parrot agent has its own, which may differ"
+        }
+        return "checking permissions for parrot itself"
+    }
+
     static func print(_ checks: [Check]) {
+        Swift.print(identityNote())
+        Swift.print("")
         for c in checks {
             let (mark, label): (String, String) = {
                 switch c.status {
