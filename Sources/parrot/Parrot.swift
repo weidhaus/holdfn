@@ -258,9 +258,11 @@ struct Run: ParsableCommand {
                 }
             }
             if samples.isEmpty {
-                FileHandle.standardError.write(Data(
-                    "  no audio arrived — the mic needs ~200ms to spin up, so a quick tap captures nothing. Hold the key while you speak.\n"
-                        .utf8))
+                let why =
+                    AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+                    ? "the mic needs ~200ms to spin up, so a quick tap captures nothing. Hold the key while you speak."
+                    : "microphone access is not granted to parrot. System Settings → Privacy & Security → Microphone."
+                FileHandle.standardError.write(Data("  no audio arrived — \(why)\n".utf8))
             }
             guard !samples.isEmpty else {
                 MainActor.assumeIsolated {
@@ -361,6 +363,29 @@ struct Run: ParsableCommand {
                 IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted
                 ? .accessibility : .inputMonitoring
             menuBar.setBlocked(missing)
+        }
+
+        // The daemon runs with --skip-doctor, so nothing here ever looked at
+        // the microphone. A denied grant does not fail: the engine starts, the
+        // overlay appears, and every take captures zero buffers — parrot looks
+        // like it is listening and records silence. Ask as parrot.app, which is
+        // the identity that needs the grant.
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized:
+            break
+        case .notDetermined:
+            // Fire and forget: the prompt is the point, and a take before the
+            // answer arrives simply captures nothing, as it does today.
+            AVCaptureDevice.requestAccess(for: .audio) { granted in
+                if !granted {
+                    FileHandle.standardError.write(Data(
+                        "microphone refused — every take will capture silence\n".utf8))
+                }
+            }
+        default:
+            FileHandle.standardError.write(Data(
+                "microphone not granted — every take will capture silence\n".utf8))
+            menuBar.setBlocked(.microphone)
         }
 
         menuBar.onRecheck = {

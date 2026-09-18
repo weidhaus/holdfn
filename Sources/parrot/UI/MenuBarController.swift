@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 import ApplicationServices
 import IOKit.hid
@@ -236,11 +237,16 @@ final class MenuBarController: NSObject {
     enum Blocked {
         case inputMonitoring
         case accessibility
+        /// Not a hotkey problem, which is why it went unnoticed: the key
+        /// fires, the overlay appears, the mic yields nothing, and parrot
+        /// looks like it is listening while recording silence.
+        case microphone
 
         var label: String {
             switch self {
             case .inputMonitoring: return "⚠ Input Monitoring not granted"
             case .accessibility: return "⚠ Accessibility not granted"
+            case .microphone: return "⚠ Microphone not granted"
             }
         }
 
@@ -256,6 +262,11 @@ final class MenuBarController: NSObject {
                 return URL(
                     string:
                         "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+                )!
+            case .microphone:
+                return URL(
+                    string:
+                        "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
                 )!
             }
         }
@@ -307,16 +318,24 @@ final class MenuBarController: NSObject {
     @discardableResult
     func recheckNow() -> Bool {
         guard let blocked else { return true }
-        let granted: Bool
         switch blocked {
-        case .inputMonitoring:
-            granted = IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted
-        case .accessibility:
-            granted = AXIsProcessTrusted()
+        case .microphone:
+            // Nothing to restart: the event tap is unaffected by the
+            // microphone grant, unlike the two below which need it recreated.
+            guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
+                return false
+            }
+            clearBlocked()
+            return true
+        case .inputMonitoring, .accessibility:
+            let granted =
+                blocked == .inputMonitoring
+                ? IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted
+                : AXIsProcessTrusted()
+            guard granted, onRecheck?() == true else { return false }
+            clearBlocked()
+            return true
         }
-        guard granted, onRecheck?() == true else { return false }
-        clearBlocked()
-        return true
     }
 
     /// Drop the warning and the Grant Permission item once the hotkey is live.
