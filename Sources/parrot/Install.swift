@@ -245,6 +245,8 @@ struct Install: ParsableCommand {
             at: staging.appendingPathComponent("Contents/MacOS", isDirectory: true),
             withIntermediateDirectories: true
         )
+        let resources = staging.appendingPathComponent("Contents/Resources", isDirectory: true)
+        try fm.createDirectory(at: resources, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: staging) }
 
         try fm.copyItem(
@@ -260,6 +262,12 @@ struct Install: ParsableCommand {
         info["CFBundleExecutable"] = "parrot"
         info["CFBundlePackageType"] = "APPL"
         info["LSUIElement"] = true
+        // Generated from the same bird as the menu bar, so there is still no
+        // resource to ship alongside the binary. Without it the .app wears the
+        // blank placeholder document icon.
+        if let icon = AppIcon.write(into: resources) {
+            info["CFBundleIconFile"] = icon
+        }
 
         let plist = try PropertyListSerialization.data(
             fromPropertyList: info,
