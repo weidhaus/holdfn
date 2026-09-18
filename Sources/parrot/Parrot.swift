@@ -557,6 +557,9 @@ struct Doctor: ParsableCommand {
         let capture = AudioCapture()
         capture.preferredDeviceUID = device?.uid
         capture.idleSeconds = 0
+        // The format actually opened is the whole answer when a device is
+        // enumerable but silent, so a diagnostic that hides it is no use.
+        capture.debug = true
         let level = Level()
         capture.onLevel = { level.push($0) }
 
