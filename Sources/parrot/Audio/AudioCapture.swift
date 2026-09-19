@@ -69,6 +69,17 @@ final class AudioCapture: @unchecked Sendable {
     /// than on every take.
     private var warnedMissingUID: String?
 
+    /// Same: one line when macOS promotes a headset to default input.
+    private var warnedHeadsetUID: String?
+
+    /// The system default when the current graph was opened. A headset
+    /// plugging in changes this without stopping the engine.
+    private var lastDefaultUID: String?
+
+    /// System default input to put back when the take ends. The CAD aggregate
+    /// in this process follows that default, not `setDeviceID`.
+    private var defaultInputToRestore: AudioDeviceID?
+
     /// Called for every audio buffer with the buffer's RMS level (0…~1).
     /// Invoked on an arbitrary thread; hop to main if you touch UI.
     var onLevel: ((Float) -> Void)?
@@ -97,12 +108,16 @@ final class AudioCapture: @unchecked Sendable {
         idleShutdown = nil
         // A warm graph can die across sleep while engineRunning stays true:
         // either the format goes 0 Hz (installTap abort) or the engine stops
-        // itself and keeps a look-valid format (silent buffers).
+        // itself and keeps a look-valid format (silent buffers). Plugging a
+        // headset also retargets the CAD aggregate under a still-"running"
+        // graph — reopen rather than tap the new 24 kHz device at 48 kHz.
+        let defaultUID = AudioDevices.defaultInput()?.uid
         if engineRunning,
-            !Self.shouldReuseWarmGraph(
-                flaggedRunning: engineRunning,
-                hardwareRunning: engine.isRunning,
-                formatUsable: isCurrentInputUsable)
+            defaultUID != lastDefaultUID
+                || !Self.shouldReuseWarmGraph(
+                    flaggedRunning: engineRunning,
+                    hardwareRunning: engine.isRunning,
+                    formatUsable: isCurrentInputUsable)
         {
             FileHandle.standardError.write(Data(
                 "  input graph went stale — reopening the mic\n".utf8))
@@ -214,31 +229,21 @@ final class AudioCapture: @unchecked Sendable {
 
         replaceEngine()
 
+        // Resolve now, not at launch — the set of devices changes underfoot.
+        let resolved = resolveDevice()
+        activeDevice = resolved
+        // Bind HAL before inputNode exists. Accessing the node first attaches
+        // this process's CAD aggregate to the headset default; setDeviceID
+        // after that records silence on take 2+.
+        if let device = resolved { adoptDefaultInput(device) }
+        defer { if !engineRunning { restoreDefaultInput() } }
+
         let input = engine.inputNode
 
-        // Resolve now, not at launch — the set of devices changes underfoot.
-        var resolved: AudioDevices.Device?
-        if let uid = preferredDeviceUID {
-            resolved = AudioDevices.find(uid)
-            if resolved == nil {
-                if warnedMissingUID != uid {
-                    warnedMissingUID = uid
-                    FileHandle.standardError.write(Data(
-                        "configured microphone is not connected (\(uid)) — using the system default until it returns\n"
-                            .utf8))
-                }
-            } else {
-                warnedMissingUID = nil
-            }
-        }
-        activeDevice = resolved
-
         if let device = resolved {
-            do {
-                try input.auAudioUnit.setDeviceID(device.id)
-            } catch {
-                throw CaptureError.deviceSelectionFailed(error)
-            }
+            // ponytail: HAL already retargeted via default input; setDeviceID
+            // returns 'nope' when the device is already current.
+            try? input.auAudioUnit.setDeviceID(device.id)
         }
 
         engine.prepare()
@@ -283,12 +288,40 @@ final class AudioCapture: @unchecked Sendable {
                     .utf8))
         }
 
-        // Tap with the realized format; convert inside the callback.
-        input.installTap(onBus: 0, bufferSize: 4096, format: inputFormat) { [weak self] buffer, _ in
+        // format: nil uses the hardware format. Passing a stale 48 kHz
+        // node format after a 24 kHz headset attaches aborts the process.
+        input.installTap(onBus: 0, bufferSize: 4096, format: nil) { [weak self] buffer, _ in
             self?.process(buffer: buffer, converter: converter, targetFormat: targetFormat)
         }
         tapInstalled = true
         engineRunning = true
+        lastDefaultUID = AudioDevices.defaultInput()?.uid
+    }
+
+    /// Explicit pick, else built-in when the system default is a headset.
+    private func resolveDevice() -> AudioDevices.Device? {
+        let resolved = AudioDevices.captureDevice(preferredUID: preferredDeviceUID)
+        if let uid = preferredDeviceUID {
+            if AudioDevices.find(uid) == nil {
+                if warnedMissingUID != uid {
+                    warnedMissingUID = uid
+                    FileHandle.standardError.write(Data(
+                        "configured microphone is not connected (\(uid)) — using the system default until it returns\n"
+                            .utf8))
+                }
+            } else {
+                warnedMissingUID = nil
+            }
+        } else if let resolved,
+            let system = AudioDevices.defaultInput(),
+            resolved.uid != system.uid,
+            warnedHeadsetUID != system.uid
+        {
+            warnedHeadsetUID = system.uid
+            FileHandle.standardError.write(Data(
+                "system default '\(system.name)' is a headset — using \(resolved.name)\n".utf8))
+        }
+        return resolved
     }
 
     private func stopEngine() {
@@ -300,9 +333,22 @@ final class AudioCapture: @unchecked Sendable {
         }
         converter = nil
         engineRunning = false
+        restoreDefaultInput()
         if debug {
             FileHandle.standardError.write(Data("  [audio] mic closed\n".utf8))
         }
+    }
+
+    private func adoptDefaultInput(_ device: AudioDevices.Device) {
+        guard let current = AudioDevices.defaultInput(), current.id != device.id else { return }
+        if defaultInputToRestore == nil { defaultInputToRestore = current.id }
+        AudioDevices.setDefaultInput(device.id)
+    }
+
+    private func restoreDefaultInput() {
+        guard let id = defaultInputToRestore else { return }
+        defaultInputToRestore = nil
+        AudioDevices.setDefaultInput(id)
     }
 
     /// A copy of everything captured so far (16 kHz mono Float32), without
