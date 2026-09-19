@@ -1,5 +1,6 @@
 import ArgumentParser
 import CoreGraphics
+import CoreAudio
 import AVFoundation
 import Foundation
 
@@ -413,6 +414,25 @@ struct SelfTest: ParsableCommand {
             AudioCapture.shouldReuseWarmGraph(
                 flaggedRunning: false, hardwareRunning: false, formatUsable: true),
             false, "a cold engine is not treated as warm")
+
+        print("\nAudioDevices.isHeadset")
+        c.expect(
+            AudioDevices.isHeadset(
+                name: "MacBook Pro Microphone", transport: kAudioDeviceTransportTypeBuiltIn),
+            false, "the built-in mic is not a headset")
+        c.expect(
+            AudioDevices.isHeadset(
+                name: "John’s AirPods Pro - Find My",
+                transport: kAudioDeviceTransportTypeBluetooth),
+            true, "AirPods are a headset by transport")
+        c.expect(
+            AudioDevices.isHeadset(
+                name: "USB Headset", transport: kAudioDeviceTransportTypeUSB),
+            true, "a USB headset is named as one")
+        c.expect(
+            AudioDevices.isHeadset(
+                name: "Shure MV7", transport: kAudioDeviceTransportTypeUSB),
+            false, "a USB mic is not a headset")
     }
 
     private func vocabulary(_ c: Checks) throws {
