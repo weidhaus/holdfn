@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreAudio
 import Foundation
 
 /// Captures microphone audio while recording is active and returns a 16 kHz
@@ -76,9 +77,7 @@ final class AudioCapture: @unchecked Sendable {
     /// plugging in changes this without stopping the engine.
     private var lastDefaultUID: String?
 
-    /// System default input to put back when the take ends. The CAD aggregate
-    /// in this process follows that default, not `setDeviceID`.
-    private var defaultInputToRestore: AudioDeviceID?
+    private var headsetGuardStarted = false
 
     /// Called for every audio buffer with the buffer's RMS level (0…~1).
     /// Invoked on an arbitrary thread; hop to main if you touch UI.
@@ -229,14 +228,12 @@ final class AudioCapture: @unchecked Sendable {
 
         replaceEngine()
 
-        // Resolve now, not at launch — the set of devices changes underfoot.
+        // Snap HAL *before* inputNode. Restoring the headset after a take
+        // re-wedges this process's CAD aggregate, so take 2 records silence.
+        keepDictationInput()
         let resolved = resolveDevice()
         activeDevice = resolved
-        // Bind HAL before inputNode exists. Accessing the node first attaches
-        // this process's CAD aggregate to the headset default; setDeviceID
-        // after that records silence on take 2+.
-        if let device = resolved { adoptDefaultInput(device) }
-        defer { if !engineRunning { restoreDefaultInput() } }
+        if let device = resolved { AudioDevices.setDefaultInput(device.id) }
 
         let input = engine.inputNode
 
@@ -333,22 +330,42 @@ final class AudioCapture: @unchecked Sendable {
         }
         converter = nil
         engineRunning = false
-        restoreDefaultInput()
         if debug {
             FileHandle.standardError.write(Data("  [audio] mic closed\n".utf8))
         }
     }
 
-    private func adoptDefaultInput(_ device: AudioDevices.Device) {
-        guard let current = AudioDevices.defaultInput(), current.id != device.id else { return }
-        if defaultInputToRestore == nil { defaultInputToRestore = current.id }
-        AudioDevices.setDefaultInput(device.id)
+    /// Keep the built-in mic as the system *input* while a headset is the
+    /// default. Output is left alone. Call once at launch and on every default
+    /// change — not around each take.
+    func startHeadsetGuard() {
+        guard !headsetGuardStarted else { return }
+        headsetGuardStarted = true
+        keepDictationInput()
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultInputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+        AudioObjectAddPropertyListenerBlock(
+            AudioObjectID(kAudioObjectSystemObject),
+            &address,
+            DispatchQueue.main
+        ) { [weak self] _, _ in
+            self?.keepDictationInput()
+        }
     }
 
-    private func restoreDefaultInput() {
-        guard let id = defaultInputToRestore else { return }
-        defaultInputToRestore = nil
-        AudioDevices.setDefaultInput(id)
+    private func keepDictationInput() {
+        guard preferredDeviceUID == nil else { return }
+        guard let system = AudioDevices.defaultInput(), AudioDevices.isHeadset(system),
+            let builtIn = AudioDevices.builtInInput(), builtIn.id != system.id
+        else { return }
+        if warnedHeadsetUID != system.uid {
+            warnedHeadsetUID = system.uid
+            FileHandle.standardError.write(Data(
+                "system default '\(system.name)' is a headset — using \(builtIn.name)\n".utf8))
+        }
+        AudioDevices.setDefaultInput(builtIn.id)
     }
 
     /// A copy of everything captured so far (16 kHz mono Float32), without
