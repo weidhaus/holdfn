@@ -426,6 +426,17 @@ struct SelfTest: ParsableCommand {
             AudioDevices.defaultToRestore(current: nil, opening: 99), nil,
             "no readable default means nothing to restore, not a guess")
 
+        print("\nInstall.usesTimestamp")
+        c.expect(
+            Install.usesTimestamp(identity: "Developer ID Application: Someone (TEAMID)"), true,
+            "a real certificate gets the secure timestamp notarization requires")
+        c.expect(
+            Install.usesTimestamp(identity: "parrot-dev"), false,
+            "a self-signed development certificate does not")
+        c.expect(
+            Install.usesTimestamp(identity: "-"), false,
+            "and ad-hoc signing cannot be timestamped at all")
+
         print("\nMicLevel.of")
         c.expect(MicLevel.of(peak: 0), .silent, "no signal at all is silence")
         c.expect(MicLevel.of(peak: 0.009), .silent, "and so is the noise floor")
