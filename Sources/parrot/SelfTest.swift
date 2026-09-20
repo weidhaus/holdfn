@@ -265,17 +265,18 @@ struct SelfTest: ParsableCommand {
 
     private func config(_ c: Checks) throws {
         print("\nConfig")
-        // The settings menu writes through these, so they run against the real
-        // path. Preserve whatever is actually there and put it back after.
-        let saved = try? Data(contentsOf: Config.path)
+        // Against a throwaway file, never the real one. This used to delete
+        // and rewrite the user's own settings and restore a copy afterwards,
+        // which held right up until something crashed in between — and it
+        // printed "is not valid JSON" against their real path on the way past.
+        let sandbox = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("parrot-selftest-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: sandbox, withIntermediateDirectories: true)
+        setenv("PARROT_CONFIG", sandbox.appendingPathComponent("config.json").path, 1)
         defer {
-            if let saved {
-                try? saved.write(to: Config.path, options: .atomic)
-            } else {
-                try? FileManager.default.removeItem(at: Config.path)
-            }
+            unsetenv("PARROT_CONFIG")
+            try? FileManager.default.removeItem(at: sandbox)
         }
-        try? FileManager.default.removeItem(at: Config.path)
 
         c.expect(Config.string("hotkey") == nil, true, "a missing file reads as no value")
 
