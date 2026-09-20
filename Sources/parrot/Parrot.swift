@@ -611,12 +611,19 @@ struct Doctor: ParsableCommand {
             print("  → check Privacy & Security → Microphone, and `parrot devices`")
             throw ExitCode(1)
         }
-        if peak < 0.01 {
+        switch MicLevel.of(peak: peak) {
+        case .silent:
             print("✗ silence — buffers arrived but carried no signal")
             print("  → is the input muted, or is this the wrong device? `parrot devices`")
             throw ExitCode(1)
+        case .tooQuiet:
+            print("! very quiet — if you were speaking normally, this is too low to transcribe")
+            print("  → System Settings → Sound → Input: raise the input volume for this device")
+            print("  → or try a closer microphone: `parrot devices`")
+            throw ExitCode(1)
+        case .fine:
+            print("✓ the microphone is working")
         }
-        print("✓ the microphone is working")
     }
 }
 
