@@ -234,6 +234,13 @@ struct Install: ParsableCommand {
             ? "parrot-dev" : "-"
     }
 
+    /// Whether this identity can be timestamped. Ad-hoc ("-") cannot, and a
+    /// self-signed development certificate should not — only a real one needs
+    /// the countersignature that notarization checks for.
+    static func usesTimestamp(identity: String) -> Bool {
+        identity != "-" && !identity.hasSuffix("-dev")
+    }
+
     private func installAppBundle(binary: String) throws -> String {
         let exe = appBundleURL.appendingPathComponent("Contents/MacOS/parrot")
 
@@ -292,13 +299,26 @@ struct Install: ParsableCommand {
         // what gives the running process a stable code identity; the default
         // cdhash-only DR would make every reinstall look like new code and
         // drop the microphone/accessibility grants.
-        let signed = run("/usr/bin/codesign", [
+        // --options runtime is not optional here. Notarization rejects a
+        // bundle without the hardened runtime, and this one had flags=0x0
+        // while the bare binary the installer signs had 0x10000 — so the
+        // .app was quietly the one artifact that could never be notarized.
+        //
+        // --timestamp needs Apple's timestamp authority. A self-signed
+        // identity has no business contacting it and would just stall; a real
+        // Developer ID needs it, because notarization requires a secure
+        // timestamp.
+        let identity = signingIdentity()
+        var arguments = [
             "--force",
-            "--sign", signingIdentity(),
+            "--options", "runtime",
+            "--sign", identity,
             "--identifier", Self.label,
             "--requirements", "=designated => identifier \"\(Self.label)\"",
-            staging.path,
-        ])
+        ]
+        arguments.append(Self.usesTimestamp(identity: identity) ? "--timestamp" : "--timestamp=none")
+        arguments.append(staging.path)
+        let signed = run("/usr/bin/codesign", arguments)
         guard signed.status == 0 else {
             FileHandle.standardError.write(Data(
                 "codesign exited \(signed.status):\n\(signed.stderr)\n".utf8
