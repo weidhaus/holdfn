@@ -24,6 +24,35 @@ enum AudioDevices {
         }
     }
 
+    /// The system default input's id, without resolving it to a Device.
+    ///
+    /// `defaultInput()` maps through `inputs()` and returns nil for anything
+    /// not in that list — fine for display, wrong for remembering a device we
+    /// have to put back.
+    static func defaultInputID() -> AudioDeviceID? {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultInputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+        var id = AudioDeviceID(0)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        guard
+            AudioObjectGetPropertyData(
+                AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &id) == noErr,
+            id != AudioDeviceID(kAudioObjectUnknown)
+        else { return nil }
+        return id
+    }
+
+    /// What to put back after a take, given the system default at the time and
+    /// the device we are about to open. Nil when there is nothing to undo.
+    static func defaultToRestore(
+        current: AudioDeviceID?, opening: AudioDeviceID
+    ) -> AudioDeviceID? {
+        guard let current, current != opening else { return nil }
+        return current
+    }
+
     static func defaultInput() -> Device? {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDefaultInputDevice,

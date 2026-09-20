@@ -77,7 +77,14 @@ final class AudioCapture: @unchecked Sendable {
     /// plugging in changes this without stopping the engine.
     private var lastDefaultUID: String?
 
-    private var headsetGuardStarted = false
+    /// The system default input from before we pointed HAL at our own
+    /// device, or nil when we have not changed it.
+    ///
+    /// Changing the default is how AVAudioEngine's per-process aggregate gets
+    /// bound to the right microphone — it will not retarget after `inputNode`
+    /// exists. But it is a system-wide setting that every other app reads, so
+    /// it is ours only for as long as the mic is open.
+    private var restoreDefaultInput: AudioDeviceID?
 
     /// Called for every audio buffer with the buffer's RMS level (0…~1).
     /// Invoked on an arbitrary thread; hop to main if you touch UI.
@@ -230,10 +237,22 @@ final class AudioCapture: @unchecked Sendable {
 
         // Snap HAL *before* inputNode. Restoring the headset after a take
         // re-wedges this process's CAD aggregate, so take 2 records silence.
-        keepDictationInput()
         let resolved = resolveDevice()
         activeDevice = resolved
-        if let device = resolved { AudioDevices.setDefaultInput(device.id) }
+        if let device = resolved {
+            let previous = AudioDevices.defaultInputID()
+            let status = AudioDevices.setDefaultInput(device.id)
+            if status == noErr {
+                restoreDefaultInput = AudioDevices.defaultToRestore(
+                    current: previous, opening: device.id)
+            } else {
+                // Discarding this status is why a failure here looked like a
+                // success: the aggregate quietly stays on the old device.
+                FileHandle.standardError.write(Data(
+                    "  could not point the system input at \(device.name) (OSStatus \(status))\n"
+                        .utf8))
+            }
+        }
 
         let input = engine.inputNode
 
@@ -323,6 +342,12 @@ final class AudioCapture: @unchecked Sendable {
 
     private func stopEngine() {
         guard engineRunning || tapInstalled else { return }
+        // Put the system default back before anything else: closing the mic is
+        // the moment parrot stops having a claim on it.
+        if let id = restoreDefaultInput {
+            AudioDevices.setDefaultInput(id)
+            restoreDefaultInput = nil
+        }
         engine.stop()
         if tapInstalled {
             engine.inputNode.removeTap(onBus: 0)
@@ -333,39 +358,6 @@ final class AudioCapture: @unchecked Sendable {
         if debug {
             FileHandle.standardError.write(Data("  [audio] mic closed\n".utf8))
         }
-    }
-
-    /// Keep the built-in mic as the system *input* while a headset is the
-    /// default. Output is left alone. Call once at launch and on every default
-    /// change — not around each take.
-    func startHeadsetGuard() {
-        guard !headsetGuardStarted else { return }
-        headsetGuardStarted = true
-        keepDictationInput()
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDefaultInputDevice,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain)
-        AudioObjectAddPropertyListenerBlock(
-            AudioObjectID(kAudioObjectSystemObject),
-            &address,
-            DispatchQueue.main
-        ) { [weak self] _, _ in
-            self?.keepDictationInput()
-        }
-    }
-
-    private func keepDictationInput() {
-        guard preferredDeviceUID == nil else { return }
-        guard let system = AudioDevices.defaultInput(), AudioDevices.isHeadset(system),
-            let builtIn = AudioDevices.builtInInput(), builtIn.id != system.id
-        else { return }
-        if warnedHeadsetUID != system.uid {
-            warnedHeadsetUID = system.uid
-            FileHandle.standardError.write(Data(
-                "system default '\(system.name)' is a headset — using \(builtIn.name)\n".utf8))
-        }
-        AudioDevices.setDefaultInput(builtIn.id)
     }
 
     /// A copy of everything captured so far (16 kHz mono Float32), without
