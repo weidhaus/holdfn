@@ -415,6 +415,17 @@ struct SelfTest: ParsableCommand {
                 flaggedRunning: false, hardwareRunning: false, formatUsable: true),
             false, "a cold engine is not treated as warm")
 
+        print("\nAudioDevices.defaultToRestore")
+        c.expect(
+            AudioDevices.defaultToRestore(current: 42, opening: 99), AudioDeviceID(42),
+            "the default in place before a take is what gets put back")
+        c.expect(
+            AudioDevices.defaultToRestore(current: 42, opening: 42), nil,
+            "opening the device that is already default changes nothing to undo")
+        c.expect(
+            AudioDevices.defaultToRestore(current: nil, opening: 99), nil,
+            "no readable default means nothing to restore, not a guess")
+
         print("\nAudioDevices.isHeadset")
         c.expect(
             AudioDevices.isHeadset(
