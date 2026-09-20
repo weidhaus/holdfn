@@ -158,7 +158,6 @@ struct Run: ParsableCommand {
         capture.preferredDeviceUID = deviceUID
         capture.idleSeconds = idleSeconds
         capture.alwaysOn = alwaysOn
-        capture.startHeadsetGuard()
         do {
             try capture.warmUp()
         } catch {
