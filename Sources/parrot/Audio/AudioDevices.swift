@@ -38,6 +38,66 @@ enum AudioDevices {
         return inputs().first { $0.id == id }
     }
 
+    /// Bluetooth and headphone jacks that macOS promotes to default *input*
+    /// when you plug them in for listening. Dictation through those is silence
+    /// or an `installTap` abort; the built-in mic is the dictation device.
+    static func isHeadset(name: String, transport: UInt32) -> Bool {
+        if transport == kAudioDeviceTransportTypeBluetooth
+            || transport == kAudioDeviceTransportTypeBluetoothLE
+        {
+            return true
+        }
+        let n = name.lowercased()
+        return n.contains("airpods") || n.contains("headphone") || n.contains("headset")
+            || n.contains("earphone") || n.contains("earbuds") || n.contains("find my")
+    }
+
+    static func isHeadset(_ device: Device) -> Bool {
+        isHeadset(name: device.name, transport: transportType(device.id))
+    }
+
+    static func builtInInput() -> Device? {
+        inputs().first { transportType($0.id) == kAudioDeviceTransportTypeBuiltIn }
+    }
+
+    /// Device to open, or nil to follow the system default.
+    /// An explicit pick always wins. Otherwise a headset default falls back
+    /// to the built-in mic so plugging earphones does not steal dictation.
+    static func captureDevice(preferredUID: String?) -> Device? {
+        if let uid = preferredUID, let found = find(uid) { return found }
+        guard let system = defaultInput(), isHeadset(system) else { return nil }
+        guard let builtIn = builtInInput(), builtIn.uid != system.uid else { return nil }
+        return builtIn
+    }
+
+    static func transportType(_ id: AudioDeviceID) -> UInt32 {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyTransportType,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+        var value: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, &value) == noErr else {
+            return kAudioDeviceTransportTypeUnknown
+        }
+        return value
+    }
+
+    /// Point HAL's default input at `id` so AVAudioEngine's auto-aggregate
+    /// binds to that device. `setDeviceID` on an already-materialized
+    /// `inputNode` does not retarget a process that started with a headset.
+    @discardableResult
+    static func setDefaultInput(_ id: AudioDeviceID) -> OSStatus {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultInputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+        var deviceID = id
+        let size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        return AudioObjectSetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, size, &deviceID)
+    }
+
     /// Resolve a user-supplied string to a device.
     ///
     /// Matched in order of how specific the match is — an exact UID beats an
