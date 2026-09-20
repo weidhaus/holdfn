@@ -426,6 +426,16 @@ struct SelfTest: ParsableCommand {
             AudioDevices.defaultToRestore(current: nil, opening: 99), nil,
             "no readable default means nothing to restore, not a guess")
 
+        print("\nMicLevel.of")
+        c.expect(MicLevel.of(peak: 0), .silent, "no signal at all is silence")
+        c.expect(MicLevel.of(peak: 0.009), .silent, "and so is the noise floor")
+        c.expect(
+            MicLevel.of(peak: 0.011), .tooQuiet,
+            "0.011 is what a mic reads while someone talks into it and it barely hears them")
+        c.expect(MicLevel.of(peak: 0.049), .tooQuiet, "still under what normal speech produces")
+        c.expect(MicLevel.of(peak: 0.05), .fine, "at the threshold it passes")
+        c.expect(MicLevel.of(peak: 0.3), .fine, "and a healthy level plainly does")
+
         print("\nAudioDevices.isHeadset")
         c.expect(
             AudioDevices.isHeadset(
