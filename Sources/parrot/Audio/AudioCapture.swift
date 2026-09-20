@@ -2,6 +2,28 @@ import AVFoundation
 import CoreAudio
 import Foundation
 
+/// How loud a take actually was, as a verdict rather than a number.
+///
+/// A microphone that hears *something* is not the same as one you can dictate
+/// through, and the only failure the check used to report was an exact zero —
+/// so a device picking up 0.011 while someone talked into it passed.
+enum MicLevel {
+    case silent
+    /// Audible, but below what speech at a normal distance produces. Usually
+    /// the input volume slider rather than the microphone.
+    case tooQuiet
+    case fine
+
+    /// Thresholds are heuristics, not physics: RMS around 0.01 is the noise
+    /// floor of a working-but-idle input, and speech into a mic a foot away
+    /// lands well above 0.05. Between the two is the band worth warning about.
+    static func of(peak: Float) -> MicLevel {
+        if peak < 0.01 { return .silent }
+        if peak < 0.05 { return .tooQuiet }
+        return .fine
+    }
+}
+
 /// Captures microphone audio while recording is active and returns a 16 kHz
 /// mono Float32 buffer when stopped. Format-converts on the fly so callers
 /// don't have to worry about the input device's native rate.
