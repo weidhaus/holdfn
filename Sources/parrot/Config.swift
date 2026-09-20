@@ -22,8 +22,20 @@ import Foundation
 /// change the file and restart, rather than re-running `parrot install` and
 /// remembering every flag you had set.
 enum Config {
-    static let path = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent(".config/parrot/config.json")
+    /// Where the settings live.
+    ///
+    /// Overridable through PARROT_CONFIG so a test can point somewhere disposable.
+    /// Without it `selftest` deleted and rewrote the real file — it restored a
+    /// copy afterwards, but a crash in between would not have, and it printed
+    /// "is not valid JSON" against the user's own path while doing it. A check
+    /// that edits live settings to prove a parser works is a bad trade.
+    static var path: URL {
+        if let override = ProcessInfo.processInfo.environment["PARROT_CONFIG"], !override.isEmpty {
+            return URL(fileURLWithPath: (override as NSString).expandingTildeInPath)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".config/parrot/config.json")
+    }
 
     static func string(_ key: String) -> String? {
         guard let v = load()?[key] as? String, !v.isEmpty else { return nil }

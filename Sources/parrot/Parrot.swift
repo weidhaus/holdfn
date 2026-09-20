@@ -9,7 +9,7 @@ struct Parrot: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "parrot",
         abstract: "Minimal macOS dictation daemon. Hold Fn, speak, release. Fn+Shift locks the mic open; tap Fn to finish.",
-        subcommands: [Run.self, Setup.self, Doctor.self, Models.self, Devices.self, Last.self, ConfigCommand.self, Install.self, Transcribe.self, OverlayTest.self, SelfTest.self],
+        subcommands: [Run.self, Setup.self, Doctor.self, Models.self, Devices.self, Last.self, ConfigCommand.self, Install.self, BundleCommand.self, Transcribe.self, OverlayTest.self, SelfTest.self],
         defaultSubcommand: Run.self
     )
 }
