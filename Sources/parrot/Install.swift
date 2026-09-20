@@ -229,6 +229,8 @@ struct Install: ParsableCommand {
     /// different requirements for the same app, so granting Accessibility or
     /// Input Monitoring to one leaves the other — the copy that actually runs —
     /// still blocked.
+    func defaultSigningIdentity() -> String { signingIdentity() }
+
     private func signingIdentity() -> String {
         run("/usr/bin/security", ["find-certificate", "-c", "parrot-dev"]).status == 0
             ? "parrot-dev" : "-"
@@ -241,16 +243,29 @@ struct Install: ParsableCommand {
         identity != "-" && !identity.hasSuffix("-dev")
     }
 
-    private func installAppBundle(binary: String) throws -> String {
+    /// Install the wrapper the LaunchAgent runs, signed for this machine.
+    func installAppBundle(binary: String) throws -> String {
         let exe = appBundleURL.appendingPathComponent("Contents/MacOS/parrot")
 
         // Already running from inside the bundle: nothing to copy.
         guard URL(fileURLWithPath: binary).standardizedFileURL != exe.standardizedFileURL else {
             return exe.path
         }
+        try makeAppBundle(binary: binary, destination: appBundleURL, identity: signingIdentity())
+        return exe.path
+    }
+
+    /// Build a signed .app at `destination`.
+    ///
+    /// Split out of the installer so `parrot bundle` can produce the same
+    /// wrapper somewhere else, signed with a Developer ID, for a disk image.
+    /// Release artifacts have to be the bundle the daemon actually runs —
+    /// building a second one in a shell script is how the two drift.
+    @discardableResult
+    func makeAppBundle(binary: String, destination: URL, identity: String) throws -> URL {
 
         let fm = FileManager.default
-        let staging = appBundleURL
+        let staging = destination
             .deletingLastPathComponent()
             .appendingPathComponent(".parrot.app.staging", isDirectory: true)
         if fm.fileExists(atPath: staging.path) {
@@ -308,7 +323,6 @@ struct Install: ParsableCommand {
         // identity has no business contacting it and would just stall; a real
         // Developer ID needs it, because notarization requires a secure
         // timestamp.
-        let identity = signingIdentity()
         var arguments = [
             "--force",
             "--options", "runtime",
@@ -342,13 +356,13 @@ struct Install: ParsableCommand {
             throw ExitCode(1)
         }
 
-        if fm.fileExists(atPath: appBundleURL.path) {
+        if fm.fileExists(atPath: destination.path) {
             // ponytail: install claims the path unconditionally; only uninstall
             // checks ownership. Guard here too if parrot.app ever collides with
             // something a user put there deliberately.
-            _ = try fm.replaceItemAt(appBundleURL, withItemAt: staging)
+            _ = try fm.replaceItemAt(destination, withItemAt: staging)
         } else {
-            try fm.moveItem(at: staging, to: appBundleURL)
+            try fm.moveItem(at: staging, to: destination)
         }
         // Two bundles sharing one identifier is worse than the wrong one:
         // Launch Services resolves to whichever it indexed last, so the
@@ -362,7 +376,7 @@ struct Install: ParsableCommand {
             try? fm.removeItem(at: legacyAppBundleURL)
         }
 
-        return exe.path
+        return destination
     }
 
     private func resolveBinaryPath() throws -> String {
