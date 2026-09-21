@@ -1,6 +1,6 @@
 import Foundation
 
-/// User dictionary at ~/.config/parrot/vocabulary.txt — one term per line,
+/// User dictionary in ~/Library/Application Support/parrot — one term per line,
 /// optionally "Term: alias1, alias2" (# for comments). Recognized words that
 /// match a term case-insensitively, match an alias, or sit within edit
 /// distance 1 of a term (length >= 5, same first letter — so "kanton" fixes
@@ -19,10 +19,23 @@ struct VocabularyCorrector {
     private let exact: [String: String]
     private let maxAliasWords: Int
 
+    /// Where a new dictionary goes. ~/.config is invisible in Finder, which
+    /// is a poor home for a file whose whole purpose is that the user opens
+    /// and edits it. An existing one there still works — see `resolvedURL`.
     static let defaultURL = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/parrot/vocabulary.txt")
+
+    static let legacyURL = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".config/parrot/vocabulary.txt")
 
-    init?(url: URL = VocabularyCorrector.defaultURL) {
+    /// The dictionary actually in play: the new location when it exists, the
+    /// old one otherwise. No copying — the user wrote this file by hand and
+    /// gets to decide where it lives.
+    static var resolvedURL: URL {
+        FileManager.default.fileExists(atPath: defaultURL.path) ? defaultURL : legacyURL
+    }
+
+    init?(url: URL = VocabularyCorrector.resolvedURL) {
         guard let contents = try? String(contentsOf: url, encoding: .utf8) else { return nil }
 
         var terms: [Term] = []

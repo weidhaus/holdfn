@@ -29,7 +29,15 @@
     <string>com.patronum.parrot</string>
     <key>CFBundleName</key>
     <string>parrot</string>
+    <!-- No hotkey is named here on purpose: the push-to-talk key is
+         configurable, and this string used to say "the Fn key" to everyone,
+         including the people who had changed it. macOS shows this text
+         verbatim, so it has to be true for every configuration. -->
     <key>NSMicrophoneUsageDescription</key>
-    <string>parrot records your microphone while you hold the Fn key so it can transcribe your dictation. Audio never leaves this Mac.</string>
+    <string>parrot records your microphone while you hold the push-to-talk key so it can transcribe your dictation. Audio never leaves this Mac.</string>
+    <!-- Without this, the prompt users most need explained arrives with
+         macOS's generic wording and no reason at all. -->
+    <key>NSInputMonitoringUsageDescription</key>
+    <string>parrot watches for the push-to-talk key so dictation can start while you work in another app. It reads no other keystrokes, and nothing leaves this Mac.</string>
 </dict>
 </plist>
