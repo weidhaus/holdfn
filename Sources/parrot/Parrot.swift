@@ -151,6 +151,9 @@ struct Run: ParsableCommand {
 
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
+        // Checks the feed on its own schedule; Sparkle asks permission before
+        // the first one, so nothing reaches the network unannounced.
+        Updater.shared.start()
 
         let monitor = HotkeyMonitor(hotkey: key, debug: debugHotkey)
         let capture = AudioCapture()
