@@ -117,10 +117,19 @@ struct Run: ParsableCommand {
         if !skipDoctor {
             let checks = DoctorReport.run(hotkey: key)
             if !DoctorReport.allOK(checks) {
-                FileHandle.standardError.write(Data("startup checks failed:\n".utf8))
+                // Report and carry on. Exiting here is what made a Finder
+                // launch look like a failed install: parrot is LSUIElement, so
+                // a fresh Mac with no grants produced no icon, no window and
+                // no error — while the menu bar built below can state the
+                // reason, deep-link to the right pane and retry once granted.
+                // Permissions are handled there; this is only an early notice.
+                FileHandle.standardError.write(Data("startup checks reported problems:\n".utf8))
                 DoctorReport.print(checks)
-                FileHandle.standardError.write(Data("\nfix the above or pass --skip-doctor\n".utf8))
-                throw ExitCode(1)
+                // print() goes to stdout, which is block-buffered into the agent's
+                // out.log — the report would sit unflushed and never be seen.
+                fflush(stdout)
+                FileHandle.standardError.write(Data(
+                    "\nstarting anyway — the menu bar shows what is missing\n".utf8))
             }
         }
 
@@ -142,12 +151,6 @@ struct Run: ParsableCommand {
 
         let transcriber = TranscriberFactory.make(for: chosenModel)
         let transcribers = TranscriberHolder(transcriber, modelID: chosenModel.id)
-        do {
-            try runBlocking { try await transcriber.warmUp() }
-        } catch {
-            FileHandle.standardError.write(Data("warmup failed: \(error)\n".utf8))
-            throw ExitCode(1)
-        }
 
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
@@ -164,8 +167,10 @@ struct Run: ParsableCommand {
         do {
             try capture.warmUp()
         } catch {
+            // Not fatal: every take reopens the device anyway, and a denied
+            // microphone is reported in the menu bar further down. Exiting
+            // would take the whole menu bar with it.
             FileHandle.standardError.write(Data("could not open the microphone: \(error)\n".utf8))
-            throw ExitCode(1)
         }
         let dumpWav = self.dumpWav
         let overlay: RecordingOverlay? = wantOverlay ? RecordingOverlay() : nil
@@ -176,6 +181,24 @@ struct Run: ParsableCommand {
             settings: .init(
                 hotkey: key, deviceUID: deviceUID, idleSeconds: idleSeconds, alwaysOn: alwaysOn,
                 modelID: chosenModel.id))
+
+        // First run downloads ~460 MB. Warm on a background task so the menu
+        // bar is already up while it happens — blocking here meant a fresh Mac
+        // showed no icon at all for several minutes and looked like a failed
+        // install. The transcriber is an actor that warms on demand, so a take
+        // started during the download waits for it rather than failing.
+        let warmingID = chosenModel.id
+        menuBar.setModelLoading(chosenModel.displayName)
+        Task.detached { [weak menuBar] in
+            do {
+                try await transcriber.warmUp()
+                await MainActor.run { menuBar?.setModel(warmingID) }
+            } catch {
+                FileHandle.standardError.write(Data(
+                    "model \(warmingID) failed to load: \(error)\n".utf8))
+                await MainActor.run { menuBar?.setModel(warmingID, failed: true) }
+            }
+        }
 
         // Loading a model can take minutes on first use, so warm the new one on
         // a background task and only swap once it is ready — the current model
@@ -223,7 +246,7 @@ struct Run: ParsableCommand {
         let vocabulary = VocabularyCorrector()
         if let vocabulary {
             FileHandle.standardError.write(Data(
-                "vocabulary: \(vocabulary.count) term(s) from \(VocabularyCorrector.defaultURL.path)\n"
+                "vocabulary: \(vocabulary.count) term(s) from \(VocabularyCorrector.resolvedURL.path)\n"
                     .utf8
             ))
         }

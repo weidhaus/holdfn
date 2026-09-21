@@ -30,6 +30,7 @@ final class MenuBarController: NSObject {
     private let statusItem: NSStatusItem
     private let stateLabel: NSMenuItem
     private let modelLabel: NSMenuItem
+    private let loginItem: NSMenuItem
     private var settings: Settings
     private var isRecording = false
     private var blocked: Blocked?
@@ -67,12 +68,16 @@ final class MenuBarController: NSObject {
 
         modelLabel = NSMenuItem(title: "", action: nil, keyEquivalent: "")
 
+        loginItem = NSMenuItem(title: "Open at Login", action: nil, keyEquivalent: "")
+
         // Every stored property is set; the menu items below take `self` as
         // their target, which is only legal once super.init has run.
         super.init()
 
         modelLabel.isEnabled = false
         menu.addItem(modelLabel)
+
+        loginItem.action = #selector(loginItemToggled)
 
         menu.addItem(.separator())
 
@@ -104,6 +109,9 @@ final class MenuBarController: NSObject {
         openConfig.target = self
         menu.addItem(openConfig)
 
+        loginItem.target = self
+        menu.addItem(loginItem)
+
         let updates = NSMenuItem(
             title: "Check for Updates…", action: #selector(checkForUpdatesClicked),
             keyEquivalent: "")
@@ -126,6 +134,7 @@ final class MenuBarController: NSObject {
         rebuildSubmenus()
         refreshStateLabel()
         refreshModelLabel()
+        refreshLoginItem()
     }
 
     // MARK: - Submenus
@@ -235,8 +244,32 @@ final class MenuBarController: NSObject {
         rebuildSubmenus()
         // The daemon calls back once it has actually loaded; until then the
         // old model stays in use rather than leaving takes with nothing.
-        modelLabel.title = "model: loading \(model.displayName)…"
+        setModelLoading(model.displayName)
         onModelChange?(model)
+    }
+
+
+    /// Start at login, as a checkbox rather than a command-line flag.
+    ///
+    /// Writing the plist is the whole operation — see LoginItem for why this
+    /// deliberately does not load or unload the running agent.
+    @objc private func loginItemToggled() {
+        do {
+            if LoginItem.isEnabled {
+                try LoginItem.remove()
+            } else {
+                guard let executable = Bundle.main.executablePath else { return }
+                try LoginItem.write(executable: executable)
+            }
+        } catch {
+            FileHandle.standardError.write(Data(
+                "could not change the login item: \(error)\n".utf8))
+        }
+        refreshLoginItem()
+    }
+
+    private func refreshLoginItem() {
+        loginItem.state = LoginItem.isEnabled ? .on : .off
     }
 
     /// Why the hotkey cannot work, when it cannot.
@@ -362,6 +395,13 @@ final class MenuBarController: NSObject {
         }
         fixItem = nil
         refreshStateLabel()
+    }
+
+    /// Show that a model is being loaded. Also the first-run state: the
+    /// initial download is several hundred megabytes and the menu bar is the
+    /// only place a user can see it is happening at all.
+    func setModelLoading(_ displayName: String) {
+        modelLabel.title = "model: loading \(displayName)…"
     }
 
     /// Called by the daemon once a model swap finished (or failed).

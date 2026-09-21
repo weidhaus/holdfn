@@ -46,6 +46,7 @@ struct SelfTest: ParsableCommand {
         try vocabulary(c)
         parakeetInput(c)
         installerOutput(c)
+        loginItemPlist(c)
 
         print()
         if c.failures > 0 {
@@ -53,6 +54,21 @@ struct SelfTest: ParsableCommand {
             throw ExitCode(1)
         }
         print("✓ all checks passed")
+    }
+
+    private func loginItemPlist(_ c: Checks) {
+        print("\nLoginItem.plist")
+        // Pure: builds the dictionary, touches no disk. The menu-bar toggle and
+        // `install --launch-at-login` both go through this, so a drift here
+        // would silently give the two paths different agents.
+        let exe = "/Applications/parrot.app/Contents/MacOS/parrot"
+        let plist = LoginItem.plist(executable: exe, outLog: "/tmp/o", errLog: "/tmp/e")
+        c.expect(plist["Label"] as? String, LoginItem.label, "label")
+        c.expect(plist["ProgramArguments"] as? [String], [exe, "run", "--skip-doctor"],
+                 "daemon skips the doctor gate")
+        c.expect(plist["RunAtLoad"] as? Bool, true, "runs at load")
+        c.expect((plist["KeepAlive"] as? [String: Any])?["SuccessfulExit"] as? Bool, false,
+                 "restarts on a crash, not on a clean exit")
     }
 
     private func installerOutput(_ c: Checks) {
