@@ -47,6 +47,7 @@ struct SelfTest: ParsableCommand {
         parakeetInput(c)
         installerOutput(c)
         loginItemPlist(c)
+        updaterRelaunchOwnership(c)
 
         print()
         if c.failures > 0 {
@@ -54,6 +55,28 @@ struct SelfTest: ParsableCommand {
             throw ExitCode(1)
         }
         print("✓ all checks passed")
+    }
+
+    private func updaterRelaunchOwnership(_ c: Checks) {
+        print("\nUpdater.ownsPID")
+        // Whether launchd owns this process decides who relaunches it after an
+        // update. Getting it wrong is silent: the app installs, quits, and
+        // never returns.
+        let loaded = """
+            com.patronum.parrot = {
+                    active count = 1
+                    path = /Users/x/Library/LaunchAgents/com.patronum.parrot.plist
+                    state = running
+                    pid = 4242
+                    program = /Applications/parrot.app/Contents/MacOS/parrot
+            }
+            """
+        c.expect(Updater.ownsPID(loaded, pid: 4242), true, "our pid — launchd owns us")
+        c.expect(Updater.ownsPID(loaded, pid: 99), false,
+                 "job loaded but a different pid — a second copy is not the managed one")
+        c.expect(Updater.ownsPID("Could not find service", pid: 4242), false,
+                 "no job at all — a drag install, Sparkle must relaunch it")
+        c.expect(Updater.ownsPID("", pid: 4242), false, "empty output")
     }
 
     private func loginItemPlist(_ c: Checks) {
