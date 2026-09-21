@@ -104,6 +104,12 @@ final class MenuBarController: NSObject {
         openConfig.target = self
         menu.addItem(openConfig)
 
+        let updates = NSMenuItem(
+            title: "Check for Updates…", action: #selector(checkForUpdatesClicked),
+            keyEquivalent: "")
+        updates.target = self
+        menu.addItem(updates)
+
         menu.addItem(.separator())
 
         let quit = NSMenuItem(
@@ -413,6 +419,10 @@ final class MenuBarController: NSObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
             self?.refreshStateLabel()
         }
+    }
+
+    @objc private func checkForUpdatesClicked() {
+        Updater.shared.checkForUpdates()
     }
 
     @objc private func openConfigClicked() {
