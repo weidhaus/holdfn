@@ -51,6 +51,13 @@ enum Config {
 
     static func bool(_ key: String) -> Bool? { load()?[key] as? Bool }
 
+    /// What ⌘Q does while the hub window is open.
+    ///
+    /// Defaults to closing the window, because parrot is a push-to-talk key:
+    /// the reflex that closes a document should not also take the hotkey down
+    /// with it.
+    static func commandQQuits() -> Bool { bool("cmd_q_quits") ?? false }
+
     /// Write a single key, preserving everything else in the file.
     static func set(_ key: String, to value: Any) throws {
         var object = load() ?? [:]

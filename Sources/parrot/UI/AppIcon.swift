@@ -16,7 +16,7 @@ enum AppIcon {
     /// is scaled down into a notification badge.
     private static let svg = """
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" \
-        stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">\
+        stroke="#B5D1FF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">\
         <path d="M16 7h.01"/>\
         <path d="M3.4 18H12a8 8 0 0 0 8-8V7a4 4 0 0 0-7.28-2.3L2 20"/>\
         <path d="m20 7 2 .5-2 .5"/>\
@@ -85,7 +85,10 @@ enum AppIcon {
         let inset = size * 0.08
         let box = NSRect(x: inset, y: inset, width: size - inset * 2, height: size - inset * 2)
         let corner = box.width * 0.22
-        NSColor(calibratedRed: 0.22, green: 0.25, blue: 0.32, alpha: 1).setFill()
+        // Studio.surface's dark value, and the blue the recording overlay
+        // already uses. The icon used to be white on slate, which made it look
+        // like a different product from the bird in the window.
+        NSColor(hex: 0x1D2326).setFill()
         NSBezierPath(roundedRect: box, xRadius: corner, yRadius: corner).fill()
 
         let glyph = box.insetBy(dx: box.width * 0.18, dy: box.height * 0.18)
