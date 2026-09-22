@@ -15,6 +15,7 @@ struct HubView: View {
     enum Pane: String, CaseIterable, Identifiable {
         case general = "General"
         case dictation = "Dictation"
+        case vocabulary = "Vocabulary"
         case model = "Model"
         case licence = "Licence"
         case about = "About"
@@ -25,6 +26,7 @@ struct HubView: View {
             switch self {
             case .general: return "gearshape"
             case .dictation: return "mic"
+            case .vocabulary: return "character.book.closed"
             case .model: return "waveform"
             case .licence: return "key"
             case .about: return "info.circle"
@@ -110,6 +112,7 @@ struct HubView: View {
                 switch pane {
                 case .general: GeneralPane(appearance: $appearance)
                 case .dictation: DictationPane(menuBar: menuBar)
+                case .vocabulary: VocabularyPane()
                 case .model: ModelPane(menuBar: menuBar)
                 case .licence: LicencePane()
                 case .about: AboutPane()
