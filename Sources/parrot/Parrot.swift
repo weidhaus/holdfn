@@ -73,6 +73,10 @@ struct Run: ParsableCommand {
         // promotes the fact that ArgumentParser called us on the main thread
         // into the type system, so the AppKit setup below is cleanly isolated
         // without ever entering a Task.
+        // The trial begins because the app opened — no account, no email, no
+        // sign-up. Idempotent, so this is also what puts the keychain record
+        // back after a delete-and-reinstall.
+        Trial.startIfNeeded()
         try MainActor.assumeIsolated { try runMain() }
     }
 

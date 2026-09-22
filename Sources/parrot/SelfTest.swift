@@ -48,6 +48,7 @@ struct SelfTest: ParsableCommand {
         installerOutput(c)
         loginItemPlist(c)
         updaterRelaunchOwnership(c)
+        try trialAndLicence(c)
 
         print()
         if c.failures > 0 {
@@ -55,6 +56,73 @@ struct SelfTest: ParsableCommand {
             throw ExitCode(1)
         }
         print("✓ all checks passed")
+    }
+
+    /// The trial clock and the licence on disk.
+    ///
+    /// Both write real files and a real keychain item, so both are pointed at
+    /// disposable ones. Clobbering the live trial would silently hand this Mac
+    /// another thirty days, or take them away.
+    private func trialAndLicence(_ c: Checks) throws {
+        print("\nLicenceStore.publicKey")
+        c.expect(
+            LicenceStore.publicKey != nil, true,
+            "the embedded key parses — a mistyped constant fails here, not on a customer's Mac")
+
+        // The same licence quill's selftest uses, signed by aviary/licence
+        // with the one private key. A bundle covers both apps, and this is the
+        // check that proves parrot honours a licence sold for the pair.
+        let real = """
+            ----- BEGIN PATRONUM LICENCE -----
+            eyJ2IjoxLCJpZCI6IlBRLVRFU1QtMDAwMS0wMDAxIiwibmFtZSI6IlRlc3QgQnV5ZXIiLCJlbWFpbCI6InRlc3RAZXhhbXBsZS5jb20iLCJwcm9kdWN0cyI6WyJxdWlsbCIsInBhcnJvdCJdLCJlZGl0aW9uIjoicHJvIiwiaXNzdWVkIjoiMjAyNi0wOS0yMiIsInVwZGF0ZXNVbnRpbCI6IjIwMjctMDktMjIiLCJtYWpvclZlcnNpb24iOjF9
+            .
+            od6Wsx3rFE9fhwrOzDb8J03pttDuTwTY-JbFJQf5a5Zeaj7Pmr_dOjakSeO41GvM3_l2f5bgzvrTqNUIy5BCAw
+            ----- END PATRONUM LICENCE -----
+            """
+
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("parrot-licence-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        setenv("PARROT_LICENCE", dir.appendingPathComponent("licence.txt").path, 1)
+        defer { unsetenv("PARROT_LICENCE") }
+
+        print("\nLicenceStore.save")
+        c.expect(LicenceStore.licence(), nil, "nothing stored is no licence")
+        let saved = try LicenceStore.save(real)
+        c.expect(saved.covers("parrot"), true, "a bundle licence covers this half too")
+        c.expect(
+            LicenceStore.product, "parrot",
+            "and this build asks about itself, not about the other app")
+
+        print("\nTrial")
+        setenv("PARROT_TRIAL", dir.appendingPathComponent("trial").path, 1)
+        setenv("PARROT_TRIAL_SERVICE", "com.patronum.parrot.selftest", 1)
+        defer {
+            Trial.erase()
+            unsetenv("PARROT_TRIAL")
+            unsetenv("PARROT_TRIAL_SERVICE")
+        }
+        Trial.erase()
+        c.expect(Trial.started(), nil, "a Mac that has never run parrot has no trial")
+        let start = Trial.startIfNeeded()
+        c.expect(Trial.startIfNeeded(now: start.addingTimeInterval(86_400)), start,
+                 "opening it again does not restart the clock")
+
+        print("\nEntitlement")
+        c.expect(LicenceStore.entitlement(now: start), .pro, "a licence outranks the trial")
+        try LicenceStore.remove()
+        c.expect(
+            LicenceStore.entitlement(now: start.addingTimeInterval(86_400)),
+            .trial(daysLeft: 29), "without one, the trial with its days left")
+        c.expect(
+            LicenceStore.entitlement(now: start.addingTimeInterval(40 * 86_400)), .free,
+            "and after it, the free tier — not a lockout")
+
+        print("\nProFeature")
+        c.expect(
+            ProFeature.allCases.allSatisfy { !$0.label.isEmpty && !$0.blurb.isEmpty }, true,
+            "every Pro feature can say what it is, since the licence pane lists them")
     }
 
     private func updaterRelaunchOwnership(_ c: Checks) {

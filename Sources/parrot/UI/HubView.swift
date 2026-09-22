@@ -16,6 +16,7 @@ struct HubView: View {
         case general = "General"
         case dictation = "Dictation"
         case model = "Model"
+        case licence = "Licence"
         case about = "About"
 
         var id: String { rawValue }
@@ -25,6 +26,7 @@ struct HubView: View {
             case .general: return "gearshape"
             case .dictation: return "mic"
             case .model: return "waveform"
+            case .licence: return "key"
             case .about: return "info.circle"
             }
         }
@@ -109,6 +111,7 @@ struct HubView: View {
                 case .general: GeneralPane(appearance: $appearance)
                 case .dictation: DictationPane(menuBar: menuBar)
                 case .model: ModelPane(menuBar: menuBar)
+                case .licence: LicencePane()
                 case .about: AboutPane()
                 }
             }
