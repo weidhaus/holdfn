@@ -30,7 +30,6 @@ final class MenuBarController: NSObject {
     private let statusItem: NSStatusItem
     private let stateLabel: NSMenuItem
     private let modelLabel: NSMenuItem
-    private let loginItem: NSMenuItem
     private let updateItem: NSMenuItem
     private var settings: Settings
     private var isRecording = false
@@ -43,10 +42,7 @@ final class MenuBarController: NSObject {
     /// clear a warning label.
     var onRecheck: (() -> Bool)?
 
-    private let hotkeyMenu = NSMenu()
-    private let modelMenu = NSMenu()
     private let deviceMenu = NSMenu()
-    private let micMenu = NSMenu()
 
     /// Idle presets offered in the menu, in seconds. `nil` means always on.
     private static let micPresets: [(title: String, idle: Double?, always: Bool)] = [
@@ -69,7 +65,6 @@ final class MenuBarController: NSObject {
 
         modelLabel = NSMenuItem(title: "", action: nil, keyEquivalent: "")
 
-        loginItem = NSMenuItem(title: "Open at Login", action: nil, keyEquivalent: "")
         updateItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         updateItem.isHidden = true
 
@@ -80,60 +75,43 @@ final class MenuBarController: NSObject {
         modelLabel.isEnabled = false
         menu.addItem(modelLabel)
 
-        loginItem.action = #selector(loginItemToggled)
         updateItem.action = #selector(checkForUpdatesClicked)
         updateItem.target = self
 
         menu.addItem(.separator())
 
-        let hotkeyItem = NSMenuItem(title: "Push-to-talk key", action: nil, keyEquivalent: "")
-        hotkeyItem.submenu = hotkeyMenu
-        menu.addItem(hotkeyItem)
-
-        let modelItem = NSMenuItem(title: "Model", action: nil, keyEquivalent: "")
-        modelItem.submenu = modelMenu
-        menu.addItem(modelItem)
-
+        // The microphone stays: devices come and go, and picking the wrong
+        // one is discovered mid-sentence. Everything set once — the key, the
+        // model, how long the mic stays open, startup, updates — is in the
+        // window, where there is room to say what it does.
         let deviceItem = NSMenuItem(title: "Microphone", action: nil, keyEquivalent: "")
         deviceItem.submenu = deviceMenu
         menu.addItem(deviceItem)
 
-        let micItem = NSMenuItem(title: "Keep mic open", action: nil, keyEquivalent: "")
-        micItem.submenu = micMenu
-        menu.addItem(micItem)
-
         menu.addItem(.separator())
 
+        // The recovery path for a take that landed in the wrong window. It is
+        // the one thing here that is urgent.
         let copyLast = NSMenuItem(
             title: "Copy Last Transcript", action: #selector(copyLastClicked), keyEquivalent: "")
         copyLast.target = self
         menu.addItem(copyLast)
 
-        let openConfig = NSMenuItem(
-            title: "Open Config File…", action: #selector(openConfigClicked), keyEquivalent: "")
-        openConfig.target = self
-        menu.addItem(openConfig)
+        menu.addItem(.separator())
 
-        loginItem.target = self
+        // Still in the menu rather than only in the window: an available
+        // update is news, and news belongs where it will be seen.
         menu.addItem(updateItem)
-        menu.addItem(loginItem)
 
-        let updates = NSMenuItem(
-            title: "Check for Updates…", action: #selector(checkForUpdatesClicked),
-            keyEquivalent: "")
-        updates.target = self
-        menu.addItem(updates)
-
-        let notices = NSMenuItem(
-            title: "Acknowledgements…", action: #selector(showNoticesClicked),
-            keyEquivalent: "")
-        notices.target = self
-        menu.addItem(notices)
+        let settingsItem = NSMenuItem(
+            title: "Settings…", action: #selector(settingsClicked), keyEquivalent: ",")
+        settingsItem.target = self
+        menu.addItem(settingsItem)
 
         menu.addItem(.separator())
 
         let quit = NSMenuItem(
-            title: "Quit parrot",
+            title: "Quit Parrot",
             action: #selector(quitClicked),
             keyEquivalent: "q"
         )
@@ -146,7 +124,54 @@ final class MenuBarController: NSObject {
         rebuildSubmenus()
         refreshStateLabel()
         refreshModelLabel()
-        refreshLoginItem()
+    }
+
+    // MARK: - What the hub window changes
+
+    /// Read by the settings window. The menu owns this state because the
+    /// daemon hands it here at startup; the window borrows it rather than
+    /// keeping a second copy that can disagree.
+    var current: Settings { settings }
+
+    /// Not private, because the hub window offers the same choices. Each one
+    /// writes the config file *and* tells the daemon, which is the part a
+    /// window writing straight to Config would miss — the setting would
+    /// survive a restart and do nothing until then.
+    static var micPresetTitles: [String] { micPresets.map(\.title) }
+
+    /// Which preset the current settings correspond to, or nil for a value
+    /// that was typed into the config file by hand.
+    var micPresetIndex: Int? {
+        Self.micPresets.firstIndex { preset in
+            preset.always ? settings.alwaysOn
+                : (!settings.alwaysOn && preset.idle == settings.idleSeconds)
+        }
+    }
+
+    func choose(hotkey key: Hotkey) {
+        guard key != settings.hotkey else { return }
+        settings.hotkey = key
+        persist("hotkey", key.name)
+        applyChange()
+    }
+
+    func choose(micPreset index: Int) {
+        guard Self.micPresets.indices.contains(index) else { return }
+        let preset = Self.micPresets[index]
+        settings.alwaysOn = preset.always
+        if let idle = preset.idle { settings.idleSeconds = idle }
+        persist("mic_always_on", preset.always)
+        if let idle = preset.idle { persist("mic_idle", idle) }
+        applyChange()
+    }
+
+    func choose(modelID id: String) {
+        guard id != settings.modelID, let model = ModelRegistry.find(id) else { return }
+        settings.modelID = id
+        persist("model", id)
+        rebuildSubmenus()
+        setModelLoading(model.displayName)
+        onModelChange?(model)
     }
 
     // MARK: - Submenus
@@ -160,30 +185,6 @@ final class MenuBarController: NSObject {
     private var deviceMissing = false
 
     private func rebuildSubmenus() {
-        hotkeyMenu.removeAllItems()
-        for key in Hotkey.all {
-            let item = NSMenuItem(
-                title: key.name, action: #selector(hotkeyPicked(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = key.name
-            item.state = key == settings.hotkey ? .on : .off
-            hotkeyMenu.addItem(item)
-        }
-
-        modelMenu.removeAllItems()
-        for model in ModelRegistry.shared {
-            let size = model.sizeMB >= 1000
-                ? String(format: "%.1f GB", Double(model.sizeMB) / 1000)
-                : "\(model.sizeMB) MB"
-            let item = NSMenuItem(
-                title: "\(model.displayName)  ·  \(size)",
-                action: #selector(modelPicked(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = model.id
-            item.state = model.id == settings.modelID ? .on : .off
-            modelMenu.addItem(item)
-        }
-
         deviceMenu.removeAllItems()
         let systemDefault = NSMenuItem(
             title: "System default", action: #selector(devicePicked(_:)), keyEquivalent: "")
@@ -220,69 +221,10 @@ final class MenuBarController: NSObject {
             forget.representedObject = ""
             deviceMenu.addItem(forget)
         }
-
-        micMenu.removeAllItems()
-        for (index, preset) in Self.micPresets.enumerated() {
-            let item = NSMenuItem(
-                title: preset.title, action: #selector(micPresetPicked(_:)), keyEquivalent: "")
-            item.target = self
-            item.tag = index
-            let matches =
-                preset.always
-                ? settings.alwaysOn
-                : (!settings.alwaysOn && preset.idle == settings.idleSeconds)
-            item.state = matches ? .on : .off
-            micMenu.addItem(item)
-        }
     }
 
     // MARK: - Actions
 
-    @objc private func hotkeyPicked(_ sender: NSMenuItem) {
-        guard let name = sender.representedObject as? String,
-            let key = Hotkey.named(name), key != settings.hotkey
-        else { return }
-        settings.hotkey = key
-        persist("hotkey", key.name)
-        applyChange()
-    }
-
-    @objc private func modelPicked(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String, id != settings.modelID,
-            let model = ModelRegistry.find(id)
-        else { return }
-        settings.modelID = id
-        persist("model", id)
-        rebuildSubmenus()
-        // The daemon calls back once it has actually loaded; until then the
-        // old model stays in use rather than leaving takes with nothing.
-        setModelLoading(model.displayName)
-        onModelChange?(model)
-    }
-
-
-    /// Start at login, as a checkbox rather than a command-line flag.
-    ///
-    /// Writing the plist is the whole operation — see LoginItem for why this
-    /// deliberately does not load or unload the running agent.
-    @objc private func loginItemToggled() {
-        do {
-            if LoginItem.isEnabled {
-                try LoginItem.remove()
-            } else {
-                guard let executable = Bundle.main.executablePath else { return }
-                try LoginItem.write(executable: executable)
-            }
-        } catch {
-            FileHandle.standardError.write(Data(
-                "could not change the login item: \(error)\n".utf8))
-        }
-        refreshLoginItem()
-    }
-
-    private func refreshLoginItem() {
-        loginItem.state = LoginItem.isEnabled ? .on : .off
-    }
 
 
     /// Show that an update is waiting. The menu is where it stays visible —
@@ -290,14 +232,6 @@ final class MenuBarController: NSObject {
     func setUpdateAvailable(_ version: String) {
         updateItem.title = "Update to \(version) — Install…"
         updateItem.isHidden = false
-    }
-
-    /// Attribution has to reach the user — Apache-2.0 and CC-BY-4.0 both
-    /// require it — so it is a menu item, not a file in the repository.
-    @objc private func showNoticesClicked() {
-        let dir = FileManager.default.temporaryDirectory
-        guard let url = try? Notices.write(to: dir) else { return }
-        NSWorkspace.shared.open(url)
     }
 
     /// Why the hotkey cannot work, when it cannot.
@@ -465,13 +399,13 @@ final class MenuBarController: NSObject {
         applyChange()
     }
 
-    @objc private func micPresetPicked(_ sender: NSMenuItem) {
-        let preset = Self.micPresets[sender.tag]
-        settings.alwaysOn = preset.always
-        if let idle = preset.idle { settings.idleSeconds = idle }
-        persist("mic_always_on", preset.always)
-        if let idle = preset.idle { persist("mic_idle", idle) }
-        applyChange()
+    @objc private func settingsClicked() {
+        let hub = HubWindowController.shared
+        hub.menuBar = self
+        // Same exit as the menu's own Quit, so ⌘Q in the window and Quit
+        // Parrot in the menu cannot come to mean different things.
+        hub.onQuit = { NSApp.terminate(nil) }
+        hub.show()
     }
 
     @objc private func copyLastClicked() {
@@ -491,15 +425,6 @@ final class MenuBarController: NSObject {
 
     @objc private func checkForUpdatesClicked() {
         Updater.shared.checkForUpdates()
-    }
-
-    @objc private func openConfigClicked() {
-        // Make sure there is something to open — an editor on a missing file
-        // is a worse answer than an empty one.
-        if !FileManager.default.fileExists(atPath: Config.path.path) {
-            try? Config.set("hotkey", to: settings.hotkey.name)
-        }
-        NSWorkspace.shared.open(Config.path)
     }
 
     private func persist(_ key: String, _ value: Any?) {
@@ -543,7 +468,7 @@ final class MenuBarController: NSObject {
 
     private func configureButton() {
         guard let button = statusItem.button else { return }
-        let image = Self.birdImage()
+        let image = Self.parrotImage()
         image?.isTemplate = true
         button.image = image
     }
@@ -563,7 +488,9 @@ final class MenuBarController: NSObject {
     </svg>
     """
 
-    private static func birdImage() -> NSImage? {
+    /// The mark, for the menu bar and the hub's sidebar. Not private, because
+    /// the window draws the same bird — one drawing, one livery.
+    static func parrotImage() -> NSImage? {
         guard let data = birdSVG.data(using: .utf8),
               let image = NSImage(data: data)
         else { return nil }

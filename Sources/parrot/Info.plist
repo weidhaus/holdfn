@@ -33,7 +33,12 @@
     <key>CFBundleIdentifier</key>
     <string>com.patronum.parrot</string>
     <key>CFBundleName</key>
-    <string>parrot</string>
+    <string>Parrot</string>
+    <!-- What macOS shows: Notification Center, the Dock, Login Items. The
+         bundle keeps its lowercase filename because that is a path; see
+         quill's docs/naming.md, which covers both apps. -->
+    <key>CFBundleDisplayName</key>
+    <string>Parrot</string>
     <!-- No hotkey is named here on purpose: the push-to-talk key is
          configurable, and this string used to say "the Fn key" to everyone,
          including the people who had changed it. macOS shows this text
