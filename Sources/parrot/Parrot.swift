@@ -101,13 +101,21 @@ struct Run: ParsableCommand {
         let idleSeconds = micIdle ?? Config.double("mic_idle") ?? 30
         let alwaysOn = micAlwaysOn || (Config.bool("mic_always_on") ?? false)
         let wantOverlay = !noOverlay && (Config.bool("overlay") ?? true)
-        let wantPreview = !noPreview && (Config.bool("preview") ?? true)
-        let keepFillers = self.keepFillers || (Config.bool("keep_fillers") ?? false)
+        // Pro, resolved once here rather than at each use, so there is one
+        // place to read to know what this run is allowed to do. The settings
+        // themselves are left alone — a licence arriving later must find the
+        // choices the user already made, not defaults.
+        let pro = LicenceStore.allowsPro
+        let wantPreview = pro && !noPreview && (Config.bool("preview") ?? true)
+        // Free keeps the fillers, because removing them is the Pro half.
+        // Inverted deliberately: `keepFillers` is the opt-out, so unlicensed
+        // has to force it true rather than leave it at its default.
+        let keepFillers = !pro || self.keepFillers || (Config.bool("keep_fillers") ?? false)
         let logTranscripts = self.logTranscripts || (Config.bool("log_transcripts") ?? false)
         let useClipboard = !noClipboard && (Config.bool("clipboard") ?? true)
         let useRecall = !noRecall && (Config.bool("transcript_recall") ?? true)
         let phraseText = stopPhrase ?? Config.string("stop_phrase") ?? "over and out"
-        let wantStopPhrase = !noStopPhrase && !phraseText.isEmpty
+        let wantStopPhrase = pro && !noStopPhrase && !phraseText.isEmpty
 
         guard let key = Hotkey.named(hotkeyName) else {
             FileHandle.standardError.write(Data("unknown hotkey: \(hotkeyName)\n".utf8))
@@ -290,7 +298,7 @@ struct Run: ParsableCommand {
         }
         let preview: StreamingPreview? = wantPreview ? StreamingPreview() : nil
         let phrase: StopPhrase? = wantStopPhrase ? StopPhrase(phraseText) : nil
-        let vocabulary = VocabularyCorrector()
+        let vocabulary = pro ? VocabularyCorrector() : nil
         if let vocabulary {
             FileHandle.standardError.write(Data(
                 "vocabulary: \(vocabulary.count) term(s) from \(VocabularyCorrector.resolvedURL.path)\n"
