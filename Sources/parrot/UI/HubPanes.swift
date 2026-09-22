@@ -238,8 +238,8 @@ struct ModelPane: View {
     @State private var typedKey = ""
     @State private var keySource = OMLXKey.source
     @State private var failure: String?
-    /// Bumped after a removal. `isDownloaded` reads the disk, and nothing
-    /// else would tell the rows to look again.
+    /// Bumped after a removal. `isDownloaded` reads the disk rather than any
+    /// state SwiftUI watches, so something has to say the rows are stale.
     @State private var disk = 0
 
     var body: some View {
@@ -298,8 +298,7 @@ struct ModelPane: View {
     }
 
     private func row(_ model: TranscriptionModel) -> some View {
-        // `disk` is read so removing weights repaints this row.
-        let downloaded = disk >= 0 && model.isDownloaded
+        let downloaded = model.isDownloaded
         return HStack(alignment: .firstTextBaseline, spacing: Studio.Space.m) {
             VStack(alignment: .leading, spacing: 3) {
                 label(model.displayName, chosen: model.id == chosen)
