@@ -237,10 +237,25 @@ struct SelfTest: ParsableCommand {
         let names = Hotkey.all.map(\.name)
         c.expect(Set(names).count, names.count, "every hotkey has a distinct name")
 
-        c.expect(Hotkey.default.supportsShiftLock, true, "fn can be shift-locked")
+        print("\nLatchKey")
         c.expect(
-            Hotkey.named("right-shift")?.supportsShiftLock, false,
-            "a shift hotkey cannot also use shift to lock")
+            Hotkey.default.latchOptions.count, LatchKey.all.count,
+            "fn shares a flag with nothing, so every latch is available")
+        c.expect(
+            Hotkey.named("right-shift")?.latchOptions.contains(LatchKey.named("shift")!), false,
+            "a shift hotkey cannot latch with shift — it would lock the instant it was pressed")
+        c.expect(
+            Hotkey.named("right-option")?.latchOptions.contains(LatchKey.named("option")!), false,
+            "and neither can option with option")
+        c.expect(
+            LatchKey.resolve("control", for: Hotkey.default)?.name, "control",
+            "a stored choice is honoured")
+        c.expect(
+            LatchKey.resolve("shift", for: Hotkey.named("right-shift")!)?.name, "control",
+            "one the hotkey would trip over falls back to the first that works")
+        c.expect(
+            LatchKey.resolve("banana", for: Hotkey.default)?.name, "shift",
+            "and an unknown name falls back rather than turning sticky hold off")
     }
 
     private func hotkeyStateMachine(_ c: Checks) {
@@ -250,16 +265,17 @@ struct SelfTest: ParsableCommand {
 
         // Real macOS flagsChanged events always carry maskNonCoalesced; if a
         // bare `==` ever creeps in where `.contains` belongs, this catches it.
+        let shift = LatchKey.named("shift")!
         let noncoalesced = CGEventFlags(rawValue: 0x100)
         func press(_ h: Hotkey) -> CGEventFlags { [h.flag, noncoalesced] }
         let up: CGEventFlags = noncoalesced
 
         var st = HotkeyMonitor.State()
         c.expect(
-            HotkeyMonitor.step(state: &st, hotkey: ropt, keyCode: 61, flags: press(ropt)),
+            HotkeyMonitor.step(state: &st, hotkey: ropt, latch: shift, keyCode: 61, flags: press(ropt)),
             .pressed, "right-option down starts a take")
         c.expect(
-            HotkeyMonitor.step(state: &st, hotkey: ropt, keyCode: 61, flags: up),
+            HotkeyMonitor.step(state: &st, hotkey: ropt, latch: shift, keyCode: 61, flags: up),
             .released, "right-option up ends it")
         c.expect(st.mode, .idle, "and lands back in idle")
 
@@ -267,7 +283,7 @@ struct SelfTest: ParsableCommand {
         // flag, and must not drive a right-option hotkey.
         st = HotkeyMonitor.State()
         c.expect(
-            HotkeyMonitor.step(state: &st, hotkey: ropt, keyCode: 58, flags: press(lopt)) == nil,
+            HotkeyMonitor.step(state: &st, hotkey: ropt, latch: shift, keyCode: 58, flags: press(lopt)) == nil,
             true, "left-option does not trigger a right-option hotkey")
         c.expect(st.mode, .idle, "and leaves the state untouched")
 
@@ -275,29 +291,53 @@ struct SelfTest: ParsableCommand {
         let fn = Hotkey.default
         st = HotkeyMonitor.State()
         c.expect(
-            HotkeyMonitor.step(state: &st, hotkey: fn, keyCode: 63, flags: press(fn)),
+            HotkeyMonitor.step(state: &st, hotkey: fn, latch: shift, keyCode: 63, flags: press(fn)),
             .pressed, "fn down starts a take")
         c.expect(
-            HotkeyMonitor.step(state: &st, hotkey: fn, keyCode: 63, flags: up),
+            HotkeyMonitor.step(state: &st, hotkey: fn, latch: shift, keyCode: 63, flags: up),
             .released, "fn up ends it")
 
-        // Hands-free: hotkey+shift locks, a later tap ends it.
+        // Sticky hold off, or not licensed: the latch is nil and `.locked`
+        // must be unreachable. This is the gate, so it is checked here rather
+        // than trusted to the caller that passes the nil.
         st = HotkeyMonitor.State()
         _ = HotkeyMonitor.step(
-            state: &st, hotkey: ropt, keyCode: 61, flags: [ropt.flag, .maskShift, noncoalesced])
+            state: &st, hotkey: ropt, latch: nil, keyCode: 61,
+            flags: [ropt.flag, .maskShift, noncoalesced])
+        c.expect(st.mode, .holding, "with no latch, holding shift too is still just a hold")
+        c.expect(
+            HotkeyMonitor.step(state: &st, hotkey: ropt, latch: nil, keyCode: 61, flags: up),
+            .released, "and releasing ends the take as usual")
+
+        // A latch other than shift, since it is a setting now.
+        st = HotkeyMonitor.State()
+        let control = LatchKey.named("control")!
+        _ = HotkeyMonitor.step(
+            state: &st, hotkey: ropt, latch: control, keyCode: 61,
+            flags: [ropt.flag, .maskShift, noncoalesced])
+        c.expect(st.mode, .holding, "shift does not latch when control is the latch key")
+        _ = HotkeyMonitor.step(
+            state: &st, hotkey: ropt, latch: control, keyCode: 61,
+            flags: [ropt.flag, .maskControl, noncoalesced])
+        c.expect(st.mode, .locked, "and control does")
+
+        // Hands-free: hotkey+latch locks, a later tap ends it.
+        st = HotkeyMonitor.State()
+        _ = HotkeyMonitor.step(
+            state: &st, hotkey: ropt, latch: shift, keyCode: 61, flags: [ropt.flag, .maskShift, noncoalesced])
         c.expect(st.mode, .locked, "hotkey with shift held locks the take")
         c.expect(
-            HotkeyMonitor.step(state: &st, hotkey: ropt, keyCode: 61, flags: up) == nil,
+            HotkeyMonitor.step(state: &st, hotkey: ropt, latch: shift, keyCode: 61, flags: up) == nil,
             true, "releasing the hotkey does not end a locked take")
         c.expect(
-            HotkeyMonitor.step(state: &st, hotkey: ropt, keyCode: 61, flags: press(ropt)),
+            HotkeyMonitor.step(state: &st, hotkey: ropt, latch: shift, keyCode: 61, flags: press(ropt)),
             .released, "the next press ends a locked take")
 
         // A release we never saw must not latch the key down forever.
         st = HotkeyMonitor.State()
-        _ = HotkeyMonitor.step(state: &st, hotkey: ropt, keyCode: 61, flags: press(ropt))
+        _ = HotkeyMonitor.step(state: &st, hotkey: ropt, latch: shift, keyCode: 61, flags: press(ropt))
         c.expect(
-            HotkeyMonitor.step(state: &st, hotkey: ropt, keyCode: 56, flags: up),
+            HotkeyMonitor.step(state: &st, hotkey: ropt, latch: shift, keyCode: 56, flags: up),
             .released, "an unrelated event showing the flag clear releases the take")
     }
 

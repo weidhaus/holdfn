@@ -31,6 +31,10 @@ final class MenuBarController: NSObject {
     private let stateLabel: NSMenuItem
     private let modelLabel: NSMenuItem
     private let updateItem: NSMenuItem
+    /// Names the sticky-hold combination. Not a control — the place it is set
+    /// is the window — but the shortcut is unguessable without being told,
+    /// which is how this feature shipped for months with nobody using it.
+    private let stickyHint = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private var settings: Settings
     private var isRecording = false
     private var blocked: Blocked?
@@ -87,6 +91,9 @@ final class MenuBarController: NSObject {
         let deviceItem = NSMenuItem(title: "Microphone", action: nil, keyEquivalent: "")
         deviceItem.submenu = deviceMenu
         menu.addItem(deviceItem)
+
+        stickyHint.isEnabled = false
+        menu.addItem(stickyHint)
 
         menu.addItem(.separator())
 
@@ -155,6 +162,27 @@ final class MenuBarController: NSObject {
         applyChange()
     }
 
+    /// Sticky hold: on or off, and which key latches.
+    ///
+    /// Stored even when the feature is not licensed, so the choice is still
+    /// there when a licence arrives — a setting that silently resets on
+    /// purchase is its own support email.
+    func chooseLatch(enabled: Bool, key: String?) {
+        persist("sticky_hold", enabled)
+        if let key { persist("latch_key", key) }
+        applyChange()
+    }
+
+    /// Say what latches a take, or say nothing at all when it cannot.
+    private func refreshStickyHint() {
+        guard LicenceStore.allowsPro, let latch = Config.latch(for: settings.hotkey) else {
+            stickyHint.isHidden = true
+            return
+        }
+        stickyHint.isHidden = false
+        stickyHint.title = "Hold \(settings.hotkey.name) + \(latch.name) to keep talking"
+    }
+
     func choose(micPreset index: Int) {
         guard Self.micPresets.indices.contains(index) else { return }
         let preset = Self.micPresets[index]
@@ -185,6 +213,9 @@ final class MenuBarController: NSObject {
     private var deviceMissing = false
 
     private func rebuildSubmenus() {
+        // Runs on every menu open and after every change, which is exactly
+        // when the hint can have gone stale.
+        refreshStickyHint()
         deviceMenu.removeAllItems()
         let systemDefault = NSMenuItem(
             title: "System default", action: #selector(devicePicked(_:)), keyEquivalent: "")
