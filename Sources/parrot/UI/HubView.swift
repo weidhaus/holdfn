@@ -36,6 +36,10 @@ struct HubView: View {
 
     @State private var pane: Pane = .general
     @State private var appearance = AppearanceMode.named(Config.string("appearance"))
+    /// Bumped when the theme changes. Studio's colours are static lookups
+    /// rather than observable state, so nothing else would tell SwiftUI that
+    /// every accent in the window is now a different colour.
+    @State private var themeGeneration = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -50,6 +54,7 @@ struct HubView: View {
         .background(Studio.surface)
         .tint(Studio.accentInk)
         .preferredColorScheme(appearance.colorScheme)
+        .id(themeGeneration)
     }
 
     private var sidebar: some View {
@@ -110,7 +115,8 @@ struct HubView: View {
                         .foregroundStyle(Studio.textPrimary)
                 }
                 switch pane {
-                case .general: GeneralPane(appearance: $appearance)
+                case .general:
+                    GeneralPane(appearance: $appearance) { themeGeneration += 1 }
                 case .dictation: DictationPane(menuBar: menuBar)
                 case .vocabulary: VocabularyPane()
                 case .model: ModelPane(menuBar: menuBar)

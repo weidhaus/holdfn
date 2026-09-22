@@ -5,6 +5,11 @@ import SwiftUI
 
 struct GeneralPane: View {
     @Binding var appearance: AppearanceMode
+    /// Studio's colours are read at each lookup, so the window only repaints
+    /// when something tells it to. This is that something.
+    let onThemeChange: () -> Void
+
+    @State private var theme = Config.string("theme") ?? Studio.Theme.ocean.id
 
     @State private var launchAtLogin = LoginItem.isEnabled
     @State private var commandQQuits = Config.commandQQuits()
@@ -18,6 +23,30 @@ struct GeneralPane: View {
             ) {
                 Toggle("Open Parrot at login", isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { setLoginItem() }
+            }
+
+            HubSection(
+                title: "Theme",
+                note: "Only the accent changes. The greys are the material the app is made of; swapping those would make five apps rather than one in five moods."
+            ) {
+                Picker("Theme", selection: $theme) {
+                    ForEach(Studio.Theme.all) { option in
+                        Label {
+                            Text(option.label)
+                        } icon: {
+                            Image(systemName: "circle.fill")
+                                .foregroundStyle(Color(hex: option.fill))
+                        }
+                        .tag(option.id)
+                    }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+                .onChange(of: theme) {
+                    Studio.current = Studio.Theme.named(theme)
+                    try? Config.set("theme", to: theme)
+                    onThemeChange()
+                }
             }
 
             HubSection(title: "Appearance") {

@@ -237,6 +237,26 @@ struct SelfTest: ParsableCommand {
         let names = Hotkey.all.map(\.name)
         c.expect(Set(names).count, names.count, "every hotkey has a distinct name")
 
+        print("\nStudio.Theme")
+        c.expect(Studio.Theme.named(nil).id, "ocean", "no theme stored is parrot's own")
+        c.expect(Studio.Theme.named("banana").id, "ocean", "and so is a name that no longer exists")
+        c.expect(Studio.Theme.named("amber").id, "amber", "a stored one is honoured")
+        c.expect(
+            Studio.Theme.all.first?.id, "ocean",
+            "and the app's own colour is offered first")
+        func luminance(_ hex: UInt32) -> Double {
+            let r = Double((hex >> 16) & 0xFF) / 255
+            let g = Double((hex >> 8) & 0xFF) / 255
+            let b = Double(hex & 0xFF) / 255
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b
+        }
+        c.expect(
+            Studio.Theme.all.allSatisfy { luminance($0.inkLight) < 0.4 }, true,
+            "every light-mode ink is dark enough to read on a pale surface")
+        c.expect(
+            Studio.Theme.all.allSatisfy { luminance($0.inkDark) > 0.6 }, true,
+            "and every dark-mode ink is light enough to read on graphite")
+
         print("\nLatchKey")
         c.expect(
             Hotkey.default.latchOptions.count, LatchKey.all.count,
