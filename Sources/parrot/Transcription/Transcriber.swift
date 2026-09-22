@@ -16,6 +16,8 @@ enum TranscriberFactory {
             return WhisperKitTranscriber(model: model)
         case .parakeet:
             return ParakeetTranscriber(model: model)
+        case .omlx:
+            return OMLXTranscriber(model: model)
         }
     }
 }

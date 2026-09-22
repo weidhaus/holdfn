@@ -440,11 +440,19 @@ final class AudioCapture: @unchecked Sendable {
     }
 }
 
-// MARK: - WAV writer (for debugging M3 captures)
+// MARK: - WAV writer
 
 enum WAVWriter {
     /// Write Float32 mono samples as 16-bit PCM WAV to `path`.
     static func write(samples: [Float], sampleRate: Int, to path: String) throws {
+        try data(samples: samples, sampleRate: sampleRate)
+            .write(to: URL(fileURLWithPath: path))
+    }
+
+    /// The same bytes without a file. A take posted to an oMLX server never
+    /// needs to touch the disk, and writing it out only to read it back would
+    /// leave a copy of someone's dictation in a temporary directory.
+    static func data(samples: [Float], sampleRate: Int) -> Data {
         let bytesPerSample = 2
         let dataSize = samples.count * bytesPerSample
 
@@ -469,7 +477,7 @@ enum WAVWriter {
             data.append(uint16LE(UInt16(bitPattern: i)))
         }
 
-        try data.write(to: URL(fileURLWithPath: path))
+        return data
     }
 
     private static func uint32LE(_ v: UInt32) -> Data {

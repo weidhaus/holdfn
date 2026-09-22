@@ -55,7 +55,15 @@ enum ModelRegistry {
     ]
 
     static func find(_ id: String) -> TranscriptionModel? {
-        shared.first { $0.id == id }
+        // Resolved from the id alone, without asking the server. Startup
+        // reads the stored model before anything is known to be reachable,
+        // and a nil here means "unknown model" and exits.
+        if let name = OMLX.name(in: id) {
+            return TranscriptionModel(
+                id: id, displayName: name, engine: .omlx, whisperKitID: nil, sizeMB: 0,
+                languages: ["multi"], recommended: false)
+        }
+        return shared.first { $0.id == id }
     }
 
     static func recommended() -> TranscriptionModel? {

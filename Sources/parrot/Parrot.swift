@@ -247,7 +247,7 @@ struct Run: ParsableCommand {
                 await MainActor.run { menuBar?.setModel(warmingID) }
             } catch {
                 FileHandle.standardError.write(Data(
-                    "model \(warmingID) failed to load: \(error)\n".utf8))
+                    "model \(warmingID) failed to load: \(error.localizedDescription)\n".utf8))
                 await MainActor.run { menuBar?.setModel(warmingID, failed: true) }
             }
         }
@@ -264,7 +264,7 @@ struct Run: ParsableCommand {
                     await MainActor.run { menuBar?.setModel(model.id) }
                 } catch {
                     FileHandle.standardError.write(Data(
-                        "model \(model.id) failed to load: \(error)\n".utf8))
+                        "model \(model.id) failed to load: \(error.localizedDescription)\n".utf8))
                     await MainActor.run {
                         menuBar?.setModel(transcribers.modelID, failed: true)
                     }
