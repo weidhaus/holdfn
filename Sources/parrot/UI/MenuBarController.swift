@@ -124,6 +124,12 @@ final class MenuBarController: NSObject {
         updates.target = self
         menu.addItem(updates)
 
+        let notices = NSMenuItem(
+            title: "Acknowledgements…", action: #selector(showNoticesClicked),
+            keyEquivalent: "")
+        notices.target = self
+        menu.addItem(notices)
+
         menu.addItem(.separator())
 
         let quit = NSMenuItem(
@@ -284,6 +290,14 @@ final class MenuBarController: NSObject {
     func setUpdateAvailable(_ version: String) {
         updateItem.title = "Update to \(version) — Install…"
         updateItem.isHidden = false
+    }
+
+    /// Attribution has to reach the user — Apache-2.0 and CC-BY-4.0 both
+    /// require it — so it is a menu item, not a file in the repository.
+    @objc private func showNoticesClicked() {
+        let dir = FileManager.default.temporaryDirectory
+        guard let url = try? Notices.write(to: dir) else { return }
+        NSWorkspace.shared.open(url)
     }
 
     /// Why the hotkey cannot work, when it cannot.
