@@ -31,6 +31,7 @@ final class MenuBarController: NSObject {
     private let stateLabel: NSMenuItem
     private let modelLabel: NSMenuItem
     private let loginItem: NSMenuItem
+    private let updateItem: NSMenuItem
     private var settings: Settings
     private var isRecording = false
     private var blocked: Blocked?
@@ -69,6 +70,8 @@ final class MenuBarController: NSObject {
         modelLabel = NSMenuItem(title: "", action: nil, keyEquivalent: "")
 
         loginItem = NSMenuItem(title: "Open at Login", action: nil, keyEquivalent: "")
+        updateItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        updateItem.isHidden = true
 
         // Every stored property is set; the menu items below take `self` as
         // their target, which is only legal once super.init has run.
@@ -78,6 +81,8 @@ final class MenuBarController: NSObject {
         menu.addItem(modelLabel)
 
         loginItem.action = #selector(loginItemToggled)
+        updateItem.action = #selector(checkForUpdatesClicked)
+        updateItem.target = self
 
         menu.addItem(.separator())
 
@@ -110,6 +115,7 @@ final class MenuBarController: NSObject {
         menu.addItem(openConfig)
 
         loginItem.target = self
+        menu.addItem(updateItem)
         menu.addItem(loginItem)
 
         let updates = NSMenuItem(
@@ -270,6 +276,14 @@ final class MenuBarController: NSObject {
 
     private func refreshLoginItem() {
         loginItem.state = LoginItem.isEnabled ? .on : .off
+    }
+
+
+    /// Show that an update is waiting. The menu is where it stays visible —
+    /// a notification is a moment, this is a state.
+    func setUpdateAvailable(_ version: String) {
+        updateItem.title = "Update to \(version) — Install…"
+        updateItem.isHidden = false
     }
 
     /// Why the hotkey cannot work, when it cannot.
