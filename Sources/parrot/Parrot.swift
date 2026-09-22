@@ -76,6 +76,19 @@ struct Run: ParsableCommand {
         try MainActor.assumeIsolated { try runMain() }
     }
 
+
+    /// Another copy of this same app, already running.
+    ///
+    /// Launch Services only lists processes started from the bundle, so a
+    /// terminal-run binary neither counts nor is counted — which is what makes
+    /// this safe to check on every start.
+    static func otherRunningInstance() -> pid_t? {
+        guard let id = Bundle.main.bundleIdentifier else { return nil }
+        return NSRunningApplication.runningApplications(withBundleIdentifier: id)
+            .map(\.processIdentifier)
+            .first { $0 != getpid() }
+    }
+
     @MainActor
     private func runMain() throws {
         // Resolution order for every setting: flag > config file > default.
@@ -112,6 +125,15 @@ struct Run: ParsableCommand {
             // off, or a USB mic unplugged, must not stop parrot starting —
             // keep the preference so it is used again when it reappears.
             deviceUID = AudioDevices.find(query)?.uid ?? query
+        }
+
+        // One menu bar, one hotkey tap. Launching a second copy beside the
+        // LaunchAgent one puts two icons up and registers two event taps for
+        // the same key.
+        if let running = Self.otherRunningInstance() {
+            FileHandle.standardError.write(Data(
+                "parrot is already running (pid \(running)) — leaving it alone\n".utf8))
+            throw ExitCode(0)
         }
 
         if !skipDoctor {
