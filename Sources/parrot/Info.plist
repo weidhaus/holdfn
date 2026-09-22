@@ -2,52 +2,27 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <!-- Required for notarization, and Sparkle compares CFBundleVersion to
-         decide what is newer — it must increase with every release, even when
-         the marketing version does not. Both live here rather than in
-         Install.swift so the bare binary and the .app agree. -->
-    <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
-    <key>CFBundleVersion</key>
-    <string>8</string>
-    <!-- Sparkle. The feed and the disk images live in a public repository
-         because both of these are private: an update check cannot carry
-         credentials. SUPublicEDKey is the public half of a key whose private
-         half is in the release machine's keychain — an appcast entry signed
-         with anything else is refused, so a tampered feed cannot install
-         anything. -->
-    <key>SUFeedURL</key>
-    <string>https://raw.githubusercontent.com/weidhaus/downloads/main/parrot/appcast.xml</string>
-    <key>SUPublicEDKey</key>
-    <string>ZuERCJRtOHNR5I6hBPDQNaJ4yRJeqMMcFw6cTqiZ7qU=</string>
-    <!-- Checked daily, and never without being asked first: SUEnableAutomaticChecks
-         is deliberately absent so Sparkle prompts on first run rather than
-         reaching out to the network on behalf of an app that promises not to. -->
-    <key>SUScheduledCheckInterval</key>
-    <integer>86400</integer>
-    <!-- Sparkle copies this into the appcast as minimumSystemVersion. Absent,
-         generate_appcast defaulted to 12.0, so the feed offered updates to
-         Macs that cannot run the app. Keep it equal to Package.swift. -->
-    <key>LSMinimumSystemVersion</key>
-    <string>14.0</string>
-    <key>CFBundleIdentifier</key>
-    <string>com.patronum.parrot</string>
-    <key>CFBundleName</key>
-    <string>Parrot</string>
-    <!-- What macOS shows: Notification Center, the Dock, Login Items. The
-         bundle keeps its lowercase filename because that is a path; see
-         quill's docs/naming.md, which covers both apps. -->
-    <key>CFBundleDisplayName</key>
-    <string>Parrot</string>
-    <!-- No hotkey is named here on purpose: the push-to-talk key is
-         configurable, and this string used to say "the Fn key" to everyone,
-         including the people who had changed it. macOS shows this text
-         verbatim, so it has to be true for every configuration. -->
-    <key>NSMicrophoneUsageDescription</key>
-    <string>parrot records your microphone while you hold the push-to-talk key so it can transcribe your dictation. Audio never leaves this Mac.</string>
-    <!-- Without this, the prompt users most need explained arrives with
-         macOS's generic wording and no reason at all. -->
-    <key>NSInputMonitoringUsageDescription</key>
-    <string>parrot watches for the push-to-talk key so dictation can start while you work in another app. It reads no other keystrokes, and nothing leaves this Mac.</string>
+	<key>CFBundleDisplayName</key>
+	<string>Parrot</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.patronum.parrot</string>
+	<key>CFBundleName</key>
+	<string>Parrot</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.1.0</string>
+	<key>CFBundleVersion</key>
+	<string>9</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>NSInputMonitoringUsageDescription</key>
+	<string>parrot watches for the push-to-talk key so dictation can start while you work in another app. It reads no other keystrokes, and nothing leaves this Mac.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>parrot records your microphone while you hold the push-to-talk key so it can transcribe your dictation. Audio never leaves this Mac.</string>
+	<key>SUFeedURL</key>
+	<string>https://raw.githubusercontent.com/weidhaus/downloads/main/parrot/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>ZuERCJRtOHNR5I6hBPDQNaJ4yRJeqMMcFw6cTqiZ7qU=</string>
+	<key>SUScheduledCheckInterval</key>
+	<integer>86400</integer>
 </dict>
 </plist>
