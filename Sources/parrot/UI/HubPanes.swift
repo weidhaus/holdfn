@@ -93,6 +93,8 @@ struct DictationPane: View {
 
     @State private var hotkey: String = ""
     @State private var micPreset: Int = -1
+    @State private var sticky = Config.bool("sticky_hold") ?? true
+    @State private var latch: String = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: Studio.Space.xl) {
@@ -110,6 +112,27 @@ struct DictationPane: View {
                     .labelsHidden()
                     .onChange(of: hotkey) {
                         if let key = Hotkey.named(hotkey) { menuBar.choose(hotkey: key) }
+                    }
+                }
+
+                HubSection(title: "Sticky hold") {
+                    if LicenceStore.allowsPro {
+                        Toggle("Latch a take with a second key", isOn: $sticky)
+                            .onChange(of: sticky) { applyLatch(menuBar) }
+                        Picker("Latch key", selection: $latch) {
+                            ForEach(latchOptions, id: \.name) { key in
+                                Text(key.name).tag(key.name)
+                            }
+                        }
+                        .pickerStyle(.inline)
+                        .labelsHidden()
+                        .disabled(!sticky)
+                        .onChange(of: latch) { applyLatch(menuBar) }
+                        hubNote("Hold the push-to-talk key and tap this one: the microphone stays open after you let go. Tap the push-to-talk key again to finish, or say the stop phrase.")
+                    } else {
+                        ProLocked(
+                            feature: .stickyHold,
+                            note: "Without it, dictation works exactly as it does now — the key is held for the length of a take.")
                     }
                 }
 
@@ -139,7 +162,26 @@ struct DictationPane: View {
         .onAppear {
             hotkey = menuBar?.current.hotkey.name ?? ""
             micPreset = menuBar?.micPresetIndex ?? -1
+            latch = resolvedLatch?.name ?? ""
         }
+        .onChange(of: hotkey) {
+            // The hotkey decides which latches are legal, so a change here can
+            // invalidate the chosen one.
+            latch = resolvedLatch?.name ?? ""
+        }
+    }
+
+    /// Latches this hotkey can actually use. A key cannot latch itself.
+    private var latchOptions: [LatchKey] {
+        (Hotkey.named(hotkey) ?? .default).latchOptions
+    }
+
+    private var resolvedLatch: LatchKey? {
+        LatchKey.resolve(Config.string("latch_key"), for: Hotkey.named(hotkey) ?? .default)
+    }
+
+    private func applyLatch(_ menuBar: MenuBarController) {
+        menuBar.chooseLatch(enabled: sticky, key: latch.isEmpty ? nil : latch)
     }
 
     @ViewBuilder

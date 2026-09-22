@@ -51,6 +51,16 @@ enum Config {
 
     static func bool(_ key: String) -> Bool? { load()?[key] as? Bool }
 
+    /// Sticky hold: the latch key, and whether it is on at all.
+    ///
+    /// Resolved together because a latch the current hotkey shares a flag with
+    /// would lock the instant the take began — `LatchKey.resolve` refuses
+    /// those, and nil here means the state machine can never reach `.locked`.
+    static func latch(for hotkey: Hotkey) -> LatchKey? {
+        guard bool("sticky_hold") ?? true else { return nil }
+        return LatchKey.resolve(string("latch_key"), for: hotkey)
+    }
+
     /// What ⌘Q does while the hub window is open.
     ///
     /// Defaults to closing the window, because parrot is a push-to-talk key:

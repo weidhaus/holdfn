@@ -7,9 +7,14 @@ import Foundation
 /// Watches a single modifier key (default: Fn) and emits recording start/stop
 /// edges. Two modes, so callers only ever see start/stop:
 ///   - hold-to-talk: fn down starts, fn up stops (the default)
-///   - lock: fn+shift together locks the mic open hands-free — release
-///     everything and keep talking; the next fn tap stops. Adding shift while
-///     already holding fn upgrades the hold to locked.
+///   - sticky hold: fn plus a latch key locks the mic open hands-free —
+///     release everything and keep talking; the next fn tap stops. Adding the
+///     latch while already holding fn upgrades the hold to locked.
+///
+/// The latch used to be hardwired to shift and was never mentioned anywhere in
+/// the app, so it existed and nobody knew. It is a setting now, and a Pro
+/// feature: `latch` is nil when sticky hold is off or unlicensed, and the
+/// state machine then never reaches `.locked`.
 /// Requires Accessibility permission. If the tap fails to register, callers
 /// will see an error from `start()`.
 final class HotkeyMonitor {
@@ -25,14 +30,26 @@ final class HotkeyMonitor {
             state = State()
         }
     }
+    /// The key that latches a take open, or nil when sticky hold is off.
+    /// Settable live, like `hotkey`.
+    var latch: LatchKey? {
+        didSet {
+            guard latch != oldValue else { return }
+            // A take latched under the old key must not survive the change:
+            // the key that would end it is gone.
+            if state.mode == .locked { state = State() }
+        }
+    }
+
     fileprivate let debug: Bool
     private var onEvent: ((Event) -> Void)?
     fileprivate var tap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private var state = State()
 
-    init(hotkey: Hotkey = .default, debug: Bool = false) {
+    init(hotkey: Hotkey = .default, latch: LatchKey? = nil, debug: Bool = false) {
         self.hotkey = hotkey
+        self.latch = latch
         self.debug = debug
     }
 
@@ -123,6 +140,7 @@ final class HotkeyMonitor {
         let emitted = Self.step(
             state: &state,
             hotkey: hotkey,
+            latch: latch,
             keyCode: event.getIntegerValueField(.keyboardEventKeycode),
             flags: event.flags)
         if let emitted { onEvent?(emitted) }
@@ -140,7 +158,8 @@ final class HotkeyMonitor {
     enum Mode: Equatable { case idle, holding, locked }
 
     static func step(
-        state: inout State, hotkey: Hotkey, keyCode: Int64, flags: CGEventFlags
+        state: inout State, hotkey: Hotkey, latch: LatchKey? = nil, keyCode: Int64,
+        flags: CGEventFlags
     ) -> Event? {
         let wasDown = state.isPressed
 
@@ -154,26 +173,28 @@ final class HotkeyMonitor {
             state.isPressed = false
         }
         let down = state.isPressed
-        let shiftDown = hotkey.supportsShiftLock && flags.contains(.maskShift)
+        // nil latch means sticky hold is off or unlicensed, and `.locked` is
+        // then unreachable — the one place the gate has to hold.
+        let latchDown = latch.map { flags.contains($0.flag) } ?? false
 
         switch state.mode {
         case .idle:
-            // A fresh press starts capture; with shift already down it locks.
+            // A fresh press starts capture; with the latch already down it locks.
             if down, !wasDown {
-                state.mode = shiftDown ? .locked : .holding
+                state.mode = latchDown ? .locked : .holding
                 return .pressed
             }
         case .holding:
-            // Shift arriving mid-hold upgrades to locked — releasing the
+            // The latch arriving mid-hold upgrades to locked — releasing the
             // hotkey will no longer stop the take.
-            if down, shiftDown {
+            if down, latchDown {
                 state.mode = .locked
             } else if !down, wasDown {
                 state.mode = .idle
                 return .released
             }
         case .locked:
-            // Any fresh press (with or without shift) ends the take. The
+            // Any fresh press (with or without the latch) ends the take. The
             // matching release lands in .idle and is ignored.
             if down, !wasDown {
                 state.mode = .idle

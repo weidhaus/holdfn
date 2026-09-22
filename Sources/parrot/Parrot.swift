@@ -187,7 +187,12 @@ struct Run: ParsableCommand {
         // the first one, so nothing reaches the network unannounced.
         Updater.shared.start()
 
-        let monitor = HotkeyMonitor(hotkey: key, debug: debugHotkey)
+        // Sticky hold is a Pro feature, and this is where the gate lands: a
+        // nil latch makes `.locked` unreachable in the state machine, rather
+        // than being checked at each of the places that could reach it.
+        let monitor = HotkeyMonitor(
+            hotkey: key, latch: LicenceStore.allowsPro ? Config.latch(for: key) : nil,
+            debug: debugHotkey)
         let capture = AudioCapture()
         capture.debug = debugHotkey
         capture.preferredDeviceUID = deviceUID
@@ -263,6 +268,9 @@ struct Run: ParsableCommand {
         // ones close the current device so the next take reopens the new one.
         menuBar.onApply = { [weak monitor, weak capture] updated in
             monitor?.hotkey = updated.hotkey
+            // After the hotkey, because the latch depends on which key it is.
+            monitor?.latch = LicenceStore.allowsPro
+                ? Config.latch(for: updated.hotkey) : nil
             guard let capture else { return }
             let deviceChanged = capture.preferredDeviceUID != updated.deviceUID
             let wasAlwaysOn = capture.alwaysOn
