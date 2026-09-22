@@ -154,6 +154,9 @@ struct Run: ParsableCommand {
 
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
+        // Needed before anything can post: without a delegate in place a banner
+        // is accepted and silently never shown.
+        Notifications.prepare()
         // Checks the feed on its own schedule; Sparkle asks permission before
         // the first one, so nothing reaches the network unannounced.
         Updater.shared.start()
@@ -187,6 +190,16 @@ struct Run: ParsableCommand {
         // showed no icon at all for several minutes and looked like a failed
         // install. The transcriber is an actor that warms on demand, so a take
         // started during the download waits for it rather than failing.
+        // A found update is announced in two places on purpose: the menu item
+        // persists until it is installed, the notification is the one moment
+        // the user is likely to notice it.
+        Updater.shared.onUpdateFound = { [weak menuBar] version in
+            menuBar?.setUpdateAvailable(version)
+            notifyUser(
+                title: "parrot \(version) is available",
+                body: "Choose “Update to \(version)” from the parrot menu to install it.")
+        }
+
         let warmingID = chosenModel.id
         menuBar.setModelLoading(chosenModel.displayName)
         Task.detached { [weak menuBar] in
