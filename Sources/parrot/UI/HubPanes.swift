@@ -230,69 +230,279 @@ struct ModelPane: View {
     let menuBar: MenuBarController?
 
     @State private var chosen: String = ""
+    /// Speech models the oMLX server is serving, by the name it answers to.
+    @State private var served: [String] = []
+    @State private var omlxTrouble: String?
+    @State private var omlxLoaded = false
+    @State private var typedHost = Config.omlxHost()?.absoluteString ?? ""
+    @State private var typedKey = ""
+    @State private var keySource = OMLXKey.source
+    @State private var failure: String?
+    /// Bumped after a removal. `isDownloaded` reads the disk, and nothing
+    /// else would tell the rows to look again.
+    @State private var disk = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: Studio.Space.xl) {
-            HubSection(
-                title: "Transcription model",
-                note: "Downloaded once on first use, then run entirely on this Mac. Nothing is sent anywhere, and none of it needs an account or an internet connection afterwards."
-            ) {
-                if let menuBar {
-                    VStack(spacing: 0) {
-                        ForEach(ModelRegistry.shared, id: \.id) { model in
-                            row(model, menuBar: menuBar)
-                            if model.id != ModelRegistry.shared.last?.id {
-                                Divider().overlay(Studio.lineSubtle)
-                            }
-                        }
-                    }
-                } else {
+            if menuBar == nil {
+                HubSection(title: "Transcription model") {
                     Text("The model belongs to the running parrot, which is not this process. Open the settings from the menu bar icon.")
                         .font(.system(size: 12))
                         .foregroundStyle(Studio.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+            } else {
+                builtIn
+                custom
+            }
+            if let failure {
+                Label(failure, systemImage: "exclamationmark.triangle")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Studio.errorInk)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onAppear { chosen = menuBar?.current.modelID ?? "" }
+        .task { await refresh() }
     }
 
-    private func row(_ model: TranscriptionModel, menuBar: MenuBarController) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: Studio.Space.m) {
+    // MARK: - Parrot's own models
+
+    /// Split by family rather than listed flat. Parakeet and Whisper are the
+    /// choice people actually make — one is faster, the other knows more
+    /// languages — and five rows in a row hid that there were two answers.
+    private var builtIn: some View {
+        HubSection(
+            title: "Transcription model",
+            note: "Parakeet is chosen for you and downloads the first time you dictate. Everything here runs on this Mac: nothing is sent anywhere, and none of it needs an account or an internet connection once the weights are down."
+        ) {
+            family("Parakeet", "Fast, and the default. Built for Apple Silicon.", .parakeet)
+            Divider().overlay(Studio.lineSubtle).padding(.vertical, Studio.Space.xs)
+            family("Whisper", "Slower, and better on accents and mixed languages.", .whisperKit)
+        }
+    }
+
+    @ViewBuilder
+    private func family(_ title: String, _ note: String, _ engine: Engine) -> some View {
+        VStack(alignment: .leading, spacing: Studio.Space.xs) {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Studio.textPrimary)
+            Text(note)
+                .font(.system(size: 12))
+                .foregroundStyle(Studio.textSecondary)
+            ForEach(ModelRegistry.shared.filter { $0.engine == engine }, id: \.id) { model in
+                row(model)
+            }
+        }
+    }
+
+    private func row(_ model: TranscriptionModel) -> some View {
+        // `disk` is read so removing weights repaints this row.
+        let downloaded = disk >= 0 && model.isDownloaded
+        return HStack(alignment: .firstTextBaseline, spacing: Studio.Space.m) {
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: Studio.Space.s) {
-                    Text(model.displayName)
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(Studio.textPrimary)
-                    if model.id == chosen {
-                        Text("In use")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(Studio.accentInk)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Studio.accentInk.opacity(0.12), in: Capsule())
-                    }
-                }
-                Text(size(model))
+                label(model.displayName, chosen: model.id == chosen)
+                Text(downloaded ? "\(size(model)) · on this Mac" : "\(size(model)) · not downloaded")
                     .font(.system(size: 12))
                     .foregroundStyle(Studio.textSecondary)
             }
             Spacer(minLength: 0)
             if model.id != chosen {
-                Button("Use") {
-                    menuBar.choose(modelID: model.id)
-                    chosen = model.id
+                // Named for what it actually does. A multi-gigabyte download
+                // should never start behind a button labelled "Use".
+                Button(downloaded ? "Use" : "Download & Use") { choose(model) }
+                if downloaded {
+                    Button("Remove") { remove(model) }
+                        .help("Deletes the weights from this Mac. Choosing it again downloads it again.")
                 }
             }
         }
-        .padding(.vertical, Studio.Space.s)
+        .padding(.vertical, Studio.Space.xs)
+    }
+
+    // MARK: - Somebody else's models
+
+    private var custom: some View {
+        HubSection(
+            title: "Custom models through oMLX",
+            note: onThisMac
+                ? "oMLX is a local inference server for Apple Silicon. Parrot lists whatever speech models it is serving — a Whisper build for your language, or anything else you installed there. Models are added in oMLX's own dashboard, not here."
+                : "Dictation is transcribed by \(OMLX.host.host() ?? "that server"), not on this Mac. It stays off the internet, but it does leave this machine."
+        ) {
+            if omlxLoaded && !served.isEmpty {
+                ForEach(served, id: \.self) { name in
+                    servedRow(name)
+                }
+                Divider().overlay(Studio.lineSubtle).padding(.vertical, Studio.Space.xs)
+            } else if omlxLoaded {
+                Text(omlxTrouble ?? "oMLX is running but serving no speech model. Add one from its dashboard.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Studio.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            serverRow
+            keyRow
+            HStack(spacing: Studio.Space.s) {
+                Button("Get oMLX") {
+                    if let url = URL(string: "https://github.com/jundot/omlx") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+                Button("Open oMLX Dashboard") {
+                    NSWorkspace.shared.open(OMLX.host.appending(path: "/admin"))
+                }
+                .disabled(served.isEmpty && omlxTrouble != nil)
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    private func servedRow(_ name: String) -> some View {
+        let id = OMLX.id(for: name)
+        return HStack(alignment: .firstTextBaseline, spacing: Studio.Space.m) {
+            VStack(alignment: .leading, spacing: 3) {
+                label(name, chosen: id == chosen)
+                Text("served by oMLX")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Studio.textSecondary)
+            }
+            Spacer(minLength: 0)
+            if id != chosen {
+                Button("Use") {
+                    choose(
+                        TranscriptionModel(
+                            id: id, displayName: name, engine: .omlx, whisperKitID: nil,
+                            sizeMB: 0, languages: ["multi"], recommended: false))
+                }
+            }
+        }
+        .padding(.vertical, Studio.Space.xs)
+    }
+
+    private var serverRow: some View {
+        HStack(spacing: Studio.Space.s) {
+            TextField(OMLX.defaultHost.absoluteString, text: $typedHost)
+                .textFieldStyle(.roundedBorder)
+                .frame(maxWidth: 240)
+                .onSubmit(saveHost)
+            Button("Connect", action: saveHost)
+                .disabled(typedHost == (Config.omlxHost()?.absoluteString ?? ""))
+            if Config.omlxHost() != nil {
+                Button("Use This Mac") {
+                    typedHost = ""
+                    saveHost()
+                }
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    /// Only shown when it is needed or already in use. oMLX writes a key into
+    /// its own settings and parrot reads it from there, so for most people
+    /// this row never appears.
+    @ViewBuilder
+    private var keyRow: some View {
+        if keySource != .omlxSettings || !typedKey.isEmpty {
+            HStack(spacing: Studio.Space.s) {
+                SecureField("oMLX API key", text: $typedKey)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 240)
+                Button("Save") {
+                    OMLXKey.store(typedKey)
+                    keySource = OMLXKey.source
+                    Task { await refresh() }
+                }
+                .disabled(typedKey.isEmpty)
+                if keySource == .typed {
+                    Button("Clear") {
+                        OMLXKey.store(nil)
+                        typedKey = ""
+                        keySource = OMLXKey.source
+                        Task { await refresh() }
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    // MARK: -
+
+    private var onThisMac: Bool {
+        let host = OMLX.host.host()
+        return host == "127.0.0.1" || host == "localhost"
+    }
+
+    private func label(_ text: String, chosen isChosen: Bool) -> some View {
+        HStack(spacing: Studio.Space.s) {
+            Text(text)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(Studio.textPrimary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            if isChosen {
+                Text("In use")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Studio.accentInk)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Studio.accentInk.opacity(0.12), in: Capsule())
+            }
+        }
     }
 
     private func size(_ model: TranscriptionModel) -> String {
         model.sizeMB >= 1000
             ? String(format: "%.1f GB", Double(model.sizeMB) / 1000)
             : "\(model.sizeMB) MB"
+    }
+
+    private func choose(_ model: TranscriptionModel) {
+        menuBar?.choose(modelID: model.id)
+        chosen = model.id
+        failure = nil
+    }
+
+    private func remove(_ model: TranscriptionModel) {
+        do {
+            try model.removeWeights()
+            disk += 1
+            failure = nil
+        } catch {
+            failure = "\(model.displayName) could not be removed: \(error.localizedDescription)"
+        }
+    }
+
+    private func saveHost() {
+        let wanted = typedHost.trimmingCharacters(in: .whitespaces)
+        do {
+            if wanted.isEmpty {
+                try Config.remove("omlx_host")
+            } else {
+                guard OMLX.address(wanted) != nil else {
+                    failure = "\(wanted) is not an address oMLX could be at"
+                    return
+                }
+                try Config.set("omlx_host", to: wanted)
+            }
+            failure = nil
+            Task { await refresh() }
+        } catch {
+            failure = "\(error.localizedDescription)"
+        }
+    }
+
+    private func refresh() async {
+        typedHost = Config.omlxHost()?.absoluteString ?? ""
+        do {
+            served = try await OMLX.speechModels()
+            omlxTrouble = nil
+        } catch {
+            served = []
+            omlxTrouble = error.localizedDescription
+        }
+        omlxLoaded = true
     }
 }
 

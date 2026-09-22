@@ -14,7 +14,8 @@ import Foundation
 ///       "keep_fillers": false,
 ///       "log_transcripts": false,
 ///       "clipboard": true,
-///       "transcript_recall": true
+///       "transcript_recall": true,
+///       "omlx_host": "http://127.0.0.1:8000"
 ///     }
 ///
 /// Resolution order for every setting: command-line flag > config file >
@@ -59,6 +60,18 @@ enum Config {
     static func latch(for hotkey: Hotkey) -> LatchKey? {
         guard bool("sticky_hold") ?? true else { return nil }
         return LatchKey.resolve(string("latch_key"), for: hotkey)
+    }
+
+    /// Where oMLX is listening, when it is not on this Mac's default port.
+    ///
+    /// A whole address rather than a port, because the useful case is not a
+    /// moved port — it is a Mac Studio under the desk doing the work for a
+    /// laptop. Worth saying out loud: pointing this somewhere else sends the
+    /// dictation to that machine. It stays off the internet, but "on this
+    /// Mac" becomes "on that one".
+    static func omlxHost() -> URL? {
+        guard let typed = string("omlx_host") else { return nil }
+        return OMLX.address(typed)
     }
 
     /// What ⌘Q does while the hub window is open.

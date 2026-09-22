@@ -32,6 +32,52 @@ struct SelfTest: ParsableCommand {
         shouldDisplay: false
     )
 
+    /// oMLX model ids and server addresses. Both are resolved before
+    /// anything is known to be reachable — at startup, from the config file —
+    /// so getting either wrong stops parrot with "unknown model" or points
+    /// dictation at nowhere.
+    private func omlxIdentifiers(_ c: Checks) {
+        print("\nOMLX.address")
+        func text(_ typed: String) -> String { OMLX.address(typed)?.absoluteString ?? "nil" }
+        c.expect(text("192.168.1.5:8000"), "http://192.168.1.5:8000", "bare host and port gains a scheme")
+        c.expect(text("mac-studio.local:8000"), "http://mac-studio.local:8000", "bonjour name")
+        c.expect(text("https://box.example:443"), "https://box.example:443", "an explicit scheme is kept")
+        c.expect(text("  127.0.0.1:8000  "), "http://127.0.0.1:8000", "surrounding space is trimmed")
+        c.expect(text(""), "nil", "empty is not an address")
+        c.expect(text(":8000"), "nil", "a port with no host is not an address")
+
+        print("\nOMLX model ids")
+        c.expect(OMLX.id(for: "whisper-large-v3"), "omlx:whisper-large-v3", "a served name gains the prefix")
+        c.expect(OMLX.name(in: "omlx:whisper-large-v3"), "whisper-large-v3", "and comes back out of it")
+        c.expect(OMLX.name(in: "parakeet-tdt-0.6b"), nil, "one of parrot's own is not oMLX's")
+        c.expect(OMLX.name(in: "omlx:"), nil, "a prefix with no name is not a model")
+        c.expect(
+            ModelRegistry.find("omlx:whisper-large-v3")?.engine, .omlx,
+            "the registry resolves an oMLX id without asking the server")
+        c.expect(
+            ModelRegistry.find("parakeet-tdt-0.6b")?.engine, .parakeet,
+            "and still resolves parrot's own")
+        c.expect(ModelRegistry.find("nonsense")?.id, nil, "an unknown id is still unknown")
+    }
+
+    /// Where the settings window looks to say whether a model is already
+    /// here. Both paths belong to the libraries that do the downloading, so a
+    /// wrong one reports every model as missing and offers a download that
+    /// finishes instantly.
+    private func modelWeights(_ c: Checks) {
+        print("\nTranscriptionModel.weightsURL")
+        func tail(_ id: String) -> String {
+            guard let url = ModelRegistry.find(id)?.weightsURL else { return "nil" }
+            return url.pathComponents.suffix(3).joined(separator: "/")
+        }
+        c.expect(tail("parakeet-tdt-0.6b"), "FluidAudio/Models/parakeet-tdt-0.6b-v3", "parakeet v3")
+        c.expect(tail("parakeet-tdt-0.6b-v2"), "FluidAudio/Models/parakeet-tdt-0.6b-v2", "parakeet v2")
+        c.expect(
+            tail("whisper-base.en"), "argmaxinc/whisperkit-coreml/openai_whisper-base.en",
+            "whisper by its WhisperKit id")
+        c.expect(tail("omlx:whatever"), "nil", "a served model has no weights on this Mac")
+    }
+
     func run() throws {
         let c = Checks()
         stopPhrase(c)
@@ -49,6 +95,8 @@ struct SelfTest: ParsableCommand {
         loginItemPlist(c)
         updaterRelaunchOwnership(c)
         try trialAndLicence(c)
+        omlxIdentifiers(c)
+        modelWeights(c)
 
         print()
         if c.failures > 0 {

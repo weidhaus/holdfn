@@ -97,9 +97,27 @@ Everything lives in `~/.config/parrot/config.json`. Resolution order is
   "mic_always_on": false,
   "stop_phrase": "over and out",
   "clipboard": true,
-  "transcript_recall": true
+  "transcript_recall": true,
+  "omlx_host": "http://127.0.0.1:8000"
 }
 ```
+
+`omlx_host` is where an oMLX server is listening, for custom models — see
+below. Set it from Parrot → Models rather than by hand; a bare
+`mac-studio.local:8000` works there and the scheme is filled in.
+
+### Models
+
+Parakeet is chosen on first launch and downloads the first time you dictate.
+Whisper is the alternative — slower, better on accents and mixed languages —
+and Parrot → Models switches between the two, says which are already on this
+Mac, and removes the weights of ones you are not using.
+
+Anything beyond those two comes from [oMLX](https://github.com/jundot/omlx), a
+local inference server: Parrot lists the speech models it is serving and can
+dictate through any of them. Models are installed in oMLX's own dashboard, not
+here. Pointing `omlx_host` at another machine is the one setting that sends
+dictation off this Mac — the Models pane says so whenever it is set.
 
 ```sh
 parrot config                  # effective settings, and where each came from
@@ -180,6 +198,7 @@ parrot models list                     # list available models
 parrot models download <id>            # pre-download a model
 parrot --model whisper-large-v3-turbo  # bigger, multilingual, slower first-run
 parrot --model parakeet-tdt-0.6b       # NVIDIA Parakeet TDT v3 via FluidAudio — fast on ANE, 25 languages
+parrot --model omlx:<name>             # a speech model an oMLX server is serving
 parrot --no-overlay                    # disable the bottom-of-screen pill
 parrot --no-preview                    # keep the pill, but without live words
 parrot --hotkey right-option           # use a different push-to-talk key
