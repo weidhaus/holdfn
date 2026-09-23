@@ -11,13 +11,31 @@ struct Hotkey: Sendable, Equatable {
     let keyCode: Int64
     let flag: CGEventFlags
 
+    /// Spelled out because the capturing initializer below removes the
+    /// memberwise one the table still uses.
+    init(name: String, keyCode: Int64, flag: CGEventFlags) {
+        self.name = name
+        self.keyCode = keyCode
+        self.flag = flag
+    }
+
+    /// Keys with familiar names, for the command line and for saying what was
+    /// recorded. Not a list of what parrot accepts: anything the keyboard
+    /// actually sends can be recorded, because a fixed list cannot know what
+    /// is in front of you. fn is the clearest example — macOS synthesises it
+    /// for Apple keyboards only, so on a third-party board it is in this list
+    /// and still unreachable.
     static let all: [Hotkey] = [
         Hotkey(name: "fn", keyCode: 63, flag: .maskSecondaryFn),
         Hotkey(name: "right-option", keyCode: 61, flag: .maskAlternate),
         Hotkey(name: "left-option", keyCode: 58, flag: .maskAlternate),
         Hotkey(name: "right-command", keyCode: 54, flag: .maskCommand),
+        Hotkey(name: "left-command", keyCode: 55, flag: .maskCommand),
         Hotkey(name: "right-control", keyCode: 62, flag: .maskControl),
+        Hotkey(name: "left-control", keyCode: 59, flag: .maskControl),
         Hotkey(name: "right-shift", keyCode: 60, flag: .maskShift),
+        Hotkey(name: "left-shift", keyCode: 56, flag: .maskShift),
+        Hotkey(name: "caps-lock", keyCode: 57, flag: .maskAlphaShift),
     ]
 
     static let `default` = all[0]
@@ -28,6 +46,57 @@ struct Hotkey: Sendable, Equatable {
     }
 
     static var names: String { all.map(\.name).joined(separator: ", ") }
+
+    /// The modifier flags a recorded key can carry. Anything outside this set
+    /// is not a modifier and cannot be held.
+    static let modifierMasks: [CGEventFlags] = [
+        .maskSecondaryFn, .maskAlternate, .maskCommand, .maskControl, .maskShift,
+        .maskAlphaShift,
+    ]
+
+    /// A key the user actually pressed.
+    ///
+    /// Named from the table above when it is one we know, and by its keycode
+    /// when it is not — an extra modifier on someone's keyboard is still a
+    /// perfectly good push-to-talk key, and refusing it because it has no
+    /// name in our source is how a list of six keys ends up not containing
+    /// the one that works on your desk.
+    init(captured keyCode: Int64, flag: CGEventFlags) {
+        self.keyCode = keyCode
+        self.flag = flag
+        self.name =
+            Hotkey.all.first { $0.keyCode == keyCode && $0.flag == flag }?.name
+            ?? "key \(keyCode)"
+    }
+
+    /// Which single modifier a flagsChanged event turned on, or nil.
+    ///
+    /// nil for a release (no modifier left set) and for a chord (more than
+    /// one), so recording only ever completes on one unambiguous key. A user
+    /// holding shift while they reach for option would otherwise record
+    /// whichever the loop happened to check first.
+    static func recorded(keyCode: Int64, flags: CGEventFlags) -> Hotkey? {
+        let held = modifierMasks.filter { flags.contains($0) }
+        guard held.count == 1, let flag = held.first else { return nil }
+        return Hotkey(captured: keyCode, flag: flag)
+    }
+
+    /// How a recorded key is written to the settings file. A dictionary rather
+    /// than a name, because a name is exactly what a recorded key may not have.
+    var stored: [String: Any] {
+        ["name": name, "keyCode": Int(keyCode), "flag": Int(flag.rawValue)]
+    }
+
+    /// The reverse. Accepts the bare name older settings files hold, so an
+    /// existing install keeps the key it was set to.
+    static func fromStored(_ value: Any?) -> Hotkey? {
+        if let name = value as? String { return named(name) }
+        guard let object = value as? [String: Any],
+            let keyCode = object["keyCode"] as? Int,
+            let flag = object["flag"] as? Int
+        else { return nil }
+        return Hotkey(captured: Int64(keyCode), flag: CGEventFlags(rawValue: UInt64(flag)))
+    }
 
     /// Latch keys that can be combined with this one. A key cannot latch
     /// itself: holding it would lock the moment the take began.

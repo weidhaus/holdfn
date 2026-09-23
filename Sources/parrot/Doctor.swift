@@ -24,7 +24,10 @@ enum DoctorReport {
         ]
         // Only worth checking when fn is the key we listen for; on any other
         // hotkey the system's fn mapping is none of our business.
-        if hotkey == .default { checks.append(checkFnKeyMapping()) }
+        if hotkey == .default {
+            checks.append(checkFnKeyMapping())
+            checks.append(checkFnKeyReachable())
+        }
         return checks
     }
 
@@ -98,6 +101,65 @@ enum DoctorReport {
             status: .fail("not granted"),
             remediation: "System Settings → Privacy & Security → Accessibility → enable for parrot (or \(parent), if running from one)"
         )
+    }
+
+    /// Apple's USB vendor id. A keyboard that is not Apple's cannot send fn.
+    static let appleVendorID = 0x05AC
+
+    /// Whether fn can physically reach the Mac from the keyboard in front of
+    /// you.
+    ///
+    /// fn is not an ordinary key. macOS synthesises the fn modifier
+    /// (NX_SECONDARYFNMASK) for Apple keyboards; a third-party keyboard
+    /// handles fn inside its own firmware to switch the F-row and transmits
+    /// nothing at all. There is no event to miss, and no application on macOS
+    /// could catch one.
+    ///
+    /// So "fn key mapping: ok" was a true answer to the wrong question: the
+    /// System Settings mapping was right while the key itself was unreachable,
+    /// and parrot sat there reporting a clean bill of health and hearing
+    /// nothing. A warning rather than a failure — the built-in keyboard is
+    /// usually still there, and fn works on that one.
+    static func checkFnKeyReachable() -> Check {
+        guard let detail = fnUnreachableNote(nonAppleKeyboards: nonAppleKeyboards()) else {
+            return Check(name: "fn key reachable", status: .ok, remediation: nil)
+        }
+        return Check(
+            name: "fn key reachable",
+            status: .warn(detail),
+            remediation:
+                "fn exists only on Apple keyboards. Press fn on the built-in keyboard, or choose a key every keyboard sends — right-command and right-option are the usual picks: `parrot --hotkey right-command`"
+        )
+    }
+
+    /// Split out so the verdict can be checked without a keyboard attached.
+    static func fnUnreachableNote(nonAppleKeyboards names: [String]) -> String? {
+        guard !names.isEmpty else { return nil }
+        return "\(names.joined(separator: ", ")) cannot send fn"
+    }
+
+    /// Attached keyboards that are not Apple's, by product name.
+    static func nonAppleKeyboards() -> [String] {
+        let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
+        IOHIDManagerSetDeviceMatching(
+            manager,
+            [
+                kIOHIDDeviceUsagePageKey: kHIDPage_GenericDesktop,
+                kIOHIDDeviceUsageKey: kHIDUsage_GD_Keyboard,
+            ] as CFDictionary)
+        // Enumeration only — the manager is never opened, so this needs no
+        // Input Monitoring grant and reports the same list either way.
+        guard let devices = IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice> else {
+            return []
+        }
+        var names: Set<String> = []
+        for device in devices {
+            let vendor = IOHIDDeviceGetProperty(device, kIOHIDVendorIDKey as CFString) as? Int
+            guard vendor != appleVendorID else { continue }
+            let name = IOHIDDeviceGetProperty(device, kIOHIDProductKey as CFString) as? String
+            names.insert(name ?? "an external keyboard")
+        }
+        return names.sorted()
     }
 
     /// macOS routes Fn (🌐) to one of: Do Nothing / Change Input Source / Show Emoji / Start Dictation.

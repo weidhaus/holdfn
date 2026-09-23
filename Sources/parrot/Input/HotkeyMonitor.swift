@@ -41,6 +41,14 @@ final class HotkeyMonitor {
         }
     }
 
+    /// Set to record the next key instead of acting on it.
+    ///
+    /// Recording reuses this tap rather than opening a second one: this one is
+    /// already running and already carries the Input Monitoring grant, and a
+    /// settings window that has to ask for a permission before it can offer a
+    /// choice is a settings window nobody gets through.
+    var onCapture: ((Hotkey) -> Void)?
+
     fileprivate let debug: Bool
     private var onEvent: ((Event) -> Void)?
     fileprivate var tap: CFMachPort?
@@ -137,6 +145,22 @@ final class HotkeyMonitor {
                 ))
         }
         guard type == .flagsChanged else { return }
+
+        // Recording takes the event instead of the state machine, so the key
+        // being chosen cannot also start a take while it is chosen.
+        if let capture = onCapture {
+            guard let recorded = Hotkey.recorded(
+                keyCode: event.getIntegerValueField(.keyboardEventKeycode),
+                flags: event.flags)
+            else { return }
+            onCapture = nil
+            // A half-finished press of the old key must not survive into the
+            // new one, and the new key is down right now.
+            state = State()
+            capture(recorded)
+            return
+        }
+
         let emitted = Self.step(
             state: &state,
             hotkey: hotkey,
