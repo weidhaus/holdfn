@@ -52,6 +52,14 @@ enum Config {
 
     static func bool(_ key: String) -> Bool? { load()?[key] as? Bool }
 
+    /// The push-to-talk key.
+    ///
+    /// Stored as a recorded keycode and flag rather than a name, because the
+    /// point of recording is that the key may not have one — but a bare name
+    /// is still read, so a settings file written by an older parrot keeps
+    /// working untouched.
+    static func hotkey() -> Hotkey? { Hotkey.fromStored(load()?["hotkey"]) }
+
     /// Sticky hold: the latch key, and whether it is on at all.
     ///
     /// Resolved together because a latch the current hotkey shares a flag with

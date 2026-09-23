@@ -120,7 +120,8 @@ struct GeneralPane: View {
 struct DictationPane: View {
     let menuBar: MenuBarController?
 
-    @State private var hotkey: String = ""
+    @State private var key: Hotkey = Config.hotkey() ?? .default
+    @State private var recording = false
     @State private var micPreset: Int = -1
     @State private var sticky = Config.bool("sticky_hold") ?? true
     @State private var latch: String = ""
@@ -132,16 +133,27 @@ struct DictationPane: View {
                     title: "Push-to-talk key",
                     note: "Held down to dictate. A modifier you do not otherwise use is the point — parrot only listens while it is down."
                 ) {
-                    Picker("Key", selection: $hotkey) {
-                        ForEach(Hotkey.all, id: \.name) { key in
-                            Text(key.name).tag(key.name)
+                    HStack(spacing: Studio.Space.m) {
+                        Text(recording ? "Press and hold a key…" : key.name)
+                            .font(.system(size: 15, weight: .medium).monospaced())
+                            .foregroundStyle(recording ? Studio.accentInk : Studio.textPrimary)
+                            .frame(minWidth: 150, alignment: .leading)
+                            .padding(.horizontal, Studio.Space.m)
+                            .padding(.vertical, Studio.Space.s)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8).fill(Studio.surface))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8).stroke(
+                                    recording ? Studio.accentInk : Studio.lineSubtle,
+                                    lineWidth: recording ? 2 : 1))
+                        if menuBar.canRecordHotkey {
+                            Button(recording ? "Cancel" : "Record a Key") { toggleRecording(menuBar) }
                         }
+                        Spacer(minLength: 0)
                     }
-                    .pickerStyle(.inline)
-                    .labelsHidden()
-                    .onChange(of: hotkey) {
-                        if let key = Hotkey.named(hotkey) { menuBar.choose(hotkey: key) }
-                    }
+                    hubNote(recording
+                        ? "Hold any modifier key on the keyboard you actually type on. Whatever parrot hears is what it will listen for — it does not have to be one it has a name for."
+                        : "Record whichever key suits your keyboard. fn is worth knowing about: macOS only creates it for Apple keyboards, so on a third-party one it is pressed and nothing is sent at all.")
                 }
 
                 HubSection(title: "Sticky hold") {
@@ -189,24 +201,36 @@ struct DictationPane: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onAppear {
-            hotkey = menuBar?.current.hotkey.name ?? ""
+            key = menuBar?.current.hotkey ?? Config.hotkey() ?? .default
             micPreset = menuBar?.micPresetIndex ?? -1
             latch = resolvedLatch?.name ?? ""
         }
-        .onChange(of: hotkey) {
+        .onChange(of: key) {
             // The hotkey decides which latches are legal, so a change here can
             // invalidate the chosen one.
             latch = resolvedLatch?.name ?? ""
         }
     }
 
-    /// Latches this hotkey can actually use. A key cannot latch itself.
-    private var latchOptions: [LatchKey] {
-        (Hotkey.named(hotkey) ?? .default).latchOptions
+    private func toggleRecording(_ menuBar: MenuBarController) {
+        guard !recording else {
+            // Nothing to cancel on the monitor's side beyond ignoring the
+            // answer: it clears itself after one key either way.
+            recording = false
+            return
+        }
+        recording = true
+        menuBar.recordHotkey { recorded in
+            key = recorded
+            recording = false
+        }
     }
 
+    /// Latches this hotkey can actually use. A key cannot latch itself.
+    private var latchOptions: [LatchKey] { key.latchOptions }
+
     private var resolvedLatch: LatchKey? {
-        LatchKey.resolve(Config.string("latch_key"), for: Hotkey.named(hotkey) ?? .default)
+        LatchKey.resolve(Config.string("latch_key"), for: key)
     }
 
     private func applyLatch(_ menuBar: MenuBarController) {

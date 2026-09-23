@@ -158,8 +158,26 @@ final class MenuBarController: NSObject {
     func choose(hotkey key: Hotkey) {
         guard key != settings.hotkey else { return }
         settings.hotkey = key
-        persist("hotkey", key.name)
+        // The whole key, not its name: a recorded one may not have a name.
+        persist("hotkey", key.stored)
         applyChange()
+    }
+
+    /// Record the next key pressed as the push-to-talk key.
+    ///
+    /// Wired to the live monitor in Parrot.swift, because the tap that would
+    /// hear the key is the daemon's and this window may be in another process.
+    /// nil there means recording is not available, and the pane says so
+    /// rather than arming a button that can never fire.
+    var onRecordHotkey: ((@escaping (Hotkey) -> Void) -> Void)?
+
+    var canRecordHotkey: Bool { onRecordHotkey != nil }
+
+    func recordHotkey(_ done: @escaping (Hotkey) -> Void) {
+        onRecordHotkey? { [weak self] key in
+            self?.choose(hotkey: key)
+            done(key)
+        }
     }
 
     /// Sticky hold: on or off, and which key latches.

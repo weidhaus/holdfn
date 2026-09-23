@@ -96,7 +96,13 @@ struct Run: ParsableCommand {
     @MainActor
     private func runMain() throws {
         // Resolution order for every setting: flag > config file > default.
-        let hotkeyName = hotkey ?? Config.string("hotkey") ?? Hotkey.default.name
+        // A recorded key has no name, so the flag names one and the settings
+        // file carries the keycode itself.
+        let flagKey = hotkey.flatMap { name -> Hotkey? in
+            guard let found = Hotkey.named(name) else { return nil }
+            return found
+        }
+        let unknownFlagName = hotkey != nil && flagKey == nil
         let modelID = model ?? Config.string("model")
         let idleSeconds = micIdle ?? Config.double("mic_idle") ?? 30
         let alwaysOn = micAlwaysOn || (Config.bool("mic_always_on") ?? false)
@@ -117,11 +123,13 @@ struct Run: ParsableCommand {
         let phraseText = stopPhrase ?? Config.string("stop_phrase") ?? "over and out"
         let wantStopPhrase = pro && !noStopPhrase && !phraseText.isEmpty
 
-        guard let key = Hotkey.named(hotkeyName) else {
-            FileHandle.standardError.write(Data("unknown hotkey: \(hotkeyName)\n".utf8))
-            FileHandle.standardError.write(Data("choose one of: \(Hotkey.names)\n".utf8))
+        if unknownFlagName, let name = hotkey {
+            FileHandle.standardError.write(Data("unknown hotkey: \(name)\n".utf8))
+            FileHandle.standardError.write(Data(
+                "choose one of: \(Hotkey.names) — or record any key in Parrot ▸ Dictation\n".utf8))
             throw ExitCode(1)
         }
+        let key = flagKey ?? Config.hotkey() ?? Hotkey.default
 
         var deviceUID: String?
         if let query = inputDevice {
@@ -255,6 +263,15 @@ struct Run: ParsableCommand {
         // Loading a model can take minutes on first use, so warm the new one on
         // a background task and only swap once it is ready — the current model
         // keeps serving takes until then.
+        // Recording a key needs the tap that is already running, and it is
+        // this one. The window asks; the monitor answers with whatever is
+        // pressed next.
+        menuBar.onRecordHotkey = { [weak monitor] done in
+            monitor?.onCapture = { key in
+                MainActor.assumeIsolated { done(key) }
+            }
+        }
+
         menuBar.onModelChange = { [weak menuBar] model in
             Task.detached {
                 let replacement = TranscriberFactory.make(for: model)

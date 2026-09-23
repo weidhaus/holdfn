@@ -97,6 +97,7 @@ struct SelfTest: ParsableCommand {
         try trialAndLicence(c)
         omlxIdentifiers(c)
         modelWeights(c)
+        hotkeyRecording(c)
 
         print()
         if c.failures > 0 {
@@ -452,6 +453,40 @@ struct SelfTest: ParsableCommand {
         c.expect(
             HotkeyMonitor.step(state: &st, hotkey: ropt, latch: shift, keyCode: 56, flags: up),
             .released, "an unrelated event showing the flag clear releases the take")
+    }
+
+    /// Recording a key, and keeping it across a restart.
+    ///
+    /// The fixed list of six could not contain the key that works on someone
+    /// else's keyboard — fn is in it and is unreachable on any third-party
+    /// board — so a recorded key has to survive without a name.
+    private func hotkeyRecording(_ c: Checks) {
+        print("\nHotkey.recorded")
+        let noncoalesced = CGEventFlags(rawValue: 0x100)
+        func recorded(_ keyCode: Int64, _ flags: CGEventFlags) -> String? {
+            Hotkey.recorded(keyCode: keyCode, flags: flags)?.name
+        }
+        c.expect(
+            recorded(54, [.maskCommand, noncoalesced]), "right-command",
+            "a key we have a name for keeps it")
+        c.expect(
+            recorded(179, [.maskSecondaryFn, noncoalesced]), "key 179",
+            "one we do not is still recordable, named after its keycode")
+        c.expect(
+            recorded(54, noncoalesced), nil,
+            "a release records nothing — no modifier is held")
+        c.expect(
+            recorded(54, [.maskCommand, .maskShift, noncoalesced]), nil,
+            "and a chord records nothing rather than guessing which key was meant")
+
+        print("\nHotkey.stored")
+        let odd = Hotkey(captured: 179, flag: .maskSecondaryFn)
+        c.expect(Hotkey.fromStored(odd.stored), odd, "a recorded key survives a round trip")
+        c.expect(
+            Hotkey.fromStored("right-command"), Hotkey.named("right-command"),
+            "and a settings file from an older parrot still names its key")
+        c.expect(Hotkey.fromStored("nonsense"), nil, "an unknown name is still unknown")
+        c.expect(Hotkey.fromStored(nil), nil, "nothing stored is no key")
     }
 
     private func audioDevices(_ c: Checks) {
