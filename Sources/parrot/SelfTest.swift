@@ -380,26 +380,71 @@ struct SelfTest: ParsableCommand {
         // A latch other than shift, since it is a setting now.
         st = HotkeyMonitor.State()
         let control = LatchKey.named("control")!
+        let c0 = Date(timeIntervalSince1970: 2_000_000)
         _ = HotkeyMonitor.step(
             state: &st, hotkey: ropt, latch: control, keyCode: 61,
-            flags: [ropt.flag, .maskShift, noncoalesced])
+            flags: [ropt.flag, .maskShift, noncoalesced], now: c0)
         c.expect(st.mode, .holding, "shift does not latch when control is the latch key")
         _ = HotkeyMonitor.step(
             state: &st, hotkey: ropt, latch: control, keyCode: 61,
-            flags: [ropt.flag, .maskControl, noncoalesced])
-        c.expect(st.mode, .locked, "and control does")
+            flags: [ropt.flag, .maskControl, noncoalesced], now: c0.addingTimeInterval(1))
+        c.expect(st.mode, .locked, "and control does, once the hold has lasted")
 
-        // Hands-free: hotkey+latch locks, a later tap ends it.
+        // Hands-free: hold the hotkey, then add the latch. The dwell is what
+        // separates that from a chord, so the clock is explicit here.
+        let t0 = Date(timeIntervalSince1970: 1_000_000)
+        func later(_ seconds: TimeInterval) -> Date { t0.addingTimeInterval(seconds) }
         st = HotkeyMonitor.State()
         _ = HotkeyMonitor.step(
-            state: &st, hotkey: ropt, latch: shift, keyCode: 61, flags: [ropt.flag, .maskShift, noncoalesced])
-        c.expect(st.mode, .locked, "hotkey with shift held locks the take")
+            state: &st, hotkey: ropt, latch: shift, keyCode: 61, flags: press(ropt), now: t0)
+        c.expect(st.mode, .holding, "the hotkey alone is a hold")
+        _ = HotkeyMonitor.step(
+            state: &st, hotkey: ropt, latch: shift, keyCode: 56,
+            flags: [ropt.flag, .maskShift, noncoalesced], now: later(1))
+        c.expect(st.mode, .locked, "shift a second into the hold locks the take")
         c.expect(
-            HotkeyMonitor.step(state: &st, hotkey: ropt, latch: shift, keyCode: 61, flags: up) == nil,
+            HotkeyMonitor.step(
+                state: &st, hotkey: ropt, latch: shift, keyCode: 61, flags: up,
+                now: later(1.1)) == nil,
             true, "releasing the hotkey does not end a locked take")
         c.expect(
-            HotkeyMonitor.step(state: &st, hotkey: ropt, latch: shift, keyCode: 61, flags: press(ropt)),
+            HotkeyMonitor.step(
+                state: &st, hotkey: ropt, latch: shift, keyCode: 61, flags: press(ropt),
+                now: later(2)),
             .released, "the next press ends a locked take")
+
+        // Typing \\ on a German keyboard is shift+alt+7, and alt is this
+        // user's push-to-talk key. Before the dwell, that keystroke locked a
+        // hands-free take open: the mic stayed on, and the next press ended
+        // *that* take instead of starting the dictation they were trying to
+        // give. It read as "parrot stopped transcribing until I restart it".
+        st = HotkeyMonitor.State()
+        _ = HotkeyMonitor.step(
+            state: &st, hotkey: ropt, latch: shift, keyCode: 56,
+            flags: [.maskShift, noncoalesced], now: t0)
+        c.expect(st.mode, .idle, "shift alone does nothing")
+        c.expect(
+            HotkeyMonitor.step(
+                state: &st, hotkey: ropt, latch: shift, keyCode: 61,
+                flags: [ropt.flag, .maskShift, noncoalesced], now: later(0.05)),
+            .pressed, "alt arriving under a held shift still starts a take")
+        c.expect(st.mode, .holding, "but it is a hold, not a lock — the chord was 50ms")
+        c.expect(
+            HotkeyMonitor.step(
+                state: &st, hotkey: ropt, latch: shift, keyCode: 61,
+                flags: [.maskShift, noncoalesced], now: later(0.11)),
+            .released, "and releasing alt ends it, as typing a character should")
+        c.expect(st.mode, .idle, "leaving nothing latched behind")
+
+        // The mirror image: the latch pressed a moment after the hotkey is
+        // still a chord, not a decision to go hands-free.
+        st = HotkeyMonitor.State()
+        _ = HotkeyMonitor.step(
+            state: &st, hotkey: ropt, latch: shift, keyCode: 61, flags: press(ropt), now: t0)
+        _ = HotkeyMonitor.step(
+            state: &st, hotkey: ropt, latch: shift, keyCode: 56,
+            flags: [ropt.flag, .maskShift, noncoalesced], now: later(0.08))
+        c.expect(st.mode, .holding, "shift 80ms into a hold does not lock")
 
         // A release we never saw must not latch the key down forever.
         st = HotkeyMonitor.State()

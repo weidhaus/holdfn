@@ -153,13 +153,30 @@ final class HotkeyMonitor {
     struct State: Equatable {
         var isPressed = false
         var mode: Mode = .idle
+        /// When the hotkey went down, so the latch can tell a deliberate hold
+        /// from a modifier chord.
+        var pressedAt: Date?
     }
 
     enum Mode: Equatable { case idle, holding, locked }
 
+    /// How long the hotkey must already have been held before the latch key
+    /// counts as a latch.
+    ///
+    /// Without it, an ordinary keystroke could open a hands-free take. Typing
+    /// `\` on a German keyboard is shift+alt+7 — and alt is a push-to-talk key
+    /// people choose — so the chord latched the mic open, and the next press
+    /// ended *that* take instead of starting the dictation it was meant to.
+    /// From outside it looked like parrot had stopped transcribing until it
+    /// was restarted.
+    ///
+    /// Chords are over in well under this. Going hands-free means you are
+    /// already talking, so the wait costs nothing.
+    static let latchDwell: TimeInterval = 0.4
+
     static func step(
         state: inout State, hotkey: Hotkey, latch: LatchKey? = nil, keyCode: Int64,
-        flags: CGEventFlags
+        flags: CGEventFlags, now: Date = Date()
     ) -> Event? {
         let wasDown = state.isPressed
 
@@ -173,9 +190,17 @@ final class HotkeyMonitor {
             state.isPressed = false
         }
         let down = state.isPressed
+        if down, !wasDown {
+            state.pressedAt = now
+        } else if !down {
+            state.pressedAt = nil
+        }
         // nil latch means sticky hold is off or unlicensed, and `.locked` is
-        // then unreachable — the one place the gate has to hold.
-        let latchDown = latch.map { flags.contains($0.flag) } ?? false
+        // then unreachable — the one place the gate has to hold. The dwell is
+        // the second: a latch held through a chord is not a latch.
+        let held = state.pressedAt.map { now.timeIntervalSince($0) } ?? 0
+        let latchDown =
+            (latch.map { flags.contains($0.flag) } ?? false) && held >= latchDwell
 
         switch state.mode {
         case .idle:
