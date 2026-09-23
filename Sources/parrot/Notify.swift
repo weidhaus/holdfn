@@ -78,8 +78,12 @@ enum Notifications {
             center.requestAuthorization(options: [.alert, .sound]) { ok, error in
                 setAuthorized(ok)
                 if let error {
+                    // "Notifications are not allowed for this application" is
+                    // what a refusal looks like from here, and it is the
+                    // common case — so say where to change it rather than
+                    // leaving a sentence nobody can act on.
                     FileHandle.standardError.write(Data(
-                        "notifications: authorization failed — \(error.localizedDescription) — falling back to the generic script icon\n"
+                        "notifications: \(error.localizedDescription) — System Settings → Notifications → parrot. Alerts still appear, wearing the generic script icon.\n"
                             .utf8))
                 } else if !ok {
                     FileHandle.standardError.write(Data(
