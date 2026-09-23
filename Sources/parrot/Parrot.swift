@@ -699,6 +699,21 @@ struct Doctor: ParsableCommand {
         let level = Level()
         capture.onLevel = { level.push($0) }
 
+        // Whose microphone this actually is.
+        //
+        // macOS attributes capture to the process that asked, so a binary run
+        // from a terminal records under the terminal's grant — and an ungranted
+        // capture returns zeroed buffers rather than an error. The verdict
+        // below then reads "silence — is the input muted?", which is a
+        // confident wrong answer about hardware that is working perfectly.
+        // The same trap `parrot setup` exists to explain, and the one this
+        // command walked into.
+        let onBehalfOf = Responsible.appName()
+        if let onBehalfOf, onBehalfOf != "parrot" {
+            print("note: recording as \(onBehalfOf), not as parrot.app — macOS grants the")
+            print("      microphone to whoever asked. A silent result here can mean")
+            print("      \(onBehalfOf) lacks the grant, not that the device is muted.\n")
+        }
         print("listening on \(device?.name ?? "the system default") for 4s — say something\n")
         try capture.start()
         for _ in 0..<40 {
@@ -725,6 +740,11 @@ struct Doctor: ParsableCommand {
         switch MicLevel.of(peak: peak) {
         case .silent:
             print("✗ silence — buffers arrived but carried no signal")
+            if let onBehalfOf, onBehalfOf != "parrot" {
+                print("  → most likely \(onBehalfOf) has no microphone grant: System Settings →")
+                print("    Privacy & Security → Microphone. This says nothing about parrot.app,")
+                print("    which holds its own and is what the background agent records with.")
+            }
             print("  → is the input muted, or is this the wrong device? `parrot devices`")
             throw ExitCode(1)
         case .tooQuiet:
