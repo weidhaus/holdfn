@@ -476,6 +476,16 @@ struct Run: ParsableCommand {
             return true
         }
 
+        // Every way out, not just ^C.
+        //
+        // Opening the mic can point the system default input at parrot's
+        // device, and only `capture.shutdown()` puts it back. ^C was the one
+        // exit that ran it: the menu's Quit and the hub's both go through
+        // `NSApp.terminate`, and `launchctl kickstart -k` — which is what
+        // every restart uses — sends SIGTERM to a process that was not
+        // listening for it. So quitting while the mic was open left the
+        // machine's microphone selection on parrot's pick, for good. That is a
+        // system-wide setting other apps read; leaking it is not ours to do.
         let sigint = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
         sigint.setEventHandler {
             FileHandle.standardError.write(Data("\nshutting down\n".utf8))
@@ -485,6 +495,26 @@ struct Run: ParsableCommand {
         }
         sigint.resume()
         signal(SIGINT, SIG_IGN)
+
+        let sigterm = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        sigterm.setEventHandler {
+            FileHandle.standardError.write(Data("\nshutting down\n".utf8))
+            monitor.stop()
+            capture.shutdown()
+            NSApp.terminate(nil)
+        }
+        sigterm.resume()
+        signal(SIGTERM, SIG_IGN)
+
+        // And the path neither signal covers: Quit from the menu or the hub.
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { _ in
+            // Only the capture: the event tap dies with the process, and the
+            // monitor is not Sendable. The mic is the one that leaves
+            // something behind.
+            capture.shutdown()
+        }
 
         let micPolicy =
             alwaysOn
