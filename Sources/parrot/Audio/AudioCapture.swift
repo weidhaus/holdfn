@@ -262,17 +262,30 @@ final class AudioCapture: @unchecked Sendable {
         let resolved = resolveDevice()
         activeDevice = resolved
         if let device = resolved {
+            // Only when it is not already ours.
+            //
+            // Writing this property with the value it already holds still
+            // fires a system-wide change notification, and an app watching the
+            // default input re-reads it — a meeting app can drop the
+            // microphone the user picked in its own settings. parrot snapped
+            // it on every take, and "every take" includes the accidental ones
+            // a modifier keystroke produces when the push-to-talk key is also
+            // a typing key. That is the report: the meeting software loses its
+            // microphone while parrot is idle in the background.
             let previous = AudioDevices.defaultInputID()
-            let status = AudioDevices.setDefaultInput(device.id)
-            if status == noErr {
-                restoreDefaultInput = AudioDevices.defaultToRestore(
-                    current: previous, opening: device.id)
-            } else {
-                // Discarding this status is why a failure here looked like a
-                // success: the aggregate quietly stays on the old device.
-                FileHandle.standardError.write(Data(
-                    "  could not point the system input at \(device.name) (OSStatus \(status))\n"
-                        .utf8))
+            if let restore = AudioDevices.defaultToRestore(
+                current: previous, opening: device.id)
+            {
+                let status = AudioDevices.setDefaultInput(device.id)
+                if status == noErr {
+                    restoreDefaultInput = restore
+                } else {
+                    // Discarding this status is why a failure here looked like
+                    // a success: the aggregate quietly stays on the old device.
+                    FileHandle.standardError.write(Data(
+                        "  could not point the system input at \(device.name) (OSStatus \(status))\n"
+                            .utf8))
+                }
             }
         }
 
