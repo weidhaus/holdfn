@@ -515,6 +515,16 @@ final class MenuBarController: NSObject {
         stateLabel.title = "transcribing…"
     }
 
+    /// A present-but-silent input passes every permission check; the menu is
+    /// where people look first when takes come back empty, so name the device
+    /// there. Reverts to the ordinary state line after a few seconds.
+    func setMicSilence(_ deviceName: String) {
+        stateLabel.title = "⚠ no audio from \(deviceName) · check mic and mute"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+            self?.refreshStateLabel()
+        }
+    }
+
     private func configureButton() {
         guard let button = statusItem.button else { return }
         let image = Self.parrotImage()
