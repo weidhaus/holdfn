@@ -17,7 +17,7 @@ struct Check {
 }
 
 enum DoctorReport {
-    static func run(hotkey: Hotkey = .default) -> [Check] {
+    static func run(hotkey: Hotkey = .default, deviceUID: String? = nil) -> [Check] {
         var checks = [
             checkMicrophone(hotkey: hotkey), checkAccessibility(), checkInputMonitoring(),
             checkSecureInput(),
@@ -25,7 +25,54 @@ enum DoctorReport {
         // Only worth checking when fn is the key we listen for; on any other
         // hotkey the system's fn mapping is none of our business.
         if hotkey == .default { checks.append(checkFnKeyMapping()) }
+        // Only when the permission is already granted: the probe would
+        // otherwise trigger the system prompt from inside a status report.
+        if case .ok = checks[0].status { checks.append(checkMicLevel(deviceUID: deviceUID)) }
         return checks
+    }
+
+    /// Every permission check passes on a microphone that is present but
+    /// delivering nothing — a docked or switched-off wireless headset is the
+    /// canonical case: its USB dongle stays enumerated as a healthy device
+    /// while streaming pure silence. Listen for a moment and judge the level,
+    /// so "parrot types nothing" is diagnosable from this one command.
+    static func checkMicLevel(deviceUID: String?) -> Check {
+        let capture = AudioCapture()
+        capture.preferredDeviceUID = deviceUID
+        do {
+            try capture.start()
+        } catch {
+            return Check(
+                name: "mic level",
+                status: .fail("could not open the input: \(error.localizedDescription)"),
+                remediation: "Run `parrot devices` and pick a device that exists.")
+        }
+        // ~200ms of that is engine spin-up; the rest is enough to hear a room.
+        Thread.sleep(forTimeInterval: 1.2)
+        let samples = capture.stop()
+        let name = capture.activeDevice?.name ?? "system default input"
+        capture.shutdown()
+        let peak = samples.reduce(Float(0)) { max($0, abs($1)) }
+        let shown = String(format: "%.3f", peak)
+        switch MicLevel.of(peak: peak) {
+        case .silent:
+            return Check(
+                name: "mic level",
+                status: .warn("\(name) delivered silence (peak \(shown))"),
+                remediation:
+                    "Check that the microphone is on and unmuted — a docked or sleeping "
+                    + "wireless headset still shows up as a working device. "
+                    + "`parrot doctor --mic` shows a live meter; `parrot devices` lists alternatives.")
+        case .tooQuiet:
+            return Check(
+                name: "mic level",
+                status: .warn("\(name) is very quiet (peak \(shown))"),
+                remediation:
+                    "Raise the input volume in System Settings → Sound, or speak closer. "
+                    + "`parrot doctor --mic` shows a live meter.")
+        case .fine:
+            return Check(name: "mic level", status: .ok, remediation: nil)
+        }
     }
 
     static func checkMicrophone(hotkey: Hotkey = .default) -> Check {

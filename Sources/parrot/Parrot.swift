@@ -157,7 +157,7 @@ struct Run: ParsableCommand {
         }
 
         if !skipDoctor {
-            let checks = DoctorReport.run(hotkey: key)
+            let checks = DoctorReport.run(hotkey: key, deviceUID: deviceUID)
             if !DoctorReport.allOK(checks) {
                 // Report and carry on. Exiting here is what made a Finder
                 // launch look like a failed install: parrot is LSUIElement, so
@@ -328,6 +328,27 @@ struct Run: ParsableCommand {
             return text
         }
 
+        // A device that is present but delivering nothing — a docked DECT
+        // headset, a muted interface — passes every permission check and lets
+        // takes run for as long as you can hold the key. Track it per streak so
+        // the person is told once, loudly, instead of watching nothing appear.
+        var pressBegan = Date()
+        var silentStreak = 0
+        let warnSilence: (String) -> Void = { device in
+            silentStreak += 1
+            MainActor.assumeIsolated {
+                overlay?.hide()
+                menuBar.setRecording(false)
+                menuBar.setMicSilence(device)
+            }
+            guard silentStreak == 1 else { return }
+            DispatchQueue.global(qos: .utility).async {
+                _ = Notifications.postBlocking(
+                    title: "parrot heard nothing",
+                    body: "\(device) delivered silence. Is the microphone on and unmuted?")
+            }
+        }
+
         // Single exit path for a take, shared by the fn edge and the spoken
         // stop phrase. Runs on the main thread.
         let finishTake: () -> Void = {
@@ -355,12 +376,25 @@ struct Run: ParsableCommand {
                     FileHandle.standardError.write(Data("  wav write failed: \(error)\n".utf8))
                 }
             }
+            let deviceName = capture.activeDevice?.name ?? "the system default input"
+            let held = Date().timeIntervalSince(pressBegan)
             if samples.isEmpty {
+                let authorized = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
                 let why =
-                    AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-                    ? "the mic needs ~200ms to spin up, so a quick tap captures nothing. Hold the key while you speak."
-                    : "microphone access is not granted to parrot. System Settings → Privacy & Security → Microphone."
+                    !authorized
+                    ? "microphone access is not granted to parrot. System Settings → Privacy & Security → Microphone."
+                    : held < 1.0
+                        ? "the mic needs ~200ms to spin up, so a quick tap captures nothing. Hold the key while you speak."
+                        : String(
+                            format: "%@ produced no audio for %.0fs. Check that the microphone is on and not muted.",
+                            deviceName, held)
                 FileHandle.standardError.write(Data("  no audio arrived — \(why)\n".utf8))
+                // A held key with zero frames is the dead-device signature, not
+                // user error — surface it beyond stderr.
+                if authorized, held >= 1.0 {
+                    warnSilence(deviceName)
+                    return
+                }
             }
             guard !samples.isEmpty else {
                 MainActor.assumeIsolated {
@@ -369,6 +403,20 @@ struct Run: ParsableCommand {
                 }
                 return
             }
+            // Frames arrived, but of nothing: transcribing a second-plus of
+            // pure silence yields an empty injection and no clue why. Name the
+            // device instead. (MicLevel's floor already tolerates idle hiss.)
+            let peak = samples.reduce(Float(0)) { max($0, abs($1)) }
+            if seconds >= 0.75, case .silent = MicLevel.of(peak: peak) {
+                FileHandle.standardError.write(Data(
+                    String(
+                        format: "  ⚠ %@ heard only silence (peak %.3f) — nothing to transcribe\n",
+                        deviceName, peak
+                    ).utf8))
+                warnSilence(deviceName)
+                return
+            }
+            silentStreak = 0
             Task {
                 let started = Date()
                 do {
@@ -414,6 +462,7 @@ struct Run: ParsableCommand {
                     switch event {
                     case .pressed:
                         do {
+                            pressBegan = Date()
                             try capture.start()
                             FileHandle.standardError.write(Data("● recording\n".utf8))
                             MainActor.assumeIsolated {
@@ -654,7 +703,12 @@ struct Doctor: ParsableCommand {
         // Same resolution order as `run` — otherwise doctor reports on a
         // hotkey you are not using and flags an fn mapping that is irrelevant.
         let name = hotkey ?? Config.string("hotkey") ?? Hotkey.default.name
-        let checks = DoctorReport.run(hotkey: Hotkey.named(name) ?? .default)
+        // Same resolution as `run`: the level probe should listen to the mic
+        // parrot would actually record from, not whatever the system default is.
+        let device =
+            inputDevice.map { AudioDevices.find($0)?.uid ?? $0 }
+            ?? Config.string("input_device").map { AudioDevices.find($0)?.uid ?? $0 }
+        let checks = DoctorReport.run(hotkey: Hotkey.named(name) ?? .default, deviceUID: device)
         DoctorReport.print(checks)
         if !DoctorReport.allOK(checks) {
             throw ExitCode(1)
