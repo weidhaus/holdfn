@@ -95,6 +95,7 @@ struct SelfTest: ParsableCommand {
         installerOutput(c)
         loginItemPlist(c)
         updaterRelaunchOwnership(c)
+        licenceVerification(c)
         try trialAndLicence(c)
         omlxIdentifiers(c)
         modelWeights(c)
@@ -118,21 +119,28 @@ struct SelfTest: ParsableCommand {
         c.expect(
             LicenceStore.publicKey != nil, true,
             "the embedded key parses — a mistyped constant fails here, not on a customer's Mac")
+        // What actually pins the embedded key to the right one. The public half
+        // is not a secret, so it can live here; a licence signed by the private
+        // half would assert the same thing and hand a working Pro key to
+        // anyone who ran `strings` on the free build, so there is not one in
+        // this file.
+        c.expect(
+            LicenceStore.publicKey?.rawRepresentation.base64EncodedString(),
+            "HRdxeOwl7mJdvqNStpPtNUI0gk2kXUP0Fye2XneywlA=",
+            "and it is the key this build is meant to ship")
 
-        // A real licence, signed by aviary/licence with the one private key —
-        // the only thing here that proves the *embedded* key is the right one.
-        // Its `products` list names the two products as they were called
-        // before 2026-09-29 and cannot be rewritten, because the signature is
-        // over exactly these bytes and this checkout has no private key. So it
-        // proves verification and the store; the locally signed licence below
-        // proves the product gate under the name this build actually uses.
-        let real = """
-            ----- BEGIN PATRONUM LICENCE -----
-            eyJ2IjoxLCJpZCI6IlBRLVRFU1QtMDAwMS0wMDAxIiwibmFtZSI6IlRlc3QgQnV5ZXIiLCJlbWFpbCI6InRlc3RAZXhhbXBsZS5jb20iLCJwcm9kdWN0cyI6WyJxdWlsbCIsInBhcnJvdCJdLCJlZGl0aW9uIjoicHJvIiwiaXNzdWVkIjoiMjAyNi0wOS0yMiIsInVwZGF0ZXNVbnRpbCI6IjIwMjctMDktMjIiLCJtYWpvclZlcnNpb24iOjF9
-            .
-            od6Wsx3rFE9fhwrOzDb8J03pttDuTwTY-JbFJQf5a5Zeaj7Pmr_dOjakSeO41GvM3_l2f5bgzvrTqNUIy5BCAw
-            ----- END PATRONUM LICENCE -----
+        // A throwaway keypair, with LicenceStore pointed at its public half for
+        // the round-trip below. That exercises save/licence/remove against a
+        // licence the store accepts, and lets the fixture carry this build's
+        // own product name — which is what the whole gate turns on.
+        let key = Curve25519.Signing.PrivateKey()
+        let verifier = key.publicKey
+        let fixture = armour(
             """
+            {"v":1,"id":"PQ-TEST-0001-0001","name":"Test Buyer","email":"test@example.com",\
+            "products":["holdfn","meetfacts"],"edition":"pro","issued":"2026-09-22",\
+            "updatesUntil":"2027-09-22","majorVersion":1}
+            """, signedBy: key)
 
         let dir = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("holdfn-licence-\(UUID().uuidString)", isDirectory: true)
@@ -142,27 +150,28 @@ struct SelfTest: ParsableCommand {
         defer { unsetenv("HOLDFN_LICENCE") }
 
         print("\nLicenceStore.save")
-        c.expect(LicenceStore.licence(), nil, "nothing stored is no licence")
-        let saved = try LicenceStore.save(real)
         c.expect(
-            saved.id, "PQ-TEST-0001-0001",
-            "a licence signed with the real key verifies against the embedded one")
+            LicenceStore.licence(verifiedBy: verifier), nil, "nothing stored is no licence")
+        let saved = try LicenceStore.save(fixture, verifiedBy: verifier)
+        c.expect(saved.id, "PQ-TEST-0001-0001", "a licence it accepts is stored and returned")
         c.expect(saved.edition, "pro", "and parses to what it says")
+        c.expect(
+            LicenceStore.licence(verifiedBy: verifier)?.id, saved.id,
+            "it comes back on the next read")
+        // The embedded key is the one that decides in a shipped build, and it
+        // must refuse a licence signed by anything else.
+        c.expect(
+            (try? LicenceStore.save(fixture)) == nil, true,
+            "a licence signed by some other key is refused by the shipped key")
+
+        print("\nLicence.covers")
+        c.expect(saved.covers("holdfn"), true, "a bundle licence covers this half")
+        c.expect(saved.covers("meetfacts"), true, "and the other")
+        c.expect(saved.covers("parrot"), false, "and not the name it used to sell under")
         c.expect(
             LicenceStore.product, "holdfn",
             "and this build asks about itself, not about the other app")
         try LicenceStore.remove()
-
-        print("\nLicence.covers")
-        // Signed with a key generated for this run. Without the private key
-        // there is no other way to check a licence that carries this build's
-        // own product name, and that name is what the whole gate turns on.
-        let key = Curve25519.Signing.PrivateKey()
-        let bundle = try Self.signLicence(products: ["holdfn", "meetfacts"], with: key)
-        let verified = try Licence.verify(bundle, publicKey: key.publicKey)
-        c.expect(verified.covers("holdfn"), true, "a bundle licence covers this half")
-        c.expect(verified.covers("meetfacts"), true, "and the other")
-        c.expect(verified.covers("parrot"), false, "and not the name it used to sell under")
 
         print("\nTrial")
         setenv("HOLDFN_TRIAL", dir.appendingPathComponent("trial").path, 1)
@@ -181,14 +190,15 @@ struct SelfTest: ParsableCommand {
         print("\nEntitlement")
         c.expect(
             Licence.entitlement(
-                licence: verified, product: LicenceStore.product,
+                licence: saved, product: LicenceStore.product,
                 trialStarted: start, now: start),
             .pro, "a licence outranks the trial")
         c.expect(
-            LicenceStore.entitlement(now: start.addingTimeInterval(86_400)),
+            LicenceStore.entitlement(now: start.addingTimeInterval(86_400), verifiedBy: verifier),
             .trial(daysLeft: 29), "without one, the trial with its days left")
         c.expect(
-            LicenceStore.entitlement(now: start.addingTimeInterval(40 * 86_400)), .free,
+            LicenceStore.entitlement(
+                now: start.addingTimeInterval(40 * 86_400), verifiedBy: verifier), .free,
             "and after it, the free tier — not a lockout")
 
         print("\nProFeature")
@@ -197,27 +207,78 @@ struct SelfTest: ParsableCommand {
             "every Pro feature can say what it is, since the licence pane lists them")
     }
 
-    /// Mint a licence for the checks above. Mirrors `aviary/licence`'s wire
-    /// format — base64url(payload) "." base64url(signature), signed over the
-    /// payload bytes — because a licence this selftest built itself is the only
-    /// kind it can make without the private key.
-    private static func signLicence(
-        products: [String], with key: Curve25519.Signing.PrivateKey
-    ) throws -> String {
-        let list = products.map { "\"\($0)\"" }.joined(separator: ",")
-        let payload = Data("""
-            {"v":1,"id":"SELFTEST-0001","name":"Self Test","email":"selftest@example.com",\
-            "products":[\(list)],"edition":"pro","issued":"2026-09-29",\
-            "updatesUntil":"2099-01-01","majorVersion":1}
-            """.utf8)
-        let signature = try key.signature(for: payload)
-        func base64URL(_ data: Data) -> String {
-            data.base64EncodedString()
+    /// Wrap a payload in the licence armour, signed with the given key.
+    ///
+    /// Mirrors `aviary/licence`'s wire format — base64url(payload) "."
+    /// base64url(signature), signed over the payload bytes. Every licence
+    /// fixture in this file is built here, at runtime, from a throwaway
+    /// keypair. A licence signed by the *real* key must never appear in this
+    /// source: `SelfTest` has no `#if DEBUG` guard, so anything written here is
+    /// compiled into the shipped binary, where `strings` would hand it to
+    /// whoever downloaded the free build.
+    private func armour(_ json: String, signedBy signer: Curve25519.Signing.PrivateKey) -> String {
+        let payload = Data(json.utf8)
+        let signature = try! signer.signature(for: payload)
+        func b64(_ d: Data) -> String {
+            d.base64EncodedString()
                 .replacingOccurrences(of: "+", with: "-")
                 .replacingOccurrences(of: "/", with: "_")
                 .replacingOccurrences(of: "=", with: "")
         }
-        return "\(base64URL(payload)).\(base64URL(signature))"
+        return "----- BEGIN PATRONUM LICENCE -----\n\(b64(payload))\n.\n\(b64(signature))\n----- END PATRONUM LICENCE -----"
+    }
+
+    /// The verifier against input it must refuse. `Licence.swift` is the same
+    /// file in both apps, so this suite is the same in both: a verifier only
+    /// ever run against valid input has not been tested, and every case here is
+    /// one a real licence file can arrive in.
+    private func licenceVerification(_ c: Checks) {
+        print("\nLicence.verify")
+        let key = Curve25519.Signing.PrivateKey()
+        let other = Curve25519.Signing.PrivateKey()
+
+        let json = """
+            {"v":1,"id":"PQ-TEST","name":"A Tester","email":"a@example.com",\
+            "products":["holdfn","meetfacts"],"edition":"pro","issued":"2026-09-22",\
+            "updatesUntil":"2027-09-22","majorVersion":1}
+            """
+        let good = armour(json, signedBy: key)
+
+        let licence = try? Licence.verify(good, publicKey: key.publicKey)
+        c.expect(licence?.id, "PQ-TEST", "a good licence verifies")
+        c.expect(licence?.covers("holdfn"), true, "covers the product it names")
+        c.expect(licence?.covers("meetfacts"), true, "one bundle licence covers both apps")
+        c.expect(licence?.covers("something-else"), false, "and nothing it does not name")
+
+        // Tamper with one character of the payload.
+        var flipped = Array(good)
+        if let i = flipped.firstIndex(of: "\n").map({ flipped.index(after: $0) }) {
+            flipped[i] = flipped[i] == "A" ? "B" : "A"
+        }
+        c.expect(
+            (try? Licence.verify(String(flipped), publicKey: key.publicKey)) == nil, true,
+            "a payload edited by one character is refused")
+
+        c.expect(
+            (try? Licence.verify(armour(json, signedBy: other), publicKey: key.publicKey)) == nil,
+            true, "a licence signed with the wrong key is refused")
+
+        for junk in ["", "not a licence", "aaaa.bbbb", "-----BEGIN-----\n.\n-----END-----"] {
+            c.expect(
+                (try? Licence.verify(junk, publicKey: key.publicKey)) == nil, true,
+                "refuses junk without crashing: \"\(junk.prefix(16))\"")
+        }
+
+        // A licence from a future format must not be parsed on a guess.
+        let future = json.replacingOccurrences(of: "\"v\":1", with: "\"v\":99")
+        do {
+            _ = try Licence.verify(armour(future, signedBy: key), publicKey: key.publicKey)
+            c.expect("parsed", "refused", "a newer format version is refused")
+        } catch LicenceError.unsupportedVersion(let v) {
+            c.expect(v, 99, "a newer format version is named, not guessed at")
+        } catch {
+            c.expect("\(error)", "unsupportedVersion(99)", "a newer format version is named")
+        }
     }
 
     private func updaterRelaunchOwnership(_ c: Checks) {

@@ -83,9 +83,12 @@ enum LicenceStore {
     /// Security fixes are always allowed, for every version and every
     /// entitlement, for as long as the app is supported. A machine left on a
     /// known-vulnerable build helps nobody, least of all us.
-    static func mayInstall(publishedOn date: Date, securityFix: Bool) -> Bool {
+    static func mayInstall(
+        publishedOn date: Date, securityFix: Bool,
+        verifiedBy verifier: Curve25519.Signing.PublicKey? = publicKey
+    ) -> Bool {
         if securityFix { return true }
-        guard let licence = licence(), licence.covers(product) else {
+        guard let licence = licence(verifiedBy: verifier), licence.covers(product) else {
             // No licence: the free tier tracks the newest build. Nothing is
             // being withheld from someone who has not bought an update year.
             return true
