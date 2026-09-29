@@ -1,0 +1,295 @@
+import Foundation
+
+/// An oMLX server, as a source of speech-to-text models.
+///
+/// oMLX is an Apache-2.0 inference server built on Apple's MLX. HoldFn's own
+/// two engines are the default and stay that way — Parakeet and Whisper
+/// download from inside the app and need nothing installed. oMLX is here for
+/// the model somebody else chose: a Whisper build tuned for their language, a
+/// model holdfn has never heard of, or a Mac Studio under the desk doing the
+/// work for a laptop.
+///
+/// Duplicated from Meetfacts rather than shared through a package, which is the
+/// standing rule for these two: identical names and values, documented, and
+/// shared code only once a maintenance problem actually appears.
+enum OMLX {
+    static let defaultHost = URL(string: "http://127.0.0.1:8000")!
+
+    static var host: URL { Config.omlxHost() ?? defaultHost }
+
+    /// What someone typed, as a URL, or nil if it cannot be one.
+    ///
+    /// The scheme is optional because nobody types one for a machine on their
+    /// own network: `mac-studio.local:8000` and `192.168.1.5:8000` are what
+    /// people actually write down.
+    static func address(_ typed: String) -> URL? {
+        let trimmed = typed.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return nil }
+        let text = trimmed.contains("://") ? trimmed : "http://\(trimmed)"
+        guard let url = URL(string: text), let host = url.host(), !host.isEmpty else { return nil }
+        return url
+    }
+
+    /// Stored model ids carry this prefix, so the registry can tell one of
+    /// oMLX's names from one of holdfn's own without asking the server —
+    /// which matters at startup, before anything is known to be reachable.
+    static let prefix = "omlx:"
+
+    static func name(in id: String) -> String? {
+        guard id.hasPrefix(prefix) else { return nil }
+        let name = String(id.dropFirst(prefix.count))
+        return name.isEmpty ? nil : name
+    }
+
+    static func id(for name: String) -> String { prefix + name }
+
+    /// Why oMLX cannot answer. Separated because the remedies have nothing in
+    /// common: start a server, paste a key, add a model, update oMLX.
+    enum Trouble: Error, Equatable {
+        case unreachable
+        case needsKey
+        case noStatus
+        case missing(String)
+        case badReply(String)
+    }
+
+    /// The speech-to-text models oMLX is serving, by the name its API answers
+    /// to.
+    ///
+    /// Read from `/v1/models/status`, which is the only endpoint that reports
+    /// what kind of model each one is. `/v1/models` lists language models in
+    /// the same breath, and sending a take to one of those is a failure with
+    /// a confusing message attached — so an oMLX too old to have the status
+    /// endpoint reports nothing rather than everything.
+    static func speechModels() async throws -> [String] {
+        guard let status = try await get("/v1/models/status"),
+            let models = status["models"] as? [[String: Any]]
+        else { throw Trouble.noStatus }
+        return models.compactMap {
+            ($0["model_type"] as? String) == "audio_stt" ? $0["id"] as? String : nil
+        }
+    }
+
+    /// Ask oMLX to load a model now. Best-effort: transcription loads it
+    /// anyway, this only moves the wait off the first dictation.
+    static func load(_ model: String) async {
+        var request = URLRequest(url: host.appending(path: "/v1/models/\(model)/load"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 300
+        authorize(&request)
+        _ = try? await URLSession.shared.data(for: request)
+    }
+
+    /// Send one take and get the words back.
+    static func transcribe(_ wav: Data, model: String) async throws -> String {
+        let boundary = "holdfn-\(UUID().uuidString)"
+        var request = URLRequest(url: host.appending(path: "/v1/audio/transcriptions"))
+        request.httpMethod = "POST"
+        request.setValue(
+            "multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        // Dictation is seconds of audio, but a cold model on a busy server is
+        // not seconds — and a timeout here throws away a take that cannot be
+        // said again.
+        request.timeoutInterval = 300
+        authorize(&request)
+        request.httpBody = body(wav: wav, model: model, boundary: boundary)
+
+        let (data, response) = try await send(request)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 401 || code == 403 { throw Trouble.needsKey }
+        let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        guard code == 200 else {
+            // oMLX answers with an OpenAI-shaped error; its message is the
+            // useful half and is worth showing instead of a status code.
+            let detail = (object?["error"] as? [String: Any])?["message"] as? String
+            throw Trouble.badReply(detail ?? "oMLX returned \(code)")
+        }
+        guard let text = object?["text"] as? String else {
+            throw Trouble.badReply("oMLX's reply had no text")
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // MARK: - HTTP
+
+    private static func body(wav: Data, model: String, boundary: String) -> Data {
+        var body = Data()
+        body.append(Data("--\(boundary)\r\n".utf8))
+        body.append(Data("Content-Disposition: form-data; name=\"model\"\r\n\r\n".utf8))
+        body.append(Data("\(model)\r\n".utf8))
+        body.append(Data("--\(boundary)\r\n".utf8))
+        body.append(Data(
+            "Content-Disposition: form-data; name=\"file\"; filename=\"take.wav\"\r\n".utf8))
+        body.append(Data("Content-Type: audio/wav\r\n\r\n".utf8))
+        body.append(wav)
+        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        return body
+    }
+
+    /// GET a JSON endpoint. nil means the server answered something other
+    /// than 200 — a path it does not have, typically — which is a different
+    /// thing from the server not being there.
+    private static func get(_ path: String) async throws -> [String: Any]? {
+        var request = URLRequest(url: host.appending(path: path))
+        request.timeoutInterval = 5
+        authorize(&request)
+        let (data, response) = try await send(request)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 401 || code == 403 { throw Trouble.needsKey }
+        guard code == 200 else { return nil }
+        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    }
+
+    /// Every transport failure is the same thing to a user — nothing is
+    /// listening there — so they all arrive as one case rather than as
+    /// whatever URLSession happened to call it.
+    private static func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        do {
+            return try await URLSession.shared.data(for: request)
+        } catch {
+            throw Trouble.unreachable
+        }
+    }
+
+    /// Bearer, which is what an OpenAI-compatible server expects. Omitted
+    /// entirely when there is no key, because oMLX can be told not to want one.
+    private static func authorize(_ request: inout URLRequest) {
+        guard let key = OMLXKey.current else { return }
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+    }
+}
+
+extension OMLX.Trouble: LocalizedError {
+    var errorDescription: String? {
+        switch self {
+        case .unreachable:
+            return "no oMLX server at \(OMLX.host.absoluteString)"
+        case .needsKey:
+            return "oMLX needs an API key — paste one in holdfn's Models settings, or turn off the key check in its dashboard"
+        case .noStatus:
+            return "this oMLX is too old to say which of its models transcribe speech — update it"
+        case .missing(let model):
+            return "oMLX is not serving \(model) any more"
+        case .badReply(let detail):
+            return detail
+        }
+    }
+}
+
+/// The API key oMLX wants, if it wants one.
+///
+/// oMLX generates a key on first run and checks it even on loopback unless
+/// that check is switched off in its dashboard. Asking every user to copy a
+/// secret between two apps on the same Mac would be friction for nothing, so
+/// the key is read from oMLX's own settings file when it is there.
+///
+/// A key typed into holdfn still wins: someone running oMLX on another
+/// machine, or with a key that is not in that file, needs a way to say so.
+/// That one goes in the keychain rather than the config file — config.json is
+/// plain text people paste into support mails.
+enum OMLXKey {
+    enum Source: Equatable {
+        case typed
+        case omlxSettings
+        case none
+    }
+
+    static var service: String {
+        ProcessInfo.processInfo.environment["HOLDFN_OMLX_SERVICE"] ?? "com.holdfn.HoldFn.omlx"
+    }
+
+    /// oMLX's settings file. Read-only, and never written to — it is another
+    /// application's, and holdfn has no business editing it.
+    static var settingsURL: URL {
+        if let override = ProcessInfo.processInfo.environment["HOLDFN_OMLX_SETTINGS"],
+            !override.isEmpty
+        {
+            return URL(fileURLWithPath: (override as NSString).expandingTildeInPath)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".omlx/settings.json")
+    }
+
+    static var current: String? { typed() ?? fromSettings() }
+
+    static var source: Source {
+        if typed() != nil { return .typed }
+        return fromSettings() != nil ? .omlxSettings : .none
+    }
+
+    /// The key as oMLX has it, or nil when there is no file, no key in it, or
+    /// the file is not the shape this expects. Every one of those is a reason
+    /// to fall back quietly rather than to fail: the server may not want a key
+    /// at all.
+    static func fromSettings() -> String? {
+        guard let data = try? Data(contentsOf: settingsURL),
+            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let auth = object["auth"] as? [String: Any],
+            let key = auth["api_key"] as? String,
+            !key.isEmpty
+        else { return nil }
+        return key
+    }
+
+    // MARK: - Keychain
+
+    private static func query() -> [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: "api-key",
+        ]
+    }
+
+    static func typed() -> String? {
+        var lookup = query()
+        lookup[kSecReturnData as String] = true
+        lookup[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(lookup as CFDictionary, &item) == errSecSuccess,
+            let data = item as? Data, let text = String(data: data, encoding: .utf8),
+            !text.isEmpty
+        else { return nil }
+        return text
+    }
+
+    /// Store a key, or clear it by passing nil or an empty string.
+    static func store(_ key: String?) {
+        SecItemDelete(query() as CFDictionary)
+        guard let key, !key.isEmpty else { return }
+        var item = query()
+        item[kSecValueData as String] = Data(key.utf8)
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        SecItemAdd(item as CFDictionary, nil)
+    }
+}
+
+/// Dictation through a model oMLX is serving.
+actor OMLXTranscriber: Transcriber {
+    let modelID: String
+    /// The name oMLX answers to, without holdfn's prefix.
+    private let served: String
+
+    init(model: TranscriptionModel) {
+        modelID = model.id
+        served = OMLX.name(in: model.id) ?? model.id
+    }
+
+    /// Nothing is downloaded here — the weights are the server's. What this
+    /// checks is that the model is still being served, because the answer
+    /// belongs at the moment someone switches to it and not in the middle of
+    /// their first sentence.
+    func warmUp() async throws {
+        let models = try await OMLX.speechModels()
+        guard models.contains(served) else { throw OMLX.Trouble.missing(served) }
+        FileHandle.standardError.write(Data("loading \(modelID)...\n".utf8))
+        await OMLX.load(served)
+        FileHandle.standardError.write(Data("✓ \(modelID) ready\n".utf8))
+    }
+
+    func transcribe(_ audio: [Float]) async throws -> String {
+        let wav = WAVWriter.data(
+            samples: audio, sampleRate: Int(AudioCapture.targetSampleRate))
+        return try await OMLX.transcribe(wav, model: served)
+    }
+}
