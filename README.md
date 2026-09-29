@@ -1,30 +1,30 @@
-# parrot
+# HoldFn
 
 A minimal macOS dictation daemon. Push-to-talk, on-device transcription, text inserted at the cursor.
 
-Sibling of [quill](https://github.com/El-Patronum/quill).
+Sibling of [Meetfacts](https://github.com/El-Patronum/quill).
 
 ## Install
 
 ```sh
 git clone git@github.com:El-Patronum/parrot.git
-cd parrot
+cd parrot                          # the repository is still named parrot
 swift build -c release
-sudo cp .build/release/parrot /usr/local/bin/parrot
-parrot setup                       # grants mic + accessibility + input monitoring
-parrot models download parakeet-tdt-0.6b   # optional — otherwise the first run fetches it
-parrot install --launch-at-login   # optional — runs in the background on login
+sudo cp .build/release/holdfn /usr/local/bin/holdfn
+holdfn setup                       # grants mic + accessibility + input monitoring
+holdfn models download parakeet-tdt-0.6b   # optional — otherwise the first run fetches it
+holdfn install --launch-at-login   # optional — runs in the background on login
 ```
 
 The model (~480 MB) downloads on first run if you skip the explicit step. It
-lands in a shared per-machine cache, so installing [quill](https://github.com/El-Patronum/quill)
+lands in a shared per-machine cache, so installing [Meetfacts](https://github.com/El-Patronum/quill)
 too costs one download, not two.
 
 **Requires:** macOS 14+ on Apple Silicon (M1 or newer). Transcription runs on the Apple Neural Engine via CoreML — so the installer refuses to run on Intel.
 
 ## How to use
 
-1. **Run it.** Either `parrot install --launch-at-login` (daemonized, runs forever, lives in the menu bar), or `parrot` in any terminal tab.
+1. **Run it.** Either `holdfn install --launch-at-login` (daemonized, runs forever, lives in the menu bar), or `holdfn` in any terminal tab.
 2. **Click into the text field you want to dictate into** — Messages, the address bar, a Slack thread, anywhere a cursor blinks.
 3. **Hold the `fn` key, speak, release.** A small pill appears at the bottom of the screen while the mic is hot, with your words appearing live in the pill as you speak.
 4. **The transcript types itself in at the cursor** when you release. Usually within 200-300ms.
@@ -43,7 +43,7 @@ Filler words (um, uh) are stripped from transcripts automatically
 (`--keep-fillers` to keep them).
 
 Parakeet often writes `adl` for `Edel` and `multcraft` for `Moltgraph`.
-A list at `~/.config/parrot/vocabulary.txt` rewrites those to your spelling:
+A list at `~/.config/holdfn/vocabulary.txt` rewrites those to your spelling:
 one term per line, optionally `Term: alias1, alias2`. Longer terms also
 match a one-letter misspelling. Short or unrelated-looking misses need an
 alias.
@@ -51,12 +51,12 @@ alias.
 ## Choosing a different key
 
 `fn` is the default, but macOS claims it for input-source switching and the
-emoji picker, and if you use it to swap keyboard layouts you will want parrot
+emoji picker, and if you use it to swap keyboard layouts you will want holdfn
 somewhere else:
 
 ```sh
-parrot --hotkey right-option                        # try it
-parrot install --launch-at-login --hotkey right-option   # make it stick
+holdfn --hotkey right-option                        # try it
+holdfn install --launch-at-login --hotkey right-option   # make it stick
 ```
 
 Available: `fn`, `right-option`, `left-option`, `right-command`,
@@ -82,11 +82,11 @@ settings you actually reach for:
 - **Open Config File…**
 
 Every change applies live *and* writes to the config file, so it survives a
-restart without re-running `parrot install`.
+restart without re-running `holdfn install`.
 
 ## Config
 
-Everything lives in `~/.config/parrot/config.json`. Resolution order is
+Everything lives in `~/.config/holdfn/config.json`. Resolution order is
 **flag > config file > default**, so a flag is always a one-off override.
 
 ```json
@@ -103,46 +103,46 @@ Everything lives in `~/.config/parrot/config.json`. Resolution order is
 ```
 
 `omlx_host` is where an oMLX server is listening, for custom models — see
-below. Set it from Parrot → Models rather than by hand; a bare
+below. Set it from HoldFn → Models rather than by hand; a bare
 `mac-studio.local:8000` works there and the scheme is filled in.
 
 ### Models
 
 Parakeet is chosen on first launch and downloads the first time you dictate.
 Whisper is the alternative — slower, better on accents and mixed languages —
-and Parrot → Models switches between the two, says which are already on this
+and HoldFn → Models switches between the two, says which are already on this
 Mac, and removes the weights of ones you are not using.
 
 Anything beyond those two comes from [oMLX](https://github.com/jundot/omlx), a
-local inference server: Parrot lists the speech models it is serving and can
+local inference server: HoldFn lists the speech models it is serving and can
 dictate through any of them. Models are installed in oMLX's own dashboard, not
 here. Pointing `omlx_host` at another machine is the one setting that sends
 dictation off this Mac — the Models pane says so whenever it is set.
 
 ```sh
-parrot config                  # effective settings, and where each came from
+holdfn config                  # effective settings, and where each came from
 ```
 
-`parrot install` writes your choices here rather than baking them into the
+`holdfn install` writes your choices here rather than baking them into the
 LaunchAgent, so changing one is editing a file and restarting — not
 reinstalling and remembering every flag you had set:
 
 ```sh
-launchctl kickstart -k gui/$UID/com.patronum.parrot
+launchctl kickstart -k gui/$UID/com.holdfn.HoldFn
 ```
 
 ## Recovering a transcript
 
-Injection is fire-and-forget: parrot synthesizes key events and cannot tell
+Injection is fire-and-forget: holdfn synthesizes key events and cannot tell
 whether anything received them. Electron apps drop characters, secure fields
 swallow them, and a hands-free take types wherever the cursor happens to be
 when it ends. So every transcript is also **copied to the clipboard** — ⌘V puts
 it right — and the most recent one is kept on disk:
 
 ```sh
-parrot last              # print it
-parrot last --copy       # put it back on the clipboard
-parrot last --clear      # delete it
+holdfn last              # print it
+holdfn last --copy       # put it back on the clipboard
+holdfn last --clear      # delete it
 ```
 
 That is one file, overwritten each take — the last transcript, not a history —
@@ -152,63 +152,63 @@ written `0600`. Turn either half off with `--no-clipboard` / `--no-recall`, or
 ## Microphone
 
 ```sh
-parrot devices                              # list inputs; * marks the system default
-parrot --input-device "Yeti"                # name, prefix, or uid
+holdfn devices                              # list inputs; * marks the system default
+holdfn --input-device "Yeti"                # name, prefix, or uid
 ```
 
-By default parrot follows the system input. Pick a device by name, name prefix,
-or uid — `parrot install` stores the **uid**, since names are not unique and
+By default holdfn follows the system input. Pick a device by name, name prefix,
+or uid — `holdfn install` stores the **uid**, since names are not unique and
 change with the port a device is plugged into.
 
 ### How long the mic stays open
 
 `AVAudioEngine` needs ~200 ms to spin up, so a mic opened at key-down clips the
-first moment of every take. parrot keeps it open briefly between takes instead:
+first moment of every take. holdfn keeps it open briefly between takes instead:
 
 | Setting | Behaviour | Recording indicator |
 |---|---|---|
 | `--mic-idle 30` *(default)* | Opens on your first take, closes 30s after your last | Lit while dictating and for 30s after |
 | `--mic-idle 0` | Opens and closes with each take | Lit only during a take |
-| `--mic-always-on` | Open the whole session | **Lit the entire time parrot runs** |
+| `--mic-always-on` | Open the whole session | **Lit the entire time holdfn runs** |
 
 `--mic-always-on` makes every take instant, and it is the honest trade: the
 microphone really is open, and macOS shows that in the menu bar the whole time.
 It is opt-in for that reason. Audio captured while the mic is warm but no take
 is active is read and dropped — never accumulated, never transcribed, never
 written anywhere — but "the mic is on" is a fact about your machine, not a
-detail, so parrot prints its mic policy at startup and never turns this on for
+detail, so holdfn prints its mic policy at startup and never turns this on for
 you.
 
 None of these settings change where audio goes. Nothing leaves the machine in
 any of them.
 
-> **Note:** on most modern Macs the `fn` key is the bottom-left key. If yours is set to "Change input source" or "Show emoji & symbols," `parrot setup` will tell you how to flip it back to plain `fn`.
+> **Note:** on most modern Macs the `fn` key is the bottom-left key. If yours is set to "Change input source" or "Show emoji & symbols," `holdfn setup` will tell you how to flip it back to plain `fn`.
 
 ## CLI
 
 ```sh
-parrot                                 # run in the foreground (^C to quit)
-parrot setup                           # one-time setup: permissions
-parrot doctor --hotkey right-option    # check permissions for a specific hotkey
-parrot doctor --mic                    # prove the microphone is actually hearing you
-parrot install --launch-at-login       # register a LaunchAgent (background daemon)
-parrot install --uninstall             # remove the LaunchAgent
-parrot doctor                          # check permissions + fn key setting
-parrot models list                     # list available models
-parrot models download <id>            # pre-download a model
-parrot --model whisper-large-v3-turbo  # bigger, multilingual, slower first-run
-parrot --model parakeet-tdt-0.6b       # NVIDIA Parakeet TDT v3 via FluidAudio — fast on ANE, 25 languages
-parrot --model omlx:<name>             # a speech model an oMLX server is serving
-parrot --no-overlay                    # disable the bottom-of-screen pill
-parrot --no-preview                    # keep the pill, but without live words
-parrot --hotkey right-option           # use a different push-to-talk key
-parrot devices                         # list microphone inputs
-parrot --input-device "Yeti"           # record from a specific mic
-parrot --mic-idle 0                    # close the mic between takes
-parrot --mic-always-on                 # keep the mic open (indicator stays lit)
-parrot config                          # show effective settings
-parrot last                            # print the most recent transcript
-parrot doctor --mic                    # open the mic and show the live level
+holdfn                                 # run in the foreground (^C to quit)
+holdfn setup                           # one-time setup: permissions
+holdfn doctor --hotkey right-option    # check permissions for a specific hotkey
+holdfn doctor --mic                    # prove the microphone is actually hearing you
+holdfn install --launch-at-login       # register a LaunchAgent (background daemon)
+holdfn install --uninstall             # remove the LaunchAgent
+holdfn doctor                          # check permissions + fn key setting
+holdfn models list                     # list available models
+holdfn models download <id>            # pre-download a model
+holdfn --model whisper-large-v3-turbo  # bigger, multilingual, slower first-run
+holdfn --model parakeet-tdt-0.6b       # NVIDIA Parakeet TDT v3 via FluidAudio — fast on ANE, 25 languages
+holdfn --model omlx:<name>             # a speech model an oMLX server is serving
+holdfn --no-overlay                    # disable the bottom-of-screen pill
+holdfn --no-preview                    # keep the pill, but without live words
+holdfn --hotkey right-option           # use a different push-to-talk key
+holdfn devices                         # list microphone inputs
+holdfn --input-device "Yeti"           # record from a specific mic
+holdfn --mic-idle 0                    # close the mic between takes
+holdfn --mic-always-on                 # keep the mic open (indicator stays lit)
+holdfn config                          # show effective settings
+holdfn last                            # print the most recent transcript
+holdfn doctor --mic                    # open the mic and show the live level
 ```
 
 ## Stack
@@ -232,6 +232,35 @@ by [FluidInference](https://github.com/FluidInference/FluidAudio). Whisper is by
 Third-party code licences are in [NOTICE](NOTICE); model weight terms are in
 [MODELS.md](MODELS.md).
 
+## It used to be called parrot
+
+Renamed on 2026-09-29. The repository is still `El-Patronum/parrot` — only the
+product was renamed — so the checkout directory and the clone URL keep the old
+name while everything the product identifies itself by changed:
+
+| | Before | Now |
+|---|---|---|
+| Command | `parrot` | `holdfn` |
+| Bundle id, LaunchAgent label | `com.patronum.parrot` | `com.holdfn.HoldFn` |
+| App bundle | `/Applications/parrot.app` | `/Applications/holdfn.app` |
+| Settings | `~/.config/parrot/` | `~/.config/holdfn/` |
+| Licence, trial, vocabulary | `~/Library/Application Support/parrot/` | `~/Library/Application Support/HoldFn/` |
+| Licence `products` entry | `parrot` | `holdfn` |
+| Env overrides | `PARROT_*` | `HOLDFN_*` |
+| Update feed | `downloads/parrot/appcast.xml` | `downloads/holdfn/appcast.xml` |
+
+The first launch of a renamed build moves the two state directories to their new
+names (`Rebrand.swift`) and boots out the old LaunchAgent, so settings, licence
+and trial carry over untouched. It is a move, not a copy: a pre-rebrand build
+left on the same Mac comes up on defaults afterwards.
+
+**What breaks first.** The bundle identifier changed, so macOS treats this as a
+different app and Microphone / Accessibility / Input Monitoring have to be
+granted again — run `holdfn setup`. `/Applications/parrot.app` is left behind
+inert; drag it to the Trash. A copy installed before the rename keeps the old
+`SUFeedURL` baked into its `Info.plist` and will never be offered a HoldFn
+release, so update that one by hand once.
+
 ## Build from source
 
 Needs Swift 6 (Xcode 16+). Both targets build in the Swift 6 language mode with
@@ -240,7 +269,7 @@ at launch.
 
 ```sh
 swift build -c release
-.build/release/parrot --help
+.build/release/holdfn --help
 ```
 
 ## Licence

@@ -1,6 +1,6 @@
 # Model weights
 
-parrot **does not redistribute model weights**. They are downloaded by the
+HoldFn **does not redistribute model weights**. They are downloaded by the
 user, on first use, directly from Hugging Face. This file records what those
 weights are licensed under, because "the user downloads it" shrinks the
 question to *"is commercial use permitted"* — it does not remove it.
@@ -20,8 +20,8 @@ OpenAI's (MIT), converted to Core ML by Argmax.
 ## What this obliges us to do
 
 **CC-BY-4.0 requires attribution.** Both Parakeet models carry it, so shipping
-parrot — paid or free — means crediting NVIDIA somewhere the user can see it.
-`parrot models list` and the README both name the model; that is the
+HoldFn — paid or free — means crediting NVIDIA somewhere the user can see it.
+`holdfn models list` and the README both name the model; that is the
 attribution surface. Do not remove it.
 
 MIT (Whisper) requires the copyright notice be included — see `NOTICE`.

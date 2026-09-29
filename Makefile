@@ -4,4 +4,4 @@ lint:
 	swiftlint lint --strict --quiet --baseline .swiftlint-baseline.json
 
 test: lint
-	swift run -c release parrot selftest
+	swift run -c release holdfn selftest
