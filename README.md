@@ -272,6 +272,25 @@ swift build -c release
 .build/release/holdfn --help
 ```
 
+CI (`.github/workflows/check.yml`) runs two gates, both runnable locally:
+
+```sh
+make lint   # swiftlint --strict: one rule, cyclomatic complexity, cap 20
+make test   # holdfn selftest — the licence/model/hotkey regression checks
+```
+
+`make lint` is the one that breaks first, and it is almost always `Run.runMain`
+in `Sources/holdfn/HoldFn.swift`: that is the daemon's startup sequence, so
+anything new at launch lands there and pushes it back over the cap. Note that
+SwiftLint charges a closure's branches to the function containing it but scores
+a nested `func` on its own — which is why the long steps of a take
+(`warnSilence`, `finishTake`, `startHotkey`) are nested functions rather than
+`let x: () -> Void = { … }`. Keep them that way, and lift genuinely separable
+steps out to methods (see `resolveModel`, `resolveDeviceUID`) rather than
+raising the cap. There is deliberately no SwiftLint baseline file: baseline
+entries are keyed by line number, so they go stale as soon as the function moves
+and then report as fresh violations.
+
 ## Licence
 
 [Functional Source License 1.1, Apache 2.0 future licence](LICENSE)
