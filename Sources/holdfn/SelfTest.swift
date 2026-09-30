@@ -856,6 +856,36 @@ struct SelfTest: ParsableCommand {
             } else {
                 c.expect("no bytes", "sealed bytes", "a legacy body can be sealed")
             }
+
+            // The direction sealing the stored bytes does *not* fix, pinned so
+            // it is visible rather than a surprise. The checksum survives any
+            // field change; the decode still throws `.keyNotFound` for a key
+            // this build requires, and `open` swallows that into nil — the same
+            // customer outcome as a broken seal. This is why every new field on
+            // `LicenceRecord` has to be Optional.
+            if var missing = try? JSONSerialization.jsonObject(with: body) as? [String: Any] {
+                missing.removeValue(forKey: "lastOutcome")
+                if let bytes = try? JSONSerialization.data(
+                    withJSONObject: missing, options: [.sortedKeys]),
+                    let envelope = LicenceEnvelope.seal(body: bytes)
+                {
+                    c.expect(
+                        LicenceEnvelope.open(envelope) == nil, true,
+                        "but one missing a field this build requires still reads as absent — "
+                            + "the seal holds and the decode does not, so every new field is "
+                            + "Optional or carries a default")
+                }
+            }
+
+            // `seal(body:)` is the arbitrary-bytes door, and what it stores is
+            // the string, not the bytes. `String(data:encoding:.utf8)` strips a
+            // leading BOM on Darwin, so sealing these anyway would MAC bytes
+            // nobody stored: writes clean, opens nil, Pro off, another
+            // activation spent. Refused instead.
+            c.expect(
+                LicenceEnvelope.seal(body: Data([0xEF, 0xBB, 0xBF]) + body) == nil, true,
+                "and bytes that do not survive the round trip through a string are refused "
+                    + "rather than sealed into an envelope that can never be opened")
         } else {
             c.expect("no body", "an encoded record", "a record can be encoded for the probe")
         }
