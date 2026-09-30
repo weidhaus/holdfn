@@ -147,21 +147,7 @@ struct Run: ParsableCommand {
         }
         let key = flagKey ?? Config.hotkey() ?? Hotkey.default
 
-        var deviceUID: String?
-        if let query = inputDevice {
-            // Typed just now, so an unknown name is a mistake worth stopping for.
-            guard let found = AudioDevices.find(query) else {
-                FileHandle.standardError.write(Data("unknown input device: \(query)\n".utf8))
-                FileHandle.standardError.write(Data("run `holdfn devices` to see options.\n".utf8))
-                throw ExitCode(1)
-            }
-            deviceUID = found.uid
-        } else if let query = Config.string("input_device") {
-            // Remembered from a previous session. A Bluetooth headset that is
-            // off, or a USB mic unplugged, must not stop holdfn starting —
-            // keep the preference so it is used again when it reappears.
-            deviceUID = AudioDevices.find(query)?.uid ?? query
-        }
+        let deviceUID = try Self.resolveDeviceUID(flag: inputDevice)
 
         // One menu bar, one hotkey tap. Launching a second copy beside the
         // LaunchAgent one puts two icons up and registers two event taps for
@@ -191,21 +177,7 @@ struct Run: ParsableCommand {
             }
         }
 
-        let chosenModel: TranscriptionModel
-        if let id = modelID {
-            guard let m = ModelRegistry.find(id) else {
-                FileHandle.standardError.write(Data("unknown model: \(id)\n".utf8))
-                FileHandle.standardError.write(Data("run `holdfn models list` to see options.\n".utf8))
-                throw ExitCode(1)
-            }
-            chosenModel = m
-        } else {
-            guard let m = ModelRegistry.recommended() else {
-                FileHandle.standardError.write(Data("no models registered\n".utf8))
-                throw ExitCode(1)
-            }
-            chosenModel = m
-        }
+        let chosenModel = try Self.resolveModel(modelID)
 
         let transcriber = TranscriberFactory.make(for: chosenModel)
         let transcribers = TranscriberHolder(transcriber, modelID: chosenModel.id)
@@ -350,7 +322,7 @@ struct Run: ParsableCommand {
         // the person is told once, loudly, instead of watching nothing appear.
         var pressBegan = Date()
         var silentStreak = 0
-        let warnSilence: (String) -> Void = { device in
+        func warnSilence(_ device: String) {
             silentStreak += 1
             MainActor.assumeIsolated {
                 overlay?.hide()
@@ -367,7 +339,7 @@ struct Run: ParsableCommand {
 
         // Single exit path for a take, shared by the fn edge and the spoken
         // stop phrase. Runs on the main thread.
-        let finishTake: () -> Void = {
+        func finishTake() {
             preview?.stop()
             guard capture.isRecording else { return }
             let samples = capture.stop()
@@ -472,7 +444,7 @@ struct Run: ParsableCommand {
 
         // Wrapped so it can be retried: granting Input Monitoring from the menu
         // should actually bring the hotkey up, not just clear a warning label.
-        let startHotkey: () -> Bool = {
+        func startHotkey() -> Bool {
             do {
                 try monitor.start { event in
                     switch event {
@@ -528,28 +500,7 @@ struct Run: ParsableCommand {
             menuBar.setBlocked(missing)
         }
 
-        // The daemon runs with --skip-doctor, so nothing here ever looked at
-        // the microphone. A denied grant does not fail: the engine starts, the
-        // overlay appears, and every take captures zero buffers — holdfn looks
-        // like it is listening and records silence. Ask as holdfn.app, which is
-        // the identity that needs the grant.
-        switch AVCaptureDevice.authorizationStatus(for: .audio) {
-        case .authorized:
-            break
-        case .notDetermined:
-            // Fire and forget: the prompt is the point, and a take before the
-            // answer arrives simply captures nothing, as it does today.
-            AVCaptureDevice.requestAccess(for: .audio) { granted in
-                if !granted {
-                    FileHandle.standardError.write(Data(
-                        "microphone refused — every take will capture silence\n".utf8))
-                }
-            }
-        default:
-            FileHandle.standardError.write(Data(
-                "microphone not granted — every take will capture silence\n".utf8))
-            menuBar.setBlocked(.microphone)
-        }
+        Self.requestMicrophoneIfNeeded(menuBar: menuBar)
 
         menuBar.onRecheck = {
             guard startHotkey() else { return false }
@@ -608,6 +559,71 @@ struct Run: ParsableCommand {
             "listening on \(key.name) hold · \(deviceUID.flatMap { AudioDevices.find($0)?.name } ?? "default mic") · \(micPolicy) · model: \(chosenModel.id) · ^C to quit\n"
                 .utf8))
         app.run()
+    }
+
+    /// Which microphone to prefer, or nil for the system input.
+    ///
+    /// The two cases fail differently on purpose: a name typed just now that
+    /// matches nothing is a mistake worth stopping for, while one remembered
+    /// from a previous session is kept even when it resolves to nothing — a
+    /// Bluetooth headset that is off, or a USB mic unplugged, must not stop
+    /// holdfn starting, and the preference is used again when it reappears.
+    private static func resolveDeviceUID(flag: String?) throws -> String? {
+        guard let typed = flag else {
+            guard let remembered = Config.string("input_device") else { return nil }
+            return AudioDevices.find(remembered)?.uid ?? remembered
+        }
+        guard let found = AudioDevices.find(typed) else {
+            FileHandle.standardError.write(Data("unknown input device: \(typed)\n".utf8))
+            FileHandle.standardError.write(Data("run `holdfn devices` to see options.\n".utf8))
+            throw ExitCode(1)
+        }
+        return found.uid
+    }
+
+    /// The model this run transcribes with: the one named, or the recommended
+    /// default. A name that matches nothing stops the run — there is no
+    /// sensible fallback from "the model you asked for does not exist".
+    private static func resolveModel(_ id: String?) throws -> TranscriptionModel {
+        guard let id else {
+            guard let recommended = ModelRegistry.recommended() else {
+                FileHandle.standardError.write(Data("no models registered\n".utf8))
+                throw ExitCode(1)
+            }
+            return recommended
+        }
+        guard let found = ModelRegistry.find(id) else {
+            FileHandle.standardError.write(Data("unknown model: \(id)\n".utf8))
+            FileHandle.standardError.write(Data("run `holdfn models list` to see options.\n".utf8))
+            throw ExitCode(1)
+        }
+        return found
+    }
+
+    /// The daemon runs with --skip-doctor, so nothing before this ever looked
+    /// at the microphone. A denied grant does not fail: the engine starts, the
+    /// overlay appears, and every take captures zero buffers — holdfn looks
+    /// like it is listening and records silence. Ask as holdfn.app, which is
+    /// the identity that needs the grant.
+    @MainActor
+    private static func requestMicrophoneIfNeeded(menuBar: MenuBarController) {
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized:
+            break
+        case .notDetermined:
+            // Fire and forget: the prompt is the point, and a take before the
+            // answer arrives simply captures nothing, as it does today.
+            AVCaptureDevice.requestAccess(for: .audio) { granted in
+                if !granted {
+                    FileHandle.standardError.write(Data(
+                        "microphone refused — every take will capture silence\n".utf8))
+                }
+            }
+        default:
+            FileHandle.standardError.write(Data(
+                "microphone not granted — every take will capture silence\n".utf8))
+            menuBar.setBlocked(.microphone)
+        }
     }
 }
 
