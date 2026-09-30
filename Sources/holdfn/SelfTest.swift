@@ -818,6 +818,48 @@ struct SelfTest: ParsableCommand {
             c.expect("no bytes", "sealed bytes", "a record can be sealed")
         }
 
+        print("\nA record written by an older build")
+        // The check that would have caught WEI-90. The seal used to be verified
+        // by re-encoding the decoded record, so it was a seal over the model as
+        // *this* build encodes it — and removing a field (`lastError`, in
+        // WEI-77) broke every record that had it set. That is the ordinary
+        // offline case: Pro off, pane says not activated, and re-activating
+        // spends another activation against the key's limit.
+        // The envelope's own encoder settings, so the body below is shaped the
+        // way a real stored record is.
+        let asStored = JSONEncoder()
+        asStored.outputFormatting = [.sortedKeys]
+        asStored.dateEncodingStrategy = .secondsSince1970
+        if let body = try? asStored.encode(good),
+            var legacy = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
+        {
+            legacy["lastError"] = "The Internet connection appears to be offline."
+            if let bytes = try? JSONSerialization.data(
+                withJSONObject: legacy, options: [.sortedKeys]),
+                let envelope = LicenceEnvelope.seal(body: bytes)
+            {
+                c.expect(
+                    LicenceEnvelope.open(envelope)?.activationID, good.activationID,
+                    "a record carrying a field this build no longer knows about still opens, "
+                        + "because the seal is over the bytes that were stored and not over "
+                        + "what this build would re-encode")
+                // Still tamper-evident with the unknown key present: the point
+                // of sealing the stored bytes is forwards compatibility, not a
+                // hole a hand edit can walk through.
+                if let text = String(data: envelope, encoding: .utf8) {
+                    let picked = text.replacingOccurrences(
+                        of: good.benefitID, with: PolarConfig.bundleBenefitID)
+                    c.expect(
+                        LicenceEnvelope.open(Data(picked.utf8)) == nil, true,
+                        "and editing that one by hand still fails the checksum")
+                }
+            } else {
+                c.expect("no bytes", "sealed bytes", "a legacy body can be sealed")
+            }
+        } else {
+            c.expect("no body", "an encoded record", "a record can be encoded for the probe")
+        }
+
         print("\nA licence that cannot be stored")
         // Activation used to report success on a write that failed, so the pane
         // said "activated", nothing was stored, and the activation had already
@@ -984,6 +1026,19 @@ struct SelfTest: ParsableCommand {
             print("  points at disposable files are compiled out of release builds.")
             return
         #endif
+        // The same probe `keychainVault` uses, and for the same reason: the
+        // trial clock writes a keychain item too, so `SecItemAdd` raises the
+        // login-auth UI and blocks forever where there is no GUI to answer it.
+        // Guarded on the probe rather than on the build configuration, because
+        // the question is "can this session write a keychain item without a
+        // prompt", not "is this a release build" — `make test` runs release and
+        // so never saw this, but `swift build && swift run holdfn selftest`,
+        // which is what a person types, wedged here indefinitely.
+        guard SelfTest.hasLoginKeychain() else {
+            print("\nTrial — skipped: needs a login keychain, and this session has none.")
+            print("  Run it on a Mac with one: holdfn selftest --only trial")
+            return
+        }
         let dir = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("holdfn-trial-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
