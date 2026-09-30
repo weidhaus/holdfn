@@ -45,8 +45,17 @@ enum LicenceEnvelope {
     /// build's `LicenceRecord` would never produce — one written by an older
     /// version, carrying a field since removed — to prove that opening it still
     /// works.
+    ///
+    /// Refuses anything that does not survive the `Data` -> `String` -> `Data`
+    /// round trip, rather than sealing it anyway. What gets stored is `text`,
+    /// so a MAC over `body` is only the right MAC while the two agree — and
+    /// Foundation's `String(data:encoding:.utf8)` strips a leading UTF-8 BOM on
+    /// Darwin, which is exactly what any byte source that is not `JSONEncoder`
+    /// tends to hand you. Sealing it would write cleanly and then open as nil:
+    /// Pro off, another activation spent. Fail closed instead.
     static func seal(body: Data) -> Data? {
-        guard let text = String(data: body, encoding: .utf8) else { return nil }
+        guard let text = String(data: body, encoding: .utf8), Data(text.utf8) == body
+        else { return nil }
         return try? encoder.encode(Sealed(body: text, check: mac(body)))
     }
 
