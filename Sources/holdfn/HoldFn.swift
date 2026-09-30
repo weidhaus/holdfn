@@ -114,10 +114,19 @@ struct Run: ParsableCommand {
         let idleSeconds = micIdle ?? Config.double("mic_idle") ?? 30
         let alwaysOn = micAlwaysOn || (Config.bool("mic_always_on") ?? false)
         let wantOverlay = !noOverlay && (Config.bool("overlay") ?? true)
+        // Ask Polar whether the stored licence is still good, if it has been
+        // a week. Detached and unawaited: the answer lands in the keychain
+        // and is read on the next launch or the next time the licence pane
+        // opens, so nothing on the way to a working microphone waits on a
+        // network that may not be there.
+        LicenceStore.refreshInBackground()
         // Pro, resolved once here rather than at each use, so there is one
         // place to read to know what this run is allowed to do. The settings
         // themselves are left alone — a licence arriving later must find the
-        // choices the user already made, not defaults.
+        // choices the user already made, not defaults. A revocation that
+        // arrives mid-run therefore applies from the next launch: taking
+        // dictation apart underneath somebody would be worse than a day's
+        // grace we already give thirty of.
         let pro = LicenceStore.allowsPro
         let wantPreview = pro && !noPreview && (Config.bool("preview") ?? true)
         // Free keeps the fillers, because removing them is the Pro half.

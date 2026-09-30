@@ -57,10 +57,13 @@ enum Trial {
 
     /// Whole days left, floored at zero. Never negative: "−4 days left" is not
     /// a thing anyone needs to read.
+    ///
+    /// Counted in real elapsed time by `Elapsed.days`, not in local calendar
+    /// days — see the note there for why a trial crossing a DST change used
+    /// to be a day out. The same function measures the licence's offline
+    /// grace window, so the two can no longer disagree.
     static func daysLeft(from start: Date, now: Date = Date()) -> Int {
-        let elapsed = Calendar(identifier: .gregorian)
-            .dateComponents([.day], from: start, to: now).day ?? 0
-        return max(0, days - elapsed)
+        max(0, days - Elapsed.days(from: start, to: now))
     }
 
     // MARK: - Application Support
