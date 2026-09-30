@@ -543,6 +543,14 @@ struct SelfTest: ParsableCommand {
             c.expect(
                 record.lastValidated, good.lastValidated,
                 "\(label) does not move the last-good date")
+            // Asserted separately from the entitlement, because the refusal
+            // confirmation window would otherwise hide a wrong answer here: a
+            // response recorded as a refusal still grants Pro for 48 hours, so
+            // checking only the entitlement cannot tell "treated as an outage"
+            // apart from "treated as a refusal we have not acted on yet".
+            c.expect(
+                record.refusedSince, nil,
+                "\(label) is not recorded as a refusal at all")
         }
         c.expect(
             validateWithStub(.json(400, Data())),
@@ -746,8 +754,11 @@ struct SelfTest: ParsableCommand {
         let racing = RacingStub(answers: ["validate": SelfTest.refusalBody(404)]) {
             raced.write(fresh)
         }
+        // A day on, so the refresh really does have something to write back —
+        // at t0 nothing about the old record moves, and "only write when changed"
+        // would mask the race rather than the guard fixing it.
         let after = try? runBlocking {
-            await LicenceStore.refreshIfDue(transport: racing, vault: raced, now: t0)
+            await LicenceStore.refreshIfDue(transport: racing, vault: raced, now: t0 + day)
         }
         c.expect(
             raced.read()?.activationID, "ACT-0002",
@@ -809,6 +820,17 @@ struct SelfTest: ParsableCommand {
         c.expect(vault.read() == nil, true, "nothing stored is no licence")
         c.expect(vault.write(record), true, "a record is written")
         c.expect(vault.read()?.activationID, record.activationID, "and comes back out")
+
+        // The update-in-place branch. `write` used to delete and then add, which
+        // meant a failed add left nothing behind at all; the happy path looks
+        // identical either way, so this only proves the replacement works — the
+        // data-loss path needs an injected keychain error and is covered
+        // structurally instead, by never deleting before the replacement lands.
+        var second = record
+        second.activationID = "ACT-0002"
+        c.expect(vault.write(second), true, "an existing record is replaced")
+        c.expect(vault.read()?.activationID, "ACT-0002", "with the new one")
+
         vault.clear()
         c.expect(vault.read() == nil, true, "and removing it takes it away")
     }
