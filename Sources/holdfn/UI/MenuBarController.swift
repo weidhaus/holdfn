@@ -35,6 +35,13 @@ final class MenuBarController: NSObject {
     /// is the window — but the shortcut is unguessable without being told,
     /// which is how this feature shipped for months with nobody using it.
     private let stickyHint = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    /// Says the offline grace window is running out, while there is still time
+    /// to do something about it. Hidden until it is — see
+    /// `LicenceStore.offlineWarning`. In the menu rather than only in the
+    /// licence pane because somebody whose Mac has been off the network for
+    /// three weeks has no reason to open the pane, and the alternative is Pro
+    /// going off with nothing having said it was going to.
+    private let licenceHint = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private var settings: Settings
     private var isRecording = false
     private var blocked: Blocked?
@@ -78,6 +85,10 @@ final class MenuBarController: NSObject {
 
         modelLabel.isEnabled = false
         menu.addItem(modelLabel)
+
+        licenceHint.isEnabled = false
+        licenceHint.isHidden = true
+        menu.addItem(licenceHint)
 
         updateItem.action = #selector(checkForUpdatesClicked)
         updateItem.target = self
@@ -201,6 +212,16 @@ final class MenuBarController: NSObject {
         stickyHint.title = "Hold \(settings.hotkey.name) + \(latch.name) to keep talking"
     }
 
+    /// Say the grace window is nearly up, or say nothing.
+    private func refreshLicenceHint() {
+        guard let warning = LicenceStore.offlineWarning() else {
+            licenceHint.isHidden = true
+            return
+        }
+        licenceHint.isHidden = false
+        licenceHint.title = "⚠ \(warning)"
+    }
+
     func choose(micPreset index: Int) {
         guard Self.micPresets.indices.contains(index) else { return }
         let preset = Self.micPresets[index]
@@ -232,8 +253,9 @@ final class MenuBarController: NSObject {
 
     private func rebuildSubmenus() {
         // Runs on every menu open and after every change, which is exactly
-        // when the hint can have gone stale.
+        // when the hints can have gone stale.
         refreshStickyHint()
+        refreshLicenceHint()
         deviceMenu.removeAllItems()
         let systemDefault = NSMenuItem(
             title: "System default", action: #selector(devicePicked(_:)), keyEquivalent: "")
