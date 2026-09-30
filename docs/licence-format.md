@@ -186,8 +186,20 @@ open.
 
 ## The local cache
 
-One keychain item (`com.holdfn.HoldFn.licence`, account `record`), holding the
-record as JSON with an HMAC-SHA256 checksum over it.
+One keychain item (`com.holdfn.HoldFn.licence`, account `record`), holding
+`{"body": "<the record as JSON>", "check": "<HMAC-SHA256 of those exact
+bytes>"}`.
+
+**The checksum is over the bytes that were stored, not over the record
+re-encoded by the build doing the reading.** That distinction is the whole
+point of the shape. Until WEI-90 `open` decoded the record and re-encoded it to
+recompute the MAC, which made the seal a seal over *the model as this build
+encodes it* — so adding, removing or renaming a field broke every record
+already written. `open` returns nil, the record reads as absent, Pro goes off,
+the pane says not activated, and re-activating spends another activation
+against the key's limit. Sealing the stored bytes instead makes that class of
+break impossible, and means no future field change has to be reasoned about
+twice.
 
 That is **tamper-evident, not tamper-proof**, on purpose. It catches a
 truncated write and a hand edit. It would not survive somebody who found the
@@ -213,16 +225,20 @@ lock state.
 Two fields are worth calling out. `label` is the device label this Mac
 **actually sent**, stored rather than recomputed: the activation field is
 editable, so somebody who typed "Work laptop" has to be shown "Work laptop" and
-not this Mac's real name, which is usually their own. It is an `Optional` on
-purpose — the checksum is taken over the encoded record, so a `String` with a
-default would re-encode with a key the checksum was never taken over, fail the
-seal, and drop a paying customer to the free tier. A nil optional encodes to
-nothing, so a record written before the field existed still opens, and the pane
-falls back to this Mac's name for those.
+not this Mac's real name, which is usually their own. It is an `Optional`
+because a record written before the field existed has no value to put there,
+and the pane falls back to this Mac's name for those. Before WEI-90 the
+optionality was load-bearing for the seal as well; it no longer is, and it
+costs nothing to keep.
 
 There is no `lastError`. It held a `URLError.localizedDescription` "for the
 diagnostics list", which never read it, so a transport string sat in the
-keychain indefinitely one edit away from being put on screen. Removed in WEI-77.
+keychain indefinitely one edit away from being put on screen. Removed in WEI-77
+— which, under the re-encoding seal WEI-77 shipped with, would have broken
+every record that had it set, i.e. every Mac whose last check could not reach
+Polar. Nothing shipped, because `PolarConfig.isConfigured` is false and no
+record exists anywhere yet; WEI-90 removed the mechanism rather than the one
+instance of it.
 
 Storage goes through the `LicenceVault` protocol. The app uses
 `KeychainVault`; the selftest uses an in-memory one, because `SecItemAdd`
@@ -278,20 +294,39 @@ changing nothing; a keychain write that fails not being reported as an
 activation; and a background refresh not overwriting a licence activated while
 it was on the network.
 
+Since WEI-90 it also covers a record carrying a field this build no longer
+knows about: sealed with an extra `lastError` key in the body, it still opens,
+and still fails the checksum once edited by hand. That is the check that would
+have caught the re-encoding seal.
+
 Each of those was checked against the unfixed code first — mutate the fix back
 and the named check goes red. The one exception is the keychain
 delete-before-add: its happy path is identical either way, so it is covered
 structurally rather than by a red test.
 
-`--only keychainVault` covers the real keychain round trip. It needs a Mac
-with a login keychain and hangs without one, which is why it is a section of its
-own. It now **probes first** (`/usr/bin/security default-keychain`) and prints a
-"skipped" line where there is none, the way `trial` already skips itself in a
-release build. It used to run unconditionally and report four failures on every
-headless `make test`, and a suite that is always red is a suite people stop
-reading. The probe goes through the CLI because every framework call that would
+`--only keychainVault` covers the real keychain round trip. It needs a Mac with
+a login keychain, which is why it is a section of its own. It **probes first**
+(`/usr/bin/security default-keychain`) and prints a "skipped" line where there
+is none. The probe goes through the CLI because every framework call that would
 answer the same question is either deprecated (`SecKeychainCopyDefault`) or the
 very thing that hangs (`SecItemAdd`).
+
+Without the probe the section does not fail — **it hangs**. `SecItemAdd` tries
+to raise the login-auth UI and blocks in `AuthorizationCopyRights` waiting for a
+GUI that is not there, taking every later section with it; a release binary on
+another branch was found wedged there for minutes at 0.2s of CPU. The WEI-77
+note that called this "four failures on every headless `make test`" understated
+it.
+
+`--only trial` carries the **same probe**, since WEI-90. The trial clock writes
+a keychain item too, so it had the identical hang. It is guarded on the probe
+rather than on the build configuration — the question is "can this session
+write a keychain item without a prompt", not "is this a release build". The
+release-build early return is still there for its own separate reason (the
+storage overrides that point the section at disposable files are DEBUG-only),
+which is exactly why `make test`, running `swift run -c release`, never saw
+this. It bit `swift build && swift run holdfn selftest`, which is what a person
+or an agent types by hand.
 
 ## What breaks first
 
