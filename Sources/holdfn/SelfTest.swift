@@ -87,6 +87,25 @@ struct SelfTest: ParsableCommand {
     @Option(name: .long, help: "Run only sections whose name contains this (debug).")
     var only: String?
 
+    /// Also run the checks that read and write this Mac's real keychain.
+    ///
+    /// Off by default, and `--only` does not imply it. Where there is no login
+    /// keychain — a headless runner, a non-GUI shell, an unsigned `.build`
+    /// binary — `SecItemAdd` does not fail, it blocks forever behind a
+    /// "Keychain Not Found" modal offering to reset the keychain to defaults.
+    /// A plain `selftest` must never be able to put that on somebody's screen,
+    /// so the keychain is opt-in and skipped out loud otherwise.
+    @Flag(name: .long, help: "Also run the checks that touch the real keychain (debug).")
+    var keychain = false
+
+    /// Announce a skipped keychain block, or say it may run.
+    private func keychainOptIn(_ what: String) -> Bool {
+        if keychain { return true }
+        print("\(what) — skipped: needs --keychain, because SecItemAdd blocks forever")
+        print("  where there is no login keychain and puts a modal on the screen.")
+        return false
+    }
+
     private var sections: [(String, (Checks) throws -> Void)] {
         [
             ("stopPhrase", stopPhrase),
@@ -421,8 +440,8 @@ struct SelfTest: ParsableCommand {
                 problem, .refused(LicenceMessage.activationRefused),
                 "a 403 on activate is a refusal, not an outage")
             c.expect(
-                problem.message.contains("maximum number of Macs"), true,
-                "and the message covers the activation limit, which is the likely case")
+                problem.message.contains("ten Macs, which is the limit"), true,
+                "and the message names the ten-Mac limit, which is the likely case")
             c.expect(
                 problem.message.contains("Polar does not say which"), true,
                 "without asserting a cause a 403 cannot tell us")
@@ -1006,16 +1025,23 @@ struct SelfTest: ParsableCommand {
     ///
     /// Its own section because `SecItemAdd` blocks forever where there is no
     /// login keychain, and a hang in the middle of the suite takes every
-    /// later check with it. Run it with `selftest --only keychainVault` on a
-    /// Mac with a real login keychain.
+    /// later check with it. Run it with
+    /// `selftest --keychain --only keychainVault` on a Mac with a real login
+    /// keychain — `--only` alone still skips it, since naming a section is not
+    /// a statement about the machine it is running on.
     private func keychainVault(_ c: Checks) {
+        // Two separate gates, and both are needed. The flag stops a plain
+        // `selftest` reaching SecItemAdd at all; the keychain check stops an
+        // opted-in run failing four times on a session that has no login
+        // keychain to write to.
+        guard keychainOptIn("\nKeychainVault") else { return }
         guard SelfTest.hasLoginKeychain() else {
             // Skipped rather than failed. A session with no login keychain
             // cannot write one either — so these four checks used to report
             // four failures on every headless `make test`, and a suite that is
             // always red is a suite people stop reading.
             print("\nKeychainVault — skipped: needs a login keychain, and this session has none.")
-            print("  Run it on a Mac with one: holdfn selftest --only keychainVault")
+            print("  Run it on a Mac with one: holdfn selftest --keychain --only keychainVault")
             return
         }
         print("\nKeychainVault")
@@ -1078,16 +1104,23 @@ struct SelfTest: ParsableCommand {
         setenv("HOLDFN_TRIAL", dir.appendingPathComponent("trial").path, 1)
         setenv("HOLDFN_TRIAL_SERVICE", "com.holdfn.HoldFn.selftest", 1)
         defer {
-            Trial.erase()
+            if keychain { Trial.erase() }
             unsetenv("HOLDFN_TRIAL")
             unsetenv("HOLDFN_TRIAL_SERVICE")
         }
-        Trial.erase()
-        c.expect(Trial.started(), nil, "a Mac that has never run holdfn has no trial")
-        let start = Trial.startIfNeeded()
-        c.expect(
-            Trial.startIfNeeded(now: start.addingTimeInterval(86_400)), start,
-            "opening it again does not restart the clock")
+        // Every one of these goes through the keychain: `Trial` writes the start
+        // date to a keychain item as well as a file, which is the point of it.
+        if keychainOptIn("Trial storage") {
+            Trial.erase()
+            c.expect(Trial.started(), nil, "a Mac that has never run holdfn has no trial")
+            let begun = Trial.startIfNeeded()
+            c.expect(
+                Trial.startIfNeeded(now: begun.addingTimeInterval(86_400)), begun,
+                "opening it again does not restart the clock")
+        }
+        // The arithmetic needs no storage at all, so it runs either way, from a
+        // fixed start rather than whatever `startIfNeeded` just wrote.
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
         c.expect(
             Trial.daysLeft(from: start, now: start.addingTimeInterval(86_400)), 29,
             "a day in, twenty-nine left")
