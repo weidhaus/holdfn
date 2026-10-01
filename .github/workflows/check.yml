@@ -12,4 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: command -v swiftlint || brew install swiftlint
+      - run: command -v gtimeout || brew install coreutils
+      - run: make lint
+      # gtimeout is the regression guard from WEI-79
       - run: make test
