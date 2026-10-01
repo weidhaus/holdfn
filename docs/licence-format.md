@@ -86,7 +86,10 @@ later revocation. The window is measured against this Mac's own clock instead.
 2. **Offline grace: 30 days** from the last successful validation
    (`PolarConfig.graceDays`, one constant — changing it is a one-line edit,
    pending the owner's answer on WEI-2). Past it, the app degrades to free
-   and says so, naming the date of the last successful check. Never silently.
+   and says so, naming the date of the last successful check. Never silently —
+   see **Degrading loudly** below.
+   With `PolarConfig.graceWarningDays` (7) or fewer left, the menu bar carries
+   `LicenceMessage.offline` so the cliff is visible before it arrives.
 3. **Re-check at most once every 7 days** (`PolarConfig.revalidateEveryDays`),
    on launch, on a detached task. Never per feature use. The exception is a
    licence that is already not granting Pro — revoked, or out of grace — which
@@ -145,15 +148,88 @@ spends grace instead of removing Pro (WEI-71, finding 2).
 On top of that, a refusal that *does* look like Polar's has to persist for
 `PolarConfig.refusalConfirmationHours` before Pro actually goes off, re-checked
 on every launch. The costs are lopsided: believing one bad answer takes Pro
-from somebody who paid, while waiting a day to believe it costs a refunded
-customer one more day of an app they have stopped paying for. During the window
+from somebody who paid, while waiting two days to believe it costs a refunded
+customer two more days of an app they have stopped paying for. During the window
 the pane says the last check was not accepted and that Pro is still on, so
-nothing happens silently.
+nothing happens silently. `LicenceMessage.refusalUnconfirmed` says "a day or
+two" rather than "tomorrow" for that reason — the whole job of that sentence is
+to stop somebody filing a ticket, so it must not set a deadline the gate does
+not honour.
+
+## Degrading loudly
+
+`refreshIfDue` resolves the entitlement twice: once from the record as it was
+read, **at that record's own clock anchor**, and once from the record as it
+stands after Polar's answer, at `now`. On a true → false transition it posts one
+user notification whose body is `diagnostics(for:now:).first` — so the sentence
+is `LicenceMessage.graceExpired`, `.revoked`, `.notActivated` or
+`.unrecognisedBenefit`, and there is no second copy of the same explanation to
+keep in step.
+
+The anchor, not `now`, is what makes the comparison work. The grace window is a
+function of the clock, so resolving the old record at `now` would report the
+cliff as already past and the transition would never be seen at all.
+
+It fires **once**: the write that precedes it moves the anchor to `now`, so the
+next launch resolves the "before" side as already-not-Pro and says nothing. A
+notification on every launch would be worse than the silence it replaced.
+
+`announce` is injected (defaulting to `notifyUser`) so the transition can be
+counted in the selftest without posting to a real Notification Center. So is
+`trialStarted`, because whether the machine running the checks happens to have a
+live trial of its own must not decide whether they pass.
+
+This is the failure mode most likely to be read as "the app broke", and the one
+that produces a refund request instead of a support email. Before WEI-77 the
+explanation existed only in Settings → Licence, which nobody has a reason to
+open.
 
 ## The local cache
 
-One keychain item (`com.holdfn.HoldFn.licence`, account `record`), holding the
-record as JSON with an HMAC-SHA256 checksum over it.
+One keychain item (`com.holdfn.HoldFn.licence`, account `record`), holding
+`{"body": "<the record as JSON>", "check": "<HMAC-SHA256 of those exact
+bytes>"}`.
+
+**The checksum is over the bytes that were stored, not over the record
+re-encoded by the build doing the reading.** That distinction is the whole
+point of the shape. Until WEI-90 `open` decoded the record and re-encoded it to
+recompute the MAC, which made the seal a seal over *the model as this build
+encodes it* — so adding, removing or renaming a field broke every record
+already written. `open` returns nil, the record reads as absent, Pro goes off,
+the pane says not activated, and re-activating spends another activation
+against the key's limit. Sealing the stored bytes instead means **the checksum
+no longer breaks on any field change at all**.
+
+It does not make the whole class impossible, and it is worth being exact about
+what is left, because the imprecise version of that sentence is what causes the
+recurrence. The tripwire moved from the MAC verify to the decode that follows
+it. One valid, untampered record, opened by four shapes of this build:
+
+| Change to `LicenceRecord` | Result |
+| --- | --- |
+| a field removed | opens |
+| an **optional** field added | opens |
+| a **required** field added | `nil` — breaks |
+| a field renamed on the wire | `nil` — breaks |
+
+`KeyedDecodingContainer.decode` throws `.keyNotFound` for an absent required
+key, `try?` swallows it, `open` returns nil — and the customer outcome is
+byte-for-byte the one above. So two rules hold, and they are written on
+`LicenceRecord` itself where somebody adding a field will read them:
+
+1. Every new field is `Optional`, or carries a default through a custom
+   `init(from:)`.
+2. Renames go through `CodingKeys` keeping the old wire name. Never rename the
+   wire key.
+
+The selftest pins all three directions — a removed field opens, an unknown key
+opens, an absent required key returns nil — so the boundary is visible rather
+than a surprise.
+
+The envelope *shape* is a different matter: `Sealed` carries no version field,
+so `open` cannot tell an old envelope from a corrupt one. That is free today
+because no record exists anywhere. If a third shape is ever needed after records
+are in the wild, a version discriminator has to land **before** it, not with it.
 
 That is **tamper-evident, not tamper-proof**, on purpose. It catches a
 truncated write and a hand edit. It would not survive somebody who found the
@@ -175,6 +251,26 @@ data-protection keychain items, and without `kSecUseDataProtectionKeychain`
 the item lands in the legacy keychain and the attribute is inert. Not worth the
 entitlement work for a licence key — so nothing here promises anything about
 lock state.
+
+Two fields are worth calling out. `label` is the device label this Mac
+**actually sent**, stored rather than recomputed: the activation field is
+editable, so somebody who typed "Work laptop" has to be shown "Work laptop" and
+not this Mac's real name, which is usually their own. It is an `Optional`
+because a record written before the field existed has no value to put there,
+and the pane falls back to this Mac's name for those. That optionality is
+**still load-bearing** — for the decode now rather than the seal. Make it a
+non-optional `String` and every record written before the field existed stops
+opening, which is the same customer outcome as a failed seal. Rule 1 above, and
+`label` is the reason it is written down.
+
+There is no `lastError`. It held a `URLError.localizedDescription` "for the
+diagnostics list", which never read it, so a transport string sat in the
+keychain indefinitely one edit away from being put on screen. Removed in WEI-77
+— which, under the re-encoding seal WEI-77 shipped with, would have broken
+every record that had it set, i.e. every Mac whose last check could not reach
+Polar. Nothing shipped, because `PolarConfig.isConfigured` is false and no
+record exists anywhere yet; WEI-90 removed the mechanism rather than the one
+instance of it.
 
 Storage goes through the `LicenceVault` protocol. The app uses
 `KeychainVault`; the selftest uses an in-memory one, because `SecItemAdd`
@@ -229,6 +325,15 @@ repaired by one successful validation; a `last_validated_at` a century out
 changing nothing; a keychain write that fails not being reported as an
 activation; and a background refresh not overwriting a licence activated while
 it was on the network.
+
+Since WEI-90 it also covers the envelope's compatibility boundary, in all three
+directions: a record carrying a field this build no longer knows about (an extra
+`lastError` key) still opens, and still fails the checksum once edited by hand —
+that is the check that would have caught the re-encoding seal; a record missing a
+field this build *requires* reads as absent, which pins the limit of the fix; and
+bytes that do not survive the round trip through a `String` — a leading BOM, say
+— are refused by `seal(body:)` rather than sealed into an envelope whose MAC is
+over bytes nobody stored.
 
 Each of those was checked against the unfixed code first — mutate the fix back
 and the named check goes red. The one exception is the keychain

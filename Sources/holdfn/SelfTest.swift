@@ -251,6 +251,28 @@ struct SelfTest: ParsableCommand {
         }
     }
 
+    /// Every sentence the gate tried to put in front of the user.
+    ///
+    /// Stands in for the real Notification Center, which a check has no business
+    /// posting to — and counting is the point: the failure being guarded against
+    /// is both "said nothing" and "said it on every launch from now on".
+    private final class Spoken: @unchecked Sendable {
+        private let lock = NSLock()
+        private var lines: [String] = []
+
+        func say(_ line: String) {
+            lock.lock()
+            defer { lock.unlock() }
+            lines.append(line)
+        }
+
+        var all: [String] {
+            lock.lock()
+            defer { lock.unlock() }
+            return lines
+        }
+    }
+
     private static let t0 = Date(timeIntervalSince1970: 1_790_000_000)
     private static let aDay: TimeInterval = 86_400
     private static let testKey = "TEST-KEY-0001-0001"
@@ -360,7 +382,7 @@ struct SelfTest: ParsableCommand {
             }())!
         return LicenceRecord.make(
             key: SelfTest.testKey, activationID: "ACT-0001", validation: validation,
-            now: now)
+            label: "Test Mac", now: now)
     }
 
     /// Activation, validation and everything either of them can answer.
@@ -385,6 +407,9 @@ struct SelfTest: ParsableCommand {
             c.expect(record.customerEmail, "test@example.com", "the customer comes from validate")
             c.expect(record.customerName, "Test Buyer", "name and email are what the app shows")
             c.expect(record.lastOutcome, .granted, "and the licence is granted")
+            c.expect(
+                record.label, "Test Mac",
+                "the label this Mac sent is stored, so the pane can show what Polar was told")
             c.expect(
                 Entitlement.resolve(record: record, trialStarted: nil, now: t0), .pro,
                 "a granted key is Pro")
@@ -597,6 +622,89 @@ struct SelfTest: ParsableCommand {
                 .contains("another 10 days") ?? false, true,
             "inside the window it says how much is left")
 
+        print("\nThe cliff is visible before it arrives")
+        // The pane says how many days are left to anybody who opens it. This is
+        // for the menu bar, which is where somebody with no reason to open the
+        // pane will see it.
+        c.expect(
+            LicenceStore.offlineWarning(for: offline, now: t0 + 22 * day), nil,
+            "eight days out, the menu bar says nothing")
+        c.expect(
+            LicenceStore.offlineWarning(for: offline, now: t0 + 24 * day)?
+                .contains("another 6 days") ?? false, true,
+            "six days out, it says how long is left")
+        c.expect(
+            LicenceStore.offlineWarning(for: offline, now: t0 + 31 * day), nil,
+            "and past the cliff there is nothing to warn about — Pro is already off")
+        c.expect(
+            LicenceStore.offlineWarning(for: good, now: t0), nil,
+            "a licence checked today is not a warning")
+
+        print("\nDegrading loudly")
+        // Pro must not switch off in silence. Losing vocabulary, filler removal
+        // and sticky hold with nothing on screen reads as "the app broke", and
+        // the explanation only ever existed in Settings → Licence.
+        //
+        // This record is one day inside the grace window when it is last seen,
+        // and two days past it when the app next opens.
+        let cliff = MemoryVault()
+        var nearlyOut = good
+        nearlyOut.apply(validateWithStub(.unreachable("offline")), now: t0 + 29 * day)
+        cliff.write(nearlyOut)
+        let said = Spoken()
+        let fellOut = try? runBlocking {
+            await LicenceStore.refreshIfDue(
+                transport: Stub(answers: ["validate": .unreachable("still offline")]),
+                vault: cliff, now: t0 + 31 * day, trialStarted: nil,
+                announce: { said.say($0) })
+        }
+        c.expect(fellOut, .free, "falling out of grace does take Pro off")
+        c.expect(said.all.count, 1, "and says so, exactly once")
+        c.expect(
+            said.all.first?.contains("not been able to reach Polar") ?? false, true,
+            "with the sentence that already explains it, rather than new copy")
+
+        // The next launch, a day later. Nothing about the state has changed, so
+        // there is nothing to announce — a notification every launch from here
+        // would be worse than the silence it replaced.
+        _ = try? runBlocking {
+            await LicenceStore.refreshIfDue(
+                transport: Stub(answers: ["validate": .unreachable("still offline")]),
+                vault: cliff, now: t0 + 32 * day, trialStarted: nil,
+                announce: { said.say($0) })
+        }
+        c.expect(
+            said.all.count, 1,
+            "a record already out of grace on the previous launch says nothing more")
+
+        // The same transition by the other route: a refusal that becomes
+        // confirmed between launches. It has to name the actual reason, not the
+        // grace window.
+        let losing = MemoryVault()
+        losing.write(revoked)
+        let onRevocation = Spoken()
+        _ = try? runBlocking {
+            await LicenceStore.refreshIfDue(
+                transport: Stub(answers: ["validate": SelfTest.refusalBody(404)]),
+                vault: losing, now: confirmed, trialStarted: nil,
+                announce: { onRevocation.say($0) })
+        }
+        c.expect(onRevocation.all.count, 1, "a refusal that gets confirmed is announced too")
+        c.expect(
+            onRevocation.all.first?.contains("no longer recognises") ?? false, true,
+            "and says the licence was revoked, not that the network is down")
+
+        let steady = MemoryVault()
+        steady.write(good)
+        let quietRefresh = Spoken()
+        _ = try? runBlocking {
+            await LicenceStore.refreshIfDue(
+                transport: Stub(answers: ["validate": SelfTest.grantedBody()]),
+                vault: steady, now: t0 + 7 * day, trialStarted: nil,
+                announce: { quietRefresh.say($0) })
+        }
+        c.expect(quietRefresh.all, [], "a licence that is still good is not announced at all")
+
         print("\nClock handling")
         var wound = offline
         wound.observe(t0 + 31 * day)
@@ -727,6 +835,78 @@ struct SelfTest: ParsableCommand {
                     + "which is all a file on somebody's own Mac can ever be")
         } else {
             c.expect("no bytes", "sealed bytes", "a record can be sealed")
+        }
+
+        print("\nA record written by an older build")
+        // The check that would have caught WEI-90. The seal used to be verified
+        // by re-encoding the decoded record, so it was a seal over the model as
+        // *this* build encodes it — and removing a field (`lastError`, in
+        // WEI-77) broke every record that had it set. That is the ordinary
+        // offline case: Pro off, pane says not activated, and re-activating
+        // spends another activation against the key's limit.
+        // The envelope's own encoder settings, so the body below is shaped the
+        // way a real stored record is.
+        let asStored = JSONEncoder()
+        asStored.outputFormatting = [.sortedKeys]
+        asStored.dateEncodingStrategy = .secondsSince1970
+        if let body = try? asStored.encode(good),
+            var legacy = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
+        {
+            legacy["lastError"] = "The Internet connection appears to be offline."
+            if let bytes = try? JSONSerialization.data(
+                withJSONObject: legacy, options: [.sortedKeys]),
+                let envelope = LicenceEnvelope.seal(body: bytes)
+            {
+                c.expect(
+                    LicenceEnvelope.open(envelope)?.activationID, good.activationID,
+                    "a record carrying a field this build no longer knows about still opens, "
+                        + "because the seal is over the bytes that were stored and not over "
+                        + "what this build would re-encode")
+                // Still tamper-evident with the unknown key present: the point
+                // of sealing the stored bytes is forwards compatibility, not a
+                // hole a hand edit can walk through.
+                if let text = String(data: envelope, encoding: .utf8) {
+                    let picked = text.replacingOccurrences(
+                        of: good.benefitID, with: PolarConfig.bundleBenefitID)
+                    c.expect(
+                        LicenceEnvelope.open(Data(picked.utf8)) == nil, true,
+                        "and editing that one by hand still fails the checksum")
+                }
+            } else {
+                c.expect("no bytes", "sealed bytes", "a legacy body can be sealed")
+            }
+
+            // The direction sealing the stored bytes does *not* fix, pinned so
+            // it is visible rather than a surprise. The checksum survives any
+            // field change; the decode still throws `.keyNotFound` for a key
+            // this build requires, and `open` swallows that into nil — the same
+            // customer outcome as a broken seal. This is why every new field on
+            // `LicenceRecord` has to be Optional.
+            if var missing = try? JSONSerialization.jsonObject(with: body) as? [String: Any] {
+                missing.removeValue(forKey: "lastOutcome")
+                if let bytes = try? JSONSerialization.data(
+                    withJSONObject: missing, options: [.sortedKeys]),
+                    let envelope = LicenceEnvelope.seal(body: bytes)
+                {
+                    c.expect(
+                        LicenceEnvelope.open(envelope) == nil, true,
+                        "but one missing a field this build requires still reads as absent — "
+                            + "the seal holds and the decode does not, so every new field is "
+                            + "Optional or carries a default")
+                }
+            }
+
+            // `seal(body:)` is the arbitrary-bytes door, and what it stores is
+            // the string, not the bytes. `String(data:encoding:.utf8)` strips a
+            // leading BOM on Darwin, so sealing these anyway would MAC bytes
+            // nobody stored: writes clean, opens nil, Pro off, another
+            // activation spent. Refused instead.
+            c.expect(
+                LicenceEnvelope.seal(body: Data([0xEF, 0xBB, 0xBF]) + body) == nil, true,
+                "and bytes that do not survive the round trip through a string are refused "
+                    + "rather than sealed into an envelope that can never be opened")
+        } else {
+            c.expect("no body", "an encoded record", "a record can be encoded for the probe")
         }
 
         print("\nA licence that cannot be stored")
