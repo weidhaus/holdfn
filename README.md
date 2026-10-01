@@ -2,13 +2,13 @@
 
 A minimal macOS dictation daemon. Push-to-talk, on-device transcription, text inserted at the cursor.
 
-Sibling of [Meetfacts](https://github.com/El-Patronum/quill).
+Sibling of [Meetfacts](https://github.com/weidhaus/meetfacts).
 
 ## Install
 
 ```sh
-git clone git@github.com:El-Patronum/parrot.git
-cd parrot                          # the repository is still named parrot
+git clone git@github.com:weidhaus/holdfn.git parrot
+cd parrot                          # the checkout directory is still named parrot
 swift build -c release
 sudo cp .build/release/holdfn /usr/local/bin/holdfn
 holdfn setup                       # grants mic + accessibility + input monitoring
@@ -17,7 +17,7 @@ holdfn install --launch-at-login   # optional — runs in the background on logi
 ```
 
 The model (~480 MB) downloads on first run if you skip the explicit step. It
-lands in a shared per-machine cache, so installing [Meetfacts](https://github.com/El-Patronum/quill)
+lands in a shared per-machine cache, so installing [Meetfacts](https://github.com/weidhaus/meetfacts)
 too costs one download, not two.
 
 **Requires:** macOS 14+ on Apple Silicon (M1 or newer). Transcription runs on the Apple Neural Engine via CoreML — so the installer refuses to run on Intel.
@@ -234,9 +234,10 @@ Third-party code licences are in [NOTICE](NOTICE); model weight terms are in
 
 ## It used to be called parrot
 
-Renamed on 2026-09-29. The repository is still `El-Patronum/parrot` — only the
-product was renamed — so the checkout directory and the clone URL keep the old
-name while everything the product identifies itself by changed:
+Renamed on 2026-09-29. The repository followed on 2026-10-01 and is now
+`weidhaus/holdfn`; only the checkout directory still carries the old name,
+because the release tooling looks for it there. Everything the product
+identifies itself by changed:
 
 | | Before | Now |
 |---|---|---|
