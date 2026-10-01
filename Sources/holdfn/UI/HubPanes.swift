@@ -351,7 +351,7 @@ struct ModelPane: View {
             title: "Custom models through oMLX",
             note: onThisMac
                 ? "oMLX is a local inference server for Apple Silicon. HoldFn lists whatever speech models it is serving — a Whisper build for your language, or anything else you installed there. Models are added in oMLX's own dashboard, not here."
-                : "Dictation is transcribed by \(OMLX.host.host() ?? "that server"), not on this Mac. It stays off the internet, but it does leave this machine."
+                : "Dictation is transcribed by \(OMLX.host.host() ?? "that server"), not on this Mac. Your recording is sent there, so it leaves this machine — where that server is, and who else can reach it, is down to you."
         ) {
             if omlxLoaded && !served.isEmpty {
                 ForEach(served, id: \.self) { name in
@@ -404,21 +404,40 @@ struct ModelPane: View {
     }
 
     private var serverRow: some View {
-        HStack(spacing: Studio.Space.s) {
-            TextField(OMLX.defaultHost.absoluteString, text: $typedHost)
-                .textFieldStyle(.roundedBorder)
-                .frame(maxWidth: 240)
-                .onSubmit(saveHost)
-            Button("Connect", action: saveHost)
-                .disabled(typedHost == (Config.omlxHost()?.absoluteString ?? ""))
-            if Config.omlxHost() != nil {
-                Button("Use This Mac") {
-                    typedHost = ""
-                    saveHost()
+        VStack(alignment: .leading, spacing: Studio.Space.xs) {
+            HStack(spacing: Studio.Space.s) {
+                TextField(OMLX.defaultHost.absoluteString, text: $typedHost)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 240)
+                    .onSubmit(saveHost)
+                Button("Connect", action: saveHost)
+                    .disabled(typedHost == (Config.omlxHost()?.absoluteString ?? ""))
+                if Config.omlxHost() != nil {
+                    Button("Use This Mac") {
+                        typedHost = ""
+                        saveHost()
+                    }
                 }
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
+            if let warning = insecureHost {
+                Text(warning)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Studio.errorInk)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
+    }
+
+    /// Why the configured server receives recordings in the clear, or nil.
+    ///
+    /// Read from the saved host rather than from `typedHost`, so it describes
+    /// what dictation will actually do and not what is half-typed in the
+    /// field. Nothing here blocks the address: this transfer is the user's to
+    /// make, and a Mac Studio on a wired LAN with no certificate is a real
+    /// reason to accept it. Being unable to miss it is the whole requirement.
+    private var insecureHost: String? {
+        Config.omlxHost().flatMap(OMLX.insecureWarning(for:))
     }
 
     /// Only shown when it is needed or already in use. oMLX writes a key into
@@ -453,8 +472,7 @@ struct ModelPane: View {
     // MARK: -
 
     private var onThisMac: Bool {
-        let host = OMLX.host.host()
-        return host == "127.0.0.1" || host == "localhost"
+        OMLX.host.host().map(OMLX.isLoopback) ?? false
     }
 
     private func label(_ text: String, chosen isChosen: Bool) -> some View {
