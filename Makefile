@@ -1,7 +1,7 @@
 .PHONY: lint test
 
 lint:
-	swiftlint lint --strict --quiet --baseline .swiftlint-baseline.json
+	swiftlint lint --strict --quiet
 
 test: lint
 	swift run -c release holdfn selftest

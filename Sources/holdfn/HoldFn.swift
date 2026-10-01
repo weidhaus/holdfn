@@ -100,9 +100,215 @@ struct Run: ParsableCommand {
             .first { $0 != getpid() }
     }
 
+    /// Everything `run` resolves before it can bring the daemon up.
+    struct Settings {
+        let key: Hotkey
+        let deviceUID: String?
+        let modelID: String?
+        let idleSeconds: Double
+        let alwaysOn: Bool
+        let wantOverlay: Bool
+        let take: TakeSession.Options
+    }
+
     @MainActor
     private func runMain() throws {
-        // Resolution order for every setting: flag > config file > default.
+        let settings = try resolveSettings()
+
+        // One menu bar, one hotkey tap. Launching a second copy beside the
+        // LaunchAgent one puts two icons up and registers two event taps for
+        // the same key.
+        if let running = Self.otherRunningInstance() {
+            FileHandle.standardError.write(Data(
+                "holdfn is already running (pid \(running)) — leaving it alone\n".utf8))
+            throw ExitCode(0)
+        }
+
+        reportStartupChecks(hotkey: settings.key, deviceUID: settings.deviceUID)
+
+        let chosenModel = try Self.resolveModel(settings.modelID)
+        let transcriber = TranscriberFactory.make(for: chosenModel)
+        let transcribers = TranscriberHolder(transcriber, modelID: chosenModel.id)
+
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        // Needed before anything can post: without a delegate in place a banner
+        // is accepted and silently never shown.
+        Notifications.prepare()
+        // Checks the feed on its own schedule; Sparkle asks permission before
+        // the first one, so nothing reaches the network unannounced.
+        Updater.shared.start()
+
+        // Sticky hold is a Pro feature, and this is where the gate lands: a
+        // nil latch makes `.locked` unreachable in the state machine, rather
+        // than being checked at each of the places that could reach it.
+        let monitor = HotkeyMonitor(
+            hotkey: settings.key,
+            latch: LicenceStore.allowsPro ? Config.latch(for: settings.key) : nil,
+            debug: debugHotkey)
+        let capture = AudioCapture()
+        capture.debug = debugHotkey
+        capture.preferredDeviceUID = settings.deviceUID
+        capture.idleSeconds = settings.idleSeconds
+        capture.alwaysOn = settings.alwaysOn
+        do {
+            try capture.warmUp()
+        } catch {
+            // Not fatal: every take reopens the device anyway, and a denied
+            // microphone is reported in the menu bar further down. Exiting
+            // would take the whole menu bar with it.
+            FileHandle.standardError.write(Data("could not open the microphone: \(error)\n".utf8))
+        }
+        let overlay: RecordingOverlay? = settings.wantOverlay ? RecordingOverlay() : nil
+        if let overlay {
+            capture.onLevel = { level in overlay.pushLevel(level) }
+        }
+        let menuBar = MenuBarController(
+            settings: .init(
+                hotkey: settings.key, deviceUID: settings.deviceUID,
+                idleSeconds: settings.idleSeconds, alwaysOn: settings.alwaysOn,
+                modelID: chosenModel.id))
+
+        // First run downloads ~460 MB. Warm on a background task so the menu
+        // bar is already up while it happens — blocking here meant a fresh Mac
+        // showed no icon at all for several minutes and looked like a failed
+        // install. The transcriber is an actor that warms on demand, so a take
+        // started during the download waits for it rather than failing.
+        // A found update is announced in two places on purpose: the menu item
+        // persists until it is installed, the notification is the one moment
+        // the user is likely to notice it.
+        Updater.shared.onUpdateFound = { [weak menuBar] version in
+            menuBar?.setUpdateAvailable(version)
+            notifyUser(
+                title: "holdfn \(version) is available",
+                body: "Choose “Update to \(version)” from the holdfn menu to install it.")
+        }
+
+        let warmingID = chosenModel.id
+        menuBar.setModelLoading(chosenModel.displayName)
+        Task.detached { [weak menuBar] in
+            do {
+                try await transcriber.warmUp()
+                await MainActor.run { menuBar?.setModel(warmingID) }
+            } catch {
+                FileHandle.standardError.write(Data(
+                    "model \(warmingID) failed to load: \(error.localizedDescription)\n".utf8))
+                await MainActor.run { menuBar?.setModel(warmingID, failed: true) }
+            }
+        }
+
+        // Loading a model can take minutes on first use, so warm the new one on
+        // a background task and only swap once it is ready — the current model
+        // keeps serving takes until then.
+        // Recording a key needs the tap that is already running, and it is
+        // this one. The window asks; the monitor answers with whatever is
+        // pressed next.
+        menuBar.onRecordHotkey = { [weak monitor] done in
+            monitor?.onCapture = { key in
+                MainActor.assumeIsolated { done(key) }
+            }
+        }
+
+        menuBar.onModelChange = { [weak menuBar] model in
+            Task.detached {
+                let replacement = TranscriberFactory.make(for: model)
+                do {
+                    try await replacement.warmUp()
+                    transcribers.swap(to: replacement, modelID: model.id)
+                    await MainActor.run { menuBar?.setModel(model.id) }
+                } catch {
+                    FileHandle.standardError.write(Data(
+                        "model \(model.id) failed to load: \(error.localizedDescription)\n".utf8))
+                    await MainActor.run {
+                        menuBar?.setModel(transcribers.modelID, failed: true)
+                    }
+                }
+            }
+        }
+
+        menuBar.onApply = { [weak monitor, weak capture] updated in
+            Self.apply(updated, to: monitor, capture: capture)
+        }
+
+        let session = TakeSession(
+            capture: capture, transcribers: transcribers, menuBar: menuBar, overlay: overlay,
+            options: settings.take)
+
+        // Stay up rather than exiting. As a LaunchAgent the only evidence of an
+        // exit is a log file nobody reads — the icon simply never appears and
+        // holdfn looks broken. Keeping the menu bar alive puts the reason
+        // where it can be seen, and lets the retry below actually fix it.
+        if startHotkey(monitor, session) {
+            menuBar.clearBlocked()
+        } else {
+            FileHandle.standardError.write(Data(
+                "run `holdfn setup` to configure permissions.\n".utf8))
+            let missing: MenuBarController.Blocked =
+                IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted
+                ? .accessibility : .inputMonitoring
+            menuBar.setBlocked(missing)
+        }
+
+        requestMicrophoneAccess(menuBar: menuBar)
+
+        menuBar.onRecheck = { [self] in
+            guard startHotkey(monitor, session) else { return false }
+            FileHandle.standardError.write(Data(
+                "permission granted — hotkey is live\n".utf8))
+            return true
+        }
+
+        // Every way out, not just ^C.
+        //
+        // Opening the mic can point the system default input at holdfn's
+        // device, and only `capture.shutdown()` puts it back. ^C was the one
+        // exit that ran it: the menu's Quit and the hub's both go through
+        // `NSApp.terminate`, and `launchctl kickstart -k` — which is what
+        // every restart uses — sends SIGTERM to a process that was not
+        // listening for it. So quitting while the mic was open left the
+        // machine's microphone selection on holdfn's pick, for good. That is a
+        // system-wide setting other apps read; leaking it is not ours to do.
+        let sigint = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+        sigint.setEventHandler {
+            FileHandle.standardError.write(Data("\nshutting down\n".utf8))
+            monitor.stop()
+            capture.shutdown()
+            NSApp.terminate(nil)
+        }
+        sigint.resume()
+        signal(SIGINT, SIG_IGN)
+
+        let sigterm = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        sigterm.setEventHandler {
+            FileHandle.standardError.write(Data("\nshutting down\n".utf8))
+            monitor.stop()
+            capture.shutdown()
+            NSApp.terminate(nil)
+        }
+        sigterm.resume()
+        signal(SIGTERM, SIG_IGN)
+
+        // And the path neither signal covers: Quit from the menu or the hub.
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { _ in
+            // Only the capture: the event tap dies with the process, and the
+            // monitor is not Sendable. The mic is the one that leaves
+            // something behind.
+            capture.shutdown()
+        }
+
+        FileHandle.standardError.write(Data(startupSummary(settings, model: chosenModel).utf8))
+        app.run()
+    }
+
+    /// Resolution order for every setting: flag > config file > default.
+    ///
+    /// Stops only on a value typed just now — a mistyped hotkey or input device
+    /// is a mistake worth reporting. A remembered device that has since gone
+    /// away is not, and is kept as a preference instead.
+    @MainActor
+    private func resolveSettings() throws -> Settings {
         // A recorded key has no name, so the flag names one and the settings
         // file carries the keycode itself.
         let flagKey = hotkey.flatMap { name -> Hotkey? in
@@ -163,376 +369,111 @@ struct Run: ParsableCommand {
             deviceUID = AudioDevices.find(query)?.uid ?? query
         }
 
-        // One menu bar, one hotkey tap. Launching a second copy beside the
-        // LaunchAgent one puts two icons up and registers two event taps for
-        // the same key.
-        if let running = Self.otherRunningInstance() {
-            FileHandle.standardError.write(Data(
-                "holdfn is already running (pid \(running)) — leaving it alone\n".utf8))
-            throw ExitCode(0)
-        }
+        return Settings(
+            key: key, deviceUID: deviceUID, modelID: modelID, idleSeconds: idleSeconds,
+            alwaysOn: alwaysOn, wantOverlay: wantOverlay,
+            take: .init(
+                pro: pro, wantPreview: wantPreview, phraseText: phraseText,
+                wantStopPhrase: wantStopPhrase, keepFillers: keepFillers, dumpWav: dumpWav,
+                logTranscripts: logTranscripts, useClipboard: useClipboard, useRecall: useRecall))
+    }
 
-        if !skipDoctor {
-            let checks = DoctorReport.run(hotkey: key, deviceUID: deviceUID)
-            if !DoctorReport.allOK(checks) {
-                // Report and carry on. Exiting here is what made a Finder
-                // launch look like a failed install: holdfn is LSUIElement, so
-                // a fresh Mac with no grants produced no icon, no window and
-                // no error — while the menu bar built below can state the
-                // reason, deep-link to the right pane and retry once granted.
-                // Permissions are handled there; this is only an early notice.
-                FileHandle.standardError.write(Data("startup checks reported problems:\n".utf8))
-                DoctorReport.print(checks)
-                // print() goes to stdout, which is block-buffered into the agent's
-                // out.log — the report would sit unflushed and never be seen.
-                fflush(stdout)
-                FileHandle.standardError.write(Data(
-                    "\nstarting anyway — the menu bar shows what is missing\n".utf8))
-            }
-        }
-
-        let chosenModel: TranscriptionModel
-        if let id = modelID {
-            guard let m = ModelRegistry.find(id) else {
-                FileHandle.standardError.write(Data("unknown model: \(id)\n".utf8))
-                FileHandle.standardError.write(Data("run `holdfn models list` to see options.\n".utf8))
-                throw ExitCode(1)
-            }
-            chosenModel = m
-        } else {
-            guard let m = ModelRegistry.recommended() else {
+    /// The model this run will use: the one named, or the recommended default.
+    @MainActor
+    private static func resolveModel(_ modelID: String?) throws -> TranscriptionModel {
+        guard let id = modelID else {
+            guard let recommended = ModelRegistry.recommended() else {
                 FileHandle.standardError.write(Data("no models registered\n".utf8))
                 throw ExitCode(1)
             }
-            chosenModel = m
+            return recommended
         }
+        guard let found = ModelRegistry.find(id) else {
+            FileHandle.standardError.write(Data("unknown model: \(id)\n".utf8))
+            FileHandle.standardError.write(Data("run `holdfn models list` to see options.\n".utf8))
+            throw ExitCode(1)
+        }
+        return found
+    }
 
-        let transcriber = TranscriberFactory.make(for: chosenModel)
-        let transcribers = TranscriberHolder(transcriber, modelID: chosenModel.id)
+    /// Report permission problems and carry on.
+    ///
+    /// Exiting here is what made a Finder launch look like a failed install:
+    /// holdfn is LSUIElement, so a fresh Mac with no grants produced no icon, no
+    /// window and no error — while the menu bar built later can state the
+    /// reason, deep-link to the right pane and retry once granted. Permissions
+    /// are handled there; this is only an early notice.
+    @MainActor
+    private func reportStartupChecks(hotkey key: Hotkey, deviceUID: String?) {
+        guard !skipDoctor else { return }
+        let checks = DoctorReport.run(hotkey: key, deviceUID: deviceUID)
+        guard !DoctorReport.allOK(checks) else { return }
+        FileHandle.standardError.write(Data("startup checks reported problems:\n".utf8))
+        DoctorReport.print(checks)
+        // print() goes to stdout, which is block-buffered into the agent's
+        // out.log — the report would sit unflushed and never be seen.
+        fflush(stdout)
+        FileHandle.standardError.write(Data(
+            "\nstarting anyway — the menu bar shows what is missing\n".utf8))
+    }
 
-        let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
-        // Needed before anything can post: without a delegate in place a banner
-        // is accepted and silently never shown.
-        Notifications.prepare()
-        // Checks the feed on its own schedule; Sparkle asks permission before
-        // the first one, so nothing reaches the network unannounced.
-        Updater.shared.start()
+    /// Menu changes apply live. The hotkey swap is just a property; the mic
+    /// ones close the current device so the next take reopens the new one.
+    @MainActor
+    private static func apply(
+        _ updated: MenuBarController.Settings, to monitor: HotkeyMonitor?, capture: AudioCapture?
+    ) {
+        monitor?.hotkey = updated.hotkey
+        // After the hotkey, because the latch depends on which key it is.
+        monitor?.latch = LicenceStore.allowsPro
+            ? Config.latch(for: updated.hotkey) : nil
+        guard let capture else { return }
+        let deviceChanged = capture.preferredDeviceUID != updated.deviceUID
+        let wasAlwaysOn = capture.alwaysOn
+        capture.preferredDeviceUID = updated.deviceUID
+        capture.idleSeconds = updated.idleSeconds
+        capture.alwaysOn = updated.alwaysOn
 
-        // Sticky hold is a Pro feature, and this is where the gate lands: a
-        // nil latch makes `.locked` unreachable in the state machine, rather
-        // than being checked at each of the places that could reach it.
-        let monitor = HotkeyMonitor(
-            hotkey: key, latch: LicenceStore.allowsPro ? Config.latch(for: key) : nil,
-            debug: debugHotkey)
-        let capture = AudioCapture()
-        capture.debug = debugHotkey
-        capture.preferredDeviceUID = deviceUID
-        capture.idleSeconds = idleSeconds
-        capture.alwaysOn = alwaysOn
+        // Close the mic only when it must be reopened differently, or when
+        // always-on was switched off — otherwise there is no pending idle
+        // timer and it would stay open forever.
+        if deviceChanged || (wasAlwaysOn && !updated.alwaysOn) {
+            capture.shutdown()
+        }
+        if updated.alwaysOn {
+            try? capture.warmUp()
+        }
+    }
+
+    /// Register the event tap. Separated out so it can be retried: granting
+    /// Input Monitoring from the menu should actually bring the hotkey up, not
+    /// just clear a warning label.
+    @MainActor
+    private func startHotkey(_ monitor: HotkeyMonitor, _ session: TakeSession) -> Bool {
         do {
-            try capture.warmUp()
+            try monitor.start { event in
+                switch event {
+                case .pressed: session.begin(monitor: monitor)
+                case .released: session.finish()
+                }
+            }
+            return true
         } catch {
-            // Not fatal: every take reopens the device anyway, and a denied
-            // microphone is reported in the menu bar further down. Exiting
-            // would take the whole menu bar with it.
-            FileHandle.standardError.write(Data("could not open the microphone: \(error)\n".utf8))
-        }
-        let dumpWav = self.dumpWav
-        let overlay: RecordingOverlay? = wantOverlay ? RecordingOverlay() : nil
-        if let overlay {
-            capture.onLevel = { level in overlay.pushLevel(level) }
-        }
-        let menuBar = MenuBarController(
-            settings: .init(
-                hotkey: key, deviceUID: deviceUID, idleSeconds: idleSeconds, alwaysOn: alwaysOn,
-                modelID: chosenModel.id))
-
-        // First run downloads ~460 MB. Warm on a background task so the menu
-        // bar is already up while it happens — blocking here meant a fresh Mac
-        // showed no icon at all for several minutes and looked like a failed
-        // install. The transcriber is an actor that warms on demand, so a take
-        // started during the download waits for it rather than failing.
-        // A found update is announced in two places on purpose: the menu item
-        // persists until it is installed, the notification is the one moment
-        // the user is likely to notice it.
-        Updater.shared.onUpdateFound = { [weak menuBar] version in
-            menuBar?.setUpdateAvailable(version)
-            notifyUser(
-                title: "holdfn \(version) is available",
-                body: "Choose “Update to \(version)” from the holdfn menu to install it.")
-        }
-
-        let warmingID = chosenModel.id
-        menuBar.setModelLoading(chosenModel.displayName)
-        Task.detached { [weak menuBar] in
-            do {
-                try await transcriber.warmUp()
-                await MainActor.run { menuBar?.setModel(warmingID) }
-            } catch {
-                FileHandle.standardError.write(Data(
-                    "model \(warmingID) failed to load: \(error.localizedDescription)\n".utf8))
-                await MainActor.run { menuBar?.setModel(warmingID, failed: true) }
-            }
-        }
-
-        // Loading a model can take minutes on first use, so warm the new one on
-        // a background task and only swap once it is ready — the current model
-        // keeps serving takes until then.
-        // Recording a key needs the tap that is already running, and it is
-        // this one. The window asks; the monitor answers with whatever is
-        // pressed next.
-        menuBar.onRecordHotkey = { [weak monitor] done in
-            monitor?.onCapture = { key in
-                MainActor.assumeIsolated { done(key) }
-            }
-        }
-
-        menuBar.onModelChange = { [weak menuBar] model in
-            Task.detached {
-                let replacement = TranscriberFactory.make(for: model)
-                do {
-                    try await replacement.warmUp()
-                    transcribers.swap(to: replacement, modelID: model.id)
-                    await MainActor.run { menuBar?.setModel(model.id) }
-                } catch {
-                    FileHandle.standardError.write(Data(
-                        "model \(model.id) failed to load: \(error.localizedDescription)\n".utf8))
-                    await MainActor.run {
-                        menuBar?.setModel(transcribers.modelID, failed: true)
-                    }
-                }
-            }
-        }
-
-        // Menu changes apply live. The hotkey swap is just a property; the mic
-        // ones close the current device so the next take reopens the new one.
-        menuBar.onApply = { [weak monitor, weak capture] updated in
-            monitor?.hotkey = updated.hotkey
-            // After the hotkey, because the latch depends on which key it is.
-            monitor?.latch = LicenceStore.allowsPro
-                ? Config.latch(for: updated.hotkey) : nil
-            guard let capture else { return }
-            let deviceChanged = capture.preferredDeviceUID != updated.deviceUID
-            let wasAlwaysOn = capture.alwaysOn
-            capture.preferredDeviceUID = updated.deviceUID
-            capture.idleSeconds = updated.idleSeconds
-            capture.alwaysOn = updated.alwaysOn
-
-            // Close the mic only when it must be reopened differently, or when
-            // always-on was switched off — otherwise there is no pending idle
-            // timer and it would stay open forever.
-            if deviceChanged || (wasAlwaysOn && !updated.alwaysOn) {
-                capture.shutdown()
-            }
-            if updated.alwaysOn {
-                try? capture.warmUp()
-            }
-        }
-        let preview: StreamingPreview? = wantPreview ? StreamingPreview() : nil
-        let phrase: StopPhrase? = wantStopPhrase ? StopPhrase(phraseText) : nil
-        let vocabulary = pro ? VocabularyCorrector() : nil
-        if let vocabulary {
             FileHandle.standardError.write(Data(
-                "vocabulary: \(vocabulary.count) term(s) from \(VocabularyCorrector.resolvedURL.path)\n"
-                    .utf8
-            ))
+                "failed to register hotkey tap: \(error)\n".utf8))
+            return false
         }
-        let polish: (String) -> String = { raw in
-            var text = keepFillers ? raw : TextCleaner.removeFillers(raw)
-            if let vocabulary { text = vocabulary.correct(text) }
-            return text
-        }
+    }
 
-        // A device that is present but delivering nothing — a docked DECT
-        // headset, a muted interface — passes every permission check and lets
-        // takes run for as long as you can hold the key. Track it per streak so
-        // the person is told once, loudly, instead of watching nothing appear.
-        var pressBegan = Date()
-        var silentStreak = 0
-        let warnSilence: (String) -> Void = { device in
-            silentStreak += 1
-            MainActor.assumeIsolated {
-                overlay?.hide()
-                menuBar.setRecording(false)
-                menuBar.setMicSilence(device)
-            }
-            guard silentStreak == 1 else { return }
-            DispatchQueue.global(qos: .utility).async {
-                _ = Notifications.postBlocking(
-                    title: "holdfn heard nothing",
-                    body: "\(device) delivered silence. Is the microphone on and unmuted?")
-            }
-        }
-
-        // Single exit path for a take, shared by the fn edge and the spoken
-        // stop phrase. Runs on the main thread.
-        let finishTake: () -> Void = {
-            preview?.stop()
-            guard capture.isRecording else { return }
-            let samples = capture.stop()
-            MainActor.assumeIsolated {
-                overlay?.show(.transcribing)
-                menuBar.setTranscribing()
-            }
-            let seconds = Double(samples.count) / AudioCapture.targetSampleRate
-            let rms = computeRMS(samples)
-            FileHandle.standardError.write(Data(
-                String(format: "○ captured %.2fs · rms %.3f\n", seconds, rms).utf8
-            ))
-            if dumpWav, !samples.isEmpty {
-                let dir = FileManager.default.homeDirectoryForCurrentUser
-                    .appendingPathComponent("Library/Caches/holdfn", isDirectory: true)
-                try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-                let path = dir.appendingPathComponent("last-capture.wav").path
-                do {
-                    try WAVWriter.write(samples: samples, sampleRate: 16_000, to: path)
-                    FileHandle.standardError.write(Data("  wrote \(path)\n".utf8))
-                } catch {
-                    FileHandle.standardError.write(Data("  wav write failed: \(error)\n".utf8))
-                }
-            }
-            let deviceName = capture.activeDevice?.name ?? "the system default input"
-            let held = Date().timeIntervalSince(pressBegan)
-            if samples.isEmpty {
-                let authorized = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-                let why =
-                    !authorized
-                    ? "microphone access is not granted to holdfn. System Settings → Privacy & Security → Microphone."
-                    : held < 1.0
-                        ? "the mic needs ~200ms to spin up, so a quick tap captures nothing. Hold the key while you speak."
-                        : String(
-                            format: "%@ produced no audio for %.0fs. Check that the microphone is on and not muted.",
-                            deviceName, held)
-                FileHandle.standardError.write(Data("  no audio arrived — \(why)\n".utf8))
-                // A held key with zero frames is the dead-device signature, not
-                // user error — surface it beyond stderr.
-                if authorized, held >= 1.0 {
-                    warnSilence(deviceName)
-                    return
-                }
-            }
-            guard !samples.isEmpty else {
-                MainActor.assumeIsolated {
-                    overlay?.hide()
-                    menuBar.setRecording(false)
-                }
-                return
-            }
-            // Frames arrived, but of nothing: transcribing a second-plus of
-            // pure silence yields an empty injection and no clue why. Name the
-            // device instead. (MicLevel's floor already tolerates idle hiss.)
-            let peak = samples.reduce(Float(0)) { max($0, abs($1)) }
-            if seconds >= 0.75, case .silent = MicLevel.of(peak: peak) {
-                FileHandle.standardError.write(Data(
-                    String(
-                        format: "  ⚠ %@ heard only silence (peak %.3f) — nothing to transcribe\n",
-                        deviceName, peak
-                    ).utf8))
-                warnSilence(deviceName)
-                return
-            }
-            silentStreak = 0
-            Task {
-                let started = Date()
-                do {
-                    var draft = try await transcribers.current.transcribe(samples)
-                    if let phrase { draft = phrase.strip(from: draft) }
-                    let text = polish(draft)
-                    let elapsed = Date().timeIntervalSince(started)
-                    FileHandle.standardError.write(Data(
-                        logTranscripts
-                            ? String(format: "→ %.2fs · %@\n", elapsed, text).utf8
-                            : String(format: "→ %.2fs · %d chars\n", elapsed, text.count).utf8
-                    ))
-                    if useRecall { TranscriptRecall.save(text) }
-                    await MainActor.run {
-                        // Clipboard first — injection is the step that can
-                        // silently drop the text, so the fallback has to be in
-                        // place before we attempt it.
-                        if useClipboard { TranscriptRecall.copyToClipboard(text) }
-                        if let holder = SecureInput.holderName() {
-                            FileHandle.standardError.write(Data(
-                                "  secure input is active (\(holder)) — injection will be dropped. The transcript is on the clipboard.\n"
-                                    .utf8))
-                        }
-                        TextInjector.inject(text)
-                        overlay?.hide()
-                        menuBar.setRecording(false)
-                    }
-                } catch {
-                    FileHandle.standardError.write(Data("transcription failed: \(error)\n".utf8))
-                    await MainActor.run {
-                        overlay?.hide()
-                        menuBar.setRecording(false)
-                    }
-                }
-            }
-        }
-
-        // Wrapped so it can be retried: granting Input Monitoring from the menu
-        // should actually bring the hotkey up, not just clear a warning label.
-        let startHotkey: () -> Bool = {
-            do {
-                try monitor.start { event in
-                    switch event {
-                    case .pressed:
-                        do {
-                            pressBegan = Date()
-                            try capture.start()
-                            FileHandle.standardError.write(Data("● recording\n".utf8))
-                            MainActor.assumeIsolated {
-                                overlay?.show(.recording)
-                                menuBar.setRecording(true)
-                            }
-                            preview?.start(snapshot: { capture.snapshot() }, transcriber: transcribers.current) { text in
-                                overlay?.pushLiveText(polish(text))
-                                guard let phrase, phrase.matchesTail(of: text) else { return }
-                                // The lock state is main-thread-owned; this closure
-                                // runs on the preview's detached task, so read and
-                                // clear it over there rather than racing it here.
-                                Task { @MainActor in
-                                    guard monitor.isLocked else { return }
-                                    FileHandle.standardError.write(Data("stop phrase heard — finishing take\n".utf8))
-                                    monitor.endLock()
-                                    finishTake()
-                                }
-                            }
-                        } catch {
-                            FileHandle.standardError.write(Data("capture failed: \(error)\n".utf8))
-                        }
-                    case .released:
-                        finishTake()
-                    }
-                }
-                return true
-            } catch {
-                FileHandle.standardError.write(Data(
-                    "failed to register hotkey tap: \(error)\n".utf8))
-                return false
-            }
-        }
-
-        // Stay up rather than exiting. As a LaunchAgent the only evidence of an
-        // exit is a log file nobody reads — the icon simply never appears and
-        // holdfn looks broken. Keeping the menu bar alive puts the reason
-        // where it can be seen, and lets the retry below actually fix it.
-        if startHotkey() {
-            menuBar.clearBlocked()
-        } else {
-            FileHandle.standardError.write(Data(
-                "run `holdfn setup` to configure permissions.\n".utf8))
-            let missing: MenuBarController.Blocked =
-                IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted
-                ? .accessibility : .inputMonitoring
-            menuBar.setBlocked(missing)
-        }
-
-        // The daemon runs with --skip-doctor, so nothing here ever looked at
-        // the microphone. A denied grant does not fail: the engine starts, the
-        // overlay appears, and every take captures zero buffers — holdfn looks
-        // like it is listening and records silence. Ask as holdfn.app, which is
-        // the identity that needs the grant.
+    /// Ask for the microphone as holdfn.app, which is the identity that needs
+    /// the grant.
+    ///
+    /// The daemon runs with --skip-doctor, so nothing else here ever looked at
+    /// the microphone. A denied grant does not fail: the engine starts, the
+    /// overlay appears, and every take captures zero buffers — holdfn looks
+    /// like it is listening and records silence.
+    @MainActor
+    private func requestMicrophoneAccess(menuBar: MenuBarController) {
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized:
             break
@@ -550,64 +491,20 @@ struct Run: ParsableCommand {
                 "microphone not granted — every take will capture silence\n".utf8))
             menuBar.setBlocked(.microphone)
         }
+    }
 
-        menuBar.onRecheck = {
-            guard startHotkey() else { return false }
-            FileHandle.standardError.write(Data(
-                "permission granted — hotkey is live\n".utf8))
-            return true
-        }
-
-        // Every way out, not just ^C.
-        //
-        // Opening the mic can point the system default input at holdfn's
-        // device, and only `capture.shutdown()` puts it back. ^C was the one
-        // exit that ran it: the menu's Quit and the hub's both go through
-        // `NSApp.terminate`, and `launchctl kickstart -k` — which is what
-        // every restart uses — sends SIGTERM to a process that was not
-        // listening for it. So quitting while the mic was open left the
-        // machine's microphone selection on holdfn's pick, for good. That is a
-        // system-wide setting other apps read; leaking it is not ours to do.
-        let sigint = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
-        sigint.setEventHandler {
-            FileHandle.standardError.write(Data("\nshutting down\n".utf8))
-            monitor.stop()
-            capture.shutdown()
-            NSApp.terminate(nil)
-        }
-        sigint.resume()
-        signal(SIGINT, SIG_IGN)
-
-        let sigterm = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
-        sigterm.setEventHandler {
-            FileHandle.standardError.write(Data("\nshutting down\n".utf8))
-            monitor.stop()
-            capture.shutdown()
-            NSApp.terminate(nil)
-        }
-        sigterm.resume()
-        signal(SIGTERM, SIG_IGN)
-
-        // And the path neither signal covers: Quit from the menu or the hub.
-        NotificationCenter.default.addObserver(
-            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
-        ) { _ in
-            // Only the capture: the event tap dies with the process, and the
-            // monitor is not Sendable. The mic is the one that leaves
-            // something behind.
-            capture.shutdown()
-        }
-
+    /// The one line that says what this run will actually do.
+    @MainActor
+    private func startupSummary(_ settings: Settings, model: TranscriptionModel) -> String {
         let micPolicy =
-            alwaysOn
+            settings.alwaysOn
             ? "mic: always on"
-            : (idleSeconds > 0
-                ? String(format: "mic: opens on demand, closes after %.0fs idle", idleSeconds)
+            : (settings.idleSeconds > 0
+                ? String(
+                    format: "mic: opens on demand, closes after %.0fs idle", settings.idleSeconds)
                 : "mic: opens only during a take")
-        FileHandle.standardError.write(Data(
-            "listening on \(key.name) hold · \(deviceUID.flatMap { AudioDevices.find($0)?.name } ?? "default mic") · \(micPolicy) · model: \(chosenModel.id) · ^C to quit\n"
-                .utf8))
-        app.run()
+        let mic = settings.deviceUID.flatMap { AudioDevices.find($0)?.name } ?? "default mic"
+        return "listening on \(settings.key.name) hold · \(mic) · \(micPolicy) · model: \(model.id) · ^C to quit\n"
     }
 }
 
