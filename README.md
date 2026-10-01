@@ -272,6 +272,32 @@ swift build -c release
 .build/release/holdfn --help
 ```
 
+CI (`.github/workflows/check.yml`) runs two gates, both runnable locally:
+
+```sh
+make lint   # swiftlint --strict: one rule, cyclomatic complexity, cap 20
+make test   # holdfn selftest — the licence/model/hotkey regression checks
+```
+
+`make lint` is the one that breaks first, and it is almost always `Run.runMain`
+in `Sources/holdfn/HoldFn.swift`: that is the daemon's startup sequence, so
+anything new at launch lands there and pushes it back over the cap. SwiftLint
+charges a closure's branches to the function containing it, and `runMain` used
+to hold the whole of a take in escaping closures — which is both why it scored
+so high and why `pressBegan` and `silentStreak` were locals shared by three of
+them.
+
+The fix was to move the take out, not to restructure it in place: the steps of
+a take now live on `TakeSession` (`Sources/holdfn/TakeSession.swift`), a
+`@MainActor` type that owns that shared state as properties instead of leaving
+it captured. `runMain` wires it up and is otherwise startup only. When it grows
+again, lift the new step out to a method or onto `TakeSession` — do not raise
+the cap, and do not push the work back into a closure.
+
+There is deliberately no SwiftLint baseline file: baseline entries are keyed by
+line number, so they go stale as soon as the function moves and then report as
+fresh violations.
+
 ## Licence
 
 [Functional Source License 1.1, Apache 2.0 future licence](LICENSE)

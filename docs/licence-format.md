@@ -340,7 +340,33 @@ and the named check goes red. The one exception is the keychain
 delete-before-add: its happy path is identical either way, so it is covered
 structurally rather than by a red test.
 
-`--only keychainVault` covers the real keychain round trip. It needs a Mac with
+### The keychain is opt-in, and then probed
+
+There are **two** gates in front of the keychain checks, and they answer
+different questions. The flag asks "did a person ask for this"; the probe asks
+"can this session actually do it". Either one alone leaves a hole.
+
+**First, the flag.** Every check that reads or writes a real keychain item —
+the `keychainVault` section and the storage half of `trial` — runs only with
+`--keychain`:
+
+```
+swift build
+.build/debug/holdfn selftest --keychain --only keychainVault
+```
+
+`--only` on its own does **not** imply it: naming a section says nothing about
+the machine it is running on. Without the flag each block prints a
+skipped-with-reason line and the run carries on.
+
+Off by default because where there is no login keychain — a headless runner, a
+non-GUI shell, an unsigned `.build` binary — `SecItemAdd` does not fail, it
+blocks forever and macOS puts up a **"Keychain Not Found"** modal offering to
+reset the keychain to defaults. `selftest` is run unattended by `make test`, so
+it must not be able to do that. Run `--keychain` by hand, on a Mac with a real
+login keychain, in a session someone is looking at.
+
+**Second, the probe.** `--only keychainVault` covers the real keychain round trip. It needs a Mac with
 a login keychain, which is why it is a section of its own. It **probes first**
 (`/usr/bin/security default-keychain`) and prints a "skipped" line where there
 is none. The probe goes through the CLI because every framework call that would
