@@ -226,22 +226,30 @@ struct Install: ParsableCommand {
     /// different requirements for the same app, so granting Accessibility or
     /// Input Monitoring to one leaves the other — the copy that actually runs —
     /// still blocked.
-    func defaultSigningIdentity() -> String { signingIdentity() }
+    ///
+    /// `sign` is what codesign gets (a SHA-1 for a Developer ID), `name` is
+    /// what a person reads.
+    func defaultSigningIdentity() throws -> (sign: String, name: String) {
+        try signingIdentity()
+    }
 
-    private func signingIdentity() -> String {
+    private func signingIdentity() throws -> (sign: String, name: String) {
         // A Developer ID first, and not merely for tidiness. The bundle
         // embeds Sparkle.framework, and the hardened runtime's library
         // validation refuses to load a framework whose Team ID differs from
         // the process's. A self-signed certificate has no Team ID at all, so
         // a bundle signed with one cannot load its own framework — dyld
         // rejects it with "different Team IDs" before main() runs.
-        if let identity = Self.developerIDIdentity() { return identity }
+        if let id = try Self.developerIDIdentity() { return (id.sha1, id.name) }
         let found = run("/usr/bin/security", ["find-certificate", "-c", "parrot-dev"])
-        return found.status == 0 ? "parrot-dev" : "-"
+        return found.status == 0 ? ("parrot-dev", "parrot-dev") : ("-", "ad hoc")
     }
 
-    /// The first Developer ID Application identity in the keychain, if any.
-    static func developerIDIdentity() -> String? {
+    /// The team every Developer ID build is signed by, and pinned to.
+    static let teamID = "5SB3S8ESR3"
+
+    /// The Developer ID Application identity to sign with, if there is one.
+    static func developerIDIdentity() throws -> (sha1: String, name: String)? {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/security")
         task.arguments = ["find-identity", "-v", "-p", "codesigning"]
@@ -251,15 +259,67 @@ struct Install: ParsableCommand {
         guard (try? task.run()) != nil else { return nil }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         task.waitUntilExit()
-        guard let text = String(data: data, encoding: .utf8) else { return nil }
-        for line in text.split(separator: "\n") where line.contains("Developer ID Application") {
-            // The name sits between the only pair of quotes on the line.
+        let text = String(data: data, encoding: .utf8) ?? ""
+        return try chooseDeveloperID(
+            developerIDs(in: text),
+            override: ProcessInfo.processInfo.environment["DEVELOPER_ID_SHA1"])
+    }
+
+    /// This team's Developer ID Application identities in `security
+    /// find-identity -v -p codesigning` output, once per certificate.
+    ///
+    /// The same certificate in both the login and the System keychain is
+    /// listed twice; it is still one identity, so they are told apart by
+    /// SHA-1, never by name.
+    static func developerIDs(in text: String) -> [(sha1: String, name: String)] {
+        var found: [(sha1: String, name: String)] = []
+        for line in text.split(separator: "\n") {
+            // `  1) <SHA-1> "<name>"` — the name sits between the quotes.
             guard let open = line.firstIndex(of: "\""),
-                let close = line.lastIndex(of: "\""), open < close
+                let close = line.lastIndex(of: "\""), open < close,
+                let hash = line[..<open].split(separator: " ").last
             else { continue }
-            return String(line[line.index(after: open)..<close])
+            let sha1 = hash.uppercased()
+            let name = String(line[line.index(after: open)..<close])
+            guard name.hasPrefix("Developer ID Application: "), name.hasSuffix("(\(teamID))"),
+                sha1.count == 40, sha1.allSatisfy(\.isHexDigit),
+                !found.contains(where: { $0.sha1 == sha1 })
+            else { continue }
+            found.append((sha1, name))
         }
-        return nil
+        return found
+    }
+
+    /// One identity, or a reason to stop. Signing by name would let codesign
+    /// pick between two certificates on its own; this makes the choice
+    /// explicit instead. `DEVELOPER_ID_SHA1` settles it when there are
+    /// several, and must name one of them when set.
+    static func chooseDeveloperID(
+        _ ids: [(sha1: String, name: String)], override: String?
+    ) throws -> (sha1: String, name: String)? {
+        let listing = ids.map { "  \($0.sha1)  \($0.name)" }.joined(separator: "\n")
+        if let override, !override.isEmpty {
+            guard let id = ids.first(where: { $0.sha1 == override.uppercased() }) else {
+                throw SigningIdentityError(description: """
+                    DEVELOPER_ID_SHA1=\(override) is not a valid Developer ID Application \
+                    identity for team \(teamID). Valid ones:
+                    \(ids.isEmpty ? "  (none)" : listing)
+                    """)
+            }
+            return id
+        }
+        guard ids.count <= 1 else {
+            throw SigningIdentityError(description: """
+                \(ids.count) different Developer ID Application identities for team \
+                \(teamID) — set DEVELOPER_ID_SHA1 to the one to sign with:
+                \(listing)
+                """)
+        }
+        return ids.first
+    }
+
+    struct SigningIdentityError: Error, CustomStringConvertible {
+        let description: String
     }
 
     /// Whether this identity can be timestamped. Ad-hoc ("-") cannot, and a
@@ -267,6 +327,22 @@ struct Install: ParsableCommand {
     /// the countersignature that notarization checks for.
     static func usesTimestamp(identity: String) -> Bool {
         identity != "-" && !identity.hasSuffix("-dev")
+    }
+
+    /// The designated requirement the bundle is signed with.
+    ///
+    /// Sparkle installs an update whose code satisfies the installed app's
+    /// designated requirement, and TCC keys Microphone and Accessibility
+    /// grants on it. Identifier alone would let any code that merely claims
+    /// our identifier through both, so a real certificate pins the team too.
+    /// Only the development identities — ad-hoc and the self-signed "-dev"
+    /// certificate, the same split as the timestamp — keep identifier alone:
+    /// ad-hoc has no certificate to pin, and both need grants that survive a
+    /// rebuild.
+    static func designatedRequirement(identity: String) -> String {
+        let pinned = "designated => identifier \"\(label)\""
+        guard usesTimestamp(identity: identity) else { return pinned }
+        return pinned + " and anchor apple generic and certificate leaf[subject.OU] = \"\(teamID)\""
     }
 
     /// Install the wrapper the LaunchAgent runs, signed for this machine.
@@ -277,7 +353,7 @@ struct Install: ParsableCommand {
         guard URL(fileURLWithPath: binary).standardizedFileURL != exe.standardizedFileURL else {
             return exe.path
         }
-        try makeAppBundle(binary: binary, destination: appBundleURL, identity: signingIdentity())
+        try makeAppBundle(binary: binary, destination: appBundleURL, identity: signingIdentity().sign)
         return exe.path
     }
 
@@ -435,11 +511,11 @@ struct Install: ParsableCommand {
             options: .atomic
         )
 
-        // Ad-hoc signature with an identifier-pinned designated requirement.
+        // An explicit designated requirement — see designatedRequirement.
         // Signing the bundle signs its main executable in place, so this is
-        // what gives the running process a stable code identity; the default
-        // cdhash-only DR would make every reinstall look like new code and
-        // drop the microphone/accessibility grants.
+        // what gives the running process a stable code identity; ad-hoc's
+        // default cdhash-only DR would make every reinstall look like new code
+        // and drop the microphone/accessibility grants.
         // --options runtime is not optional here. Notarization rejects a
         // bundle without the hardened runtime, and this one had flags=0x0
         // while the bare binary the installer signs had 0x10000 — so the
@@ -454,7 +530,7 @@ struct Install: ParsableCommand {
             "--options", "runtime",
             "--sign", identity,
             "--identifier", Self.label,
-            "--requirements", "=designated => identifier \"\(Self.label)\"",
+            "--requirements", "=" + Self.designatedRequirement(identity: identity),
         ]
         arguments.append(Self.usesTimestamp(identity: identity) ? "--timestamp" : "--timestamp=none")
         arguments.append(staging.path)

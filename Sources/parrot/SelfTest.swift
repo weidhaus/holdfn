@@ -92,6 +92,7 @@ struct SelfTest: ParsableCommand {
         try vocabulary(c)
         parakeetInput(c)
         installerOutput(c)
+        signing(c)
         loginItemPlist(c)
         updaterRelaunchOwnership(c)
         try trialAndLicence(c)
@@ -237,6 +238,56 @@ struct SelfTest: ParsableCommand {
         }
         c.expect(installer.run("/nonexistent-parrot-test", []).status, -1,
                  "reports failure to launch a tool")
+    }
+
+    /// Which identity signs a bundle, and what its designated requirement
+    /// lets through. Sparkle installs, and TCC grants, whatever satisfies the
+    /// installed app's requirement, so an identifier-only one on a Developer
+    /// ID build hands both to any code that claims our identifier.
+    private func signing(_ c: Checks) {
+        print("\nInstall.designatedRequirement")
+        let team = Install.designatedRequirement(identity: "09D5CCFB52D8C2AB7D3157347479701E767BB7DB")
+        c.expect(team.contains("identifier \"com.patronum.parrot\""), true,
+                 "a Developer ID build keeps the identifier pinned")
+        c.expect(team.contains("anchor apple generic and certificate leaf[subject.OU] = \"5SB3S8ESR3\""),
+                 true, "and pins the team")
+        c.expect(Install.designatedRequirement(identity: "Developer ID Application: Someone (5SB3S8ESR3)"),
+                 team, "named or by SHA-1, the same requirement")
+        c.expect(Install.designatedRequirement(identity: "parrot-dev"),
+                 "designated => identifier \"com.patronum.parrot\"",
+                 "the self-signed dev certificate stays identifier-only, so grants survive a rebuild")
+        c.expect(Install.designatedRequirement(identity: "-"),
+                 "designated => identifier \"com.patronum.parrot\"", "and so does ad-hoc")
+
+        print("\nInstall.developerIDs / chooseDeveloperID")
+        let old = "09D5CCFB52D8C2AB7D3157347479701E767BB7DB"
+        let new = "1111111111111111111111111111111111111111"
+        let listed = """
+              1) \(old) "Developer ID Application: Old Name (5SB3S8ESR3)"
+              2) \(old) "Developer ID Application: Old Name (5SB3S8ESR3)"
+              3) \(new) "Developer ID Application: New Name (5SB3S8ESR3)"
+              4) AF0CAABDD00812CCE3F43500173DED99AB492430 "Apple Development: Created via API (RP4AXPC5H3)"
+              5) 2222222222222222222222222222222222222222 "Developer ID Application: Someone Else (ABCDE12345)"
+                 5 valid identities found
+            """
+        let both = Install.developerIDs(in: listed)
+        c.expect(both.map(\.sha1), [old, new],
+                 "one entry per certificate, our team's Developer IDs only")
+        c.expect(both.first?.name, "Developer ID Application: Old Name (5SB3S8ESR3)", "the name is kept for logs")
+        func pick(_ ids: [(sha1: String, name: String)], _ override: String?) -> String {
+            do { return try Install.chooseDeveloperID(ids, override: override)?.sha1 ?? "fallback" } catch {
+                return "\(error)".contains(old) && "\(error)".contains(new) ? "refused, listing both" : "refused"
+            }
+        }
+        let twice = listed.split(separator: "\n").prefix(2).joined(separator: "\n")
+        c.expect(pick(Install.developerIDs(in: twice), nil), old,
+                 "the same certificate in two keychains is one identity, not an ambiguity")
+        c.expect(pick(both, nil), "refused, listing both", "two different ones stop, naming each")
+        c.expect(pick(both, new.lowercased()), new, "unless DEVELOPER_ID_SHA1 names one")
+        c.expect(pick(both, "2222222222222222222222222222222222222222"), "refused, listing both",
+                 "another team's certificate is not ours to pick")
+        c.expect(pick([], nil), "fallback", "none at all falls back to the dev certificate or ad-hoc")
+        c.expect(pick([], old), "refused", "but an override that names nothing is an error, not a fallback")
     }
 
     // MARK: -

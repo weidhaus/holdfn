@@ -23,6 +23,9 @@ struct BundleCommand: ParsableCommand {
     var identity: String?
 
     func run() throws {
+        let installer = Install()
+        let (identity, name) = try self.identity.map { ($0, $0) } ?? installer.defaultSigningIdentity()
+
         let fm = FileManager.default
         let directory = URL(
             fileURLWithPath: (output as NSString).expandingTildeInPath, isDirectory: true)
@@ -31,13 +34,11 @@ struct BundleCommand: ParsableCommand {
         let binary = Bundle.main.executablePath ?? CommandLine.arguments[0]
         let destination = directory.appendingPathComponent("parrot.app", isDirectory: true)
 
-        let installer = Install()
-        let identity = self.identity ?? installer.defaultSigningIdentity()
         _ = try installer.makeAppBundle(
             binary: binary, destination: destination, identity: identity)
 
         print("✓ \(destination.path)")
-        print("  signed by: \(identity)")
+        print("  signed by: \(name)\(name == identity ? "" : " (\(identity))")")
         if !Install.usesTimestamp(identity: identity) {
             print("  ! not timestamped — notarization needs a Developer ID identity")
         }
