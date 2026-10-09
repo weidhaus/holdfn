@@ -24,7 +24,7 @@ struct BundleCommand: ParsableCommand {
 
     func run() throws {
         let installer = Install()
-        let identity = self.identity ?? installer.defaultSigningIdentity()
+        let (identity, name) = try self.identity.map { ($0, $0) } ?? installer.defaultSigningIdentity()
 
         // A release build shipped with placeholder Polar ids takes a
         // customer's money and then refuses their licence key. Debug builds
@@ -71,7 +71,7 @@ struct BundleCommand: ParsableCommand {
             binary: binary, destination: destination, identity: identity)
 
         print("✓ \(destination.path)")
-        print("  signed by: \(identity)")
+        print("  signed by: \(name)\(name == identity ? "" : " (\(identity))")")
         if !Install.usesTimestamp(identity: identity) {
             print("  ! not timestamped — notarization needs a Developer ID identity")
         }
