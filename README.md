@@ -20,7 +20,7 @@ The model (~480 MB) downloads on first run if you skip the explicit step. It
 lands in a shared per-machine cache, so installing [Meetfacts](https://github.com/El-Patronum/quill)
 too costs one download, not two.
 
-**Requires:** macOS 14+ on Apple Silicon (M1 or newer). Transcription runs on the Apple Neural Engine via CoreML — so the installer refuses to run on Intel.
+**Requires:** macOS 26+ on Apple Silicon (M1 or newer). Transcription runs on the Apple Neural Engine via CoreML, and HoldFn is built for arm64 only — there is no Intel build.
 
 ## How to use
 
@@ -263,7 +263,7 @@ release, so update that one by hand once.
 
 ## Build from source
 
-Needs Swift 6 (Xcode 16+). Both targets build in the Swift 6 language mode with
+Needs Swift 6.2 (Xcode 26+). Both targets build in the Swift 6 language mode with
 strict concurrency on — a wrong-actor bug is a compile error here, not a crash
 at launch.
 
