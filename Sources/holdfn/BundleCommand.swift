@@ -69,9 +69,25 @@ struct BundleCommand: ParsableCommand {
 
         _ = try installer.makeAppBundle(
             binary: binary, destination: destination, identity: identity)
+        let info = NSDictionary(contentsOf: destination.appendingPathComponent("Contents/Info.plist"))
+
+        // Without Assets.car macOS 26 shows holdfn.icns in its grey legacy
+        // tile: built, not shippable, as Chronato's build-app.sh dies here.
+        #if !DEBUG
+            if info?["CFBundleIconName"] == nil {
+                FileHandle.standardError.write(
+                    Data("✗ refusing to bundle a release build: no Assets.car (Xcode's actool)\n".utf8))
+                throw ExitCode(1)
+            }
+        #endif
 
         print("✓ \(destination.path)")
         print("  signed by: \(identity)")
+        if let name = info?["CFBundleIconName"] as? String {
+            print("  icon: Assets.car (\(name)), holdfn.icns as the fallback")
+        } else {
+            print("  ! icon: holdfn.icns only — Assets.car needs Xcode's actool and a build inside the checkout")
+        }
         if !Install.usesTimestamp(identity: identity) {
             print("  ! not timestamped — notarization needs a Developer ID identity")
         }

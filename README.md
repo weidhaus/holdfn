@@ -1,6 +1,10 @@
-# HoldFn
+<p align="center">
+  <img src="Branding/logo-1024.png" width="128" alt="HoldFn app icon: two white lines of text on a dark graphite tile, the lower one half as long, with an ocean-blue caret just after it">
+</p>
 
-A minimal macOS dictation daemon. Push-to-talk, on-device transcription, text inserted at the cursor.
+<h1 align="center">HoldFn</h1>
+
+<p align="center">A minimal macOS dictation daemon. Push-to-talk, on-device transcription, text inserted at the cursor.</p>
 
 Sibling of [Meetfacts](https://github.com/El-Patronum/quill).
 
@@ -13,7 +17,7 @@ swift build -c release
 sudo cp .build/release/holdfn /usr/local/bin/holdfn
 holdfn setup                       # grants mic + accessibility + input monitoring
 holdfn models download parakeet-tdt-0.6b   # optional — otherwise the first run fetches it
-holdfn install --launch-at-login   # optional — runs in the background on login
+.build/release/holdfn install --launch-at-login   # optional — runs on login; from .build, so the app gets its full icon
 ```
 
 The model (~480 MB) downloads on first run if you skip the explicit step. It
@@ -70,9 +74,10 @@ already the key itself.
 
 ## The menu bar
 
-The feather icon is the whole UI. It shows state at a glance — idle with your
-current key named, `● recording`, `transcribing…` — and its menu changes the
-settings you actually reach for:
+The menu-bar glyph, two lines and a caret, is the whole UI. Its shape shows
+the state at a glance ([Branding/brand.md](Branding/brand.md)), its menu names
+it — idle with your current key named, `● recording`, `transcribing…` — and
+changes the settings you actually reach for:
 
 - **Push-to-talk key** — any of the six, applied immediately
 - **Microphone** — system default or a specific device, re-enumerated each time
@@ -272,6 +277,13 @@ swift build -c release
 .build/release/holdfn --help
 ```
 
+`make icon` redraws `Branding/` from the mark's one geometry
+([Branding/brand.md](Branding/brand.md)). A bundle made by the binary in this
+checkout's `.build` (`.build/release/holdfn bundle` or `install`) also compiles
+`Branding/HoldFn.icon` into its `Assets.car` when Xcode's `actool` is present;
+otherwise it carries only the generated `holdfn.icns`, which macOS 26 shows in
+a grey tile. A debug `bundle` says so, a release `bundle` refuses.
+
 CI (`.github/workflows/check.yml`) runs two gates, both runnable locally:
 
 ```sh
@@ -311,3 +323,4 @@ Licence. It stays MIT: anyone may fork from that commit under those terms.
 
 Third-party code licences are in [NOTICE](NOTICE). Model weight terms — and
 what CC-BY-4.0 obliges us to credit — are in [MODELS.md](MODELS.md).
+Brand assets and rules are in [Branding/](Branding/brand.md).
