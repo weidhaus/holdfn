@@ -1,4 +1,5 @@
 import ActivityKit
+import AppIntents
 import SwiftUI
 
 /// Every recording's Live Activity (§6.2). Nothing static: what changes is
@@ -15,6 +16,8 @@ struct RecordingActivityAttributes: ActivityAttributes {
         /// When an interruption stopped it.
         var stopped: Date?
         var language: Language
+        /// "iPhone Microphone" (§6.2's Lock Screen).
+        var input = ""
     }
 }
 
@@ -58,10 +61,16 @@ enum LiveActivitySync {
     }
 }
 
-// Stubs until the Live Activity stage: the views follow §6.2's table, without Stop.
+// MARK: - Views (§6.1, §6.2), shared so the app's widget gallery renders them
+//
+// The system's containers and text styles, buttons .bordered with
+// .tint(.primary); the only colour is the caret, which is also the live
+// element: heavy and coloured while recording, thin and grey once stopped.
+// No transcript text: it is private and would not fit the 4 KB budget.
 
-/// Lock Screen: the mark, "Recording" and the ticking time; when an
-/// interruption stopped it, the Idle mark and what happened.
+/// Lock Screen and banner: the mark, "Recording" and the ticking time, the
+/// language and input, Stop; once an interruption stopped it, the Idle mark
+/// and what happened, no button.
 struct LockScreenView: View {
     let state: RecordingActivityAttributes.ContentState
 
@@ -69,14 +78,20 @@ struct LockScreenView: View {
         HStack(alignment: .top, spacing: Studio.Space.m) {
             Mark(state: state.phase == .recording ? .listening : .idle,
                  caret: state.phase == .recording ? BrandMark.caretOnLight : .secondary)
-                .frame(width: 40, height: 40)
+                .frame(width: 44, height: 44)
             VStack(alignment: .leading, spacing: Studio.Space.xs) {
                 switch state.phase {
                 case .recording:
-                    Text("Recording").font(.headline)
-                    Text(timerInterval: state.started ... .distantFuture, countsDown: false)
-                        .font(.title2.monospacedDigit())
-                    Text(state.language.name).font(.subheadline).foregroundStyle(.secondary)
+                    // Stop beside the time; the language and input below both, full width.
+                    HStack(alignment: .top) {
+                        VStack(alignment: .leading, spacing: Studio.Space.xs) {
+                            Text("Recording").font(.headline)
+                            ElapsedTime(state: state, font: .title2)
+                        }
+                        Spacer(minLength: Studio.Space.s)
+                        StopButton()
+                    }
+                    Text(state.detail).font(.subheadline).foregroundStyle(.secondary)
                 case .stoppedByCall:
                     Text("Stopped by a call at \((state.stopped ?? state.started).formatted(date: .omitted, time: .shortened))")
                         .font(.headline)
@@ -92,10 +107,45 @@ struct LockScreenView: View {
     }
 }
 
-/// The Dynamic Island's mark: white lines, the Ocean caret, heavy while recording.
+extension RecordingActivityAttributes.ContentState {
+    /// "Deutsch · iPhone Microphone".
+    var detail: String { [language.name, input].filter { !$0.isEmpty }.joined(separator: " · ") }
+}
+
+/// The ticking time, monospaced digits (§6.1); nothing else animates.
+struct ElapsedTime: View {
+    let state: RecordingActivityAttributes.ContentState
+    let font: Font
+
+    var body: some View {
+        Text(timerInterval: state.started ... .distantFuture, countsDown: false)
+            .font(font.weight(.semibold).monospacedDigit())
+            // A timer Text claims all the width it gets; this keeps it to "0:00:00".
+            .frame(maxWidth: 120, alignment: .leading)
+    }
+}
+
+/// Stop Recording (§6.4), a LiveActivityIntent: it runs in the app's
+/// process, where the recorder is.
+struct StopButton: View {
+    var body: some View {
+        Button(intent: StopRecordingIntent()) {
+            Label("Stop", systemImage: "stop.fill")
+        }
+        .buttonStyle(.bordered)
+        .tint(.primary)
+        .font(.subheadline.weight(.semibold))
+    }
+}
+
+/// The Dynamic Island's mark, always on black: white lines and the heavy
+/// Ocean caret of *Listening*.
 struct IslandMark: View {
     var body: some View {
-        Mark(state: .listening, caret: BrandMark.ocean).foregroundStyle(.white)
+        Mark(state: .listening, caret: BrandMark.ocean)
+            .foregroundStyle(.white)
+            .accessibilityElement()
+            .accessibilityLabel("HoldFn, recording")
     }
 }
 
@@ -106,6 +156,20 @@ struct IslandTime: View {
     var body: some View {
         Text(timerInterval: state.started ... .distantFuture, countsDown: false)
             .font(.subheadline.weight(.semibold).monospacedDigit())
-            .frame(width: 60)
+            .multilineTextAlignment(.trailing)
+            .frame(width: 60, alignment: .trailing)
+    }
+}
+
+/// The expanded island's bottom: "Recording · Deutsch" and Stop.
+struct IslandExpandedBottom: View {
+    let state: RecordingActivityAttributes.ContentState
+
+    var body: some View {
+        HStack {
+            Text("Recording · \(state.language.name)").font(.subheadline).foregroundStyle(.secondary)
+            Spacer(minLength: Studio.Space.s)
+            StopButton()
+        }
     }
 }

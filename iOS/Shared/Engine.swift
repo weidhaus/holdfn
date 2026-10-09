@@ -133,6 +133,7 @@ final class Engine {
         self.isFixture = isFixture
         recorder.onInterruption = { [weak self] reason, frames in self?.stopped(by: reason, frames: frames) }
         finisher.onExpiration = { [weak self] in self?.work?.cancel() }
+        finisher.onRun = { [weak self] in self?.drain() }
         // The live text is the transcript only for a take that stayed in the
         // foreground (§8.2): whether results continue while locked is S-4's question.
         _ = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil,
@@ -277,7 +278,7 @@ final class Engine {
         if c.phase == .starting {
             let since = Date.now
             c.phase = .recording(since: since)
-            LiveActivitySync.start(.init(phase: .recording, started: since, language: c.language))
+            LiveActivitySync.start(.init(phase: .recording, started: since, language: c.language, input: c.input))
         }
         c.levels.removeFirst()
         c.levels.append(level)
@@ -338,7 +339,7 @@ final class Engine {
         }
         if case .recording(let since) = c.phase, reason == .call || reason == .otherApp {
             LiveActivitySync.end(.init(phase: reason == .call ? .stoppedByCall : .stoppedByOtherApp, started: since,
-                                       stopped: .now, language: c.language))
+                                       stopped: .now, language: c.language, input: c.input))
         } else {
             LiveActivitySync.end(nil)
         }
@@ -351,7 +352,9 @@ final class Engine {
         let usesLive = Self.liveIsTranscript(reason: reason, wentBackground: takeWentBackground, previewFailed: c.noLivePreview)
         // A Stop tap may start finishing in the background (§8.2), when there
         // is more to do than the live text: the file again, or a summary.
-        if reason == .user, !appIsInBackground,
+        // Also a Stop from the Live Activity, with HoldFn in the background:
+        // whether the system accepts that one is S-3b's question.
+        if reason == .user,
            !usesLive || (seconds >= Summarizer.automaticFrom && Prefs.summarisesAutomatically) {
             finisher.begin(subtitle: title)
         }
@@ -396,7 +399,8 @@ final class Engine {
                 }
             }
             work = nil
-            finisher.end()
+            // In the background before the finishing task launched: it runs the queue when it does.
+            if canWork || !finisher.isPending { finisher.end() }
         }
     }
 
@@ -623,10 +627,14 @@ final class Engine {
 @MainActor
 final class Finisher {
     var onExpiration: (() -> Void)?
+    /// The task launched: the queue can run.
+    var onRun: (() -> Void)?
     private var task: BGContinuedProcessingTask?
     private var wanted = false
 
     var isRunning: Bool { task != nil }
+    /// Submitted, not launched yet.
+    var isPending: Bool { wanted && task == nil }
 
     func begin(subtitle: String) {
         guard !wanted else { return }
@@ -643,12 +651,15 @@ final class Finisher {
         let request = BGContinuedProcessingTaskRequest(identifier: id, title: "Transcribing", subtitle: subtitle)
         request.strategy = .fail
         if #available(iOS 27.0, *) {
-            BGTaskScheduler.shared.submitTaskRequest(request) { error in
-                if let error { engineLog.info("finishing task not accepted: \(error.localizedDescription, privacy: .public)") }
+            BGTaskScheduler.shared.submitTaskRequest(request) { [weak self] error in
+                guard let error else { return }
+                engineLog.info("finishing task not accepted: \(error.localizedDescription, privacy: .public)")
+                Task { @MainActor in self?.notAccepted() }
             }
         } else {
             do { try BGTaskScheduler.shared.submit(request) } catch {
                 engineLog.info("finishing task not accepted: \(error.localizedDescription, privacy: .public)")
+                notAccepted()
             }
         }
     }
@@ -679,6 +690,12 @@ final class Finisher {
         }
         self.task = task
         engineLog.info("finishing task running")
+        onRun?()
+    }
+
+    /// The work waits for the next foreground.
+    private func notAccepted() {
+        if task == nil { wanted = false }
     }
 
     private func expired() {

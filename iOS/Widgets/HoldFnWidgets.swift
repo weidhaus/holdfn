@@ -28,14 +28,23 @@ struct RecordingControl: ControlWidget {
     }
 }
 
+/// Every recording's Live Activity (§6.2). The island shows only a
+/// recording: a stopped one has ended, and the system draws an ended activity.
 struct RecordingLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: RecordingActivityAttributes.self) { context in
             LockScreenView(state: context.state)
         } dynamicIsland: { context in
             DynamicIsland {
-                DynamicIslandExpandedRegion(.leading) { IslandMark().frame(width: 36, height: 36) }
-                DynamicIslandExpandedRegion(.trailing) { IslandTime(state: context.state) }
+                DynamicIslandExpandedRegion(.leading) {
+                    IslandMark().frame(width: 36, height: 36).padding(.leading, Studio.Space.xs)
+                }
+                DynamicIslandExpandedRegion(.trailing) {
+                    ElapsedTime(state: context.state, font: .title2).padding(.trailing, Studio.Space.xs)
+                }
+                DynamicIslandExpandedRegion(.bottom) {
+                    IslandExpandedBottom(state: context.state)
+                }
             } compactLeading: {
                 IslandMark()
             } compactTrailing: {
