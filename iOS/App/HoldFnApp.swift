@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 @main
@@ -22,44 +23,74 @@ struct HoldFnApp: App {
     }
 }
 
-/// What HoldFn shows over the Library (§5.1).
+/// What HoldFn shows over the Library (§5.1). Capture follows the engine:
+/// it is up whenever there is a take to show, except while the record button
+/// is held, and for Microphone not allowed, which is an alert.
 enum Sheet: String, Identifiable {
     case capture, consent, settings
     var id: String { rawValue }
 }
 
 /// One NavigationStack: the Library at the root, a Recording pushed over it,
-/// Capture, Record a Conversation and Settings as sheets (§5.1).
+/// Capture, Record a Conversation and Settings as sheets (§5.1). Onboarding
+/// until the microphone has been asked for (§5.6).
 struct RootView: View {
     @Environment(Engine.self) private var engine
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(Prefs.appearance) private var appearance = AppearanceMode.system
+    @AppStorage(Prefs.language) private var language = Language.preferred
     @State private var sheet = Launch.sheet
-    @State private var showsRecording = Launch.screen == .recording
+    @State private var path: [Recording.ID] = []
+    @State private var holding = Launch.screen == .hold
+    @State private var onboarding = Launch.fixture == .onboarding
+        || (Launch.fixture == nil && AVAudioApplication.shared.recordPermission == .undetermined)
 
     var body: some View {
         Group {
-            if Launch.fixture == .onboarding {
-                StubView(title: "Welcome")
+            if onboarding {
+                OnboardingView { onboarding = false }
             } else {
-                NavigationStack {
-                    LibraryView(sheet: $sheet)
-                        .navigationDestination(isPresented: $showsRecording) { StubView(title: "Recording") }
+                NavigationStack(path: $path) {
+                    LibraryView(sheet: $sheet, holding: $holding, open: open)
+                        .navigationDestination(for: Recording.ID.self) { RecordingView(id: $0) }
                 }
             }
         }
         // Ocean ink: links, toolbar buttons, picker values. Fills stay the system's.
         .tint(Studio.accentInk)
-        .sheet(item: $sheet) { sheet in
-            switch sheet {
-            case .capture: StubView(title: "Recording", sheet: true)
-            case .consent: StubView(title: "Record a Conversation", sheet: true)
-            case .settings: StubView(title: "Settings", sheet: true)
+        .sheet(item: presented) { sheet in
+            Group {
+                switch sheet {
+                case .capture:
+                    CaptureView(close: close)
+                        .presentationDetents([.large])
+                        // No swipe-down while recording: Stop is the way out.
+                        .interactiveDismissDisabled(engine.capture?.isLive == true)
+                case .consent: ConsentSheet(language: language, close: close)
+                case .settings: SettingsView()
+                }
+            }
+            .tint(Studio.accentInk)
+        }
+        .modifier(MicrophoneAlert(enabled: sheet != .consent))
+        // §5.9: .start with the first buffer, not at the tap; .stop once the file is
+        // closed; .error for Can't start, an interruption, the low-space stop, no microphone.
+        .sensoryFeedback(trigger: engine.capture?.phase) { old, new in
+            switch (old, new) {
+            case (.starting?, .recording?): .start
+            case (.starting?, nil), (.recording?, nil), (_, .stopped(.limit, _)?): .stop
+            case (_, .stopped?), (_, .cantStart?), (_, .micDenied?): .error
+            default: nil
             }
         }
         .onAppear {
             appearance.apply()
             WidgetGallery.renderIfRequested()
+            // -HoldFnScreen recording: the newest recording, in its fixture's state.
+            if Launch.screen == .recording, path.isEmpty, let newest = engine.recordings.first,
+               engine.status(of: newest) != .recording {
+                path = [newest.id]
+            }
         }
         .onChange(of: appearance) { appearance.apply() }
         // Recover, import, rebuild from the folders, finish what is left (§7):
@@ -69,6 +100,29 @@ struct RootView: View {
             if phase == .active { Task { await engine.refresh() } }
         }
     }
+
+    /// The sheet that is up: the consent sheet hosts its own capture, so the
+    /// conversation never changes sheets between Everyone Agreed and Stop.
+    private var presented: Binding<Sheet?> {
+        Binding {
+            if sheet == .consent { return .consent }
+            if let capture = engine.capture, capture.phase != .micDenied, !holding { return .capture }
+            return sheet
+        } set: { new in
+            if new == nil, engine.capture?.isLive == false { engine.dismissCapture() }
+            sheet = new
+        }
+    }
+
+    /// Stop and Done open the recording (§5.3); Close and Cancel open nothing.
+    private func close(_ id: Recording.ID?) {
+        sheet = nil
+        if let id { open(id) }
+    }
+
+    private func open(_ id: Recording.ID) {
+        path = [id]
+    }
 }
 
 /// Launch arguments for screenshots and UI work (§8.1), read by UserDefaults
@@ -76,6 +130,9 @@ struct RootView: View {
 ///
 ///     -HoldFnFixture <state>                    fictional data in one state of §5.3 or §5.7
 ///     -HoldFnScreen recording|consent|settings  opens that screen over the Library
+///     -HoldFnScreen hold                        the record button held (with a §5.3 fixture)
+///     -HoldFnTab summary|transcript             the Recording screen's tab
+///     -HoldFnSearch <terms>                     the Library searching
 ///     -appearance light|dark|system             Settings › Appearance itself
 ///     -HoldFnRenderWidgets YES                  Debug: WidgetGallery's PNGs
 enum Launch {
@@ -83,15 +140,16 @@ enum Launch {
     static let screen = UserDefaults.standard.string(forKey: "HoldFnScreen").flatMap(Screen.init)
 
     enum Screen: String {
-        case recording, consent, settings
+        /// `hold`: the record button held, its panel over the Library (with a §5.3 fixture).
+        case recording, consent, settings, hold
     }
 
-    /// The Capture sheet opens by itself for §5.3's states, as it would after a tap.
+    /// §5.3's states open the Capture sheet by themselves, from the engine's capture.
     static var sheet: Sheet? {
         switch screen {
         case .consent: .consent
         case .settings: .settings
-        case .recording, nil: fixture?.isCapture == true ? .capture : nil
+        case .recording, .hold, nil: nil
         }
     }
 }
@@ -106,13 +164,4 @@ enum Fixture: String, CaseIterable {
     case saving, waitingForModel, waitingToTranscribe, transcribing, summarising, ready, noSpeech, transcribeFailed, noAI
     case summaryFailed, recovered, recentlyDeleted
     case empty, library, onboarding
-
-    /// The Capture sheet's states. Microphone not allowed is an alert, not a sheet.
-    var isCapture: Bool {
-        switch self {
-        case .starting, .cantStart, .recording, .noLivePreview, .stoppedByCall, .stoppedByOtherApp, .noInput, .lowSpace,
-             .spaceStop, .limit: true
-        default: false
-        }
-    }
 }

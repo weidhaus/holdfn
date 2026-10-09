@@ -24,6 +24,7 @@ enum SelfTest {
                 await summarizer(checks)
                 try await audio(checks, dir: dir.appending(path: "audio"))
                 fixtures(checks)
+                await search(checks)
                 await recorder(checks, base: dir.appending(path: "take"))
             } catch {
                 checks.expect("threw \(error)", "no error", "a check threw")
@@ -371,6 +372,27 @@ enum SelfTest {
         c.expect(Engine.fixture(.empty).recordings.isEmpty, true, "empty")
         c.expect(Engine.fixture(.micDenied).capture?.phase, .micDenied, "micDenied")
         c.expect(Engine.fixture(.stoppedByCall).capture?.phase.isStopped(by: .call), true, "stoppedByCall")
+    }
+}
+
+extension SelfTest {
+    /// §5.2: every term, case- and diacritic-insensitive, in titles, summaries and
+    /// transcripts; the best line, its terms in semibold.
+    fileprivate static func search(_ c: Checks) async {
+        print("\nLibrary search (§5.2)")
+        let all = Engine.fixture(.library).recordings
+        func titles(_ query: String) async -> Set<String> {
+            let found = await LibrarySearch.run(query, in: all) ?? [:]
+            return Set(all.filter { found[$0.id] != nil }.map(\.title))
+        }
+        c.expect(await LibrarySearch.run("  ", in: all) == nil, true, "blank: not searching")
+        c.expect(await titles("BEISPIELE freitag"), ["Ideen für den Vortrag", "Recording \(all[3].meta.started.formatted(date: .omitted, time: .shortened))"],
+                 "every term, any case, in summary or transcript")
+        c.expect(await titles("kuche vermieter"), ["Gespräch mit Lena über den Umzug"], "diacritics ignored (Küche)")
+        c.expect(await titles("beispiele umzug"), [], "a term missing: no match")
+        let line = LibrarySearch.highlight("Die Beispiele schicke ich bis Freitag", ["beispiele"])
+        let bold = line.runs.filter { $0.font != nil }.map { String(line[$0.range].characters) }
+        c.expect(bold, ["Beispiele"], "the term in semibold")
     }
 }
 

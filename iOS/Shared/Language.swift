@@ -17,6 +17,14 @@ enum Language: String, CaseIterable, Codable, Hashable, Identifiable, Sendable {
         }
     }
 
+    /// In the UI's English sentences: "Waiting for the German speech model".
+    var english: String {
+        switch self {
+        case .german: "German"
+        case .english: "English"
+        }
+    }
+
     /// Settings' default: the first of the iPhone's languages that HoldFn has, else English.
     static var preferred: Language {
         let codes = Locale.preferredLanguages.compactMap { Locale(identifier: $0).language.languageCode?.identifier }
