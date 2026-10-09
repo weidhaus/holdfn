@@ -9,7 +9,7 @@ Sibling of [Meetfacts](https://github.com/El-Patronum/quill).
 ```sh
 git clone git@github.com:El-Patronum/parrot.git
 cd parrot                          # the repository is still named parrot
-swift build -c release
+swift build -c release --arch arm64
 sudo cp .build/release/holdfn /usr/local/bin/holdfn
 holdfn setup                       # grants mic + accessibility + input monitoring
 holdfn models download parakeet-tdt-0.6b   # optional — otherwise the first run fetches it
@@ -268,7 +268,7 @@ strict concurrency on — a wrong-actor bug is a compile error here, not a crash
 at launch.
 
 ```sh
-swift build -c release
+swift build -c release --arch arm64
 .build/release/holdfn --help
 ```
 
