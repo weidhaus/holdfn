@@ -57,7 +57,8 @@ enum BrandMark {
 
     // MARK: Menu bar
 
-    /// What the menu-bar glyph says, in the order MenuBarController weighs it.
+    /// What the menu-bar glyph says, in the board's order; MenuBarController.refreshGlyph
+    /// decides which one shows.
     enum State: CaseIterable, Sendable {
         case idle, listening, handsFree, transcribing, loading, attention
 
@@ -85,11 +86,14 @@ enum BrandMark {
     /// The 18 pt glyph, before its badge: an optical redraw, not the master
     /// scaled. Thin lines and caret at rest; the caret thickens while the key
     /// is held, the lines too while the words are written. The caret always
-    /// stays 2 pt under the upper line, and never stands alone.
-    static func glyph(_ state: State) -> CGPath {
+    /// stays 2 pt under the upper line, and never stands alone. `scale` is
+    /// device pixels per point: at 1x the thin lines and caret are 1 px on
+    /// whole pixels, as 1.5 pt they would be a solid row and a half-grey one.
+    static func glyph(_ state: State, scale: CGFloat) -> CGPath {
         let heavyCaret = CGRect(x: 11, y: 2, width: 3, height: 9)
-        var text = Text(band: 1.5, left: 2, upper: (13.75, 16), lower: (7.75, 9),
-                        caret: CGRect(x: 11, y: 4, width: 1.5, height: 7))
+        var text = scale < 1.5
+            ? Text(band: 1, left: 2, upper: (13.5, 16), lower: (7.5, 9), caret: CGRect(x: 11, y: 4, width: 1, height: 7))
+            : Text(band: 1.5, left: 2, upper: (13.75, 16), lower: (7.75, 9), caret: CGRect(x: 11, y: 4, width: 1.5, height: 7))
         switch state {
         case .idle, .loading: break
         case .listening, .handsFree: text.caret = heavyCaret
@@ -124,7 +128,7 @@ enum BrandMark {
         let width = 18 + (badgeImage(state).map { 2 + $0.size.width } ?? 0)
         let image = NSImage(size: NSSize(width: width, height: 18), flipped: false) { @Sendable _ in
             guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
-            ctx.addPath(glyph(state))
+            ctx.addPath(glyph(state, scale: abs(ctx.convertToDeviceSpace(CGSize(width: 1, height: 1)).width)))
             ctx.setFillColor(.black)
             ctx.fillPath()
             if let badge = badgeImage(state) {

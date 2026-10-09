@@ -32,10 +32,16 @@ numbers in a comment (y down there, as SVG counts).
 | Size | the box is 44 × 32.5; ink 685 units², 16.7 % of the grid, the same as Chronato's C |
 | Centre | centred in x; in y the box sits 1.25 under the grid's centre. The long upper line carries the weight, so the bounding-box centre would look high |
 
-At 16 px the icon uses an optical redraw (`BrandMark.small`) on that canvas's
-pixels, a little larger, as Chronato's: lines 2 px, 2 apart, 10 and 5 px long;
-the caret 1 × 4 px, a pixel clear of the cut and of the upper line. The tails
-are square there; at 16 px a round tail is only a grey corner.
+At 16 px `holdfn.icns` (and `AppIcon.icns`) carries an optical redraw
+(`BrandMark.small`) on that canvas's pixels, a little larger, as Chronato's:
+lines 2 px, 2 apart, 10 and 5 px long; the caret 1 × 4 px, a pixel clear of
+the cut and of the upper line. The tails are square there; at 16 px a round
+tail is only a grey corner. The redraw is the fallback only: a bundle with
+`Assets.car` gets the system's rendering of the Icon Composer layers at every
+size, 16 px included (an `.icon` document cannot carry per-size art), where
+the gap before the caret closes, and macOS 26 redraws an icns-only bundle in
+its grey legacy tile. The redraw shows as drawn only before macOS 26, in a
+bundle without `Assets.car`.
 
 ## Colours
 
@@ -69,13 +75,13 @@ are square there; at 16 px a round tail is only a grey corner.
 `BrandMark.glyphImage(_:)` in `Sources/holdfn/UI/BrandMark.swift`: an 18 pt
 template image, an optical redraw rather than a scaled copy, never tinted.
 States differ by shape and weight, so each reads at a glance without colour,
-at 1x and 2x. Straight edges sit on whole points wherever the band allows,
-and the caret always stays 2 pt under the upper line: it never touches it and
-never stands alone.
+at 1x and 2x. The thin lines and caret are 1.5 pt at 2x and 1 px at 1x, so
+their straight edges sit on whole pixels at both; the caret always stays 2 pt
+under the upper line: it never touches it and never stands alone.
 
 | State | Glyph |
 |---|---|
-| Idle | Two thin lines (band 1.5): the upper x 2 to 16, the lower x 2 to 9; a thin caret 1.5 × 7 at x 11. Text at rest |
+| Idle | Two thin lines (band 1.5, at 1x 1): the upper x 2 to 16, the lower x 2 to 9; a thin caret 1.5 × 7 (at 1x 1 × 7) at x 11. Text at rest |
 | Listening (the key held) | The thin lines and a heavy caret, 3 × 9 |
 | Hands-free (the take locked open) | Listening, and a 7 pt `lock.fill` badge 2 pt to its right |
 | Transcribing | Heavy lines (band 3, the upper x 1 to 17) and the heavy caret: the words are being written |
@@ -84,7 +90,10 @@ never stands alone.
 
 `MenuBarController.refreshGlyph()` picks one: a take (transcribing, then
 listening or hands-free) outranks a problem, and a problem outranks a model
-that is still loading. The latch has no start or stop edge of its own, so
+that is still loading. The menu's state line puts the problem first; the
+glyph answers the key instead, because only a missing microphone can coincide
+with a take (without Input Monitoring or Accessibility none starts), and that
+one can be stale until the menu opens. The latch has no start or stop edge of its own, so
 `HotkeyMonitor.onLock` tells the menu bar when a take locks open. The badges
 follow Chronato's paused badge: an SF Symbol in the same template image.
 
@@ -100,15 +109,15 @@ shape and weight.
 
 - `mark.svg`: the flat mark in one colour (`currentColor`).
 - `logo.svg`: the two-colour flat mark for web pages, on its own. Lines graphite in light mode and silver in dark mode; the caret `#3A78D6` on light and `#5E9BF5` on dark.
-- `HoldFn.icon`: the Icon Composer document. `icon.json` holds the graphite gradient fill and two glass layers, `Assets/lines.svg` and `Assets/caret.svg`, so the glass treats the caret as its own piece. It compiles with `actool` (absolute input path, `--app-icon HoldFn`, deployment target 14.0) into an `Assets.car` with the layered icon and its flattened sizes. `holdfn bundle` and `holdfn install` do this themselves when the binary was built in this checkout and Xcode's `actool` is there (`AppIcon.add`): the bundle gets `Contents/Resources/Assets.car` and `CFBundleIconName` `HoldFn`, as Chronato's `build-app.sh` does, so the released app carries it. A copy built anywhere else, or without `actool`, gets only `holdfn.icns`, and `holdfn bundle` says so.
-- `AppIcon.icns`: every macOS size, 16 px from the pixel redraw. `AppIcon.write` draws the same icon into the bundle's `holdfn.icns` (`CFBundleIconFile`) from the same code: the fallback for a bundle without `Assets.car`.
+- `HoldFn.icon`: the Icon Composer document. `icon.json` holds the graphite gradient fill and two glass layers, `Assets/lines.svg` and `Assets/caret.svg`, so the glass treats the caret as its own piece. It compiles with `actool` (absolute input path, `--app-icon HoldFn`, deployment target 14.0) into an `Assets.car` with the layered icon and its flattened sizes. `holdfn bundle` and `holdfn install` do this themselves when the binary was built in this checkout and Xcode's `actool` is there (`AppIcon.add`): the bundle gets `Contents/Resources/Assets.car` and `CFBundleIconName` `HoldFn`, as Chronato's `build-app.sh` does, so the released app carries it. A copy built anywhere else, or without `actool`, gets only `holdfn.icns`, which macOS 26 shows in its grey legacy tile: a debug `holdfn bundle` says so, and a release one refuses.
+- `AppIcon.icns`: every macOS size, 16 px from the pixel redraw, written by `AppIcon.write`, which draws the bundle's `holdfn.icns` (`CFBundleIconFile`) too: the fallback for a bundle without `Assets.car`.
 - `logo-1024.png`: the macOS icon at 1024 px, for presentations and the README.
 - `brand-board.png`: this page's board.
 
 `make icon` compiles `scripts/make-icon.swift` together with
-`Sources/holdfn/UI/BrandMark.swift` and writes all of them except
-`HoldFn.icon/icon.json`, which is edited by hand or in Icon Composer. It
+`Sources/holdfn/UI/BrandMark.swift` and `AppIcon.swift` and writes all of them
+except `HoldFn.icon/icon.json`, which is edited by hand or in Icon Composer. It
 checks the rules first (the centring, the ink against Chronato's, the 16 px
-pixel grid, the caret's 2 pt in every glyph, the accent rule) and stops if
-one breaks. The app draws its icon, the menu-bar glyph and the hub's icon
+pixel grid, the accent rule) and stops if one breaks. `make test` checks the
+menu-bar glyph's (its 18 pt box and the caret's 2 pt, at 1x and 2x). The app draws its icon, the menu-bar glyph and the hub's icon
 from the same file, so there is one geometry to change.

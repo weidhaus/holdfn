@@ -3,20 +3,19 @@
 //   make icon
 //
 // which compiles this file together with Sources/holdfn/UI/BrandMark.swift,
-// the file the app draws its icon and menu-bar glyph from, and runs it:
-//
-//   swiftc -O scripts/make-icon.swift Sources/holdfn/UI/BrandMark.swift -o .build/make-icon
-//   .build/make-icon Branding
+// the file the app draws its icon and menu-bar glyph from, and AppIcon.swift,
+// which writes the same icns the app installs, and runs it (see the Makefile).
 //
 // Writes into <dir>:
-//   AppIcon.icns          every macOS iconset size; 16 px is the pixel redraw (BrandMark.small)
+//   AppIcon.icns          every macOS iconset size (AppIcon.write); 16 px is the pixel redraw (BrandMark.small)
 //   logo-1024.png         that macOS icon at 1024 px, for presentations and the README
 //   mark.svg, logo.svg    the flat mark: one colour (currentColor), and in two colours for web pages
 //   HoldFn.icon/Assets/   lines.svg and caret.svg, the Icon Composer layers (icon.json is edited by
 //                         hand or in Icon Composer; this script never touches it)
 //   brand-board.png       every size, the menu-bar glyph in every state, the lockup and the colours
 //
-// It first checks the geometry (below) and stops if a rule is broken.
+// It first checks the geometry (below) and stops if a rule is broken. The
+// menu-bar glyph's rules are checked by `make test` (SelfTest.brand).
 
 import AppKit
 import UniformTypeIdentifiers
@@ -76,13 +75,6 @@ func check() {
     for value in [Mark.small.band, Mark.small.left, Mark.small.upper.y - 1, Mark.small.upper.cut, Mark.small.lower.y - 1,
                   Mark.small.lower.cut, Mark.small.caret.minX, Mark.small.caret.minY, Mark.small.caret.width, Mark.small.caret.height] {
         precondition(value == value.rounded(), "16 px redraw off the pixel grid: \(value)")
-    }
-    for state in Mark.State.allCases {
-        let glyph = Mark.glyph(state), b = glyph.boundingBoxOfPath
-        precondition(b.minX >= 0.5 && b.maxX <= 17.5 && b.minY >= 0.5 && b.maxY <= 17.5, "\(state) leaves its 18 pt box: \(b)")
-        // Every state's upper line ends 13 pt up; nothing may come within 2 pt under it in the caret's column.
-        let zone = CGPath(rect: CGRect(x: 10, y: 11.01, width: 5, height: 1.98), transform: nil)
-        precondition(!glyph.intersects(zone), "\(state): the caret is closer than 2 pt to the upper line")
     }
     precondition(accentTop >= 1.4 && accentBottom >= 1.95, "accent rule: \(accentTop) → \(accentBottom) against the silver")
     print(String(format: "master %.1f x %.2f at (%.2f, %.2f) · ink %.1f u² = %.2f %% (Chronato %.1f) · accent %.2f → %.2f : 1",
@@ -276,6 +268,8 @@ func drawBoard() -> CGImage {
         text(ctx, "\(px)", at: CGPoint(x: x + CGFloat(px) / 2 - 8, y: 816), size: 12)
         x += CGFloat(px) + 20
     }
+    // A bundle with Assets.car gets the system's rendering of the layers at 16 px too.
+    text(ctx, "icns fallback", at: CGPoint(x: x - 36, y: 800), size: 11)
     ctx.draw(Mark.icon(128, look: .light), in: CGRect(x: x + 20, y: 840, width: 128, height: 128))
     text(ctx, "Light variant", at: CGPoint(x: x + 44, y: 816), size: 12)
 
@@ -405,24 +399,13 @@ enum MakeIcon {
         let layers = out.appendingPathComponent("HoldFn.icon/Assets", isDirectory: true)
         try fm.createDirectory(at: layers, withIntermediateDirectories: true)
 
-        let iconset = fm.temporaryDirectory.appendingPathComponent("HoldFn-\(UUID().uuidString).iconset", isDirectory: true)
-        try fm.createDirectory(at: iconset, withIntermediateDirectories: true)
-        defer { try? fm.removeItem(at: iconset) }
-        for points in [16, 32, 128, 256, 512] {
-            for factor in [1, 2] {
-                try writePNG(Mark.icon(points * factor),
-                             to: iconset.appendingPathComponent("icon_\(points)x\(points)\(factor == 2 ? "@2x" : "").png"))
-            }
-        }
-        let iconutil = Process()
-        iconutil.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")
-        iconutil.arguments = ["-c", "icns", iconset.path, "-o", out.appendingPathComponent("AppIcon.icns").path]
-        try iconutil.run()
-        iconutil.waitUntilExit()
-        guard iconutil.terminationStatus == 0 else {
+        let icns = out.appendingPathComponent("AppIcon.icns")
+        guard let name = AppIcon.write(into: out) else {
             FileHandle.standardError.write(Data("iconutil failed\n".utf8))
             exit(1)
         }
+        try? fm.removeItem(at: icns)
+        try fm.moveItem(at: out.appendingPathComponent(name), to: icns)
 
         try writePNG(Mark.icon(1024), to: out.appendingPathComponent("logo-1024.png"))
         try writePNG(drawBoard(), to: out.appendingPathComponent("brand-board.png"))
