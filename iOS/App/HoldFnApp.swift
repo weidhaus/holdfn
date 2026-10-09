@@ -2,17 +2,24 @@ import SwiftUI
 
 @main
 struct HoldFnApp: App {
+    @State private var engine = Self.makeEngine()
+
     var body: some Scene {
         WindowGroup {
-            RootView()
+            RootView().environment(engine)
         }
     }
-}
 
-/// UserDefaults keys of Settings (§5.5).
-enum Prefs {
-    static let appearance = "appearance"
-    static let language = "language"
+    /// `-HoldFnFixture <state>`: fictional recordings in their own folder, no
+    /// recording and no work (§8.1). `-HoldFnSelfTest YES` (Debug): the
+    /// engine's logic checks, printed, then the app exits.
+    private static func makeEngine() -> Engine {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "HoldFnSelfTest") { SelfTest.runAndExit() }
+        #endif
+        if let fixture = Launch.fixture { return .fixture(fixture) }
+        return Engine()
+    }
 }
 
 /// What HoldFn shows over the Library (§5.1).
@@ -24,6 +31,8 @@ enum Sheet: String, Identifiable {
 /// One NavigationStack: the Library at the root, a Recording pushed over it,
 /// Capture, Record a Conversation and Settings as sheets (§5.1).
 struct RootView: View {
+    @Environment(Engine.self) private var engine
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage(Prefs.appearance) private var appearance = AppearanceMode.system
     @State private var sheet = Launch.sheet
     @State private var showsRecording = Launch.screen == .recording
@@ -53,6 +62,12 @@ struct RootView: View {
             WidgetGallery.renderIfRequested()
         }
         .onChange(of: appearance) { appearance.apply() }
+        // Recover, import, rebuild from the folders, finish what is left (§7):
+        // at launch, then at every return to the foreground.
+        .task { await engine.refresh() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await engine.refresh() } }
+        }
     }
 }
 
