@@ -1,0 +1,690 @@
+import AVFoundation
+import BackgroundTasks
+import Observation
+import UIKit
+import os
+
+let engineLog = Logger(subsystem: "com.holdfn.HoldFn", category: "engine")
+
+/// HoldFn's single source of truth, as Chronato's PhoneTracker: views read
+/// it, only its methods change it. It records (Recorder), keeps the folders
+/// (Store), and finishes each recording one at a time: AAC, the transcript
+/// (Transcriber), the summary (Summarizer). The filesystem is the queue: what
+/// a folder lacks is what is left to do, so a crash or a kill just retries.
+///
+/// One per process: the app's, which App Intents and the Live Activity's
+/// buttons act on too (`shared`).
+@MainActor @Observable
+final class Engine {
+    /// The take in progress, or the one an interruption just stopped (§5.3).
+    struct Capture: Equatable {
+        enum Phase: Equatable {
+            /// Microphone not allowed: §5.3's alert, no sheet.
+            case micDenied
+            /// Until the first buffer arrives.
+            case starting
+            /// The words to show, and Close.
+            case cantStart(String)
+            /// Since the first buffer.
+            case recording(since: Date)
+            case stopped(StopReason, at: Date)
+        }
+
+        var kind: Meta.Kind
+        var language: Language
+        var consent: Meta.Consent?
+        var phase: Phase
+        /// The recording's folder, once it exists.
+        var id: Recording.ID?
+        /// "iPhone Microphone".
+        var input = ""
+        /// Six level bars, newest last, 0…1.
+        var levels = [Float](repeating: 0, count: 6)
+        var live = LivePreview.Text()
+        var noLivePreview = false
+        /// No buffers for 2 seconds.
+        var noInput = false
+        /// "Space for about N more minutes", when under an hour.
+        var minutesLeft: Int?
+
+        var isLive: Bool {
+            switch phase {
+            case .starting, .recording: true
+            default: false
+            }
+        }
+    }
+
+    /// Work in progress on one recording. The rest of §5.7 is read from its files.
+    enum Phase: Equatable {
+        case saving
+        case transcribing(Double)
+        case summarising(Summarizer.Stage)
+    }
+
+    /// A recording's state line and Recording screen (§5.7).
+    enum Status: Equatable {
+        case recording, saving, waitingForModel, waitingToTranscribe
+        case transcribing(Double)
+        case summarising(Summarizer.Stage)
+        case ready, noSpeech
+        case transcribeFailed(String)
+    }
+
+    /// The Summary tab (§5.4, §5.7).
+    enum SummaryStatus: Equatable {
+        case ready(MeetingSummary)
+        case summarising(Summarizer.Stage)
+        /// Queued: automatically, or Summarise was tapped.
+        case pending
+        /// Under 2 minutes, or Summarise Automatically off: a Summarise button.
+        case offered
+        /// No Apple Intelligence: the reason.
+        case unavailable(String)
+        case failed(String)
+        /// No transcript yet, or no speech.
+        case none
+    }
+
+    // MARK: State (views read, never write)
+
+    /// Newest first.
+    private(set) var recordings: [Recording] = []
+    /// Recently Deleted (§7).
+    private(set) var deleted: [Recording] = []
+    private(set) var capture: Capture?
+    private(set) var phases: [Recording.ID: Phase] = [:]
+    /// The speech model per language (§5.5).
+    private(set) var models: [Language: SpeechModel.Status] = [:]
+    /// Why Apple Intelligence can't summarise a language, in §5.7's words.
+    private(set) var summaryUnavailable: [Language: String] = [:]
+    /// Summarise was tapped (this session).
+    private(set) var requested: Set<Recording.ID> = []
+    /// Settings › Storage: the sum of the folders.
+    private(set) var storageBytes: Int64 = 0
+
+    /// `Documents`; fixtures use a folder of their own.
+    let base: URL
+    /// Fictional data: no recording, no work, nothing read from or written to the real folders.
+    let isFixture: Bool
+    var root: URL { Store.recordings(in: base) }
+
+    /// The process's engine for App Intents: the app's.
+    static var shared: Engine { current ?? Engine() }
+    private static var current: Engine?
+
+    @ObservationIgnored private let recorder = Recorder()
+    @ObservationIgnored private let finisher = Finisher()
+    @ObservationIgnored private var live: LivePreview?
+    @ObservationIgnored private var watchdog: Task<Void, Never>?
+    @ObservationIgnored private var tapped = Date()
+    @ObservationIgnored private var lastBuffer: Date?
+    @ObservationIgnored private var takeWentBackground = false
+    @ObservationIgnored private var work: Task<Void, Never>?
+    @ObservationIgnored private var attempted: Set<String> = []
+    @ObservationIgnored private var downloading: Set<Language> = []
+    @ObservationIgnored private var triedDownload: Set<Language> = []
+    @ObservationIgnored private var refreshing = false
+    /// Recovery leaves what this process started alone.
+    @ObservationIgnored private let launched = Date()
+
+    init(base: URL = .documentsDirectory, isFixture: Bool = false) {
+        self.base = base
+        self.isFixture = isFixture
+        recorder.onInterruption = { [weak self] reason, frames in self?.stopped(by: reason, frames: frames) }
+        finisher.onExpiration = { [weak self] in self?.work?.cancel() }
+        // The live text is the transcript only for a take that stayed in the
+        // foreground (§8.2): whether results continue while locked is S-4's question.
+        _ = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil,
+                                                   queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                if self?.capture?.isLive == true { self?.takeWentBackground = true }
+            }
+        }
+        Self.current = self
+    }
+
+    // MARK: Launch and foreground
+
+    /// At launch and every foreground (§7): recover crashed takes, empty
+    /// Recently Deleted of what is 30 days old, import the Inbox, rebuild the
+    /// Library from the folders, then work through what is left.
+    func refresh() async {
+        guard !isFixture, !refreshing else { return }
+        refreshing = true
+        defer { refreshing = false }
+        let base = base, root = root, launched = launched
+        await Task.detached {
+            Store.recoverAll(in: root, before: launched)
+            Store.purgeDeleted(base: base)
+        }.value
+        await Store.importInbox(into: root, language: Prefs.defaultLanguage)
+        await reload()
+        triedDownload = []
+        for language in Language.allCases where !downloading.contains(language) {
+            models[language] = await SpeechModel.status(language)
+        }
+        summaryUnavailable = [:]
+        for language in Language.allCases {
+            summaryUnavailable[language] = AppleSummaryEngine.unavailableReason(for: language)
+        }
+        drain()
+    }
+
+    /// The Library, Recently Deleted and their size, from the folders.
+    func reload() async {
+        let base = base
+        let (list, gone, size) = await Task.detached {
+            let root = Store.recordings(in: base), deleted = Store.deleted(in: base)
+            return (Store.list(root), Store.list(deleted), Store.size(of: root) + Store.size(of: deleted))
+        }.value
+        recordings = list
+        deleted = gone
+        storageBytes = size
+    }
+
+    private func reload(_ recording: Recording) async {
+        let dir = recording.dir
+        let fresh = await Task.detached { Store.load(dir) }.value
+        if let index = recordings.firstIndex(where: { $0.id == recording.id }) {
+            if let fresh { recordings[index] = fresh } else { recordings.remove(at: index) }
+        }
+    }
+
+    // MARK: Recording
+
+    /// Starts a recording (§5.3): the Capture sheet follows `capture`. A
+    /// conversation brings the consent record (§4). Never called by HoldFn
+    /// itself, only from someone's tap, the control or Siri.
+    func record(_ kind: Meta.Kind = .note, language: Language? = nil, consent: Meta.Consent? = nil) async {
+        // A conversation only after Everyone Agreed (§4): its record comes along.
+        guard !isFixture, capture?.isLive != true, kind != .conversation || consent != nil else { return }
+        let language = language ?? Prefs.defaultLanguage
+        capture = Capture(kind: kind, language: language, consent: consent, phase: .starting)
+        tapped = .now
+        lastBuffer = nil
+        takeWentBackground = appIsInBackground
+
+        var allowed = AVAudioApplication.shared.recordPermission == .granted
+        if AVAudioApplication.shared.recordPermission == .undetermined {
+            allowed = await AVAudioApplication.requestRecordPermission()
+            // Stop while the system asked: nothing to start.
+            guard capture?.phase == .starting else { return }
+        }
+        guard allowed else {
+            capture?.phase = .micDenied
+            return
+        }
+        if let free = Store.freeSpace(), free < Store.stopBelow {
+            return cantStart("This iPhone is almost full.")
+        }
+
+        let dir: URL
+        do {
+            dir = try Store.create(in: root, meta: Meta(started: .now, kind: kind, locale: language.rawValue, consent: consent))
+        } catch {
+            return cantStart(error.localizedDescription)
+        }
+        let id = dir.lastPathComponent
+        capture?.id = id
+        let preview = LivePreview(language: language) { [weak self] text in
+            Task { @MainActor in if self?.capture?.id == id { self?.capture?.live = text } }
+        } onFailure: { [weak self] in
+            Task { @MainActor in if self?.capture?.id == id { self?.capture?.noLivePreview = true } }
+        }
+        do {
+            try recorder.start(writingTo: dir.appending(path: "mic.caf")) { [weak self] buffer, level in
+                preview.feed(buffer)
+                Task { @MainActor in self?.received(level, for: id) }
+            }
+        } catch {
+            preview.cancel()
+            try? FileManager.default.removeItem(at: dir)
+            return cantStart(recorder.hasActiveCall ? "HoldFn can't record during a call." : "Another app is using the microphone.")
+        }
+        live = preview
+        capture?.input = recorder.inputName
+        engineLog.info("recording \(id, privacy: .public): \(kind.rawValue, privacy: .public), \(language.rawValue, privacy: .public)")
+        watch()
+        await reload()
+    }
+
+    /// Stop (§5.3): closes the file and returns the recording to open.
+    @discardableResult
+    func stop() -> Recording.ID? {
+        guard let capture, capture.isLive else { return nil }
+        self.capture = nil
+        guard let id = capture.id else { return nil }
+        finish(id, capture, reason: .user, frames: recorder.stop())
+        return id
+    }
+
+    /// Done, Close, or the alert dismissed.
+    func dismissCapture() {
+        guard capture?.isLive != true else { return }
+        capture = nil
+    }
+
+    private func cantStart(_ words: String) {
+        capture?.phase = .cantStart(words)
+        engineLog.info("can't start: \(words, privacy: .public)")
+    }
+
+    /// The first buffer makes it *Recording* (§5.8); every one moves the bars.
+    private func received(_ level: Float, for id: Recording.ID) {
+        guard var c = capture, c.isLive, c.id == id else { return }
+        lastBuffer = .now
+        if c.phase == .starting {
+            let since = Date.now
+            c.phase = .recording(since: since)
+            LiveActivitySync.start(.init(phase: .recording, started: since, language: c.language))
+        }
+        c.levels.removeFirst()
+        c.levels.append(level)
+        c.noInput = false
+        capture = c
+    }
+
+    /// Twice a second while recording: No input, the 8-hour limit; every 5
+    /// seconds the free space (§5.3).
+    private func watch() {
+        watchdog?.cancel()
+        watchdog = Task { [weak self] in
+            var ticks = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(500))
+                self?.tick(checksSpace: ticks % 10 == 0)
+                ticks += 1
+            }
+        }
+    }
+
+    private func tick(checksSpace: Bool) {
+        guard let c = capture, c.isLive else { return }
+        let silent = Date.now.timeIntervalSince(lastBuffer ?? tapped) > 2
+        if c.noInput != silent { capture?.noInput = silent }
+        if recorder.framesWritten >= Recorder.limitFrames { return stopped(by: .limit) }
+        if checksSpace, let free = Store.freeSpace() {
+            if free < Store.stopBelow { return stopped(by: .full) }
+            let minutes = Store.minutesLeft(free: free)
+            if c.minutesLeft != minutes { capture?.minutesLeft = minutes }
+        }
+    }
+
+    /// Anything but Stop: the file is kept, the sheet says why; never records again by itself.
+    private func stopped(by reason: StopReason, frames: Int64? = nil) {
+        guard let c = capture, c.isLive, let id = c.id else { return }
+        finish(id, c, reason: reason, frames: frames ?? recorder.stop())
+        capture?.phase = .stopped(reason, at: .now)
+    }
+
+    /// Closes the take (§7): meta.json first, before the app can be suspended;
+    /// then the transcript, when the live preview covered the take; then AAC
+    /// in place; then the queue.
+    private func finish(_ id: Recording.ID, _ c: Capture, reason: StopReason, frames: Int64) {
+        watchdog?.cancel()
+        watchdog = nil
+        let dir = root.appending(path: id, directoryHint: .isDirectory)
+        let seconds = Double(frames) / Double(Recorder.framesPerSecond)
+        if var meta = Store.readMeta(dir) {
+            meta.ended = .now
+            meta.durationSeconds = Int(seconds.rounded())
+            if reason == .call || reason == .otherApp {
+                meta.interrupted = .init(atMs: Int(seconds * 1000), reason: reason == .call ? .call : .other)
+            }
+            do { try Store.writeMeta(meta, to: dir) } catch {
+                engineLog.error("meta.json for \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        if case .recording(let since) = c.phase, reason == .call || reason == .otherApp {
+            LiveActivitySync.end(.init(phase: reason == .call ? .stoppedByCall : .stoppedByOtherApp, started: since,
+                                       stopped: .now, language: c.language))
+        } else {
+            LiveActivitySync.end(nil)
+        }
+        engineLog.info("stopped \(id, privacy: .public): \(reason.rawValue, privacy: .public), \(Int(seconds)) s")
+
+        phases[id] = .saving
+        let title = Store.load(dir)?.title ?? id
+        let preview = live
+        live = nil
+        let usesLive = Self.liveIsTranscript(reason: reason, wentBackground: takeWentBackground, previewFailed: c.noLivePreview)
+        // A Stop tap may start finishing in the background (§8.2), when there
+        // is more to do than the live text: the file again, or a summary.
+        if reason == .user, !appIsInBackground,
+           !usesLive || (seconds >= Summarizer.automaticFrom && Prefs.summarisesAutomatically) {
+            finisher.begin(subtitle: title)
+        }
+        let language = c.language
+        Task {
+            if usesLive, let segments = await preview?.finish() {
+                let transcript = Transcriber.transcript(segments, language: language)
+                await Task.detached { try? transcript.write(to: dir, title: title) }.value
+                await reload()
+            } else {
+                preview?.cancel()
+            }
+            await Task.detached { _ = Transcode.toAAC(dir.appending(path: "mic.caf")) }.value
+            phases[id] = nil
+            await reload()
+            drain()
+        }
+    }
+
+    /// §8.2's final rule: the live analyzer's finalised results are the
+    /// transcript when they cover the whole file without a gap: a foreground
+    /// take, no interruption, a live preview throughout.
+    nonisolated static func liveIsTranscript(reason: StopReason, wentBackground: Bool, previewFailed: Bool) -> Bool {
+        reason != .call && reason != .otherApp && !wentBackground && !previewFailed
+    }
+
+    // MARK: The queue
+
+    private enum Job {
+        case transcribe(Recording), summarise(Recording)
+    }
+
+    /// One at a time, newest first, while HoldFn is open or finishing after a Stop tap.
+    private func drain() {
+        guard !isFixture, work == nil else { return }
+        attempted = []
+        work = Task {
+            while !Task.isCancelled, canWork, let job = nextJob() {
+                switch job {
+                case .transcribe(let recording): await runTranscription(recording)
+                case .summarise(let recording): await runSummary(recording)
+                }
+            }
+            work = nil
+            finisher.end()
+        }
+    }
+
+    private var canWork: Bool { !appIsInBackground || finisher.isRunning }
+
+    private func nextJob() -> Job? {
+        let automatically = Prefs.summarisesAutomatically
+        for recording in recordings where phases[recording.id] == nil {
+            if recording.needsTranscript {
+                guard !attempted.contains("t" + recording.id) else { continue }
+                switch models[recording.language] {
+                case .downloaded?:
+                    attempted.insert("t" + recording.id)
+                    return .transcribe(recording)
+                case .notDownloaded? where !triedDownload.contains(recording.language):
+                    downloadModel(recording.language)
+                default:
+                    break
+                }
+                continue
+            }
+            if recording.wantsSummary(automatically: automatically, requested: requested.contains(recording.id)),
+               summaryUnavailable[recording.language] == nil, !attempted.contains("s" + recording.id) {
+                attempted.insert("s" + recording.id)
+                return .summarise(recording)
+            }
+        }
+        return nil
+    }
+
+    private func runTranscription(_ recording: Recording) async {
+        let id = recording.id
+        phases[id] = .transcribing(0)
+        do {
+            let transcript = try await Transcriber.transcribe(recording.audio, language: recording.language) { [weak self] fraction in
+                Task { @MainActor in self?.progress(id, .transcribing(fraction)) }
+            }
+            try transcript.write(to: recording.dir, title: recording.title)
+            engineLog.info("transcribed \(id, privacy: .public): \(transcript.segments.count) segments")
+        } catch {
+            failed(recording, error, transcript: true)
+        }
+        phases[id] = nil
+        await reload(recording)
+    }
+
+    private func runSummary(_ recording: Recording) async {
+        let id = recording.id
+        phases[id] = .summarising(.starting)
+        do {
+            let text = try Transcript.read(from: recording.dir).plainText
+            let summary = try await Summarizer.summarize(text: text, language: recording.language, engine: AppleSummaryEngine()) { [weak self] stage in
+                Task { @MainActor in self?.progress(id, .summarising(stage)) }
+            }
+            try summary.write(to: recording.dir, title: recording.name ?? summary.title ?? recording.title)
+            requested.remove(id)
+        } catch {
+            failed(recording, error, transcript: false)
+        }
+        phases[id] = nil
+        await reload(recording)
+    }
+
+    private func progress(_ id: Recording.ID, _ phase: Phase) {
+        guard phases[id] != nil else { return }
+        phases[id] = phase
+        switch phase {
+        case .transcribing(let fraction): finisher.report("Transcribing", fraction)
+        case .summarising(.starting): finisher.report("Summarising", 0)
+        case .summarising(.condensing(let part, let of)): finisher.report("Summarising", Double(part - 1) / Double(of))
+        case .summarising(.writing): finisher.report("Summarising", 0.9)
+        case .saving: break
+        }
+    }
+
+    /// A failure is the recording's only when HoldFn was open and nothing cut
+    /// it short; otherwise it waits for the next foreground. The audio stays, always.
+    private func failed(_ recording: Recording, _ error: Error, transcript: Bool) {
+        let transient = Task.isCancelled || error is CancellationError || (error as? SummaryError) == .rateLimited
+            || appIsInBackground
+            || { if case Transcriber.Failure.modelMissing = error { true } else { false } }()
+        engineLog.error("\(transcript ? "transcription" : "summary", privacy: .public) of \(recording.id, privacy: .public)\(transient ? " deferred" : " failed", privacy: .public): \(error.localizedDescription, privacy: .public)")
+        guard !transient, var meta = Store.readMeta(recording.dir) else { return }
+        if transcript {
+            meta.transcribeError = error.localizedDescription
+        } else {
+            meta.summaryError = error.localizedDescription
+        }
+        try? Store.writeMeta(meta, to: recording.dir)
+    }
+
+    // MARK: Speech model
+
+    /// Settings' and onboarding's Download; also started when a recording waits for it.
+    func downloadModel(_ language: Language) {
+        guard !isFixture, !downloading.contains(language) else { return }
+        downloading.insert(language)
+        triedDownload.insert(language)
+        models[language] = .downloading(0)
+        Task {
+            do {
+                try await SpeechModel.download(language) { fraction in
+                    Task { @MainActor in
+                        if self.downloading.contains(language) { self.models[language] = .downloading(fraction) }
+                    }
+                }
+            } catch {
+                engineLog.error("speech model \(language.rawValue, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
+            downloading.remove(language)
+            models[language] = await SpeechModel.status(language)
+            drain()
+        }
+    }
+
+    // MARK: Reading state
+
+    func status(of recording: Recording) -> Status {
+        if capture?.isLive == true, capture?.id == recording.id { return .recording }
+        switch phases[recording.id] {
+        case .transcribing(let fraction)?: return .transcribing(fraction)
+        case .summarising(let stage)?: return .summarising(stage)
+        case .saving? where recording.preview == nil: return .saving
+        default: break
+        }
+        if let preview = recording.preview { return preview.isEmpty ? .noSpeech : .ready }
+        if let error = recording.meta.transcribeError { return .transcribeFailed(error) }
+        if recording.meta.ended == nil { return .saving }
+        switch models[recording.language] {
+        case .unavailable?: return .transcribeFailed(Transcriber.Failure.unavailable.localizedDescription)
+        case .notDownloaded?, .downloading?: return .waitingForModel
+        default: return .waitingToTranscribe
+        }
+    }
+
+    func summaryStatus(of recording: Recording) -> SummaryStatus {
+        if let summary = recording.summary { return .ready(summary) }
+        if case .summarising(let stage)? = phases[recording.id] { return .summarising(stage) }
+        guard let preview = recording.preview, !preview.isEmpty else { return .none }
+        if let error = recording.meta.summaryError { return .failed(error) }
+        if let reason = summaryUnavailable[recording.language] { return .unavailable(reason) }
+        return recording.wantsSummary(automatically: Prefs.summarisesAutomatically, requested: requested.contains(recording.id))
+            ? .pending : .offered
+    }
+
+    // MARK: Actions on a recording
+
+    func rename(_ recording: Recording, to name: String) async {
+        do { try Store.rename(recording.dir, to: name) } catch { engineLog.error("rename: \(error.localizedDescription, privacy: .public)") }
+        await reload(recording)
+    }
+
+    /// To Recently Deleted (§7).
+    func delete(_ recording: Recording) async {
+        do { try Store.moveToDeleted(recording.dir, base: base) } catch { engineLog.error("delete: \(error.localizedDescription, privacy: .public)") }
+        await reload()
+    }
+
+    func restore(_ recording: Recording) async {
+        do { try Store.restore(recording.dir, base: base) } catch { engineLog.error("restore: \(error.localizedDescription, privacy: .public)") }
+        await reload()
+        drain()
+    }
+
+    /// Delete Now, after "This can't be undone." (§7).
+    func deleteNow(_ recording: Recording) async {
+        do { try Store.deleteNow(recording.dir) } catch { engineLog.error("delete now: \(error.localizedDescription, privacy: .public)") }
+        await reload()
+    }
+
+    /// Transcribe Again… with a language, and Try Again after Couldn't transcribe.
+    func transcribeAgain(_ recording: Recording, language: Language? = nil) async {
+        do { try Store.reset(recording.dir, transcript: true, locale: language) } catch { engineLog.error("reset: \(error.localizedDescription, privacy: .public)") }
+        await reload(recording)
+        drain()
+    }
+
+    /// Summarise, Summarise Again, and Try Again after Couldn't summarise.
+    func summarise(_ recording: Recording) async {
+        do { try Store.reset(recording.dir, transcript: false) } catch { engineLog.error("reset: \(error.localizedDescription, privacy: .public)") }
+        requested.insert(recording.id)
+        await reload(recording)
+        drain()
+    }
+
+    /// Share › Audio (§5.4): an `.m4a` named after the recording, exported when shared.
+    func audioToShare(_ recording: Recording) async throws -> URL {
+        let name = recording.title.replacingOccurrences(of: "/", with: "-")
+        let url = FileManager.default.temporaryDirectory.appending(path: "\(name).m4a")
+        try await Transcode.exportM4A(from: recording.audio, to: url)
+        return url
+    }
+
+    // MARK: Fixtures
+
+    /// What no file can say, for `-HoldFnFixture` (§8.1).
+    func showFixture(capture: Capture?, phases: [Recording.ID: Phase] = [:],
+                     models: [Language: SpeechModel.Status], summaryUnavailable: [Language: String] = [:]) {
+        guard isFixture else { return }
+        recordings = Store.list(root)
+        deleted = Store.list(Store.deleted(in: base))
+        self.capture = capture
+        self.phases = phases
+        self.models = models
+        self.summaryUnavailable = summaryUnavailable
+    }
+}
+
+/// `UIApplication.shared` doesn't exist in the widget extension, which
+/// compiles Shared/ but never runs the engine.
+@MainActor private var appIsInBackground: Bool {
+    #if WIDGET_EXTENSION
+    false
+    #else
+    UIApplication.shared.applicationState == .background
+    #endif
+}
+
+/// The continued-processing task a Stop tap starts (§8.2): HoldFn keeps
+/// transcribing and summarising with the system's progress if the user
+/// leaves. Accepted or not is S-3b's question; when it isn't, the work waits
+/// for the next foreground.
+@MainActor
+final class Finisher {
+    var onExpiration: (() -> Void)?
+    private var task: BGContinuedProcessingTask?
+    private var wanted = false
+
+    var isRunning: Bool { task != nil }
+
+    func begin(subtitle: String) {
+        guard !wanted else { return }
+        wanted = true
+        // One identifier per request: the scheduler kills an app that registers one twice.
+        let id = "com.holdfn.HoldFn.finish.\(UUID().uuidString)"
+        let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: .main) { [weak self] task in
+            MainActor.assumeIsolated { self?.adopt(task) }
+        }
+        guard registered else {
+            engineLog.error("finishing task not registered")
+            return
+        }
+        let request = BGContinuedProcessingTaskRequest(identifier: id, title: "Transcribing", subtitle: subtitle)
+        request.strategy = .fail
+        if #available(iOS 27.0, *) {
+            BGTaskScheduler.shared.submitTaskRequest(request) { error in
+                if let error { engineLog.info("finishing task not accepted: \(error.localizedDescription, privacy: .public)") }
+            }
+        } else {
+            do { try BGTaskScheduler.shared.submit(request) } catch {
+                engineLog.info("finishing task not accepted: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
+    func report(_ title: String, _ fraction: Double) {
+        guard let task else { return }
+        if task.title != title { task.updateTitle(title, subtitle: task.subtitle) }
+        task.progress.completedUnitCount = Int64(min(1, max(0, fraction)) * 100)
+    }
+
+    /// The queue is empty.
+    func end() {
+        wanted = false
+        task?.progress.completedUnitCount = 100
+        task?.setTaskCompleted(success: true)
+        task = nil
+    }
+
+    private func adopt(_ task: BGTask) {
+        guard wanted, let task = task as? BGContinuedProcessingTask else {
+            task.setTaskCompleted(success: true)
+            return
+        }
+        task.progress.totalUnitCount = 100
+        // Not main-actor isolated: the system calls it on a queue of its own.
+        task.expirationHandler = { @Sendable [weak self] in
+            Task { @MainActor in self?.expired() }
+        }
+        self.task = task
+        engineLog.info("finishing task running")
+    }
+
+    private func expired() {
+        engineLog.info("finishing task expired; the rest waits for the next foreground")
+        task?.setTaskCompleted(success: false)
+        task = nil
+        wanted = false
+        onExpiration?()
+    }
+}

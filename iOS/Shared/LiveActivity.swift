@@ -18,6 +18,46 @@ struct RecordingActivityAttributes: ActivityAttributes {
     }
 }
 
+/// Starts and ends the recording's Live Activity (§6.2). The engine calls it:
+/// started with the first buffer, ended at Stop at once, or by an
+/// interruption showing what happened, which the default dismissal keeps on
+/// the Lock Screen for up to four hours.
+@MainActor
+enum LiveActivitySync {
+    static func start(_ state: RecordingActivityAttributes.ContentState) {
+        // Only the app starts Live Activities; the widget extension shares this file.
+        #if !WIDGET_EXTENSION
+        end(nil)
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        do {
+            _ = try Activity.request(attributes: RecordingActivityAttributes(), content: ActivityContent(state: state, staleDate: nil))
+        } catch {
+            recorderLog.error("Live Activity not started: \(error.localizedDescription, privacy: .public)")
+        }
+        #endif
+    }
+
+    /// nil: Stop, gone at once. A stopped state: the interruption, kept.
+    static func end(_ final: RecordingActivityAttributes.ContentState?) {
+        #if !WIDGET_EXTENSION
+        for activity in Activity<RecordingActivityAttributes>.activities {
+            let id = activity.id
+            Task { await apply(final, to: id) }
+        }
+        #endif
+    }
+
+    /// Activity isn't Sendable, so it is looked up here and never crosses an actor boundary.
+    private nonisolated static func apply(_ final: RecordingActivityAttributes.ContentState?, to id: String) async {
+        guard let activity = Activity<RecordingActivityAttributes>.activities.first(where: { $0.id == id }) else { return }
+        if let final {
+            await activity.end(ActivityContent(state: final, staleDate: nil), dismissalPolicy: .default)
+        } else {
+            await activity.end(nil, dismissalPolicy: .immediate)
+        }
+    }
+}
+
 // Stubs until the Live Activity stage: the views follow §6.2's table, without Stop.
 
 /// Lock Screen: the mark, "Recording" and the ticking time; when an

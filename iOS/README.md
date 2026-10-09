@@ -10,8 +10,8 @@ Mac app, AppKit); what the two share is copied (§8.3).
 
 | Folder | Target membership | What |
 |---|---|---|
-| `App/` | HoldFn | The SwiftUI app: the Library and its capture bar, the launch arguments (`Launch`, `Fixture`), the `Brandmark` image. |
-| `Shared/` | HoldFn + HoldFnWidgets | Studio tokens (`Studio.swift`, the Mac's names and values, Ocean only), the mark (`Brand.swift`), `Language`, the Live Activity's attributes and views, App Intents, the widget gallery, `PrivacyInfo.xcprivacy`, AccentColor (`accentInk`). |
+| `App/` | HoldFn | The SwiftUI app: the Library and its capture bar, the launch arguments (`Launch`, `Fixture`), the fixtures (`Fixtures.swift`), the Debug self-test (`SelfTest.swift`), the `Brandmark` image. |
+| `Shared/` | HoldFn + HoldFnWidgets | The engine (below); Studio tokens (`Studio.swift`, the Mac's names and values, Ocean only), the mark (`Brand.swift`), `Language`, the Live Activity's attributes, views and `LiveActivitySync`, App Intents, the widget gallery, `PrivacyInfo.xcprivacy`, AccentColor (`accentInk`). |
 | `Widgets/` | HoldFnWidgets | The widget extension: the HoldFn Recording control and the Live Activity. |
 | `Share/` | HoldFnShare | The share extension (audio and video files) and its own privacy manifest. |
 | `Config/` | none (build settings point here) | Info.plist additions and entitlements. |
@@ -68,10 +68,58 @@ open "$(xcrun simctl get_app_container "iPhone 17" com.holdfn.HoldFn data)/Docum
 In Xcode, the shared scheme has these under Run › Arguments, switched off.
 `xcrun simctl ui "iPhone 17" appearance dark` switches the system's appearance.
 
-**State of the scaffold:** the Library is empty (no store yet), the capture
-bar opens stub sheets, and every other screen is `StubView`, which names the
-fixture it was launched with. The control's intent does nothing yet; the Live
-Activity views have no Stop; the share extension only says Done.
+**State of the app:** the engine is in place and runs at launch and every
+foreground; the screens are not: the Library still shows only its empty state,
+the capture bar opens stub sheets, and every other screen is `StubView`, which
+names the fixture it was launched with. The control's intent does nothing yet;
+the Live Activity views have no Stop; the share extension only says Done.
+
+## The engine (§8.2, §7)
+
+`Engine` (`Shared/Engine.swift`) is the single source of truth, as Chronato's
+`PhoneTracker`: views read it (`recordings`, `deleted`, `capture`, `phases`,
+`models`, `summaryUnavailable`, `storageBytes`, `status(of:)`,
+`summaryStatus(of:)`), only its methods change it (`record`, `stop`,
+`dismissCapture`, `rename`, `delete`, `restore`, `deleteNow`,
+`transcribeAgain`, `summarise`, `downloadModel`, `audioToShare`). The app
+creates it and calls `refresh()` at launch and on every return to the
+foreground; `Engine.shared` is the one intents act on.
+
+| File | What |
+|---|---|
+| `Store.swift` | `Documents/Recordings/<yyyy.MM.dd-HHmm>/` in Meetfacts' session layout: `meta.json` (`Meta`: Meetfacts' keys plus `kind`, `locale`, `interrupted {at_ms, reason}`, `consent {confirmed_at, language, wording}`, `recovered`, `source_name`, and HoldFn's `deleted_at`, `transcribe_error`, `summary_error`), `name.txt`; `Recording`; crash recovery; Recently Deleted (30 days); the Inbox import; free space; `Prefs`, `AppGroup`, `Ask` (§4's wording). |
+| `Recorder.swift` | `AVAudioSession` `.record`, not mixable, no interruptions from system alerts; an `AVAudioEngine` tap through `Resampler` to 16 kHz mono 16-bit LPCM `mic.caf`; interruptions (the legacy notification on 26, `didBecomeInactive` on 27) stop it for good, `call` when `CXCallObserver` has a call that hasn't ended, else `other`; a new input carries on in the same file. Logs to `com.holdfn.HoldFn` / `recorder`. |
+| `Transcriber.swift` | `SpeechAnalyzer` + `SpeechTranscriber`: a file with progress; `SpeechModel` (`AssetInventory` status and download); `LivePreview`, volatile and finalised text while recording, and the transcript itself when it covered a foreground, uninterrupted take. |
+| `Transcript.swift`, `Transcode.swift` | Meetfacts' `Transcript` and `Transcode.toAAC`, copied; `exportM4A` for Share › Audio and imports. |
+| `Summary/` | Meetfacts' `MeetingSummary`, `SummaryPrompt`, `Summarizer`, `AppleSummaryEngine`, copied with TN3193's change: parts by the model's token count against its context size, condensed, then summarised; permissive guardrails; the output language pinned. |
+| `Engine.swift` | The take (`Capture`: starting, recording, can't start, stopped by a call, another app, a full iPhone or the 8-hour limit; levels, live text, no input, minutes left), finishing (meta.json first, then the live transcript, AAC, the queue), the one-at-a-time queue (transcribe, then summarise 2 minutes or more), `Finisher` (the `BGContinuedProcessingTask` a Stop tap submits, with progress). |
+
+The filesystem is the queue: what a folder lacks is what is left to do, so a
+kill retries at the next launch, and a folder changed in Files never breaks
+the Library. A failure is written to `meta.json` only when HoldFn was open and
+nothing cut the work short; Try Again clears it.
+
+**Self-test** (Debug): the engine's logic, in the Simulator, one line per
+check, exit status 0 or 1:
+
+```sh
+xcrun simctl launch --console-pty "iPhone 17" com.holdfn.HoldFn -HoldFnSelfTest YES
+```
+
+It covers `meta.json`'s keys and reading a Meetfacts one, the store (names,
+titles, Transcribe Again, Recently Deleted, the 30-day purge, Recover), crash
+recovery, the transcript and the live-text rule, the automatic-summary rule,
+summary parsing, the summarizer's parts against a fake 100-token engine, AAC
+and `.m4a`, the resampler (100 buffers, no frame lost), the import, and every
+§5.7 state through its fixture. `-HoldFnSelfTestRecord YES` adds two seconds
+from the microphone through the engine, once the microphone is allowed
+(`xcrun simctl privacy "iPhone 17" grant microphone com.holdfn.HoldFn`); on a
+Mac that gives the Simulator no microphone, CoreAudio aborts there.
+
+**Fixtures** (`App/Fixtures.swift`) are real folders in `Caches/Fixture`, read
+through the store: every fixture but `empty` and `onboarding` has the same
+five recordings; a §5.7 state adds the newest one in that state (the one
+`-HoldFnScreen recording` should open); a §5.3 state sets `capture`.
 
 ## The mark and the icon
 
