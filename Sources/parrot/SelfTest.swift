@@ -247,10 +247,11 @@ struct SelfTest: ParsableCommand {
     private func signing(_ c: Checks) {
         print("\nInstall.designatedRequirement")
         let team = Install.designatedRequirement(identity: "09D5CCFB52D8C2AB7D3157347479701E767BB7DB")
-        c.expect(team.contains("identifier \"com.patronum.parrot\""), true,
-                 "a Developer ID build keeps the identifier pinned")
-        c.expect(team.contains("anchor apple generic and certificate leaf[subject.OU] = \"5SB3S8ESR3\""),
-                 true, "and pins the team")
+        c.expect(team, "designated => identifier \"com.patronum.parrot\" and anchor apple generic"
+                    + " and certificate 1[field.1.2.840.113635.100.6.2.6] exists"
+                    + " and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
+                    + " and certificate leaf[subject.OU] = \"5SB3S8ESR3\"",
+                 "a Developer ID build pins the identifier, Developer ID (not Apple Development) and the team")
         c.expect(Install.designatedRequirement(identity: "Developer ID Application: Someone (5SB3S8ESR3)"),
                  team, "named or by SHA-1, the same requirement")
         c.expect(Install.designatedRequirement(identity: "parrot-dev"),

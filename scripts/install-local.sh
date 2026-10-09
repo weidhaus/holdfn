@@ -60,7 +60,7 @@ TEAM="5SB3S8ESR3"
 DEVIDS="$(security find-identity -v -p codesigning 2>/dev/null \
     | grep "\"Developer ID Application: .*($TEAM)\"" | awk '{ print toupper($2) }' | sort -u || true)"
 if [ -n "${DEVELOPER_ID_SHA1:-}" ]; then
-    IDENTITY="$(grep -ix "$DEVELOPER_ID_SHA1" <<< "$DEVIDS" || true)"
+    IDENTITY="$(grep -Fix "$DEVELOPER_ID_SHA1" <<< "$DEVIDS" || true)"
     [ -n "$IDENTITY" ] || {
         red "DEVELOPER_ID_SHA1=$DEVELOPER_ID_SHA1 is not a Developer ID Application identity for $TEAM"
         exit 1
@@ -90,7 +90,7 @@ if [ -n "$IDENTITY" ]; then
     # --timestamp needs Apple's timestamp authority, which a self-signed
     # identity has no business contacting; it matters only for notarization.
     TS="--timestamp"
-    REQ="designated => identifier \"$LABEL\" and anchor apple generic and certificate leaf[subject.OU] = \"$TEAM\""
+    REQ="designated => identifier \"$LABEL\" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$TEAM\""
     case "$IDENTITY" in *-dev) TS="--timestamp=none"; REQ="designated => identifier \"$LABEL\"" ;; esac
     # Pin the identifier and the designated requirement to match the .app
     # wrapper exactly (Install.designatedRequirement). TCC matches on the whole
