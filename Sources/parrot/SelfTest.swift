@@ -263,32 +263,49 @@ struct SelfTest: ParsableCommand {
         print("\nInstall.developerIDs / chooseDeveloperID")
         let old = "09D5CCFB52D8C2AB7D3157347479701E767BB7DB"
         let new = "1111111111111111111111111111111111111111"
-        let listed = """
-              1) \(old) "Developer ID Application: Old Name (5SB3S8ESR3)"
-              2) \(old) "Developer ID Application: Old Name (5SB3S8ESR3)"
-              3) \(new) "Developer ID Application: New Name (5SB3S8ESR3)"
+        let undated = "6666666666666666666666666666666666666666"
+        let lineOld = "  1) \(old) \"Developer ID Application: Old Name (5SB3S8ESR3)\""
+        let lineNew = "  3) \(new) \"Developer ID Application: New Name (5SB3S8ESR3)\""
+        let lineUndated = "  8) \(undated) \"Developer ID Application: Unknown Date (5SB3S8ESR3)\""
+        let others = """
               4) AF0CAABDD00812CCE3F43500173DED99AB492430 "Apple Development: Created via API (RP4AXPC5H3)"
               5) 2222222222222222222222222222222222222222 "Developer ID Application: Someone Else (ABCDE12345)"
-                 5 valid identities found
+              6) 4444444444444444444444444444444444444444 "Developer ID Application: Revoked (5SB3S8ESR3)" (CSSMERR_TP_CERT_REVOKED)
+              7) 5555555555555555555555555555555555555555 "Developer ID Application: Evil (5SB3S8ESR3) (ABCDE12345)"
+                 7 valid identities found
             """
-        let both = Install.developerIDs(in: listed)
+        let both = Install.developerIDs(in: [lineOld, lineOld, lineNew, others].joined(separator: "\n"))
         c.expect(both.map(\.sha1), [old, new],
-                 "one entry per certificate, our team's Developer IDs only")
+                 "one entry per certificate, our team's valid Developer IDs only")
         c.expect(both.first?.name, "Developer ID Application: Old Name (5SB3S8ESR3)", "the name is kept for logs")
-        func pick(_ ids: [(sha1: String, name: String)], _ override: String?) -> String {
-            do { return try Install.chooseDeveloperID(ids, override: override)?.sha1 ?? "fallback" } catch {
-                return "\(error)".contains(old) && "\(error)".contains(new) ? "refused, listing both" : "refused"
+        // Stands in for the keychain: the two certificates' real notBefore dates.
+        let oldStart = Date(timeIntervalSince1970: 1_789_912_963)
+        let dates = [old: oldStart, new: Date(timeIntervalSince1970: 1_791_533_783)]
+        func pick(_ lines: [String], _ override: String?, _ dates: [String: Date]) -> String {
+            let ids = Install.developerIDs(in: (lines + [others]).joined(separator: "\n"))
+            do {
+                return try Install.chooseDeveloperID(ids, override: override, notBefore: { dates[$0] })?.sha1
+                    ?? "fallback"
+            } catch {
+                let listed = !ids.isEmpty && ids.allSatisfy { "\(error)".contains($0.sha1) }
+                return listed ? "refused, listing each" : "refused"
             }
         }
-        let twice = listed.split(separator: "\n").prefix(2).joined(separator: "\n")
-        c.expect(pick(Install.developerIDs(in: twice), nil), old,
+        c.expect(pick([lineOld, lineOld], nil, dates), old,
                  "the same certificate in two keychains is one identity, not an ambiguity")
-        c.expect(pick(both, nil), "refused, listing both", "two different ones stop, naming each")
-        c.expect(pick(both, new.lowercased()), new, "unless DEVELOPER_ID_SHA1 names one")
-        c.expect(pick(both, "2222222222222222222222222222222222222222"), "refused, listing both",
+        c.expect(pick([lineOld, lineOld, lineNew], nil, dates), new, "two different ones: the newest certificate wins")
+        c.expect(pick([lineNew, lineOld], nil, dates), new, "whichever order they are listed in")
+        c.expect(pick([lineOld, lineUndated], nil, dates), "refused, listing each",
+                 "a date that cannot be read might be the newest, so it stops")
+        c.expect(pick([lineOld, lineNew], nil, [old: oldStart, new: oldStart]), "refused, listing each",
+                 "and so do two certificates of the same date")
+        c.expect(pick([lineOld, lineNew], old.lowercased(), dates), old,
+                 "DEVELOPER_ID_SHA1 picks one, in any case, over the newest")
+        c.expect(pick([lineOld, lineNew], "2222222222222222222222222222222222222222", dates), "refused, listing each",
                  "another team's certificate is not ours to pick")
-        c.expect(pick([], nil), "fallback", "none at all falls back to the dev certificate or ad-hoc")
-        c.expect(pick([], old), "refused", "but an override that names nothing is an error, not a fallback")
+        c.expect(pick([], old, dates), "refused", "an override that is not in the keychain is an error, not a fallback")
+        c.expect(pick([], nil, dates), "fallback",
+                 "none of ours (other teams, Apple Development, invalid) falls back to the dev certificate or ad-hoc")
     }
 
     // MARK: -

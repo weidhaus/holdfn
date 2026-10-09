@@ -48,30 +48,15 @@ bold "→ building $NAME"
 # Failing that, a self-signed code-signing certificate works just as well for
 # this purpose: see the hint below for creating one.
 #
-# Same rule as Install.developerIDIdentity(): this team's Developer ID
-# Application identities, one per SHA-1 (the same certificate in the login and
-# the System keychain is listed twice), signed by SHA-1 because a name can match
-# more than one certificate. Several different ones stop here unless
-# DEVELOPER_ID_SHA1 names one.
-# `|| true` is load bearing: with no Developer ID, grep matches nothing and
-# exits 1, and under `set -e` with pipefail a failing command substitution in
-# an assignment kills the script — silently, right after the build.
-TEAM="5SB3S8ESR3"
-DEVIDS="$(security find-identity -v -p codesigning 2>/dev/null \
-    | grep "\"Developer ID Application: .*($TEAM)\"" | awk '{ print toupper($2) }' | sort -u || true)"
-if [ -n "${DEVELOPER_ID_SHA1:-}" ]; then
-    IDENTITY="$(grep -Fix "$DEVELOPER_ID_SHA1" <<< "$DEVIDS" || true)"
-    [ -n "$IDENTITY" ] || {
-        red "DEVELOPER_ID_SHA1=$DEVELOPER_ID_SHA1 is not a Developer ID Application identity for $TEAM"
-        exit 1
-    }
-elif [ "$(grep -c . <<< "$DEVIDS")" -gt 1 ]; then
-    red "several Developer ID Application identities for $TEAM — set DEVELOPER_ID_SHA1 to one of:"
-    security find-identity -v -p codesigning | grep "($TEAM)\"" | sort -u -k2,2 >&2
-    exit 1
-else
-    IDENTITY="$DEVIDS"
-fi
+# Same rule as Install.developerIDIdentity(), in scripts/lib/identity.sh: this
+# team's Developer ID Application identities, one per SHA-1 (the same
+# certificate in the login and the System keychain is listed twice), signed by
+# SHA-1 because a name can match more than one certificate. Several different
+# ones: the newest certificate wins, unless DEVELOPER_ID_SHA1 names one.
+source "$REPO/scripts/lib/identity.sh"
+TEAM="$TEAM_ID"
+DEVID="$(developer_id < <(security find-identity -v -p codesigning 2>/dev/null))" || exit 1
+IDENTITY="${DEVID%% *}"
 if [ -z "$IDENTITY" ]; then
     # Deliberately not `find-identity -v`: a self-signed certificate reports
     # CSSMERR_TP_NOT_TRUSTED and is filtered out by -v, yet codesign signs with
@@ -84,8 +69,7 @@ fi
 
 if [ -n "$IDENTITY" ]; then
     WHO="$IDENTITY"
-    [ "$IDENTITY" = parrot-dev ] || WHO="$(security find-identity -v -p codesigning \
-        | grep -m1 -i "$IDENTITY" | cut -d'"' -f2) ($IDENTITY)"
+    [ "$IDENTITY" = parrot-dev ] || WHO="${DEVID#* } ($IDENTITY)"
     bold "→ signing as $WHO"
     # --timestamp needs Apple's timestamp authority, which a self-signed
     # identity has no business contacting; it matters only for notarization.
