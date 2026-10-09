@@ -1162,6 +1162,17 @@ struct SelfTest: ParsableCommand {
                  "and each says its own state to VoiceOver")
         c.expect(images.map { $0.size.width > 18 }, states.map { $0.badge != nil },
                  "hands-free and loading carry their badge, the others none")
+        // Branding/brand.md: inside the 18 pt box, and nothing within 2 pt under
+        // the upper line (its lower edge is at 13 pt in every state) in the caret's column.
+        let box = CGRect(x: 0.5, y: 0.5, width: 17, height: 17)
+        let zone = CGPath(rect: CGRect(x: 10, y: 11.01, width: 5, height: 1.98), transform: nil)
+        for scale: CGFloat in [1, 2] {
+            let glyphs = states.map { ($0.name, BrandMark.glyph($0, scale: scale)) }
+            c.expect(glyphs.filter { !box.contains($0.1.boundingBoxOfPath) }.map(\.0), [],
+                     "@\(Int(scale))x every glyph stays in its 18 pt box")
+            c.expect(glyphs.filter { $0.1.intersects(zone) }.map(\.0), [],
+                     "@\(Int(scale))x the caret stays 2 pt under the upper line")
+        }
 
         print("\nAppIcon.add")
         let fm = FileManager.default

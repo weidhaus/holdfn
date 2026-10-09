@@ -17,7 +17,7 @@ swift build -c release
 sudo cp .build/release/holdfn /usr/local/bin/holdfn
 holdfn setup                       # grants mic + accessibility + input monitoring
 holdfn models download parakeet-tdt-0.6b   # optional — otherwise the first run fetches it
-holdfn install --launch-at-login   # optional — runs in the background on login
+.build/release/holdfn install --launch-at-login   # optional — runs on login; from .build, so the app gets its full icon
 ```
 
 The model (~480 MB) downloads on first run if you skip the explicit step. It
@@ -278,10 +278,11 @@ swift build -c release
 ```
 
 `make icon` redraws `Branding/` from the mark's one geometry
-([Branding/brand.md](Branding/brand.md)). A bundle built from here
-(`holdfn bundle`, `holdfn install`) also compiles `Branding/HoldFn.icon` into
-its `Assets.car` when Xcode's `actool` is present; otherwise it carries only
-the generated `holdfn.icns`, and `bundle` says so.
+([Branding/brand.md](Branding/brand.md)). A bundle made by the binary in this
+checkout's `.build` (`.build/release/holdfn bundle` or `install`) also compiles
+`Branding/HoldFn.icon` into its `Assets.car` when Xcode's `actool` is present;
+otherwise it carries only the generated `holdfn.icns`, which macOS 26 shows in
+a grey tile. A debug `bundle` says so, a release `bundle` refuses.
 
 CI (`.github/workflows/check.yml`) runs two gates, both runnable locally:
 
