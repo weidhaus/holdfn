@@ -4,6 +4,11 @@ import SwiftUI
 /// Chronato's formats (§2): durations `m:ss` or `h:mm:ss`; "14:20" today,
 /// else "Fri, 9 Oct, 17:30"; the user's locale decides 24 or 12 hours.
 enum Format {
+    /// English, as the UI (D8), in the iPhone's region. The app has a de.lproj
+    /// for the German Siri phrases, which on a German iPhone would otherwise
+    /// make "Fri, 9 Oct" "Fr. 9. Okt." beside the English words.
+    static let locale = Locale(identifier: "en_" + (Locale.current.region?.identifier ?? "US"))
+
     static func duration(_ seconds: TimeInterval) -> String { Transcript.clock(Int(max(0, seconds)) * 1000) }
 
     static func time(_ date: Date) -> String { date.formatted(date: .omitted, time: .shortened) }
@@ -12,7 +17,7 @@ enum Format {
     static func day(_ date: Date) -> String {
         if Calendar.current.isDateInToday(date) { return "Today" }
         if Calendar.current.isDateInYesterday(date) { return "Yesterday" }
-        return date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))
+        return date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).locale(locale))
     }
 
     /// "Today, 14:20", "Yesterday, 18:02", else "Fri, 9 Oct, 17:30".
@@ -25,7 +30,7 @@ enum Format {
 
     /// "42 seconds", "1 hour, 5 minutes", for VoiceOver.
     static func spoken(_ seconds: TimeInterval) -> String {
-        Duration.seconds(Int(max(0, seconds))).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide))
+        Duration.seconds(Int(max(0, seconds))).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide).locale(locale))
     }
 
     /// "40 %", as the spec writes it; only for what is measured (§5.8).

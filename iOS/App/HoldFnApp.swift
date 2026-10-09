@@ -19,7 +19,8 @@ struct HoldFnApp: App {
         if UserDefaults.standard.bool(forKey: "HoldFnSelfTest") { SelfTest.runAndExit() }
         #endif
         if let fixture = Launch.fixture { return .fixture(fixture) }
-        return Engine()
+        // The one intents act on: an intent may have made it before the app's first scene.
+        return .shared
     }
 }
 
@@ -131,6 +132,7 @@ struct RootView: View {
 ///     -HoldFnFixture <state>                    fictional data in one state of §5.3 or §5.7
 ///     -HoldFnScreen recording|consent|settings  opens that screen over the Library
 ///     -HoldFnScreen hold                        the record button held (with a §5.3 fixture)
+///     -HoldFnScreen lab                         Settings › Call Lab (lab builds only)
 ///     -HoldFnTab summary|transcript             the Recording screen's tab
 ///     -HoldFnSearch <terms>                     the Library searching
 ///     -appearance light|dark|system             Settings › Appearance itself
@@ -142,13 +144,15 @@ enum Launch {
     enum Screen: String {
         /// `hold`: the record button held, its panel over the Library (with a §5.3 fixture).
         case recording, consent, settings, hold
+        /// Settings › Call Lab, in builds with CALL_LAB.
+        case lab
     }
 
     /// §5.3's states open the Capture sheet by themselves, from the engine's capture.
     static var sheet: Sheet? {
         switch screen {
         case .consent: .consent
-        case .settings: .settings
+        case .settings, .lab: .settings
         case .recording, .hold, nil: nil
         }
     }

@@ -10,7 +10,7 @@ Mac app, AppKit); what the two share is copied (§8.3).
 
 | Folder | Target membership | What |
 |---|---|---|
-| `App/` | HoldFn | The SwiftUI app (§5): `HoldFnApp.swift` (the root, its sheets and haptics, the launch arguments `Launch` and `Fixture`), `LibraryView.swift` (the Library, search, the capture bar, the record button and its hold panel), `CaptureView.swift` (the Capture sheet and Record a Conversation), `RecordingView.swift` (a Recording and its player), `SettingsView.swift` (Settings, Recently Deleted), `OnboardingView.swift`, `Common.swift` (formats, the error and warning rows, the rename and microphone alerts); the fixtures (`Fixtures.swift`), the Debug self-test (`SelfTest.swift`), the `Brandmark` image. |
+| `App/` | HoldFn | The SwiftUI app (§5): `HoldFnApp.swift` (the root, its sheets and haptics, the launch arguments `Launch` and `Fixture`), `LibraryView.swift` (the Library, search, the capture bar, the record button and its hold panel), `CaptureView.swift` (the Capture sheet and Record a Conversation), `RecordingView.swift` (a Recording and its player), `SettingsView.swift` (Settings, Recently Deleted), `OnboardingView.swift`, `Common.swift` (formats, the error and warning rows, the rename and microphone alerts); the fixtures (`Fixtures.swift`), the Debug self-test (`SelfTest.swift`), the `Brandmark` image; the Call Lab (`CallLab.swift`, lab builds only); the German Siri phrases (`AppShortcuts.xcstrings`). |
 | `Shared/` | HoldFn + HoldFnWidgets | The engine (below); Studio tokens (`Studio.swift`, the Mac's names and values, Ocean only), the mark (`Brand.swift`), `Language`, the Live Activity's attributes, views and `LiveActivitySync`, App Intents, the widget gallery, `PrivacyInfo.xcprivacy`, AccentColor (`accentInk`). |
 | `Widgets/` | HoldFnWidgets | The widget extension: the HoldFn Recording control and the Live Activity. |
 | `Share/` | HoldFnShare | The share extension (audio and video files) and its own privacy manifest. |
@@ -60,8 +60,9 @@ Screenshots to look at, never scripted taps. The launch arguments (§8.1):
 | `-HoldFnScreen hold` | with a §5.3 fixture: the record button held, its panel of level bars and live words over the Library |
 | `-HoldFnTab summary\|transcript` | the Recording screen's tab (by default Summary only when there is one or it is being written) |
 | `-HoldFnSearch <terms>` | the Library filtered by a search (the field itself stays hidden until pulled down, as iOS does) |
+| `-HoldFnScreen lab` | Settings › Call Lab, in a build with `CALL_LAB_CONDITION=CALL_LAB` |
 | `-appearance light\|dark\|system` | Settings › Appearance itself (the `appearance` key) |
-| `-HoldFnRenderWidgets YES` | Debug: the control, every Live Activity state and the marks, light and dark, as PNGs in `Documents/WidgetGallery` |
+| `-HoldFnRenderWidgets YES` | Debug: the control (Control Center, Lock Screen), the Live Activity on the Lock Screen in all three states, the island compact, minimal and expanded, and the marks, light and dark, as PNGs in `Documents/WidgetGallery`, drawn with the widget extension's own views |
 
 ```sh
 xcrun simctl launch "iPhone 17" com.holdfn.HoldFn -HoldFnFixture empty -HoldFnRenderWidgets YES
@@ -74,9 +75,8 @@ In Xcode, the shared scheme has these under Run › Arguments, switched off.
 **State of the app:** every screen of §5 is built on the engine: the
 Library, Capture (tap, touch and hold), Record a Conversation, a Recording,
 Settings with Recently Deleted, onboarding (shown until the microphone has
-been asked for). Not yet: the Call Lab (Settings › About, `--lab` builds), the
-control's intent (does nothing), the Live Activity's Stop, the share
-extension (only says Done).
+been asked for); and every surface of §6 (below), with the Call Lab in
+`--lab` builds.
 
 To screenshot every state, light and dark (`en_DE` gives the owner's 24-hour
 times):
@@ -139,6 +139,27 @@ Mac that gives the Simulator no microphone, CoreAudio aborts there.
 through the store: every fixture but `empty` and `onboarding` has the same
 five recordings; a §5.7 state adds the newest one in that state (the one
 `-HoldFnScreen recording` opens); a §5.3 state sets `capture`.
+
+## System surfaces (§6)
+
+| What | Where | How |
+|---|---|---|
+| Live Activity, Dynamic Island | `Shared/LiveActivity.swift`, `Widgets/` | Started with a take's first buffer; Stop ends it at once, an interruption ends it with the stopped state (kept up to four hours). The caret is the live element. Stop runs Stop Recording. |
+| HoldFn Recording control | `Widgets/` | A `ControlWidgetButton` (`mic`) running Record or Stop: Control Center, the Lock Screen, the Action button. |
+| App Intents | `Shared/Intents.swift` | Start Recording (optional language) and Record or Stop are `AudioRecordingIntent` and `LiveActivityIntent`, `supportedModes` background plus `.foreground(.dynamic)`: with Live Activities off, or the microphone not yet allowed, they `continueInForeground` and record there, where the Capture sheet follows the take. Stop Recording is a `LiveActivityIntent`; Get Latest Transcript returns the newest finished recording's text. All act on `Engine.shared`, which is the app's engine. |
+| Siri | `HoldFnShortcuts`, `App/AppShortcuts.xcstrings` | "Record with HoldFn", "Stop recording in HoldFn"; „Aufnahme mit HoldFn starten", „Aufnahme in HoldFn beenden" (D8). The catalog puts a `de.lproj` in the app, so on a German iPhone the system draws its own words in German; `Format.locale` keeps HoldFn's dates English. |
+| Share extension | `Share/` | Copies each audio or video file AVFoundation can read into the App Group's `Inbox/`; the app imports it at its next launch or foreground. |
+| Finishing after a Live Activity Stop | `Engine`, `Finisher` | The stop submits the continued-processing task too; whether the system accepts it from the background is S-3b (`engine` log: "finishing task not accepted" or "running"). |
+
+**Call Lab** (§3.4, `App/CallLab.swift`, only with `CALL_LAB`): C-4 and
+C-6 on the recorder's own session code (Mix with others switches it to
+`.playAndRecord` + `.mixWithOthers`). It logs one JSON line per event to
+`Caches/Call Lab/<time>.jsonl`, `{"event": …, "t": <ISO 8601 with ms>, …}`:
+`rms` every second (`dbfs`, `frames`), `interruption`, on iOS 27 `inactive`
+and `resumption`, `route`, `call` (CXCallObserver), `activate`, `engine`,
+`app` (foreground, background), `mediaServicesReset`. Share Log and Audio
+sends the log and the last CAF. A release archive has no trace of it
+(`strings` finds no "Call Lab").
 
 ## The mark and the icon
 

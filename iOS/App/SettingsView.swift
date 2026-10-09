@@ -9,6 +9,8 @@ struct SettingsView: View {
     @AppStorage(Prefs.appearance) private var appearance = AppearanceMode.system
     /// `-HoldFnFixture recentlyDeleted -HoldFnScreen settings` opens the list itself.
     @State private var showsDeleted = Launch.fixture == .recentlyDeleted
+    /// `-HoldFnScreen lab` opens the Call Lab in lab builds.
+    @State private var showsLab = Launch.screen == .lab
 
     var body: some View {
         NavigationStack {
@@ -77,6 +79,10 @@ struct SettingsView: View {
                     }
                     .padding(.vertical, Studio.Space.xs)
                     .accessibilityElement(children: .combine)
+                    #if CALL_LAB
+                    // Lab builds only (§3.4): `scripts/ios-release.sh --lab`.
+                    NavigationLink("Call Lab") { CallLabView() }
+                    #endif
                 } header: {
                     Text("About")
                 } footer: {
@@ -88,6 +94,9 @@ struct SettingsView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
             .navigationDestination(isPresented: $showsDeleted) { RecentlyDeletedView() }
+            #if CALL_LAB
+            .navigationDestination(isPresented: $showsLab) { CallLabView() }
+            #endif
         }
     }
 

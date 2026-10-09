@@ -45,6 +45,12 @@ final class Recorder {
     private var observers: [NSObjectProtocol] = []
     private let calls = CallWatcher()
 
+    /// The Call Lab's option (C-4): `.playAndRecord` with `.mixWithOthers`
+    /// instead of `.record`, which can't mix. Recordings never set it.
+    var mixesWithOthers = false
+    /// Why the last activation failed, nil when it worked: the Call Lab logs it.
+    private(set) var activationError: (any Error)?
+
     var isRecording: Bool { sink != nil }
     /// A call that hasn't ended, as CXCallObserver sees it.
     var hasActiveCall: Bool { calls.hasActiveCall }
@@ -57,12 +63,18 @@ final class Recorder {
     func start(writingTo url: URL, onBuffer: @escaping @Sendable (AVAudioPCMBuffer, Float) -> Void) throws {
         let session = AVAudioSession.sharedInstance()
         do {
-            try session.setCategory(.record, mode: .default)
+            if mixesWithOthers {
+                try session.setCategory(.playAndRecord, mode: .default, options: .mixWithOthers)
+            } else {
+                try session.setCategory(.record, mode: .default)
+            }
             // Effective only with the banner call style (§3.2).
             try session.setPrefersNoInterruptionsFromSystemAlerts(true)
             try session.setActive(true)
+            activationError = nil
             recorderLog.info("activate: ok, input \(self.inputName, privacy: .public)")
         } catch {
+            activationError = error
             recorderLog.error("activate: \(Self.describe(error), privacy: .public); call active: \(self.hasActiveCall)")
             throw error
         }
@@ -191,12 +203,16 @@ final class Recorder {
         }
     }
 
-    /// "insufficientPriority ('!pri' 561017449)", for the log.
+    /// "insufficientPriority '!pri' 561017449", for the log.
     nonisolated static func describe(_ error: Error) -> String {
+        "\(error.localizedDescription) \(code(error))"
+    }
+
+    /// "'!pri' 561017449": the code, with its four characters when it has them.
+    nonisolated static func code(_ error: Error) -> String {
         let code = (error as NSError).code
         let bytes = withUnsafeBytes(of: UInt32(truncatingIfNeeded: code).bigEndian, Array.init)
-        let fourCC = bytes.allSatisfy { (32 ... 126).contains($0) } ? " '\(String(decoding: bytes, as: UTF8.self))'" : ""
-        return "\(error.localizedDescription)\(fourCC) \(code)"
+        return bytes.allSatisfy { (32 ... 126).contains($0) } ? "'\(String(decoding: bytes, as: UTF8.self))' \(code)" : "\(code)"
     }
 }
 
