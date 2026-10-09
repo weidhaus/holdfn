@@ -198,7 +198,7 @@ struct Run: ParsableCommand {
         app.setActivationPolicy(.accessory)
         // Needed before anything can post: without a delegate in place a banner
         // is accepted and silently never shown.
-        Notifications.prepare()
+        Notifications.prepare(then: HoldFnNotice.postOnce)
         // Checks the feed on its own schedule; Sparkle asks permission before
         // the first one, so nothing reaches the network unannounced.
         Updater.shared.start()

@@ -110,6 +110,13 @@ final class MenuBarController: NSObject {
         // update is news, and news belongs where it will be seen.
         menu.addItem(updateItem)
 
+        // This is the last parrot release; the menu is where it says so for good.
+        let holdFn = NSMenuItem(
+            title: "HoldFn replaces parrot — Download…", action: #selector(holdFnClicked),
+            keyEquivalent: "")
+        holdFn.target = self
+        menu.addItem(holdFn)
+
         let settingsItem = NSMenuItem(
             title: "Settings…", action: #selector(settingsClicked), keyEquivalent: ",")
         settingsItem.target = self
@@ -474,6 +481,10 @@ final class MenuBarController: NSObject {
 
     @objc private func checkForUpdatesClicked() {
         Updater.shared.checkForUpdates()
+    }
+
+    @objc private func holdFnClicked() {
+        NSWorkspace.shared.open(HoldFnNotice.downloadPage)
     }
 
     private func persist(_ key: String, _ value: Any?) {
