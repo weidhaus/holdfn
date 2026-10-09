@@ -1,0 +1,128 @@
+# HoldFn for iPhone
+
+The iPhone app: speak, get a transcript, get a summary, all on the iPhone.
+Design and plan: [`design/holdfn-ios-spec.md`](../design/holdfn-ios-spec.md);
+§8 is the technical plan, §8.5 the acceptance. The project is Chronato's iPhone
+project, copied and renamed. It does not reference the root Swift package (the
+Mac app, AppKit); what the two share is copied (§8.3).
+
+## Layout
+
+| Folder | Target membership | What |
+|---|---|---|
+| `App/` | HoldFn | The SwiftUI app: the Library and its capture bar, the launch arguments (`Launch`, `Fixture`), the `Brandmark` image. |
+| `Shared/` | HoldFn + HoldFnWidgets | Studio tokens (`Studio.swift`, the Mac's names and values, Ocean only), the mark (`Brand.swift`), `Language`, the Live Activity's attributes and views, App Intents, the widget gallery, `PrivacyInfo.xcprivacy`, AccentColor (`accentInk`). |
+| `Widgets/` | HoldFnWidgets | The widget extension: the HoldFn Recording control and the Live Activity. |
+| `Share/` | HoldFnShare | The share extension (audio and video files) and its own privacy manifest. |
+| `Config/` | none (build settings point here) | Info.plist additions and entitlements. |
+
+The folders are Xcode 16 *synchronized folders*: a file added to one belongs
+to its targets without editing `project.pbxproj`. The one file outside them is
+the app icon, `../Branding/HoldFn.icon`, a plain file reference in the app
+target's Resources. The widget target compiles `Shared/` with
+`WIDGET_EXTENSION` set, for code that only the app may run.
+
+The repository's root `.gitignore` drops `*.xcodeproj` (SwiftPM generates
+them); `iOS/.gitignore` keeps this one.
+
+## Identifiers
+
+- App `com.holdfn.HoldFn` (the Mac app's id, D1), extensions `com.holdfn.HoldFn.widgets` and `com.holdfn.HoldFn.share`; team `5SB3S8ESR3`, automatic signing; iOS 26.0, iPhone only.
+- App Group `group.com.holdfn.HoldFn`, app and share extension: `Inbox/` for imports. The widget extension needs none: its buttons run intents in the app's process.
+- Info.plist (`Config/HoldFn-Info.plist`): the keys of §8.1. The continued-processing task is registered as `com.holdfn.HoldFn.finish.*`, the wildcard form `BGContinuedProcessingTaskRequest` asks for.
+
+## Build and run in the simulator
+
+From the repository root:
+
+```sh
+xcodebuild -project iOS/HoldFn.xcodeproj -scheme HoldFn \
+  -destination 'platform=iOS Simulator,name=iPhone 17' build
+```
+
+Simulator builds sign to run locally and need no provisioning profile; the
+App Group is embedded as a simulated entitlement. The speech transcriber is
+not available in the simulator, so the app is checked there with fixtures.
+
+```sh
+xcrun simctl boot "iPhone 17"
+xcrun simctl install "iPhone 17" <DerivedData>/Build/Products/Debug-iphonesimulator/HoldFn.app
+xcrun simctl launch "iPhone 17" com.holdfn.HoldFn -HoldFnFixture empty -appearance dark
+xcrun simctl io "iPhone 17" screenshot holdfn.png
+```
+
+Screenshots to look at, never scripted taps. The launch arguments (§8.1):
+
+| Argument | Shows |
+|---|---|
+| `-HoldFnFixture <state>` | one row of §5.3's or §5.7's state tables, named after the row: `starting`, `cantStart`, `recording`, `noLivePreview`, `stoppedByCall`, `stoppedByOtherApp`, `noInput`, `lowSpace`, `spaceStop`, `limit`, `micDenied`, `saving`, `waitingForModel`, `waitingToTranscribe`, `transcribing`, `summarising`, `ready`, `noSpeech`, `transcribeFailed`, `noAI`, `summaryFailed`, `recovered`, `recentlyDeleted`; and `empty`, `library`, `onboarding`. §5.3's states open the Capture sheet by themselves |
+| `-HoldFnScreen recording\|consent\|settings` | that screen over the Library: the Recording screen (with a §5.7 fixture, in that state), Record a Conversation, Settings |
+| `-appearance light\|dark\|system` | Settings › Appearance itself (the `appearance` key) |
+| `-HoldFnRenderWidgets YES` | Debug: the control, every Live Activity state and the marks, light and dark, as PNGs in `Documents/WidgetGallery` |
+
+```sh
+xcrun simctl launch "iPhone 17" com.holdfn.HoldFn -HoldFnFixture empty -HoldFnRenderWidgets YES
+open "$(xcrun simctl get_app_container "iPhone 17" com.holdfn.HoldFn data)/Documents/WidgetGallery"
+```
+
+In Xcode, the shared scheme has these under Run › Arguments, switched off.
+`xcrun simctl ui "iPhone 17" appearance dark` switches the system's appearance.
+
+**State of the scaffold:** the Library is empty (no store yet), the capture
+bar opens stub sheets, and every other screen is `StubView`, which names the
+fixture it was launched with. The control's intent does nothing yet; the Live
+Activity views have no Stop; the share extension only says Done.
+
+## The mark and the icon
+
+`Shared/Brand.swift` draws the flat mark as a SwiftUI shape from the Mac's
+`BrandMark` numbers (`Sources/holdfn/UI/BrandMark.swift`, which needs AppKit):
+the master, and the glyph's Idle, Listening, Transcribing and Needs attention
+states. Change both together.
+
+The app icon is the Mac's Icon Composer document, `Branding/HoldFn.icon`,
+referenced rather than copied (`ASSETCATALOG_COMPILER_APPICON_NAME` `HoldFn`);
+actool compiles it into `Assets.car`: the layered stack iOS 26 draws with
+Liquid Glass and flattened 1024 px images for the App Store. To inspect what a
+build ships:
+
+```sh
+xcrun assetutil --info <HoldFn.app>/Assets.car | jq -r '.[] | select(.Name == "HoldFn") | [.AssetType, .Appearance // "any", .PixelWidth // ""] | @tsv'
+```
+
+The `Brandmark` image set that onboarding (88 pt) and About show is a 264 px
+copy of `Branding/AppIcon-iOS-1024.png`, the icon drawn full bleed and opaque,
+which `make icon` writes:
+
+```sh
+make icon
+sips -Z 264 Branding/AppIcon-iOS-1024.png --out iOS/App/Assets.xcassets/Brandmark.imageset/Brandmark.png
+```
+
+## TestFlight
+
+```sh
+scripts/ios-release.sh --dry-run        # unsigned Release archive + App Store checks, no Apple account
+scripts/ios-release.sh --lab --dry-run  # the same with the Call Lab compiled in
+ASC_KEY_PATH=~/.appstoreconnect/private_keys/AuthKey_XXXXXXXXXX.p8 ASC_KEY_ID=XXXXXXXXXX ASC_ISSUER_ID=<issuer uuid> \
+  scripts/ios-release.sh [--lab]        # archive, check, upload to App Store Connect
+```
+
+The script archives the `HoldFn` scheme (Release, generic iOS device) into
+`dist/ios/`, checks the archive (bundle ids, matching versions and build
+numbers of the app and both extensions, the §8.1 Info.plist keys, the icon,
+the privacy manifests; on a signed archive the App Group) and exports it with
+`iOS/ExportOptions.plist` (`app-store-connect`, `destination` `upload`), which
+uploads it. It signs in with an App Store Connect API key from the environment
+only; `-allowProvisioningUpdates` lets automatic signing register the App IDs,
+the App Group and the profiles. The build number is a UTC timestamp (or
+`BUILD_NUMBER`); `MARKETING_VERSION` is the version testers see. The upload
+needs the App Store Connect app record for iOS first (D1).
+
+**`--lab`** sets `CALL_LAB_CONDITION=CALL_LAB`, which the app target adds to
+its compilation conditions, so the Call Lab (§3.4, Settings › About) is
+compiled in; and it exports with `testFlightInternalTestingOnly`, so the build
+can only reach internal testers. A build without `--lab` never contains it. To
+see the Call Lab in the simulator, build with `CALL_LAB_CONDITION=CALL_LAB`.
+
+`ITSAppUsesNonExemptEncryption` is `NO`: HoldFn has no network code at all (§7).

@@ -112,6 +112,7 @@ shape and weight.
 - `HoldFn.icon`: the Icon Composer document. `icon.json` holds the graphite gradient fill and two glass layers, `Assets/lines.svg` and `Assets/caret.svg`, so the glass treats the caret as its own piece. It compiles with `actool` (absolute input path, `--app-icon HoldFn`, deployment target 14.0) into an `Assets.car` with the layered icon and its flattened sizes. `holdfn bundle` and `holdfn install` do this themselves when the binary was built in this checkout and Xcode's `actool` is there (`AppIcon.add`): the bundle gets `Contents/Resources/Assets.car` and `CFBundleIconName` `HoldFn`, as Chronato's `build-app.sh` does, so the released app carries it. A copy built anywhere else, or without `actool`, gets only `holdfn.icns`, which macOS 26 shows in its grey legacy tile: a debug `holdfn bundle` says so, and a release one refuses.
 - `AppIcon.icns`: every macOS size, 16 px from the pixel redraw, written by `AppIcon.write`, which draws the bundle's `holdfn.icns` (`CFBundleIconFile`) too: the fallback for a bundle without `Assets.car`.
 - `logo-1024.png`: the macOS icon at 1024 px, for presentations and the README.
+- `AppIcon-iOS-1024.png`: the iPhone icon drawn flat, full bleed and opaque (the system rounds it). A 264 px copy is the iPhone app's `Brandmark` image (`iOS/README.md`).
 - `brand-board.png`: this page's board.
 
 `make icon` compiles `scripts/make-icon.swift` together with
