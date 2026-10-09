@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Merged into the generated Info.plist (GENERATE_INFOPLIST_FILE); the other keys are INFOPLIST_KEY_* build settings.
+     These are the spec's (§8.1): the microphone; audio in the background, so a recording carries on with the
+     iPhone locked; the Live Activity; the continued-processing task that finishes a transcript after Stop
+     (BGContinuedProcessingTaskRequest wants a wildcard identifier); Files › On My iPhone › HoldFn; no encryption
+     beyond the system's. NSSpeechRecognitionUsageDescription only if S-1 shows SpeechTranscriber needs it. -->
+<plist version="1.0">
+<dict>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>com.holdfn.HoldFn.finish.*</string>
+	</array>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>HoldFn records your voice and turns it into text on this iPhone.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
+	<key>UIFileSharingEnabled</key>
+	<true/>
+</dict>
+</plist>

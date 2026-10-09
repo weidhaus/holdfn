@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The App Group carries imports: the share extension copies a file into its Inbox/, the app
+     moves it into a recording (§6.5). The widget extension needs none: its control and Live
+     Activity buttons run intents in the app's process. -->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.com.holdfn.HoldFn</string>
+	</array>
+</dict>
+</plist>
