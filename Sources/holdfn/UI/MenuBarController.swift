@@ -44,6 +44,10 @@ final class MenuBarController: NSObject {
     private let licenceHint = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private var settings: Settings
     private var isRecording = false
+    /// What the glyph shows besides recording (`refreshGlyph`).
+    private var isTranscribing = false
+    private var isHandsFree = false
+    private var isLoadingModel = false
     private var blocked: Blocked?
     private var fixItem: NSMenuItem?
     private var recheckTimer: Timer?
@@ -138,7 +142,7 @@ final class MenuBarController: NSObject {
 
         statusItem.menu = menu
         menu.delegate = self
-        configureButton()
+        refreshGlyph()
         rebuildSubmenus()
         refreshStateLabel()
         refreshModelLabel()
@@ -349,6 +353,7 @@ final class MenuBarController: NSObject {
     func setBlocked(_ reason: Blocked) {
         blocked = reason
         stateLabel.title = reason.label
+        refreshGlyph()
         if fixItem == nil, let menu = statusItem.menu {
             let item = NSMenuItem(
                 title: "Grant Permission…", action: #selector(fixClicked), keyEquivalent: "")
@@ -428,6 +433,7 @@ final class MenuBarController: NSObject {
         }
         fixItem = nil
         refreshStateLabel()
+        refreshGlyph()
     }
 
     /// Show that a model is being loaded. Also the first-run state: the
@@ -435,11 +441,15 @@ final class MenuBarController: NSObject {
     /// only place a user can see it is happening at all.
     func setModelLoading(_ displayName: String) {
         modelLabel.title = "model: loading \(displayName)…"
+        isLoadingModel = true
+        refreshGlyph()
     }
 
     /// Called by the daemon once a model swap finished (or failed).
     func setModel(_ modelID: String, failed: Bool = false) {
         settings.modelID = modelID
+        isLoadingModel = false
+        refreshGlyph()
         rebuildSubmenus()
         if failed {
             modelLabel.title = "model: \(modelID) (load failed)"
@@ -530,11 +540,22 @@ final class MenuBarController: NSObject {
 
     func setRecording(_ recording: Bool) {
         isRecording = recording
+        isTranscribing = false
+        isHandsFree = false
         refreshStateLabel()
+        refreshGlyph()
     }
 
     func setTranscribing() {
         stateLabel.title = "transcribing…"
+        isTranscribing = true
+        refreshGlyph()
+    }
+
+    /// The latch locked the take open: the key can be let go.
+    func setHandsFree() {
+        isHandsFree = true
+        refreshGlyph()
     }
 
     /// A present-but-silent input passes every permission check; the menu is
@@ -547,37 +568,17 @@ final class MenuBarController: NSObject {
         }
     }
 
-    private func configureButton() {
-        guard let button = statusItem.button else { return }
-        let image = Self.holdfnImage()
-        image?.isTemplate = true
-        button.image = image
-    }
-
-    // Inlined Lucide bird SVG. Keeping it in source means the executable has
-    // no separate resource bundle to install alongside it — true single-binary.
-    private static let birdSVG = """
-    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" \
-    viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" \
-    stroke-linecap="round" stroke-linejoin="round">\
-    <path d="M16 7h.01"/>\
-    <path d="M3.4 18H12a8 8 0 0 0 8-8V7a4 4 0 0 0-7.28-2.3L2 20"/>\
-    <path d="m20 7 2 .5-2 .5"/>\
-    <path d="M10 18v3"/>\
-    <path d="M14 17.75V21"/>\
-    <path d="M7 18a6 6 0 0 0 3.84-10.61"/>\
-    </svg>
-    """
-
-    /// The mark, for the menu bar and the hub's sidebar. Not private, because
-    /// the window draws the same bird — one drawing, one livery.
-    static func holdfnImage() -> NSImage? {
-        guard let data = birdSVG.data(using: .utf8),
-              let image = NSImage(data: data)
-        else { return nil }
-        // Menu-bar status icons are nominally 18pt tall; size the SVG to match.
-        image.size = NSSize(width: 16, height: 16)
-        return image
+    /// The menu-bar glyph, by shape and weight rather than colour
+    /// (Branding/brand.md). A take outranks a problem, and a problem a model
+    /// that is still loading.
+    private func refreshGlyph() {
+        let state: BrandMark.State =
+            isTranscribing ? .transcribing
+            : isRecording ? (isHandsFree ? .handsFree : .listening)
+            : blocked != nil ? .attention
+            : isLoadingModel ? .loading
+            : .idle
+        statusItem.button?.image = BrandMark.glyphImage(state)
     }
 
     @objc private func quitClicked() {

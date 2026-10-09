@@ -1,0 +1,259 @@
+import AppKit
+
+/// HoldFn's mark, "The line continues" (Branding/brand.md): two lines of text
+/// in Chronato's grammar, a round tail on the left and a straight cut on the
+/// right, and the caret where the text goes on.
+///
+/// The one place its geometry and colours live. The app draws the icon it
+/// installs (`AppIcon`), the menu-bar glyph and the window's icon from here,
+/// and `make icon` compiles scripts/make-icon.swift together with this file
+/// to write Branding/. So: CoreGraphics and AppKit only, no app types.
+enum BrandMark {
+    /// Two lines of text and a caret. Grid units, y up.
+    struct Text {
+        var band: CGFloat  // the lines' thickness
+        var left: CGFloat  // x where both lines begin
+        var upper: (y: CGFloat, cut: CGFloat)  // centre line, x of the straight cut
+        var lower: (y: CGFloat, cut: CGFloat)
+        var caret: CGRect  // its ends are as round as it is wide
+        var round = true  // false on the 16 px pixel grid: square tails and caret
+
+        var lines: CGPath {
+            let path = CGMutablePath(), r = band / 2
+            for (y, cut) in [upper, lower] {
+                path.move(to: CGPoint(x: cut, y: y + r))
+                if round {
+                    path.addArc(center: CGPoint(x: left + r, y: y), radius: r, startAngle: .pi / 2,
+                                endAngle: 3 * .pi / 2, clockwise: false)
+                } else {
+                    path.addLine(to: CGPoint(x: left, y: y + r))
+                    path.addLine(to: CGPoint(x: left, y: y - r))
+                }
+                path.addLine(to: CGPoint(x: cut, y: y - r))
+                path.closeSubpath()
+            }
+            return path
+        }
+
+        var caretPath: CGPath {
+            let r = round ? caret.width / 2 : 0
+            return CGPath(roundedRect: caret, cornerWidth: r, cornerHeight: r, transform: nil)
+        }
+    }
+
+    /// The master on the 64-unit grid. Band 9, as Chronato's ring. The lower
+    /// line is half the upper and its cut sits on the grid's centre line, and
+    /// the caret 2.5 past it, so both edges of that gap land on whole pixels
+    /// at 32, 64, 128 px and up.
+    static let master = Text(band: 9, left: 10, upper: (42.5, 54), lower: (23.5, 32),
+                             caret: CGRect(x: 34.5, y: 14.5, width: 6.5, height: 18))
+
+    /// The 16 px icon, redrawn on that canvas's pixels (its tile runs
+    /// 1.56…14.44 px) and a little larger, as Chronato's: lines 2 px, 2 apart,
+    /// 10 and 5 long; the caret 1 x 4, a pixel clear of the cut and of the
+    /// upper line.
+    static let small = Text(band: 2, left: 3, upper: (10, 13), lower: (6, 8),
+                            caret: CGRect(x: 9, y: 4, width: 1, height: 4), round: false)
+
+    // MARK: Menu bar
+
+    /// What the menu-bar glyph says, in the board's order; MenuBarController.refreshGlyph
+    /// decides which one shows.
+    enum State: CaseIterable, Sendable {
+        case idle, listening, handsFree, transcribing, loading, attention
+
+        var name: String {
+            switch self {
+            case .idle: return "idle"
+            case .listening: return "listening"
+            case .handsFree: return "hands-free"
+            case .transcribing: return "transcribing"
+            case .loading: return "model loading"
+            case .attention: return "needs attention"
+            }
+        }
+
+        /// A 7 pt SF Symbol 2 pt right of the glyph, as Chronato's pause badge.
+        var badge: String? {
+            switch self {
+            case .handsFree: return "lock.fill"
+            case .loading: return "arrow.down"
+            default: return nil
+            }
+        }
+    }
+
+    /// The 18 pt glyph, before its badge: an optical redraw, not the master
+    /// scaled. Thin lines and caret at rest; the caret thickens while the key
+    /// is held, the lines too while the words are written. The caret always
+    /// stays 2 pt under the upper line, and never stands alone. `scale` is
+    /// device pixels per point: at 1x the thin lines and caret are 1 px on
+    /// whole pixels, as 1.5 pt they would be a solid row and a half-grey one.
+    static func glyph(_ state: State, scale: CGFloat) -> CGPath {
+        let heavyCaret = CGRect(x: 11, y: 2, width: 3, height: 9)
+        var text = scale < 1.5
+            ? Text(band: 1, left: 2, upper: (13.5, 16), lower: (7.5, 9), caret: CGRect(x: 11, y: 4, width: 1, height: 7))
+            : Text(band: 1.5, left: 2, upper: (13.75, 16), lower: (7.75, 9), caret: CGRect(x: 11, y: 4, width: 1.5, height: 7))
+        switch state {
+        case .idle, .loading: break
+        case .listening, .handsFree: text.caret = heavyCaret
+        case .transcribing:
+            text = Text(band: 3, left: 1, upper: (14.5, 17), lower: (6.5, 9), caret: heavyCaret)
+        case .attention:
+            // A tall "!" in the caret's place. Square-ish corners: a round
+            // 2 pt dot turns grey at 1x, this one stays two solid pixels.
+            let bang = CGMutablePath()
+            bang.addPath(CGPath(roundedRect: CGRect(x: 11, y: 3, width: 2, height: 2), cornerWidth: 0.6,
+                                cornerHeight: 0.6, transform: nil))
+            bang.addPath(CGPath(roundedRect: CGRect(x: 11, y: 6, width: 2, height: 5), cornerWidth: 0.6,
+                                cornerHeight: 0.6, transform: nil))
+            bang.addPath(text.lines)
+            return bang
+        }
+        let path = CGMutablePath()
+        path.addPath(text.lines)
+        path.addPath(text.caretPath)
+        return path
+    }
+
+    private static func badgeImage(_ state: State) -> NSImage? {
+        state.badge.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }?
+            .withSymbolConfiguration(.init(pointSize: 7, weight: .heavy))
+    }
+
+    /// The glyph as one template image, its badge included, never tinted.
+    /// The handler is `@Sendable` because AppKit calls it on whatever thread
+    /// draws the image; otherwise Swift 6 pins it to the main actor and traps.
+    static func glyphImage(_ state: State) -> NSImage {
+        let width = 18 + (badgeImage(state).map { 2 + $0.size.width } ?? 0)
+        let image = NSImage(size: NSSize(width: width, height: 18), flipped: false) { @Sendable _ in
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+            ctx.addPath(glyph(state, scale: abs(ctx.convertToDeviceSpace(CGSize(width: 1, height: 1)).width)))
+            ctx.setFillColor(.black)
+            ctx.fillPath()
+            if let badge = badgeImage(state) {
+                badge.draw(in: NSRect(origin: NSPoint(x: 20, y: ((18 - badge.size.height) / 2).rounded()),
+                                      size: badge.size))
+            }
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = state == .idle ? "HoldFn" : "HoldFn, \(state.name)"
+        return image
+    }
+
+    // MARK: App icon
+
+    /// Tile, lines and caret, each a top-to-bottom gradient: a soft top light, no bevel.
+    struct Look {
+        var tile: (UInt32, UInt32), lines: (UInt32, UInt32), caret: (UInt32, UInt32)
+        /// The app icon: graphite tile, white into satin silver, ocean caret.
+        static let dark = Look(tile: (0x30333A, 0x141518), lines: (0xFFFFFF, 0xD9DCE0), caret: (0x78ADFA, 0x5E9BF5))
+        /// For print and light documents: paper tile, graphite lines, the caret on light.
+        static let light = Look(tile: (0xFBFAF7, 0xE9E7E2), lines: (0x2C2F35, 0x1C1E22), caret: (0x4E89E2, 0x3A78D6))
+    }
+
+    static func color(_ hex: UInt32, _ alpha: CGFloat = 1) -> CGColor {
+        CGColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
+                blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
+    }
+
+    static func fill(_ ctx: CGContext, _ path: CGPath, _ colors: (UInt32, UInt32)) {
+        let box = path.boundingBoxOfPath
+        ctx.saveGState()
+        ctx.addPath(path)
+        ctx.clip()
+        let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
+                                  colors: [color(colors.0), color(colors.1)] as CFArray, locations: [0, 1])!
+        ctx.drawLinearGradient(gradient, start: CGPoint(x: box.midX, y: box.maxY), end: CGPoint(x: box.midX, y: box.minY),
+                               options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        ctx.restoreGState()
+    }
+
+    /// Rounded rectangle with continuous corners, the app-icon shape: the
+    /// well-known approximation of Apple's corner curve (as Chronato's).
+    static func squircle(_ rect: CGRect, radius r: CGFloat) -> CGPath {
+        let corner: [(CGFloat, CGFloat)] = [
+            (1.08849323, 0), (0.86840689, 0), (0.66993427, 0.06245183), (0.63149399, 0.07491100),
+            (0.37282392, 0.16905899), (0.16906013, 0.37282401), (0.07491100, 0.63149399), (0.06245183, 0.66993427),
+            (0, 0.86840689), (0, 1.08849323), (0, 1.52866483),
+        ]
+        // Vertex, direction back along the incoming edge, direction along the outgoing edge.
+        let vertices: [(CGPoint, CGVector, CGVector)] = [
+            (CGPoint(x: rect.maxX, y: rect.maxY), CGVector(dx: -1, dy: 0), CGVector(dx: 0, dy: -1)),
+            (CGPoint(x: rect.maxX, y: rect.minY), CGVector(dx: 0, dy: 1), CGVector(dx: -1, dy: 0)),
+            (CGPoint(x: rect.minX, y: rect.minY), CGVector(dx: 1, dy: 0), CGVector(dx: 0, dy: 1)),
+            (CGPoint(x: rect.minX, y: rect.maxY), CGVector(dx: 0, dy: -1), CGVector(dx: 1, dy: 0)),
+        ]
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: rect.minX + 1.52866483 * r, y: rect.maxY))
+        for (v, e1, e2) in vertices {
+            func p(_ ab: (CGFloat, CGFloat)) -> CGPoint {
+                CGPoint(x: v.x + (ab.0 * e1.dx + ab.1 * e2.dx) * r, y: v.y + (ab.0 * e1.dy + ab.1 * e2.dy) * r)
+            }
+            path.addLine(to: p((1.52866483, 0)))
+            path.addCurve(to: p(corner[2]), control1: p(corner[0]), control2: p(corner[1]))
+            path.addLine(to: p(corner[3]))
+            path.addCurve(to: p(corner[6]), control1: p(corner[4]), control2: p(corner[5]))
+            path.addLine(to: p(corner[7]))
+            path.addCurve(to: p(corner[10]), control1: p(corner[8]), control2: p(corner[9]))
+        }
+        path.closeSubpath()
+        return path
+    }
+
+    /// The macOS icon in `canvas`: the Big Sur grid, an 824 squircle on the
+    /// 1024 canvas, with a soft drop shadow and a hairline of light along the
+    /// top edge, as the system draws glass. 16 device pixels or fewer get the
+    /// pixel redraw.
+    static func drawIcon(_ ctx: CGContext, in canvas: CGRect, look: Look = .dark) {
+        let k = canvas.width / 1024
+        let rect = canvas.insetBy(dx: 100 * k, dy: 100 * k)
+        let tile = squircle(rect, radius: rect.width * 0.225)
+        ctx.saveGState()
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: -10 * k), blur: 24 * k, color: color(0x000000, 0.35))
+        ctx.addPath(tile)
+        ctx.setFillColor(color(look.tile.1))
+        ctx.fillPath()
+        ctx.restoreGState()
+        fill(ctx, tile, look.tile)
+        // Edge light: the tile minus itself moved down 2.5 units, inside the tile.
+        ctx.saveGState()
+        ctx.addPath(tile)
+        ctx.clip()
+        let lip = CGMutablePath()
+        lip.addPath(tile)
+        lip.addPath(tile, transform: CGAffineTransform(translationX: 0, y: -2.5 * k))
+        ctx.addPath(lip)
+        ctx.setFillColor(color(0xFFFFFF, 0.16))
+        ctx.fillPath(using: .evenOdd)
+        ctx.restoreGState()
+        let pixels = ctx.convertToDeviceSpace(canvas.size).width
+        let (text, t): (Text, CGAffineTransform) = abs(pixels) <= 16.5
+            ? (small, CGAffineTransform(translationX: canvas.minX, y: canvas.minY).scaledBy(x: canvas.width / 16, y: canvas.height / 16))
+            : (master, CGAffineTransform(translationX: rect.minX, y: rect.minY).scaledBy(x: rect.width / 64, y: rect.height / 64))
+        var tt = t
+        fill(ctx, text.lines.copy(using: &tt)!, look.lines)
+        fill(ctx, text.caretPath.copy(using: &tt)!, look.caret)
+        ctx.restoreGState()
+    }
+
+    static func icon(_ pixels: Int, look: Look = .dark) -> CGImage {
+        let ctx = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.interpolationQuality = .high
+        drawIcon(ctx, in: CGRect(x: 0, y: 0, width: pixels, height: pixels), look: look)
+        return ctx.makeImage()!
+    }
+
+    /// The icon at any size in a window (the hub's sidebar and About).
+    static func iconImage(points: CGFloat) -> NSImage {
+        NSImage(size: NSSize(width: points, height: points), flipped: false) { @Sendable rect in
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+            drawIcon(ctx, in: rect)
+            return true
+        }
+    }
+}

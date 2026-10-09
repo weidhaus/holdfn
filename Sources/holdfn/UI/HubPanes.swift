@@ -542,13 +542,9 @@ struct AboutPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Studio.Space.xl) {
             HStack(spacing: Studio.Space.m) {
-                if let bird = MenuBarController.holdfnImage() {
-                    Image(nsImage: bird)
-                        .renderingMode(.template)
-                        .resizable()
-                        .frame(width: 40, height: 40)
-                        .foregroundStyle(Studio.accentInk)
-                }
+                // The lockup: the icon tile, then the name (Branding/brand.md).
+                Image(nsImage: BrandMark.iconImage(points: 48))
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("HoldFn")
                         .font(.system(size: 22, weight: .semibold))
