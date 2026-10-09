@@ -1,3 +1,4 @@
+import AppKit
 import ArgumentParser
 import CoreGraphics
 import CoreAudio
@@ -121,6 +122,7 @@ struct SelfTest: ParsableCommand {
             ("parakeetInput", parakeetInput),
             ("installerOutput", installerOutput),
             ("loginItemPlist", loginItemPlist),
+            ("brand", brand),
             ("updaterRelaunchOwnership", updaterRelaunchOwnership),
             ("licence", licenceGate),
             ("keychainVault", keychainVault),
@@ -1146,6 +1148,37 @@ struct SelfTest: ParsableCommand {
         c.expect(Updater.ownsPID("Could not find service", pid: 4242), false,
                  "no job at all — a drag install, Sparkle must relaunch it")
         c.expect(Updater.ownsPID("", pid: 4242), false, "empty output")
+    }
+
+    /// The menu-bar glyph and the icon keys the bundle's Info.plist gets.
+    /// No actool: the binary path given is outside any checkout.
+    private func brand(_ c: Checks) throws {
+        print("\nBrandMark.glyphImage")
+        let states = BrandMark.State.allCases
+        let images = states.map(BrandMark.glyphImage)
+        c.expect(images.filter { $0.isTemplate && $0.size.height == 18 }.count, states.count,
+                 "every state is an 18 pt template image")
+        c.expect(Set(images.compactMap(\.accessibilityDescription)).count, states.count,
+                 "and each says its own state to VoiceOver")
+        c.expect(images.map { $0.size.width > 18 }, states.map { $0.badge != nil },
+                 "hands-free and loading carry their badge, the others none")
+
+        print("\nAppIcon.add")
+        let fm = FileManager.default
+        let resources = fm.temporaryDirectory.appendingPathComponent("holdfn-icon-selftest", isDirectory: true)
+        try? fm.removeItem(at: resources)
+        try fm.createDirectory(at: resources, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: resources) }
+        var info: [String: Any] = ["LSMinimumSystemVersion": "14.0"]
+        AppIcon.add(to: &info, resources: resources, binary: "/Applications/holdfn.app/Contents/MacOS/holdfn")
+        c.expect(info["CFBundleIconFile"] as? String, "holdfn.icns", "the Info.plist names the icon drawn from BrandMark")
+        c.expect(fm.fileExists(atPath: resources.appendingPathComponent("holdfn.icns").path), true, "and it is there")
+        c.expect(info["CFBundleIconName"] as? String, nil, "a copy outside a checkout never runs actool")
+        let checkout = resources.appendingPathComponent("checkout", isDirectory: true)
+        try fm.createDirectory(at: checkout.appendingPathComponent("Branding/HoldFn.icon"), withIntermediateDirectories: true)
+        c.expect(
+            AppIcon.layeredSource(binary: checkout.path + "/.build/arm64-apple-macosx/release/holdfn")?.lastPathComponent,
+            "HoldFn.icon", "a build in a checkout finds Branding/HoldFn.icon")
     }
 
     private func loginItemPlist(_ c: Checks) {
