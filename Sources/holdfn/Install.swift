@@ -418,7 +418,7 @@ struct Install: ParsableCommand {
         info["CFBundleExecutable"] = "holdfn"
         info["CFBundlePackageType"] = "APPL"
         info["LSUIElement"] = true
-        // Generated from the same bird as the menu bar, so there is still no
+        // Drawn from BrandMark, as the menu bar is, so there is still no
         // resource to ship alongside the binary. Without it the .app wears the
         // blank placeholder document icon.
         if let icon = AppIcon.write(into: resources) {
