@@ -598,6 +598,7 @@ final class Engine {
         guard isFixture else { return }
         recordings = Store.list(root)
         deleted = Store.list(Store.deleted(in: base))
+        storageBytes = Store.size(of: root) + Store.size(of: Store.deleted(in: base))
         self.capture = capture
         self.phases = phases
         self.models = models

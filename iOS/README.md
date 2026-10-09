@@ -10,7 +10,7 @@ Mac app, AppKit); what the two share is copied (§8.3).
 
 | Folder | Target membership | What |
 |---|---|---|
-| `App/` | HoldFn | The SwiftUI app: the Library and its capture bar, the launch arguments (`Launch`, `Fixture`), the fixtures (`Fixtures.swift`), the Debug self-test (`SelfTest.swift`), the `Brandmark` image. |
+| `App/` | HoldFn | The SwiftUI app (§5): `HoldFnApp.swift` (the root, its sheets and haptics, the launch arguments `Launch` and `Fixture`), `LibraryView.swift` (the Library, search, the capture bar, the record button and its hold panel), `CaptureView.swift` (the Capture sheet and Record a Conversation), `RecordingView.swift` (a Recording and its player), `SettingsView.swift` (Settings, Recently Deleted), `OnboardingView.swift`, `Common.swift` (formats, the error and warning rows, the rename and microphone alerts); the fixtures (`Fixtures.swift`), the Debug self-test (`SelfTest.swift`), the `Brandmark` image. |
 | `Shared/` | HoldFn + HoldFnWidgets | The engine (below); Studio tokens (`Studio.swift`, the Mac's names and values, Ocean only), the mark (`Brand.swift`), `Language`, the Live Activity's attributes, views and `LiveActivitySync`, App Intents, the widget gallery, `PrivacyInfo.xcprivacy`, AccentColor (`accentInk`). |
 | `Widgets/` | HoldFnWidgets | The widget extension: the HoldFn Recording control and the Live Activity. |
 | `Share/` | HoldFnShare | The share extension (audio and video files) and its own privacy manifest. |
@@ -56,7 +56,10 @@ Screenshots to look at, never scripted taps. The launch arguments (§8.1):
 | Argument | Shows |
 |---|---|
 | `-HoldFnFixture <state>` | one row of §5.3's or §5.7's state tables, named after the row: `starting`, `cantStart`, `recording`, `noLivePreview`, `stoppedByCall`, `stoppedByOtherApp`, `noInput`, `lowSpace`, `spaceStop`, `limit`, `micDenied`, `saving`, `waitingForModel`, `waitingToTranscribe`, `transcribing`, `summarising`, `ready`, `noSpeech`, `transcribeFailed`, `noAI`, `summaryFailed`, `recovered`, `recentlyDeleted`; and `empty`, `library`, `onboarding`. §5.3's states open the Capture sheet by themselves |
-| `-HoldFnScreen recording\|consent\|settings` | that screen over the Library: the Recording screen (with a §5.7 fixture, in that state), Record a Conversation, Settings |
+| `-HoldFnScreen recording\|consent\|settings` | that screen over the Library: the Recording screen (the newest recording; with a §5.7 fixture, in that state), Record a Conversation, Settings. `-HoldFnFixture recording -HoldFnScreen consent`: the consent sheet turned into the Capture sheet of a conversation 3 s in, with its "Ask" prompt; `-HoldFnFixture recentlyDeleted -HoldFnScreen settings` opens Recently Deleted |
+| `-HoldFnScreen hold` | with a §5.3 fixture: the record button held, its panel of level bars and live words over the Library |
+| `-HoldFnTab summary\|transcript` | the Recording screen's tab (by default Summary only when there is one or it is being written) |
+| `-HoldFnSearch <terms>` | the Library filtered by a search (the field itself stays hidden until pulled down, as iOS does) |
 | `-appearance light\|dark\|system` | Settings › Appearance itself (the `appearance` key) |
 | `-HoldFnRenderWidgets YES` | Debug: the control, every Live Activity state and the marks, light and dark, as PNGs in `Documents/WidgetGallery` |
 
@@ -68,11 +71,27 @@ open "$(xcrun simctl get_app_container "iPhone 17" com.holdfn.HoldFn data)/Docum
 In Xcode, the shared scheme has these under Run › Arguments, switched off.
 `xcrun simctl ui "iPhone 17" appearance dark` switches the system's appearance.
 
-**State of the app:** the engine is in place and runs at launch and every
-foreground; the screens are not: the Library still shows only its empty state,
-the capture bar opens stub sheets, and every other screen is `StubView`, which
-names the fixture it was launched with. The control's intent does nothing yet;
-the Live Activity views have no Stop; the share extension only says Done.
+**State of the app:** every screen of §5 is built on the engine: the
+Library, Capture (tap, touch and hold), Record a Conversation, a Recording,
+Settings with Recently Deleted, onboarding (shown until the microphone has
+been asked for). Not yet: the Call Lab (Settings › About, `--lab` builds), the
+control's intent (does nothing), the Live Activity's Stop, the share
+extension (only says Done).
+
+To screenshot every state, light and dark (`en_DE` gives the owner's 24-hour
+times):
+
+```sh
+for f in starting cantStart recording noLivePreview stoppedByCall stoppedByOtherApp noInput lowSpace spaceStop limit micDenied \
+         saving waitingForModel waitingToTranscribe transcribing summarising ready noSpeech transcribeFailed noAI summaryFailed \
+         recovered recentlyDeleted empty library onboarding; do
+  for a in light dark; do
+    xcrun simctl terminate "iPhone 17" com.holdfn.HoldFn; xcrun simctl ui "iPhone 17" appearance $a
+    xcrun simctl launch "iPhone 17" com.holdfn.HoldFn -AppleLocale en_DE -appearance $a -HoldFnFixture $f   # add -HoldFnScreen recording for §5.7
+    sleep 3; xcrun simctl io "iPhone 17" screenshot $f-$a.png
+  done
+done
+```
 
 ## The engine (§8.2, §7)
 
@@ -119,7 +138,7 @@ Mac that gives the Simulator no microphone, CoreAudio aborts there.
 **Fixtures** (`App/Fixtures.swift`) are real folders in `Caches/Fixture`, read
 through the store: every fixture but `empty` and `onboarding` has the same
 five recordings; a §5.7 state adds the newest one in that state (the one
-`-HoldFnScreen recording` should open); a §5.3 state sets `capture`.
+`-HoldFnScreen recording` opens); a §5.3 state sets `capture`.
 
 ## The mark and the icon
 

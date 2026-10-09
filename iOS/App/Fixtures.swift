@@ -13,6 +13,8 @@ extension Engine {
         let engine = Engine(base: base, isFixture: true)
         var models: [Language: SpeechModel.Status] = [.german: .downloaded, .english: .downloaded]
         guard fixture != .empty, fixture != .onboarding else {
+            // Onboarding with its Download button.
+            if fixture == .onboarding { models = [.german: .notDownloaded, .english: .notDownloaded] }
             engine.showFixture(capture: nil, models: models)
             return engine
         }
@@ -38,6 +40,13 @@ extension Engine {
             case .noLivePreview: c.noLivePreview = true; c.live = .init()
             case .noInput: c.noInput = true; c.levels = Array(repeating: 0, count: 6)
             case .lowSpace: c.minutesLeft = 23
+            // With `-HoldFnScreen consent`: a conversation 3 seconds in, the consent sheet
+            // turned into the Capture sheet, asking for the yes (§4).
+            case .recording where Launch.screen == .consent:
+                c.kind = .conversation
+                c.consent = .init(confirmedAt: now.addingTimeInterval(-5), language: Ask.sie.rawValue, wording: Ask.sie.question)
+                c.phase = .recording(since: now.addingTimeInterval(-3))
+                c.live = .init(finalized: "", volatile: "Ja, das ist in Ordnung")
             default: break
             }
             capture = c
