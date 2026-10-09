@@ -69,6 +69,15 @@ struct Run: ParsableCommand {
     var noRecall: Bool = false
 
     func run() throws {
+        // HoldFn is this app under its new name. Once it is installed, parrot
+        // steps aside so two apps never answer the same Fn key. Exit 0 is the
+        // one the LaunchAgent's KeepAlive does not restart; nothing is removed,
+        // so without HoldFn parrot starts as before.
+        if HoldFnNotice.isInstalled {
+            FileHandle.standardError.write(Data(
+                "HoldFn is installed at \(HoldFnNotice.installedApp.path) — parrot is not starting\n".utf8))
+            return
+        }
         // Synchronous entry on purpose — see RunBlocking.swift. assumeIsolated
         // promotes the fact that ArgumentParser called us on the main thread
         // into the type system, so the AppKit setup below is cleanly isolated

@@ -10,6 +10,15 @@ enum HoldFnNotice {
     /// that later stops being the current one.
     static let downloadPage = URL(string: "https://github.com/weidhaus/downloads/releases?q=holdfn")!
 
+    /// Where HoldFn installs itself, and where its disk image puts it.
+    static let installedApp = URL(fileURLWithPath: "/Applications/holdfn.app")
+
+    /// HoldFn takes parrot's settings on its first launch and listens on the
+    /// same Fn key, so once it is installed parrot should not start beside it.
+    static var isInstalled: Bool {
+        Bundle(url: installedApp)?.bundleIdentifier == "com.holdfn.HoldFn"
+    }
+
     /// Once, ever. A notification is a moment; the menu item stays. Kept in
     /// parrot's own defaults rather than the settings file HoldFn moves.
     static func postOnce() {
@@ -20,7 +29,7 @@ enum HoldFnNotice {
             title: "parrot is now HoldFn",
             body: "This is the last parrot update. Choose “HoldFn replaces parrot — Download…” "
                 + "in the parrot menu. HoldFn brings your settings along; macOS asks for "
-                + "Microphone, Accessibility and Input Monitoring again. Then turn off "
-                + "“Open Parrot at login” in parrot's Settings and quit parrot.")
+                + "Microphone, Accessibility and Input Monitoring again. Once HoldFn is in "
+                + "Applications, quit parrot; it no longer starts.")
     }
 }
