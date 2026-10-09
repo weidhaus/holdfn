@@ -339,10 +339,18 @@ struct Install: ParsableCommand {
     /// certificate, the same split as the timestamp — keep identifier alone:
     /// ad-hoc has no certificate to pin, and both need grants that survive a
     /// rebuild.
+    ///
+    /// The real-certificate form is codesign's own Developer ID requirement,
+    /// the one the nested Sparkle code gets by default: the two marker fields
+    /// keep out the team's Apple Development certificates, which also carry
+    /// our OU and are far easier to come by than the Developer ID key.
     static func designatedRequirement(identity: String) -> String {
         let pinned = "designated => identifier \"\(label)\""
         guard usesTimestamp(identity: identity) else { return pinned }
-        return pinned + " and anchor apple generic and certificate leaf[subject.OU] = \"\(teamID)\""
+        return pinned + " and anchor apple generic"
+            + " and certificate 1[field.1.2.840.113635.100.6.2.6] exists"
+            + " and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
+            + " and certificate leaf[subject.OU] = \"\(teamID)\""
     }
 
     /// Install the wrapper the LaunchAgent runs, signed for this machine.
