@@ -49,6 +49,10 @@ final class HotkeyMonitor {
     /// choice is a settings window nobody gets through.
     var onCapture: ((Hotkey) -> Void)?
 
+    /// Called when the latch locks a take open. Not an `Event`: callers still
+    /// see only start and stop, and this is for the menu bar to show it.
+    var onLock: (() -> Void)?
+
     fileprivate let debug: Bool
     private var onEvent: ((Event) -> Void)?
     fileprivate var tap: CFMachPort?
@@ -161,6 +165,7 @@ final class HotkeyMonitor {
             return
         }
 
+        let wasLocked = isLocked
         let emitted = Self.step(
             state: &state,
             hotkey: hotkey,
@@ -168,6 +173,7 @@ final class HotkeyMonitor {
             keyCode: event.getIntegerValueField(.keyboardEventKeycode),
             flags: event.flags)
         if let emitted { onEvent?(emitted) }
+        if isLocked, !wasLocked { onLock?() }
     }
 
     /// The whole hotkey decision, as a pure function of (previous state, key

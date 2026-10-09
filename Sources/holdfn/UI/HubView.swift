@@ -60,13 +60,9 @@ struct HubView: View {
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: Studio.Space.s) {
-                if let bird = MenuBarController.holdfnImage() {
-                    Image(nsImage: bird)
-                        .renderingMode(.template)
-                        .resizable()
-                        .frame(width: 22, height: 22)
-                        .foregroundStyle(Studio.accentInk)
-                }
+                // The lockup: the icon tile, then the name (Branding/brand.md).
+                Image(nsImage: BrandMark.iconImage(points: 32))
+                    .accessibilityHidden(true)
                 Text("HoldFn")
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(Studio.textPrimary)

@@ -70,9 +70,10 @@ already the key itself.
 
 ## The menu bar
 
-The feather icon is the whole UI. It shows state at a glance — idle with your
-current key named, `● recording`, `transcribing…` — and its menu changes the
-settings you actually reach for:
+The menu-bar glyph, two lines and a caret, is the whole UI. Its shape shows
+the state at a glance ([Branding/brand.md](Branding/brand.md)), its menu names
+it — idle with your current key named, `● recording`, `transcribing…` — and
+changes the settings you actually reach for:
 
 - **Push-to-talk key** — any of the six, applied immediately
 - **Microphone** — system default or a specific device, re-enumerated each time
