@@ -418,12 +418,11 @@ struct Install: ParsableCommand {
         info["CFBundleExecutable"] = "holdfn"
         info["CFBundlePackageType"] = "APPL"
         info["LSUIElement"] = true
-        // Drawn from BrandMark, as the menu bar is, so there is still no
-        // resource to ship alongside the binary. Without it the .app wears the
-        // blank placeholder document icon.
-        if let icon = AppIcon.write(into: resources) {
-            info["CFBundleIconFile"] = icon
-        }
+        // holdfn.icns is drawn from BrandMark, as the menu bar is, so a bare
+        // binary still needs no resource beside it. A build in a checkout adds
+        // the Icon Composer icon, compiled into Assets.car. Without either the
+        // .app wears the blank placeholder document icon.
+        AppIcon.add(to: &info, resources: resources, binary: binary)
 
         let plist = try PropertyListSerialization.data(
             fromPropertyList: info,

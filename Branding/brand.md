@@ -100,8 +100,8 @@ shape and weight.
 
 - `mark.svg`: the flat mark in one colour (`currentColor`).
 - `logo.svg`: the two-colour flat mark for web pages, on its own. Lines graphite in light mode and silver in dark mode; the caret `#3A78D6` on light and `#5E9BF5` on dark.
-- `HoldFn.icon`: the Icon Composer document. `icon.json` holds the graphite gradient fill and two glass layers, `Assets/lines.svg` and `Assets/caret.svg`, so the glass treats the caret as its own piece. It compiles with `actool` (absolute input path, `--app-icon HoldFn`, deployment target 14.0) into an `Assets.car` with the layered icon and its flattened sizes. The app does not ship it yet: `holdfn install` and `holdfn bundle` build the .app from the bare binary, with no resources and no Xcode on the customer's Mac, so the bundle's icon is `holdfn.icns`, drawn at install time.
-- `AppIcon.icns`: every macOS size, 16 px from the pixel redraw. `AppIcon.write` draws the same icon into the installed app's `holdfn.icns` (`CFBundleIconFile`) from the same code.
+- `HoldFn.icon`: the Icon Composer document. `icon.json` holds the graphite gradient fill and two glass layers, `Assets/lines.svg` and `Assets/caret.svg`, so the glass treats the caret as its own piece. It compiles with `actool` (absolute input path, `--app-icon HoldFn`, deployment target 14.0) into an `Assets.car` with the layered icon and its flattened sizes. `holdfn bundle` and `holdfn install` do this themselves when the binary was built in this checkout and Xcode's `actool` is there (`AppIcon.add`): the bundle gets `Contents/Resources/Assets.car` and `CFBundleIconName` `HoldFn`, as Chronato's `build-app.sh` does, so the released app carries it. A copy built anywhere else, or without `actool`, gets only `holdfn.icns`, and `holdfn bundle` says so.
+- `AppIcon.icns`: every macOS size, 16 px from the pixel redraw. `AppIcon.write` draws the same icon into the bundle's `holdfn.icns` (`CFBundleIconFile`) from the same code: the fallback for a bundle without `Assets.car`.
 - `logo-1024.png`: the macOS icon at 1024 px, for presentations and the README.
 - `brand-board.png`: this page's board.
 
