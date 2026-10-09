@@ -1,6 +1,10 @@
-# HoldFn
+<p align="center">
+  <img src="Branding/logo-1024.png" width="128" alt="HoldFn app icon: two white lines of text on a dark graphite tile, the lower one half as long, with an ocean-blue caret just after it">
+</p>
 
-A minimal macOS dictation daemon. Push-to-talk, on-device transcription, text inserted at the cursor.
+<h1 align="center">HoldFn</h1>
+
+<p align="center">A minimal macOS dictation daemon. Push-to-talk, on-device transcription, text inserted at the cursor.</p>
 
 Sibling of [Meetfacts](https://github.com/El-Patronum/quill).
 
@@ -273,6 +277,12 @@ swift build -c release
 .build/release/holdfn --help
 ```
 
+`make icon` redraws `Branding/` from the mark's one geometry
+([Branding/brand.md](Branding/brand.md)). A bundle built from here
+(`holdfn bundle`, `holdfn install`) also compiles `Branding/HoldFn.icon` into
+its `Assets.car` when Xcode's `actool` is present; otherwise it carries only
+the generated `holdfn.icns`, and `bundle` says so.
+
 CI (`.github/workflows/check.yml`) runs two gates, both runnable locally:
 
 ```sh
@@ -312,3 +322,4 @@ Licence. It stays MIT: anyone may fork from that commit under those terms.
 
 Third-party code licences are in [NOTICE](NOTICE). Model weight terms — and
 what CC-BY-4.0 obliges us to credit — are in [MODELS.md](MODELS.md).
+Brand assets and rules are in [Branding/](Branding/brand.md).
