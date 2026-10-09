@@ -1,5 +1,7 @@
 import ArgumentParser
+import CryptoKit
 import Foundation
+import Security
 
 /// Manage parrot's LaunchAgent so the daemon starts at login.
 ///
@@ -260,9 +262,37 @@ struct Install: ParsableCommand {
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         task.waitUntilExit()
         let text = String(data: data, encoding: .utf8) ?? ""
-        return try chooseDeveloperID(
-            developerIDs(in: text),
-            override: ProcessInfo.processInfo.environment["DEVELOPER_ID_SHA1"])
+        let ids = developerIDs(in: text)
+        let override = ProcessInfo.processInfo.environment["DEVELOPER_ID_SHA1"] ?? ""
+        let id = try chooseDeveloperID(ids, override: override, notBefore: certificateNotBefore)
+        if let id, ids.count > 1, override.isEmpty {
+            let note = "  using the newest of \(ids.count) Developer ID identities: \(id.name) (\(id.sha1))"
+                + " (set DEVELOPER_ID_SHA1 to choose another)\n"
+            FileHandle.standardError.write(Data(note.utf8))
+        }
+        return id
+    }
+
+    /// notBefore of the keychain certificate with this SHA-1, nil when it
+    /// cannot be read. Reads the keychain, never changes it.
+    static func certificateNotBefore(sha1: String) -> Date? {
+        let query: [CFString: Any] = [
+            kSecClass: kSecClassCertificate, kSecMatchLimit: kSecMatchLimitAll, kSecReturnRef: true,
+        ]
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+            let certs = result as? [SecCertificate],
+            let cert = certs.first(where: {
+                Insecure.SHA1.hash(data: SecCertificateCopyData($0) as Data)
+                    .map { String(format: "%02X", $0) }.joined() == sha1
+            })
+        else { return nil }
+        let oid = kSecOIDX509V1ValidityNotBefore as String
+        guard let values = SecCertificateCopyValues(cert, [oid] as CFArray, nil) as? [String: Any],
+            let field = values[oid] as? [String: Any],
+            let seconds = field[kSecPropertyKeyValue as String] as? Double
+        else { return nil }
+        return Date(timeIntervalSinceReferenceDate: seconds)
     }
 
     /// This team's Developer ID Application identities in `security
@@ -274,8 +304,10 @@ struct Install: ParsableCommand {
     static func developerIDs(in text: String) -> [(sha1: String, name: String)] {
         var found: [(sha1: String, name: String)] = []
         for line in text.split(separator: "\n") {
-            // `  1) <SHA-1> "<name>"` — the name sits between the quotes.
-            guard let open = line.firstIndex(of: "\""),
+            // `  1) <SHA-1> "<name>"` — the name sits between the quotes, and
+            // the line ends at the closing one, so an identity flagged invalid
+            // (a trailing "(CSSMERR_…)") never qualifies.
+            guard line.hasSuffix("\""), let open = line.firstIndex(of: "\""),
                 let close = line.lastIndex(of: "\""), open < close,
                 let hash = line[..<open].split(separator: " ").last
             else { continue }
@@ -292,10 +324,14 @@ struct Install: ParsableCommand {
 
     /// One identity, or a reason to stop. Signing by name would let codesign
     /// pick between two certificates on its own; this makes the choice
-    /// explicit instead. `DEVELOPER_ID_SHA1` settles it when there are
-    /// several, and must name one of them when set.
+    /// explicit instead. Several are all this team's (a renewal, a new name),
+    /// so the newest certificate (latest notBefore) wins; when their dates
+    /// cannot tell them apart (one unreadable, or two the same) it stops
+    /// rather than guess. `DEVELOPER_ID_SHA1` overrides, and must name one of
+    /// them when set.
     static func chooseDeveloperID(
-        _ ids: [(sha1: String, name: String)], override: String?
+        _ ids: [(sha1: String, name: String)], override: String?,
+        notBefore: (_ sha1: String) -> Date?
     ) throws -> (sha1: String, name: String)? {
         let listing = ids.map { "  \($0.sha1)  \($0.name)" }.joined(separator: "\n")
         if let override, !override.isEmpty {
@@ -308,14 +344,20 @@ struct Install: ParsableCommand {
             }
             return id
         }
-        guard ids.count <= 1 else {
+        guard ids.count > 1 else { return ids.first }
+        // An unreadable date might be the newest, so it stops like a tie.
+        let dates = ids.map { notBefore($0.sha1) }
+        guard !dates.contains(nil), let newest = dates.compactMap({ $0 }).max(),
+            dates.filter({ $0 == newest }).count == 1,
+            let index = dates.firstIndex(of: newest)
+        else {
             throw SigningIdentityError(description: """
-                \(ids.count) different Developer ID Application identities for team \
-                \(teamID) — set DEVELOPER_ID_SHA1 to the one to sign with:
+                \(ids.count) Developer ID Application identities for team \(teamID) and their \
+                dates do not tell them apart — set DEVELOPER_ID_SHA1 to the one to sign with:
                 \(listing)
                 """)
         }
-        return ids.first
+        return ids[index]
     }
 
     struct SigningIdentityError: Error, CustomStringConvertible {
