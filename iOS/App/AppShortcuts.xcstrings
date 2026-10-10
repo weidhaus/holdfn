@@ -1,0 +1,26 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "Record with ${applicationName}" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aufnahme mit ${applicationName} starten"
+          }
+        }
+      }
+    },
+    "Stop recording in ${applicationName}" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aufnahme in ${applicationName} beenden"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

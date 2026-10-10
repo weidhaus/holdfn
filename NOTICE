@@ -1,4 +1,4 @@
-parrot
+HoldFn
 Copyright (c) Andrew Jones and John WH Schneider
 
 This product includes third-party software. Each component below is used under
@@ -81,7 +81,7 @@ Vendored components requiring separate attribution
 Model weights
 --------------------------------------------------------------------------------
 
-  parrot does not redistribute model weights. Whisper and Parakeet models are
+  HoldFn does not redistribute model weights. Whisper and Parakeet models are
   downloaded by the user, on first use, directly from Hugging Face. Their
   licence terms are set by their publishers and are not covered by this file.
   See MODELS.md.

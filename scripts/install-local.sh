@@ -12,7 +12,10 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-NAME="$(basename "$REPO")"
+# Stated, not derived from the directory name: the product is HoldFn but the
+# checkout is still `parrot`, because renaming the GitHub repository is a
+# separate decision. Everything below keys off this, not off the folder.
+NAME="holdfn"
 BIN="$REPO/.build/release/$NAME"
 # ~/.local/bin, not /usr/local/bin. The CLI is a developer convenience — the
 # app bundle is the product, and the daemon runs that. /usr/local/bin is
@@ -20,20 +23,22 @@ BIN="$REPO/.build/release/$NAME"
 # maintain a copy nothing depended on.
 DEST="$HOME/.local/bin/$NAME"
 STALE="/usr/local/bin/$NAME"
-LABEL="com.patronum.$NAME"
+LABEL="com.holdfn.HoldFn"
 APP="/Applications/$NAME.app"
 # Installs before the move put the wrapper here. `install` relocates it
 # and deletes this one; the check below has to look in both places so a
 # machine mid-move still gets its wrapper refreshed.
 LEGACY_APP="$HOME/Applications/$NAME.app"
-FORMER_LABEL="com.digimata.$NAME"
+# Labels this app has shipped under. Both have to be booted out, or an old
+# job keeps a stale binary running beside the new one.
+FORMER_LABELS=(com.digimata.parrot com.patronum.parrot)
 
 bold() { printf '\033[1m%s\033[0m\n' "$1"; }
 dim()  { printf '\033[2m%s\033[0m\n' "$1"; }
 red()  { printf '\033[31m%s\033[0m\n' "$1" >&2; }
 
 bold "→ building $NAME"
-(cd "$REPO" && swift build -c release)
+(cd "$REPO" && swift build -c release --arch arm64)
 [ -x "$BIN" ] || { red "no binary at $BIN"; exit 1; }
 
 # Sign before installing, if an identity exists.
@@ -47,30 +52,38 @@ bold "→ building $NAME"
 # A Developer ID is preferred (it also satisfies Gatekeeper for distribution).
 # Failing that, a self-signed code-signing certificate works just as well for
 # this purpose: see the hint below for creating one.
-# `|| true` is load bearing: with no Developer ID, grep matches nothing and
-# exits 1, and under `set -e` with pipefail a failing command substitution in
-# an assignment kills the script — silently, right after the build.
-IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null \
-    | grep 'Developer ID Application' | head -1 | sed 's/.*"\(.*\)"/\1/' || true)"
+#
+# Same rule as Install.developerIDIdentity(), in scripts/lib/identity.sh: this
+# team's Developer ID Application identities, one per SHA-1 (the same
+# certificate in the login and the System keychain is listed twice), signed by
+# SHA-1 because a name can match more than one certificate. Several different
+# ones: the newest certificate wins, unless DEVELOPER_ID_SHA1 names one.
+source "$REPO/scripts/lib/identity.sh"
+TEAM="$TEAM_ID"
+DEVID="$(developer_id < <(security find-identity -v -p codesigning 2>/dev/null))" || exit 1
+IDENTITY="${DEVID%% *}"
 if [ -z "$IDENTITY" ]; then
     # Deliberately not `find-identity -v`: a self-signed certificate reports
     # CSSMERR_TP_NOT_TRUSTED and is filtered out by -v, yet codesign signs with
     # it perfectly well. Trust matters for Gatekeeper verification, not for
     # signing — and stable identity is all we need to keep TCC grants.
-    if security find-certificate -c "parrot-dev" >/dev/null 2>&1; then
-        IDENTITY="parrot-dev"
+    if security find-certificate -c "holdfn-dev" >/dev/null 2>&1; then
+        IDENTITY="holdfn-dev"
     fi
 fi
 
 if [ -n "$IDENTITY" ]; then
-    bold "→ signing as $IDENTITY"
+    WHO="$IDENTITY"
+    [ "$IDENTITY" = holdfn-dev ] || WHO="${DEVID#* } ($IDENTITY)"
+    bold "→ signing as $WHO"
     # --timestamp needs Apple's timestamp authority, which a self-signed
     # identity has no business contacting; it matters only for notarization.
     TS="--timestamp"
-    case "$IDENTITY" in *-dev) TS="--timestamp=none" ;; esac
+    REQ="designated => identifier \"$LABEL\" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$TEAM\""
+    case "$IDENTITY" in *-dev) TS="--timestamp=none"; REQ="designated => identifier \"$LABEL\"" ;; esac
     # Pin the identifier and the designated requirement to match the .app
-    # wrapper exactly. TCC matches on the whole requirement, so a wrapper
-    # pinned to the identifier and a bare binary pinned to identifier + cert
+    # wrapper exactly (Install.designatedRequirement). TCC matches on the whole
+    # requirement, so a wrapper and a bare binary with different requirements
     # are two different apps as far as Privacy is concerned — you grant one and
     # the other, the one that actually runs, stays blocked.
     # No --options runtime here, deliberately. The hardened runtime turns on
@@ -82,14 +95,14 @@ if [ -n "$IDENTITY" ]; then
     # directory, never distributed.
     codesign --force $TS \
         --identifier "$LABEL" \
-        --requirements "=designated => identifier \"$LABEL\"" \
+        --requirements "=$REQ" \
         --sign "$IDENTITY" "$BIN" 2>&1 | sed 's/^/  /' || true
     codesign --verify --verbose=1 "$BIN" 2>&1 | sed 's/^/  /' || true
 else
     dim "  not signed — Privacy grants will reset on every rebuild."
     dim "  Fix once with a self-signed certificate:"
     dim "    Keychain Access → Certificate Assistant → Create a Certificate…"
-    dim "    name it \"parrot-dev\", type \"Code Signing\", self-signed"
+    dim "    name it \"holdfn-dev\", type \"Code Signing\", self-signed"
 fi
 
 # A running agent keeps executing the old code from memory until restarted —
@@ -97,21 +110,23 @@ fi
 # in /usr/local/bin therefore does NOT change what the daemon executes: without
 # rebuilding the wrapper, a restart just relaunches the old code and the
 # install silently has no effect on the running app.
-if launchctl print "gui/$UID/$FORMER_LABEL" >/dev/null 2>&1; then
-    bold "→ retiring $FORMER_LABEL"
-    launchctl bootout "gui/$UID/$FORMER_LABEL" >/dev/null 2>&1 || true
-fi
-# Remove the plist whether or not the job was loaded: an unloaded orphan is
-# still read at the next login, quietly resurrecting the old label.
-if [ -f "$HOME/Library/LaunchAgents/$FORMER_LABEL.plist" ]; then
-    dim "  removing stale $FORMER_LABEL.plist"
-    rm -f "$HOME/Library/LaunchAgents/$FORMER_LABEL.plist"
-fi
+for FORMER_LABEL in "${FORMER_LABELS[@]}"; do
+    if launchctl print "gui/$UID/$FORMER_LABEL" >/dev/null 2>&1; then
+        bold "→ retiring $FORMER_LABEL"
+        launchctl bootout "gui/$UID/$FORMER_LABEL" >/dev/null 2>&1 || true
+    fi
+    # Remove the plist whether or not the job was loaded: an unloaded orphan is
+    # still read at the next login, quietly resurrecting the old label.
+    if [ -f "$HOME/Library/LaunchAgents/$FORMER_LABEL.plist" ]; then
+        dim "  removing stale $FORMER_LABEL.plist"
+        rm -f "$HOME/Library/LaunchAgents/$FORMER_LABEL.plist"
+    fi
+done
 
 # The .app is the only binary now: the daemon runs it and $DEST links to it,
 # so it is built unconditionally rather than only when one already exists.
 # Quit a copy started from Finder before bootstrapping the agent, or both run
-# at once: two menu-bar icons, and for quill two CoreAudio process taps the
+# at once: two menu-bar icons, and for meetfacts two CoreAudio process taps the
 # moment either records. `osascript ... quit` rather than kill, so a recording
 # in progress is finalized instead of truncated.
 if pgrep -f "$APP/Contents/MacOS/$NAME" >/dev/null 2>&1; then

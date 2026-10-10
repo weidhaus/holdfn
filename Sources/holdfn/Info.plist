@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>HoldFn</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.holdfn.HoldFn</string>
+	<key>CFBundleName</key>
+	<string>HoldFn</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.2.0</string>
+	<key>CFBundleVersion</key>
+	<string>11</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>26.0</string>
+	<key>NSInputMonitoringUsageDescription</key>
+	<string>HoldFn watches for the push-to-talk key so dictation can start while you work in another app. It reads no other keystrokes, and nothing leaves this Mac.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>HoldFn records your microphone while you hold the push-to-talk key so it can transcribe your dictation. Audio never leaves this Mac.</string>
+	<key>SUFeedURL</key>
+	<string>https://raw.githubusercontent.com/weidhaus/downloads/main/holdfn/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>ZuERCJRtOHNR5I6hBPDQNaJ4yRJeqMMcFw6cTqiZ7qU=</string>
+	<key>SUScheduledCheckInterval</key>
+	<integer>86400</integer>
+</dict>
+</plist>

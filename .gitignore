@@ -16,3 +16,8 @@ CLAUDE.md
 .commitmsg
 .vscode/
 dist/
+
+# Secret material that must never be committed (see WEI-82)
+sparkle-private-key.txt
+*-private-key.txt
+*licence-key*.txt
