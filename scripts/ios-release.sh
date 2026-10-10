@@ -80,6 +80,10 @@ check_archive() {
     if [[ $LAB == 0 ]] && strings "$app/HoldFn" | grep -qE "Call Lab|Share Log and Audio"; then
         echo "✗ the Call Lab is in a build without --lab" >&2; fail=1
     fi
+    # App Store Connect rejects intent and shortcut metadata that says "Siri" (ITMS-90626).
+    if grep -rqi siri "$app/Metadata.appintents" "$widgets/Metadata.appintents" 2>/dev/null; then
+        echo "✗ App Intents metadata mentions Siri (ITMS-90626)" >&2; fail=1
+    fi
     for bundle in "$app" "$widgets"; do
         [[ -f "$bundle/PrivacyInfo.xcprivacy" ]] || { echo "✗ no PrivacyInfo.xcprivacy in ${bundle##*/}" >&2; fail=1; }
     done

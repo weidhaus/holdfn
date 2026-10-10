@@ -21,7 +21,7 @@ extension Language: AppEnum {
 /// Start Recording (§6.4): a note in the given language, else Settings'.
 struct StartRecordingIntent: AudioRecordingIntent, LiveActivityIntent {
     static let title: LocalizedStringResource = "Start Recording"
-    static var description: IntentDescription { "Starts a HoldFn recording. Stop it from the Live Activity, the control or Siri." }
+    static var description: IntentDescription { "Starts a HoldFn recording. Stop it from the Live Activity or the control." }
     /// In the background with a Live Activity; HoldFn opens when it can't record there (§6.2).
     static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
 
