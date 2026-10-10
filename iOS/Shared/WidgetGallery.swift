@@ -16,7 +16,7 @@ enum WidgetGallery {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let started = Date(timeIntervalSinceNow: -192)
         let recording = RecordingActivityAttributes.ContentState(
-            phase: .recording, started: started, language: .german, input: "iPhone Microphone")
+            phase: .recording, started: started, input: "iPhone Microphone")
 
         for scheme in [ColorScheme.light, .dark] {
             let suffix = scheme == .light ? "light" : "dark"

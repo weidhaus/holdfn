@@ -16,7 +16,11 @@ struct HoldFnApp: App {
     /// engine's logic checks, printed, then the app exits.
     private static func makeEngine() -> Engine {
         #if DEBUG
-        if UserDefaults.standard.bool(forKey: "HoldFnSelfTest") { SelfTest.runAndExit() }
+        // A fixture engine meanwhile: the real one would start on what waits, the download too.
+        if UserDefaults.standard.bool(forKey: "HoldFnSelfTest") {
+            SelfTest.runAndExit()
+            return .fixture(.empty)
+        }
         #endif
         if let fixture = Launch.fixture { return .fixture(fixture) }
         // The one intents act on: an intent may have made it before the app's first scene.
@@ -141,6 +145,7 @@ struct RootView: View {
 ///     -HoldFnScreen recording|consent|settings  opens that screen over the Library
 ///     -HoldFnScreen hold                        the record button held (with a §5.3 fixture)
 ///     -HoldFnScreen lab                         Settings › Call Lab (lab builds only)
+///     -HoldFnScreen acknowledgements            Settings › About › Acknowledgements
 ///     -HoldFnTab summary|transcript             the Recording screen's tab
 ///     -HoldFnSearch <terms>                     the Library searching
 ///     -appearance light|dark|system             Settings › Appearance itself
@@ -154,6 +159,8 @@ enum Launch {
         case recording, consent, settings, hold
         /// Settings › Call Lab, in builds with CALL_LAB.
         case lab
+        /// Settings › About › Acknowledgements.
+        case acknowledgements
     }
 
     /// §5.3's states open the Capture sheet by themselves, from the engine's capture.
@@ -162,7 +169,7 @@ enum Launch {
         // With the consent step off (`Ask.isEnabled`), the conversation fixture
         // shows the Capture sheet, as the Conversation button does.
         case .consent: (Ask.isEnabled || fixture != .recording) ? .consent : nil
-        case .settings, .lab: .settings
+        case .settings, .lab, .acknowledgements: .settings
         case .recording, .hold, nil: nil
         }
     }
@@ -175,7 +182,8 @@ enum Fixture: String, CaseIterable {
     case starting, cantStart, recording, noLivePreview, stoppedByCall, stoppedByOtherApp, noInput, lowSpace, spaceStop, limit
     case micDenied
     // §5.7 States: the Library row's state line; with `-HoldFnScreen recording`, the Recording screen
-    case saving, waitingForModel, waitingToTranscribe, transcribing, summarising, ready, noSpeech, transcribeFailed, noAI
+    case saving, waitingForModel, waitingForWiFi, waitingToTranscribe, transcribing, separatingSpeakers, summarising, ready, noSpeech
+    case transcribeFailed, noAI
     case summaryFailed, recovered, recentlyDeleted
     case empty, library, onboarding
 }

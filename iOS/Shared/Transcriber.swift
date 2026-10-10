@@ -5,9 +5,10 @@ import os
 
 let transcriberLog = Logger(subsystem: "com.holdfn.HoldFn", category: "transcriber")
 
-/// Speech to text on the iPhone (§8.2): `SpeechAnalyzer` with
-/// `SpeechTranscriber` for the recording's locale, the model through
-/// `AssetInventory`. Not in the Simulator (`isAvailable` is false there).
+/// Apple's speech to text on the iPhone (§8.2), the live preview and
+/// Parakeet's fallback: `SpeechAnalyzer` with `SpeechTranscriber` for the
+/// recording's locale, the model through `AssetInventory`. Not in the
+/// Simulator (`isAvailable` is false there).
 enum Transcriber {
     enum Failure: LocalizedError {
         case unavailable, unsupported(Language), modelMissing(Language)
@@ -86,13 +87,16 @@ enum Transcriber {
     static func ms(_ time: CMTime) -> Int { time.isNumeric ? Int((time.seconds * 1000).rounded()) : 0 }
 }
 
-/// The speech model per language (§5.5): kept in system storage, downloaded once.
+/// Apple's speech model per language (§5.5): kept in system storage,
+/// downloaded once. Its statuses are Parakeet's too.
 enum SpeechModel {
     enum Status: Equatable, Sendable {
         /// No SpeechTranscriber on this device (the Simulator), or not this language.
         case unavailable
         case notDownloaded
         case downloading(Double)
+        /// Parakeet's first load after its download (§5.5).
+        case preparing
         case downloaded
     }
 
