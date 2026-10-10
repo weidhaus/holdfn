@@ -28,7 +28,7 @@ enum AppIcon {
     static func add(to info: inout [String: Any], resources: URL, binary: String) {
         if let icns = write(into: resources) { info["CFBundleIconFile"] = icns }
         guard let document = layeredSource(binary: binary) else { return }
-        let minimum = info["LSMinimumSystemVersion"] as? String ?? "14.0"
+        let minimum = info["LSMinimumSystemVersion"] as? String ?? "26.0"
         if let name = compile(document, into: resources, minimum: minimum) { info["CFBundleIconName"] = name }
     }
 

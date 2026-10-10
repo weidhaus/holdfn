@@ -1182,7 +1182,7 @@ struct SelfTest: ParsableCommand {
         try? fm.removeItem(at: resources)
         try fm.createDirectory(at: resources, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: resources) }
-        var info: [String: Any] = ["LSMinimumSystemVersion": "14.0"]
+        var info: [String: Any] = ["LSMinimumSystemVersion": "26.0"]
         AppIcon.add(to: &info, resources: resources, binary: "/Applications/holdfn.app/Contents/MacOS/holdfn")
         c.expect(info["CFBundleIconFile"] as? String, "holdfn.icns", "the Info.plist names the icon drawn from BrandMark")
         c.expect(fm.fileExists(atPath: resources.appendingPathComponent("holdfn.icns").path), true, "and it is there")
