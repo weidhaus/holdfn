@@ -52,6 +52,18 @@ final class TakeSession {
     /// be told once, loudly, instead of watching nothing appear.
     private var silentStreak = 0
 
+    /// Which take the menu bar and overlay belong to. A transcription outlives
+    /// its take — hold the key again while the last one is still transcribing —
+    /// so a completion may only put them back to idle if no take has begun
+    /// since. Nonisolated, so `selftest` can drive it.
+    struct Generation {
+        private(set) var current = 0
+        mutating func advance() { current += 1 }
+        func isCurrent(_ take: Int) -> Bool { take == current }
+    }
+
+    private var generation = Generation()
+
     init(
         capture: AudioCapture,
         transcribers: TranscriberHolder,
@@ -81,6 +93,7 @@ final class TakeSession {
         do {
             pressBegan = Date()
             try capture.start()
+            generation.advance()
             FileHandle.standardError.write(Data("● recording\n".utf8))
             overlay?.show(.recording)
             menuBar.setRecording(true)
@@ -198,6 +211,7 @@ final class TakeSession {
 
     /// Transcribe, then put the text where this run was asked to put it.
     private func transcribe(_ samples: [Float]) {
+        let take = generation.current
         Task {
             let started = Date()
             do {
@@ -222,12 +236,14 @@ final class TakeSession {
                                 .utf8))
                     }
                     TextInjector.inject(text)
+                    guard generation.isCurrent(take) else { return }
                     overlay?.hide()
                     menuBar.setRecording(false)
                 }
             } catch {
                 FileHandle.standardError.write(Data("transcription failed: \(error)\n".utf8))
                 await MainActor.run {
+                    guard generation.isCurrent(take) else { return }
                     overlay?.hide()
                     menuBar.setRecording(false)
                 }
