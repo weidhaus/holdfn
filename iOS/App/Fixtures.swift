@@ -13,6 +13,7 @@ extension Engine {
         let engine = Engine(base: base, isFixture: true)
         var models: [Language: SpeechModel.Status] = [.german: .downloaded, .english: .downloaded]
         var parakeet = SpeechModel.Status.downloaded
+        var waitsForWiFi = false
         guard fixture != .empty, fixture != .onboarding else {
             // Onboarding with its Download button.
             if fixture == .onboarding {
@@ -81,6 +82,12 @@ extension Engine {
             writer.write(minutesAgo: 1, seconds: 192)
             models = [.german: .notDownloaded, .english: .notDownloaded]
             parakeet = .downloading(0.4)
+        // An automatic download waiting for Wi-Fi (D17); with `-HoldFnScreen settings`, Parakeet's row.
+        case .waitingForWiFi:
+            writer.write(minutesAgo: 1, seconds: 192)
+            models = [.german: .notDownloaded, .english: .notDownloaded]
+            parakeet = .notDownloaded
+            waitsForWiFi = true
         case .waitingToTranscribe:
             writer.write(minutesAgo: 1, seconds: 192, kind: .imported) { $0.sourceName = "Neue Aufnahme 3.m4a" }
         case .transcribing:
@@ -114,7 +121,8 @@ extension Engine {
         case .empty, .library, .onboarding:
             break
         }
-        engine.showFixture(capture: capture, phases: phases, models: models, parakeet: parakeet, summaryUnavailable: unavailable)
+        engine.showFixture(capture: capture, phases: phases, models: models, parakeet: parakeet, waitsForWiFi: waitsForWiFi,
+                           summaryUnavailable: unavailable)
         return engine
     }
 }

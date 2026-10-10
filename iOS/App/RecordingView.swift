@@ -216,8 +216,14 @@ private struct StateSection: View {
                         Text("Preparing…").font(.subheadline).foregroundStyle(Studio.textSecondary)
                     }
                     footer("HoldFn is downloading its speech model, about 500 MB. Then it works offline.")
+                // Downloads wait for Wi-Fi (D17); Download Now is the choice to use this network.
                 default:
-                    footer("It downloads when this iPhone is online.")
+                    if engine.waitsForWiFi {
+                        footer("HoldFn waits for Wi-Fi to download it, about 500 MB.")
+                        Button { engine.downloadParakeet() } label: { CommandLabel("Download Now", "arrow.down.circle") }
+                    } else {
+                        footer("It downloads when this iPhone is online.")
+                    }
                 }
             case .waitingToTranscribe:
                 Text("Waiting to transcribe").foregroundStyle(Studio.textPrimary)

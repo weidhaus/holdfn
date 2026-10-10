@@ -49,7 +49,8 @@ xcodebuild -project iOS/HoldFn.xcodeproj -scheme HoldFn \
 Simulator builds sign to run locally and need no provisioning profile.
 Apple's speech transcriber is not available in the simulator, so the app is
 checked there with fixtures. Parakeet does run there, on the CPU: the app
-downloads its models at the first refresh that finds a recording waiting, and
+downloads its models at the first refresh that finds a recording waiting (the
+Mac's network isn't expensive, so it counts as Wi-Fi, D17), and
 `xcrun simctl openurl "iPhone 17" "file:///path/to/Memo.m4a"` opens an audio
 file in HoldFn, as "Open in…" does, which Parakeet transcribes (10 October
 2026: a German and an English `say` note, each in its language; two `say`
@@ -68,7 +69,7 @@ Screenshots to look at, never scripted taps. The launch arguments (§8.1):
 
 | Argument | Shows |
 |---|---|
-| `-HoldFnFixture <state>` | one row of §5.3's or §5.7's state tables, named after the row: `starting`, `cantStart`, `recording`, `noLivePreview`, `stoppedByCall`, `stoppedByOtherApp`, `noInput`, `lowSpace`, `spaceStop`, `limit`, `micDenied`, `saving`, `waitingForModel` (with `-HoldFnScreen settings`: Downloading the speech model), `waitingToTranscribe`, `transcribing`, `separatingSpeakers`, `summarising`, `ready` (a conversation with Speaker 1 and Speaker 2), `noSpeech`, `transcribeFailed`, `noAI` (with `-HoldFnScreen settings`: the Summaries row's reason), `summaryFailed`, `recovered`, `recentlyDeleted`; and `empty`, `library`, `onboarding`. §5.3's states open the Capture sheet by themselves |
+| `-HoldFnFixture <state>` | one row of §5.3's or §5.7's state tables, named after the row: `starting`, `cantStart`, `recording`, `noLivePreview`, `stoppedByCall`, `stoppedByOtherApp`, `noInput`, `lowSpace`, `spaceStop`, `limit`, `micDenied`, `saving`, `waitingForModel` (with `-HoldFnScreen settings`: Downloading the speech model), `waitingForWiFi` (an automatic download waiting for Wi-Fi, with Download Now; with `-HoldFnScreen settings`: Parakeet's row), `waitingToTranscribe`, `transcribing`, `separatingSpeakers`, `summarising`, `ready` (a conversation with Speaker 1 and Speaker 2), `noSpeech`, `transcribeFailed`, `noAI` (with `-HoldFnScreen settings`: the Summaries row's reason), `summaryFailed`, `recovered`, `recentlyDeleted`; and `empty`, `library`, `onboarding`. §5.3's states open the Capture sheet by themselves |
 | `-HoldFnScreen recording\|consent\|settings` | that screen over the Library: the Recording screen (the newest recording; with a §5.7 fixture, in that state), Record a Conversation, Settings. `-HoldFnFixture recording -HoldFnScreen consent`: with the consent step on, the consent sheet turned into the Capture sheet of a conversation 3 s in, with its "Ask" prompt. The consent step is disabled by the owner on 2026-10-10 (code kept, `Ask.isEnabled`): `-HoldFnScreen consent` still shows the dormant sheet, and with `-HoldFnFixture recording` it is the plain Capture sheet of a conversation 3 s in, no prompt; `-HoldFnFixture recentlyDeleted -HoldFnScreen settings` opens Recently Deleted |
 | `-HoldFnScreen hold` | with a §5.3 fixture: the record button held, its panel of level bars and live words over the Library |
 | `-HoldFnTab summary\|transcript` | the Recording screen's tab (by default Summary only when there is one or it is being written) |
@@ -97,7 +98,7 @@ times):
 
 ```sh
 for f in starting cantStart recording noLivePreview stoppedByCall stoppedByOtherApp noInput lowSpace spaceStop limit micDenied \
-         saving waitingForModel waitingToTranscribe transcribing separatingSpeakers summarising ready noSpeech transcribeFailed noAI summaryFailed \
+         saving waitingForModel waitingForWiFi waitingToTranscribe transcribing separatingSpeakers summarising ready noSpeech transcribeFailed noAI summaryFailed \
          recovered recentlyDeleted empty library onboarding; do
   for a in light dark; do
     xcrun simctl terminate "iPhone 17" com.holdfn.HoldFn; xcrun simctl ui "iPhone 17" appearance $a
@@ -111,7 +112,7 @@ done
 
 `Engine` (`Shared/Engine.swift`) is the single source of truth, as Chronato's
 `PhoneTracker`: views read it (`recordings`, `deleted`, `capture`, `phases`,
-`models`, `parakeet`, `summaryUnavailable`, `storageBytes`, `status(of:)`,
+`models`, `parakeet`, `waitsForWiFi`, `summaryUnavailable`, `storageBytes`, `status(of:)`,
 `summaryStatus(of:)`), only its methods change it (`record`, `stop`,
 `dismissCapture`, `rename`, `delete`, `restore`, `deleteNow`,
 `transcribeAgain`, `summarise`, `downloadModel`, `downloadParakeet`,
@@ -128,7 +129,7 @@ the one intents act on.
 | `Transcriber.swift` | Apple's `SpeechAnalyzer` + `SpeechTranscriber`, the live preview and Parakeet's fallback: a file with progress; `SpeechModel` (`AssetInventory` status and download; its statuses are Parakeet's too); `LivePreview`, volatile and finalised text while recording, and the transcript itself when it covered a foreground, uninterrupted take before Parakeet is downloaded. |
 | `Transcript.swift`, `Transcode.swift` | Meetfacts' `Transcript` and `Transcode.toAAC`, copied; `exportM4A` for Share › Audio and imports. |
 | `Summary/` | Meetfacts' `MeetingSummary`, `SummaryPrompt`, `Summarizer`, `AppleSummaryEngine`, copied with TN3193's change: parts by the model's token count against its context size, condensed, then summarised; permissive guardrails; the output language pinned to the transcript's. `appleIntelligenceNotEnabled` names the Siri checks (D16); the raw availability is logged to `summary` at every refresh. |
-| `Engine.swift` | The take (`Capture`: starting, recording, can't start, stopped by a call, another app, a full iPhone or the 8-hour limit; levels, live text, no input, minutes left), finishing (meta.json first, then the live transcript, AAC, the queue), the one-at-a-time queue (transcribe, then summarise 2 minutes or more), §8.2's engine rules (`route`: Transcribe Again in a language is Apple's in it, else Parakeet once downloaded, Apple's in the same job if it fails, else Apple's, else wait; `liveIsTranscript`), the transcript's language (`Language.recognised`, `NLLanguageRecognizer`) into `meta.json`'s `locale`, `Finisher` (the `BGContinuedProcessingTask` a Stop tap submits, with progress). |
+| `Engine.swift` | The take (`Capture`: starting, recording, can't start, stopped by a call, another app, a full iPhone or the 8-hour limit; levels, live text, no input, minutes left), finishing (meta.json first, then the live transcript, AAC, the queue), the one-at-a-time queue (transcribe, then summarise 2 minutes or more), §8.2's engine rules (`route`: Transcribe Again in a language is Apple's in it, else Parakeet once downloaded, Apple's in the same job if it fails, else Apple's, else wait; `liveIsTranscript`), the transcript's language (`Language.recognised`, `NLLanguageRecognizer`) into `meta.json`'s `locale`, the download's network rule (D17, `mayDownload`: Download tapped on any network; by itself only on a path `NWPathMonitor` reports satisfied, not expensive and not constrained, else `waitsForWiFi` until such a path comes while HoldFn is open; an automatic download is cancelled off Wi-Fi and resumes from its partial files), `Finisher` (the `BGContinuedProcessingTask` a Stop tap submits, with progress). |
 
 The filesystem is the queue: what a folder lacks is what is left to do, so a
 kill retries at the next launch, and a folder changed in Files never breaks
@@ -146,7 +147,8 @@ It covers `meta.json`'s keys and reading a Meetfacts one, the store (names,
 titles, Transcribe Again, Recently Deleted, the 30-day purge, Recover), crash
 recovery (AAC after it, after a kill mid-compression, and a kill after a call
 stopped the take: Stopped by a call, not Recovered), the transcript, the
-live-text rule and word joining, §8.2's engine rules, the language recognised
+live-text rule and word joining, §8.2's engine rules, the download's network
+rule (expensive, constrained and offline paths, tapped against automatic), the language recognised
 in a German and an English transcript, Parakeet's words into lines, the
 speaker labels (most overlap, the nearest turn within 2 s, one speaker no
 labels) and "Speaker N:" in Copy, the automatic-summary rule,

@@ -26,7 +26,8 @@ struct SettingsView: View {
 
                 Section {
                     SpeechModelRow(title: "Parakeet v3", status: engine.parakeet,
-                                   size: engine.parakeetBytes.formatted(.byteCount(style: .file))) { engine.downloadParakeet() }
+                                   size: engine.parakeetBytes.formatted(.byteCount(style: .file)),
+                                   waitsForWiFi: engine.waitsForWiFi) { engine.downloadParakeet() }
                     ForEach(Language.allCases) { language in
                         SpeechModelRow(title: language.name, status: engine.models[language]) { engine.downloadModel(language) }
                     }
@@ -119,12 +120,14 @@ struct SettingsView: View {
 }
 
 /// A speech model (§5.5), Parakeet's or one language's of Apple's:
-/// Downloaded, Downloading… 40 %, Preparing…, or Not downloaded with Download.
+/// Downloaded, Downloading… 40 %, Preparing…, or Not downloaded with Download;
+/// Parakeet's also Waiting for Wi-Fi with Download Now (D17).
 struct SpeechModelRow: View {
     let title: String
     let status: SpeechModel.Status?
     /// "483 MB", after Downloaded.
     var size: String?
+    var waitsForWiFi = false
     let download: () -> Void
 
     var body: some View {
@@ -138,8 +141,8 @@ struct SpeechModelRow: View {
                 Text("Preparing…").foregroundStyle(Studio.textSecondary)
             case .notDownloaded?:
                 HStack(spacing: Studio.Space.m) {
-                    Text("Not downloaded").foregroundStyle(Studio.textSecondary)
-                    Button("Download", action: download).buttonStyle(.borderless)
+                    Text(waitsForWiFi ? "Waiting for Wi-Fi" : "Not downloaded").foregroundStyle(Studio.textSecondary)
+                    Button(waitsForWiFi ? "Download Now" : "Download", action: download).buttonStyle(.borderless)
                 }
             case .unavailable?:
                 Text("Not available on this iPhone").foregroundStyle(Studio.textSecondary)

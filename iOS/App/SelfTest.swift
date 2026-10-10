@@ -233,6 +233,18 @@ enum SelfTest {
         c.expect(route(parakeet: false, apple: .notDownloaded), nil, "neither: wait for the speech model")
         c.expect(route(parakeet: false, apple: .unavailable), nil, "no SpeechTranscriber (the Simulator): wait for Parakeet")
 
+        func may(automatically: Bool, satisfied: Bool = true, expensive: Bool = false, constrained: Bool = false) -> Bool {
+            Engine.mayDownload(automatically: automatically, satisfied: satisfied, expensive: expensive, constrained: constrained)
+        }
+        c.expect(may(automatically: true), true, "the speech model downloads by itself on Wi-Fi (D17)")
+        c.expect(may(automatically: true, expensive: true), false, "not on cellular or a hotspot")
+        c.expect(may(automatically: true, constrained: true), false, "not in Low Data Mode")
+        c.expect(may(automatically: true, expensive: true, constrained: true), false, "nor both")
+        c.expect(may(automatically: true, satisfied: false), false, "not offline")
+        c.expect([may(automatically: false), may(automatically: false, expensive: true), may(automatically: false, constrained: true),
+                  may(automatically: false, expensive: true, constrained: true)], [true, true, true, true],
+                 "Download, tapped: on any network")
+
         c.expect(Language.recognised(in: "Ich muss morgen noch das Angebot fertig machen und die Beispiele an Lena schicken."),
                  .german, "a German transcript is German")
         c.expect(Language.recognised(in: "Pick up the parcel before seven, and call the bakery about Sunday."),
@@ -467,7 +479,7 @@ enum SelfTest {
             return (engine, engine.recordings.first)
         }
         let expected: [(Fixture, Engine.Status)] = [
-            (.saving, .saving), (.waitingForModel, .waitingForModel), (.waitingToTranscribe, .waitingToTranscribe),
+            (.saving, .saving), (.waitingForModel, .waitingForModel), (.waitingForWiFi, .waitingForModel), (.waitingToTranscribe, .waitingToTranscribe),
             (.transcribing, .transcribing(0.4)), (.separatingSpeakers, .separatingSpeakers), (.summarising, .summarising(.condensing(part: 2, of: 4))),
             (.ready, .ready), (.noSpeech, .noSpeech), (.transcribeFailed, .transcribeFailed("The audio file couldn't be read.")),
             (.recording, .recording),
@@ -492,6 +504,8 @@ enum SelfTest {
                  [Parakeet.engineName, "Speaker 1,Speaker 2"], "ready: Parakeet's, Speaker 1 and Speaker 2")
         (engine, _) = newest(.waitingForModel)
         c.expect(engine.parakeet, .downloading(0.4), "waitingForModel: Parakeet downloading")
+        (engine, _) = newest(.waitingForWiFi)
+        c.expect([engine.parakeet == .notDownloaded, engine.waitsForWiFi], [true, true], "waitingForWiFi: not downloaded, waiting for Wi-Fi")
         (engine, _) = newest(.library)
         c.expect(engine.recordings.count, 5, "library")
         c.expect(Engine.fixture(.empty).recordings.isEmpty, true, "empty")
