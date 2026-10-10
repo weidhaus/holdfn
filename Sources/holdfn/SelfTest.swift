@@ -88,8 +88,8 @@ struct SelfTest: ParsableCommand {
         c.expect(warned("https://box.example"), false, "nor an https server")
         c.expect(warned("box.example:8000"), false, "and a bare host resolved to https needs no warning")
 
-        // A certificate that does not check out is a server that is there.
-        // Saying "nothing is listening" sends somebody after the wrong fault.
+        // A TLS failure is a server that is there. Saying "nothing is
+        // listening" sends somebody after the wrong fault.
         c.expect(
             OMLX.Trouble.untrusted.localizedDescription.contains("certificate"), true,
             "an unverifiable certificate is reported as one")
@@ -97,6 +97,15 @@ struct SelfTest: ParsableCommand {
             OMLX.Trouble.untrusted.localizedDescription
                 == OMLX.Trouble.unreachable.localizedDescription,
             false, "and not as the unreachable case, whose remedy is different")
+        // The commonest way to meet this case is a LAN server that only
+        // speaks cleartext, so the message must cover that and name the
+        // remedy for it rather than only blaming a certificate.
+        c.expect(
+            OMLX.Trouble.untrusted.localizedDescription.contains("does not speak HTTPS"),
+            true, "a server with no TLS at all is covered by the same message")
+        c.expect(
+            OMLX.Trouble.untrusted.localizedDescription.contains("http://"), true,
+            "and the explicit-cleartext remedy is named, since https is now the default")
 
         print("\nOMLX model ids")
         c.expect(OMLX.id(for: "whisper-large-v3"), "omlx:whisper-large-v3", "a served name gains the prefix")

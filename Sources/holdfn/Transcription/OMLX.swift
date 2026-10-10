@@ -209,9 +209,12 @@ enum OMLX {
 
     /// Every transport failure is the same thing to a user — nothing is
     /// listening there — so they all arrive as one case rather than as
-    /// whatever URLSession happened to call it. With one exception: a
-    /// certificate that does not check out is a server that *is* there, and
-    /// "no oMLX server at ..." sends somebody looking for the wrong problem.
+    /// whatever URLSession happened to call it. With one exception: a TLS
+    /// failure is a server that *is* there, and "no oMLX server at ..." sends
+    /// somebody looking for the wrong problem. That exception is what makes
+    /// the https default survivable: the commonest way to meet it is a server
+    /// on the LAN that only speaks cleartext, and the message has to say so
+    /// rather than claim nothing is listening.
     private static func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
         do {
             return try await URLSession.shared.data(for: request)
@@ -222,10 +225,12 @@ enum OMLX {
         }
     }
 
-    /// The URLSession codes that mean something answered on the port and
-    /// holdfn would not take its word for who it was. Nothing here is
-    /// recoverable by trusting it anyway — the recording is the request body,
-    /// so an unidentified server is not a server we send it to.
+    /// The URLSession codes that mean the port answered and the connection
+    /// still could not be secured — a certificate this Mac will not accept,
+    /// or no TLS on the other end at all, which is what `secureConnectionFailed`
+    /// usually is on a LAN. Nothing here is recoverable by trusting it anyway
+    /// — the recording is the request body, so an unidentified server is not a
+    /// server we send it to.
     private static func isTLSFailure(_ code: URLError.Code) -> Bool {
         switch code {
         case .secureConnectionFailed, .serverCertificateUntrusted,
@@ -252,7 +257,7 @@ extension OMLX.Trouble: LocalizedError {
         case .unreachable:
             return "no oMLX server at \(OMLX.host.absoluteString)"
         case .untrusted:
-            return "\(OMLX.host.host() ?? OMLX.host.absoluteString) answered, but its HTTPS certificate could not be verified — holdfn does not send a recording to a server it cannot identify. Give that server a certificate this Mac trusts, or type an http:// address to send the recording in the clear on purpose."
+            return "\(OMLX.host.host() ?? OMLX.host.absoluteString) answered, but holdfn could not open a verified HTTPS connection to it — either that server does not speak HTTPS, or its certificate could not be verified. holdfn does not send a recording to a server it cannot identify. Give that server a certificate this Mac trusts, or type the address with an explicit http:// to send the recording in the clear on purpose."
         case .needsKey:
             return "oMLX needs an API key — paste one in holdfn's Models settings, or turn off the key check in its dashboard"
         case .noStatus:
