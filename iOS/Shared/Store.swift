@@ -146,7 +146,7 @@ struct Recording: Identifiable, Hashable, Sendable {
 
     /// The user's name, else the summary's title, else the time (§5.2).
     var title: String {
-        name ?? summary?.title ?? "Recording \(meta.started.formatted(date: .omitted, time: .shortened))"
+        name ?? summary?.title ?? "Recording \(meta.started.clockTime)"
     }
 
     /// Finished and never transcribed, or a failure Try Again cleared.
@@ -157,6 +157,20 @@ struct Recording: Identifiable, Hashable, Sendable {
         guard let preview, !preview.isEmpty, summary == nil, meta.summaryError == nil else { return false }
         return requested || (automatically && duration >= Summarizer.automaticFrom)
     }
+}
+
+extension Date {
+    /// "14:20", "00:40": 24 hours, zero-padded, so a time never reads as a
+    /// duration (§2); "2:20 PM" where the iPhone uses 12 hours.
+    var clockTime: String { Self.clock.string(from: self) }
+
+    private static let clock: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        let twelve = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current)?.contains("a") == true
+        f.dateFormat = twelve ? "h:mm a" : "HH:mm"
+        return f
+    }()
 }
 
 /// The recordings on disk (§7): `Documents/Recordings/<yyyy.MM.dd-HHmm>/`, one
@@ -309,8 +323,15 @@ enum Store {
         let fm = FileManager.default
         let existing = readMeta(dir)
         let created = (try? fm.attributesOfItem(atPath: dir.path)[.creationDate] as? Date) ?? .now
-        guard existing?.ended == nil, (existing?.started ?? created) < launched else { return }
+        guard (existing?.started ?? created) < launched else { return }
         let audio = dir.appending(path: existing?.files["mic"] ?? "mic.caf")
+        // A kill during compression leaves its temporary file and the LPCM: compress again.
+        let temp = Transcode.temp(for: audio)
+        if fm.fileExists(atPath: temp.path) {
+            try? fm.removeItem(at: temp)
+            if existing?.ended != nil { Transcode.toAAC(audio) }
+        }
+        guard existing?.ended == nil else { return }
         let size = (try? audio.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         guard size > 0 else {
             // Only HoldFn's own shell: meta.json and nothing else of value.
@@ -330,6 +351,8 @@ enum Store {
         do {
             try writeMeta(meta, to: dir)
             storeLog.info("recovered \(dir.lastPathComponent, privacy: .public): \(Int(seconds)) s of audio")
+            // As after a clean stop (§7): AAC in place, once meta.json is on disk.
+            if audio.pathExtension == "caf" { Transcode.toAAC(audio) }
         } catch {
             storeLog.error("could not recover \(dir.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
@@ -352,31 +375,46 @@ enum Store {
         }
     }
 
+    /// The folder appears only once its audio is there, finished: a kill or
+    /// a suspension mid-export leaves the Inbox file for the next open, and
+    /// nothing for recovery. Only a file without an audio track is unreadable.
     static func importFile(_ file: URL, into root: URL, language: Language) async {
+        let fm = FileManager.default
         let asset = AVURLAsset(url: file)
         let created = try? await asset.load(.creationDate)?.load(.dateValue)
         let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
         var meta = Meta(started: created ?? modified ?? .now, files: ["mic": "mic.m4a"], kind: .imported,
                         locale: language.rawValue, sourceName: file.lastPathComponent)
+        let readable = (try? await asset.loadTracks(withMediaType: .audio))?.isEmpty == false
+        let temp = fm.temporaryDirectory.appending(path: "import-\(UUID().uuidString).m4a")
+        defer { try? fm.removeItem(at: temp) }
         do {
-            let dir = try create(in: root, meta: meta)
-            do {
-                try await Transcode.exportM4A(from: file, to: dir.appending(path: "mic.m4a"))
+            if readable {
+                try await Transcode.exportM4A(from: file, to: temp)
                 let seconds = try await asset.load(.duration).seconds
                 meta.durationSeconds = Int(seconds.isFinite ? seconds : 0)
-            } catch {
-                // Keep the original beside the reason rather than lose it.
+            } else {
+                // Kept beside the reason rather than lost.
                 meta.files["mic"] = file.lastPathComponent
-                try FileManager.default.copyItem(at: file, to: dir.appending(path: file.lastPathComponent))
                 meta.transcribeError = "HoldFn can't read this file."
-                storeLog.error("import \(file.lastPathComponent, privacy: .public) unreadable: \(error.localizedDescription, privacy: .public)")
+                storeLog.error("import \(file.lastPathComponent, privacy: .public): no audio track")
             }
             meta.ended = meta.started.addingTimeInterval(TimeInterval(meta.durationSeconds ?? 0))
-            try writeMeta(meta, to: dir)
-            try FileManager.default.removeItem(at: file)
+            let dir = try create(in: root, meta: meta)
+            do {
+                if readable {
+                    try fm.moveItem(at: temp, to: dir.appending(path: "mic.m4a"))
+                } else {
+                    try fm.copyItem(at: file, to: dir.appending(path: file.lastPathComponent))
+                }
+            } catch {
+                try? fm.removeItem(at: dir)
+                throw error
+            }
+            try fm.removeItem(at: file)
             storeLog.info("imported \(file.lastPathComponent, privacy: .public) as \(dir.lastPathComponent, privacy: .public)")
         } catch {
-            storeLog.error("import \(file.lastPathComponent, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+            storeLog.error("import \(file.lastPathComponent, privacy: .public) waits for the next open: \(error.localizedDescription, privacy: .public)")
         }
     }
 

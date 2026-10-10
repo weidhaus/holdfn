@@ -71,16 +71,25 @@ extension AppIntent {
     /// background stops without a Live Activity (AudioRecordingIntent), so
     /// with Live Activities off, or the microphone not yet allowed, HoldFn
     /// opens and records in the foreground, where the Capture sheet follows
-    /// the take (§6.2). Returns once *Recording* or a failure is known: the
-    /// Live Activity starts with the first buffer.
+    /// the take (§6.2). So does a session the background couldn't activate
+    /// (S-3), unless a call holds the microphone. Returns once *Recording* or
+    /// a failure is known: the Live Activity starts with the first buffer.
     @MainActor func startRecording(_ language: Language?) async throws {
         let engine = Engine.shared
+        func record() async {
+            await engine.record(.note, language: language)
+            for _ in 0 ..< 40 where engine.capture?.phase == .starting {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
         if !ActivityAuthorizationInfo().areActivitiesEnabled || AVAudioApplication.shared.recordPermission != .granted {
             try await continueInForeground(nil, alwaysConfirm: false)
         }
-        await engine.record(.note, language: language)
-        for _ in 0 ..< 40 where engine.capture?.phase == .starting {
-            try? await Task.sleep(for: .milliseconds(50))
+        await record()
+        if engine.mayStartInForeground {
+            engine.dismissCapture()
+            try await continueInForeground(nil, alwaysConfirm: false)
+            await record()
         }
         if case .cantStart(let words)? = engine.capture?.phase {
             engine.dismissCapture()

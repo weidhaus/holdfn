@@ -185,7 +185,7 @@ struct RecentlyDeletedView: View {
     /// "Today, 14:20 · 3:12 · removed in 27 days".
     private static func detail(_ r: Recording) -> String {
         let deleted = r.meta.deletedAt ?? r.meta.started
-        let days = max(0, Int((Store.keptDeleted - Date.now.timeIntervalSince(deleted)) / 86_400))
+        let days = max(0, Int(((Store.keptDeleted - Date.now.timeIntervalSince(deleted)) / 86_400).rounded(.up)))
         return [Format.dayAndTime(r.meta.started), Format.duration(r.duration),
                 days == 1 ? "removed in 1 day" : "removed in \(days) days"].joined(separator: " · ")
     }

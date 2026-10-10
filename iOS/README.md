@@ -127,7 +127,8 @@ xcrun simctl launch --console-pty "iPhone 17" com.holdfn.HoldFn -HoldFnSelfTest 
 
 It covers `meta.json`'s keys and reading a Meetfacts one, the store (names,
 titles, Transcribe Again, Recently Deleted, the 30-day purge, Recover), crash
-recovery, the transcript and the live-text rule, the automatic-summary rule,
+recovery (AAC after it, and after a kill mid-compression), the transcript, the
+live-text rule and word joining, the automatic-summary rule,
 summary parsing, the summarizer's parts against a fake 100-token engine, AAC
 and `.m4a`, the resampler (100 buffers, no frame lost), the import, and every
 §5.7 state through its fixture. `-HoldFnSelfTestRecord YES` adds two seconds
@@ -144,11 +145,11 @@ five recordings; a §5.7 state adds the newest one in that state (the one
 
 | What | Where | How |
 |---|---|---|
-| Live Activity, Dynamic Island | `Shared/LiveActivity.swift`, `Widgets/` | Started with a take's first buffer; Stop ends it at once, an interruption ends it with the stopped state (kept up to four hours). The caret is the live element. Stop runs Stop Recording. |
+| Live Activity, Dynamic Island | `Shared/LiveActivity.swift`, `Widgets/` | Started with a take's first buffer; Stop ends it at once, an interruption ends it with the stopped state (kept up to four hours). At launch a "Recording" activity left by a crash or a kill is ended at once. The caret is the live element. Stop runs Stop Recording. |
 | HoldFn Recording control | `Widgets/` | A `ControlWidgetButton` (`mic`) running Record or Stop: Control Center, the Lock Screen, the Action button. |
-| App Intents | `Shared/Intents.swift` | Start Recording (optional language) and Record or Stop are `AudioRecordingIntent` and `LiveActivityIntent`, `supportedModes` background plus `.foreground(.dynamic)`: with Live Activities off, or the microphone not yet allowed, they `continueInForeground` and record there, where the Capture sheet follows the take. Stop Recording is a `LiveActivityIntent`; Get Latest Transcript returns the newest finished recording's text. All act on `Engine.shared`, which is the app's engine. |
-| Siri | `HoldFnShortcuts`, `App/AppShortcuts.xcstrings` | "Record with HoldFn", "Stop recording in HoldFn"; „Aufnahme mit HoldFn starten", „Aufnahme in HoldFn beenden" (D8). The catalog puts a `de.lproj` in the app, so on a German iPhone the system draws its own words in German; `Format.locale` keeps HoldFn's dates English. |
-| Share extension | `Share/` | Copies each audio or video file AVFoundation can read into the App Group's `Inbox/`; the app imports it at its next launch or foreground. |
+| App Intents | `Shared/Intents.swift` | Start Recording (optional language) and Record or Stop are `AudioRecordingIntent` and `LiveActivityIntent`, `supportedModes` background plus `.foreground(.dynamic)`: with Live Activities off, the microphone not yet allowed, or a session the background couldn't activate while no call holds the microphone (S-3's fallback), they `continueInForeground` and record there, where the Capture sheet follows the take. Stop Recording is a `LiveActivityIntent`; Get Latest Transcript returns the newest finished recording's text. All act on `Engine.shared`, which is the app's engine. |
+| Siri | `HoldFnShortcuts`, `App/AppShortcuts.xcstrings` | "Record with HoldFn", "Stop recording in HoldFn"; „Aufnahme mit HoldFn starten", „Aufnahme in HoldFn beenden" (D8). The catalog puts a `de.lproj` in the app, so on a German iPhone the system draws its own words in German (search's Cancel, `ContentUnavailableView.search`); HoldFn's dates and times are fixed English patterns ("Fri, 9 Oct", "00:40"). |
+| Share extension | `Share/` | Copies each audio or video file AVFoundation can read into the App Group's `Inbox/`; the app imports it at its next launch or foreground. The recording's folder appears only once the `.m4a` is exported; a kill or a failed export leaves the Inbox file for the next open. |
 | Finishing after a Live Activity Stop | `Engine`, `Finisher` | The stop submits the continued-processing task too; whether the system accepts it from the background is S-3b (`engine` log: "finishing task not accepted" or "running"). |
 
 **Call Lab** (§3.4, `App/CallLab.swift`, only with `CALL_LAB`): C-4 and
@@ -158,8 +159,8 @@ C-6 on the recorder's own session code (Mix with others switches it to
 `rms` every second (`dbfs`, `frames`), `interruption`, on iOS 27 `inactive`
 and `resumption`, `route`, `call` (CXCallObserver), `activate`, `engine`,
 `app` (foreground, background), `mediaServicesReset`. Share Log and Audio
-sends the log and the last CAF. A release archive has no trace of it
-(`strings` finds no "Call Lab").
+sends the log and the last CAF. A release archive has no trace of it:
+`scripts/ios-release.sh` fails a build without `--lab` whose binary contains it.
 
 ## The mark and the icon
 
@@ -210,7 +211,9 @@ needs the App Store Connect app record for iOS first (D1).
 **`--lab`** sets `CALL_LAB_CONDITION=CALL_LAB`, which the app target adds to
 its compilation conditions, so the Call Lab (§3.4, Settings › About) is
 compiled in; and it exports with `testFlightInternalTestingOnly`, so the build
-can only reach internal testers. A build without `--lab` never contains it. To
+can only reach internal testers. A build without `--lab` never contains it: the
+script passes `CALL_LAB_CONDITION=` (an exported one would otherwise reach the
+build) and fails the archive if its binary has the Call Lab's strings. To
 see the Call Lab in the simulator, build with `CALL_LAB_CONDITION=CALL_LAB`.
 
 `ITSAppUsesNonExemptEncryption` is `NO`: HoldFn has no network code at all (§7).

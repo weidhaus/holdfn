@@ -8,6 +8,7 @@ import SwiftUI
 struct OnboardingView: View {
     @Environment(Engine.self) private var engine
     @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var typeSize
     let done: () -> Void
     @State private var permission = AVAudioApplication.shared.recordPermission
     @AppStorage(Prefs.language) private var language = Language.preferred
@@ -85,9 +86,11 @@ struct OnboardingView: View {
         }
     }
 
-    /// A symbol, a title, a line of detail, and the step's button on the right.
+    /// A symbol, a title, a line of detail, and the step's button on the
+    /// right; under the text at accessibility sizes, so no word breaks.
     private func step(_ symbol: String, _ title: String, _ detail: String, @ViewBuilder action: () -> some View) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: Studio.Space.m) {
+        let button = action().buttonStyle(.borderless)
+        return HStack(alignment: .firstTextBaseline, spacing: Studio.Space.m) {
             Image(systemName: symbol)
                 .foregroundStyle(Studio.textSecondary)
                 .frame(width: 24)
@@ -95,9 +98,12 @@ struct OnboardingView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).foregroundStyle(Studio.textPrimary)
                 Text(detail).font(.subheadline).foregroundStyle(Studio.textSecondary)
+                if typeSize.isAccessibilitySize { button.padding(.top, Studio.Space.xs) }
             }
-            Spacer(minLength: Studio.Space.s)
-            action().buttonStyle(.borderless)
+            if !typeSize.isAccessibilitySize {
+                Spacer(minLength: Studio.Space.s)
+                button
+            }
         }
         .padding(.vertical, Studio.Space.xs)
     }

@@ -135,18 +135,30 @@ final class LivePreview: Sendable {
         var volatile = ""
     }
 
+    /// The most buffers waiting for the analyzer: 4096-frame taps, about a
+    /// minute and a half, under 3 MB. An analyzer that far behind (locked,
+    /// S-4's question) is stopped rather than left to grow memory by 115 MB an
+    /// hour; the file is transcribed after Stop.
+    static let backlog = 1_000
+
     private let input: AsyncStream<AnalyzerInput>.Continuation
     private let work: Task<[Transcript.Segment]?, Never>
+    private let onFailure: @Sendable () -> Void
+    /// Cancelled, or fell behind: whatever it finalised doesn't cover the take.
+    private let abandoned: OSAllocatedUnfairLock<Bool>
 
-    /// `onText` sees every change; `onFailure` once, when the analyzer couldn't
-    /// start or stopped (`insufficientResources`, no model): the recording
-    /// carries on and the transcript is made from the file.
+    /// `onText` sees every change; `onFailure` when the analyzer couldn't
+    /// start, stopped (`insufficientResources`, no model) or fell behind: the
+    /// recording carries on and the transcript is made from the file.
     init(language: Language, onText: @escaping @Sendable (Text) -> Void, onFailure: @escaping @Sendable () -> Void) {
-        let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
+        let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingOldest(Self.backlog))
+        let abandoned = OSAllocatedUnfairLock(initialState: false)
         input = continuation
+        self.onFailure = onFailure
+        self.abandoned = abandoned
         work = Task {
-            let segments = await Self.run(stream, language: language, onText: onText)
-            if segments == nil {
+            let segments = await Self.run(stream, language: language, abandoned: abandoned, onText: onText)
+            if segments == nil || abandoned.withLock({ $0 }) {
                 continuation.finish()
                 onFailure()
             }
@@ -156,21 +168,26 @@ final class LivePreview: Sendable {
 
     /// From the audio thread. After a failure the stream is finished and drops it.
     func feed(_ buffer: AVAudioPCMBuffer) {
-        input.yield(AnalyzerInput(buffer: buffer))
+        if case .dropped = input.yield(AnalyzerInput(buffer: buffer)) {
+            cancel()
+            onFailure()
+        }
     }
 
     /// The finalised segments, if they cover everything fed; else nil.
     func finish() async -> [Transcript.Segment]? {
         input.finish()
-        return await work.value
+        let segments = await work.value
+        return abandoned.withLock { $0 } ? nil : segments
     }
 
     func cancel() {
+        abandoned.withLock { $0 = true }
         input.finish()
         work.cancel()
     }
 
-    private static func run(_ stream: AsyncStream<AnalyzerInput>, language: Language,
+    private static func run(_ stream: AsyncStream<AnalyzerInput>, language: Language, abandoned: OSAllocatedUnfairLock<Bool>,
                             onText: @escaping @Sendable (Text) -> Void) async -> [Transcript.Segment]? {
         do {
             let transcriber = try await Transcriber.module(for: language, preset: SpeechTranscriber.Preset(
@@ -182,12 +199,12 @@ final class LivePreview: Sendable {
                                                                        considering: Recorder.fileFormat)
             let analyzer = SpeechAnalyzer(modules: [transcriber])
             try await analyzer.prepareToAnalyze(in: format)
-            try await analyzer.start(inputSequence: converted(stream, to: format))
+            try await analyzer.start(inputSequence: converted(stream, to: format, abandoned: abandoned))
             // Ends the results once the input has ended (Stop) and is processed.
             let finishing = Task { try await analyzer.finalizeAndFinishThroughEndOfInput() }
             var text = Text()
             let segments = try await Transcriber.collect(transcriber.results) { result in
-                let string = String(result.text.characters)
+                let string = spaced(String(result.text.characters), after: text.finalized)
                 if result.isFinal {
                     text.finalized += string
                     text.volatile = ""
@@ -204,16 +221,28 @@ final class LivePreview: Sendable {
         }
     }
 
+    /// Results usually bring their own leading space; one that doesn't would run into the last word.
+    static func spaced(_ string: String, after text: String) -> String {
+        guard let last = text.last, let first = string.first, !last.isWhitespace, !first.isWhitespace else { return string }
+        return " " + string
+    }
+
     /// The file's buffers in the analyzer's format, when it wants another one.
-    private static func converted(_ stream: AsyncStream<AnalyzerInput>, to format: AVAudioFormat?) -> AsyncStream<AnalyzerInput> {
+    private static func converted(_ stream: AsyncStream<AnalyzerInput>, to format: AVAudioFormat?,
+                                  abandoned: OSAllocatedUnfairLock<Bool>) -> AsyncStream<AnalyzerInput> {
         guard let format, format != Recorder.fileFormat, let resampler = Resampler(from: Recorder.fileFormat, to: format) else {
             return stream
         }
-        let (out, continuation) = AsyncStream<AnalyzerInput>.makeStream()
+        // Bounded too: an analyzer that far behind abandons the preview here.
+        let (out, continuation) = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingOldest(backlog))
         let pump = Pump(resampler)
         Task {
             for await input in stream {
-                if let buffer = pump.convert(input) { continuation.yield(AnalyzerInput(buffer: buffer)) }
+                guard let buffer = pump.convert(input) else { continue }
+                if case .dropped = continuation.yield(AnalyzerInput(buffer: buffer)) {
+                    abandoned.withLock { $0 = true }
+                    break
+                }
             }
             continuation.finish()
         }

@@ -142,6 +142,9 @@ final class Engine {
                 if self?.capture?.isLive == true { self?.takeWentBackground = true }
             }
         }
+        // No take exists yet, so a "Recording" Live Activity is one a crash or
+        // a kill left ticking (§5.8). Stopped ones keep saying what happened.
+        if !isFixture { LiveActivitySync.endLeftovers() }
         Self.current = self
     }
 
@@ -231,7 +234,7 @@ final class Engine {
         let preview = LivePreview(language: language) { [weak self] text in
             Task { @MainActor in if self?.capture?.id == id { self?.capture?.live = text } }
         } onFailure: { [weak self] in
-            Task { @MainActor in if self?.capture?.id == id { self?.capture?.noLivePreview = true } }
+            Task { @MainActor in if self?.capture?.id == id, self?.capture?.isLive == true { self?.capture?.noLivePreview = true } }
         }
         do {
             try recorder.start(writingTo: dir.appending(path: "mic.caf")) { [weak self] buffer, level in
@@ -258,6 +261,12 @@ final class Engine {
         guard let id = capture.id else { return nil }
         finish(id, capture, reason: .user, frames: recorder.stop())
         return id
+    }
+
+    /// S-3's fallback (acceptance 10): a take that couldn't start in the
+    /// background, and not because of a call, may start in the foreground.
+    var mayStartInForeground: Bool {
+        if case .cantStart? = capture?.phase { appIsInBackground && !recorder.hasActiveCall } else { false }
     }
 
     /// Done, Close, or the alert dismissed.
@@ -399,6 +408,9 @@ final class Engine {
                 }
             }
             work = nil
+            // A take still saving (the live text, AAC) isn't in the queue yet:
+            // finish() drains again once it is, so the finishing task stays for it.
+            guard !phases.values.contains(.saving) else { return }
             // In the background before the finishing task launched: it runs the queue when it does.
             if canWork || !finisher.isPending { finisher.end() }
         }
@@ -589,7 +601,11 @@ final class Engine {
     /// Share › Audio (§5.4): an `.m4a` named after the recording, exported when shared.
     func audioToShare(_ recording: Recording) async throws -> URL {
         let name = recording.title.replacingOccurrences(of: "/", with: "-")
-        let url = FileManager.default.temporaryDirectory.appending(path: "\(name).m4a")
+        // The share sheet sends a copy; the last export goes with the next one.
+        let folder = FileManager.default.temporaryDirectory.appending(path: "Share", directoryHint: .isDirectory)
+        try? FileManager.default.removeItem(at: folder)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appending(path: "\(name).m4a")
         try await Transcode.exportM4A(from: recording.audio, to: url)
         return url
     }

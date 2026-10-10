@@ -50,6 +50,16 @@ enum LiveActivitySync {
         #endif
     }
 
+    /// At launch: every "Recording" activity goes at once.
+    static func endLeftovers() {
+        #if !WIDGET_EXTENSION
+        for activity in Activity<RecordingActivityAttributes>.activities where activity.content.state.phase == .recording {
+            let id = activity.id
+            Task { await apply(nil, to: id) }
+        }
+        #endif
+    }
+
     /// Activity isn't Sendable, so it is looked up here and never crosses an actor boundary.
     private nonisolated static func apply(_ final: RecordingActivityAttributes.ContentState?, to id: String) async {
         guard let activity = Activity<RecordingActivityAttributes>.activities.first(where: { $0.id == id }) else { return }
@@ -93,7 +103,7 @@ struct LockScreenView: View {
                     }
                     Text(state.detail).font(.subheadline).foregroundStyle(.secondary)
                 case .stoppedByCall:
-                    Text("Stopped by a call at \((state.stopped ?? state.started).formatted(date: .omitted, time: .shortened))")
+                    Text("Stopped by a call at \((state.stopped ?? state.started).clockTime)")
                         .font(.headline)
                     Text("Everything before is kept.").font(.subheadline).foregroundStyle(.secondary)
                 case .stoppedByOtherApp:

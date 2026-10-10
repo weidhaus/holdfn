@@ -412,6 +412,8 @@ private struct PlayerView: View {
         }
         .font(.caption.monospacedDigit())
         .foregroundStyle(Studio.textSecondary)
+        .lineLimit(1)
+        .fixedSize()
         .accessibilityHidden(true)
     }
 
@@ -449,6 +451,7 @@ final class Player {
             self?.stored = 0
             self?.audio?.currentTime = 0
             self?.tick += 1
+            self?.release()
         }
     }
 
@@ -480,6 +483,13 @@ final class Player {
         audio?.pause()
         isPlaying = false
         tick += 1
+        release()
+    }
+
+    /// Other apps' audio resumes; never while a recording holds the session.
+    private func release() {
+        guard Engine.shared.capture?.isLive != true else { return }
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     func seek(to seconds: TimeInterval) {

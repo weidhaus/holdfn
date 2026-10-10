@@ -35,12 +35,12 @@ struct AppleSummaryEngine: SummaryEngine {
         return max(500, model.contextSize - fixed - Self.replyTokens)
     }
 
-    /// The model's own count from iOS 26.4; before, about three characters a token.
+    /// The model's own count from iOS 26.4; before, two characters a token: on the safe side for German.
     func tokens(_ text: String) async -> Int {
         if #available(iOS 26.4, *), let count = try? await model.tokenCount(for: text) {
             return count
         }
-        return text.count / 3 + 1
+        return text.count / 2 + 1
     }
 
     func respond(_ prompt: String, language: Language) async throws -> String {

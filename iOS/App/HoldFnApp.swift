@@ -63,7 +63,7 @@ struct RootView: View {
             Group {
                 switch sheet {
                 case .capture:
-                    CaptureView(close: close)
+                    CaptureView(close: close) { self.sheet = .consent }
                         .presentationDetents([.large])
                         // No swipe-down while recording: Stop is the way out.
                         .interactiveDismissDisabled(engine.capture?.isLive == true)

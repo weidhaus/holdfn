@@ -16,8 +16,7 @@ enum Transcode {
     /// if anything goes wrong.
     @discardableResult
     static func toAAC(_ url: URL) -> Bool {
-        let temp = url.deletingLastPathComponent()
-            .appendingPathComponent(".\(url.lastPathComponent).aac.tmp")
+        let temp = temp(for: url)
         do {
             // `encode` closes both files by returning: the AAC packet table
             // must be on disk before the file is moved into place.
@@ -29,6 +28,11 @@ enum Transcode {
             storeLog.error("compression failed for \(url.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public), keeping LPCM")
             return false
         }
+    }
+
+    /// Where `toAAC` writes before the move: `.mic.caf.aac.tmp`.
+    static func temp(for url: URL) -> URL {
+        url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).aac.tmp")
     }
 
     private static func encode(from url: URL, to temp: URL) throws {
