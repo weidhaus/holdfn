@@ -133,7 +133,8 @@ stopped the take: Stopped by a call, not Recovered), the transcript, the
 live-text rule and word joining, the automatic-summary rule,
 summary parsing, the summarizer's parts against a fake 100-token engine, AAC
 and `.m4a`, the resampler (100 buffers, no frame lost), Open in HoldFn's
-copy into the import inbox and the import, and every
+copy into the import inbox (a system copy already taken, a file it can't
+copy) and the import, and every
 §5.7 state through its fixture. `-HoldFnSelfTestRecord YES` adds two seconds
 from the microphone through the engine, once the microphone is allowed
 (`xcrun simctl privacy "iPhone 17" grant microphone com.holdfn.HoldFn`); on a
@@ -208,7 +209,8 @@ manifests) and exports it with
 `iOS/ExportOptions.plist` (`app-store-connect`, `destination` `upload`), which
 uploads it. It signs in with an App Store Connect API key from the environment
 only; `-allowProvisioningUpdates` lets automatic signing create the profiles
-for the two App IDs. The build number is a UTC timestamp (or `BUILD_NUMBER`);
+for the two App IDs (a signed Release archive with both ids succeeds, 10 October
+2026; distribution signing is first exercised by the export). The build number is a UTC timestamp (or `BUILD_NUMBER`);
 `MARKETING_VERSION` is the version testers see. The upload needs the App Store
 Connect app record for iOS first (D1), and the first one waits for
 `design/holdfn-mark` to merge (D2).

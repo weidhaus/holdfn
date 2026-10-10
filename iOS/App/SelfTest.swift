@@ -14,7 +14,6 @@ enum SelfTest {
         Task {
             let checks = Checks()
             let dir = URL.temporaryDirectory.appending(path: "selftest-\(UUID().uuidString)", directoryHint: .isDirectory)
-            defer { try? FileManager.default.removeItem(at: dir) }
             do {
                 try metaKeys(checks)
                 try store(checks, base: dir.appending(path: "store"))
@@ -30,6 +29,8 @@ enum SelfTest {
                 checks.expect("threw \(error)", "no error", "a check threw")
             }
             print(checks.failures == 0 ? "SELFTEST PASSED (\(checks.count) checks)" : "SELFTEST FAILED: \(checks.failures) of \(checks.count)")
+            // Here, not in a defer: exit() never returns to run one.
+            try? FileManager.default.removeItem(at: dir)
             exit(checks.failures == 0 ? 0 : 1)
         }
     }
@@ -313,6 +314,14 @@ enum SelfTest {
         try fm.copyItem(at: m4a, to: systemInbox.appending(path: "Memo.m4a"))
         Store.receive([], base: documents, into: inbox)
         c.expect(fm.fileExists(atPath: inbox.appending(path: "Memo.m4a").path), true, "a copy the system left without an open is received too")
+        // A cold launch's open arrives while the first refresh's sweep takes the same copy.
+        c.expect(Store.receive([systemInbox.appending(path: "Memo.m4a")], base: documents, into: inbox), [],
+                 "a system copy the sweep already took is no failure")
+        let locked = dir.appending(path: "Locked.m4a")
+        try fm.copyItem(at: m4a, to: locked)
+        try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: locked.path)
+        c.expect(Store.receive([locked], base: documents, into: inbox), ["Locked.m4a"], "a file that can't be copied is named for the alert")
+        c.expect(fm.fileExists(atPath: locked.path), true, "and stays where it was")
 
         await Store.importInbox(from: inbox, into: root, language: .english)
         c.expect(Store.list(root).count, 3, "each inbox file becomes a recording")

@@ -102,6 +102,12 @@ struct RootView: View {
         }
         // Open in HoldFn (§6.5), also the URL a cold launch brings.
         .onOpenURL { url in Task { await engine.open(url) } }
+        .alert("HoldFn couldn't open \(engine.couldNotOpen.map { "“\($0)”" }.formatted())",
+               isPresented: Binding { !engine.couldNotOpen.isEmpty } set: { if !$0 { engine.dismissCouldNotOpen() } }) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(engine.couldNotOpen.count == 1 ? "It's still where it was." : "They're still where they were.")
+        }
     }
 
     /// The sheet that is up: the consent sheet hosts its own capture, so the
