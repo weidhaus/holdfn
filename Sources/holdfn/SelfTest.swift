@@ -40,12 +40,30 @@ struct SelfTest: ParsableCommand {
     private func omlxIdentifiers(_ c: Checks) {
         print("\nOMLX.address")
         func text(_ typed: String) -> String { OMLX.address(typed)?.absoluteString ?? "nil" }
-        c.expect(text("192.168.1.5:8000"), "http://192.168.1.5:8000", "bare host and port gains a scheme")
-        c.expect(text("mac-studio.local:8000"), "http://mac-studio.local:8000", "bonjour name")
+        // The supplied scheme is https off this machine. This request body is
+        // the recording, so the address somebody types without thinking must
+        // not be the cleartext one. Loopback stays http because oMLX serves
+        // plain HTTP there and the bytes never reach a wire.
+        c.expect(text("192.168.1.5:8000"), "https://192.168.1.5:8000", "a bare host off this Mac gains https")
+        c.expect(text("mac-studio.local:8000"), "https://mac-studio.local:8000", "bonjour name, same")
         c.expect(text("https://box.example:443"), "https://box.example:443", "an explicit scheme is kept")
-        c.expect(text("  127.0.0.1:8000  "), "http://127.0.0.1:8000", "surrounding space is trimmed")
+        c.expect(text("http://box.example:8000"), "http://box.example:8000", "including an explicit http")
+        c.expect(text("  127.0.0.1:8000  "), "http://127.0.0.1:8000", "loopback keeps http, space is trimmed")
+        c.expect(text("localhost:8000"), "http://localhost:8000", "and so does localhost by name")
         c.expect(text(""), "nil", "empty is not an address")
         c.expect(text(":8000"), "nil", "a port with no host is not an address")
+
+        // Typing http:// anyway is allowed — the user is the controller for
+        // this transfer — but the settings pane has to say what it costs.
+        print("\nOMLX.insecureWarning")
+        func warned(_ typed: String) -> Bool {
+            OMLX.address(typed).flatMap(OMLX.insecureWarning(for:)) != nil
+        }
+        c.expect(warned("http://box.example:8000"), true, "explicit http off this Mac is warned about")
+        c.expect(warned("http://127.0.0.1:8000"), false, "loopback is not, because nothing leaves the Mac")
+        c.expect(warned("http://localhost:8000"), false, "nor localhost by name")
+        c.expect(warned("https://box.example"), false, "nor an https server")
+        c.expect(warned("box.example:8000"), false, "and a bare host resolved to https needs no warning")
 
         print("\nOMLX model ids")
         c.expect(OMLX.id(for: "whisper-large-v3"), "omlx:whisper-large-v3", "a served name gains the prefix")
