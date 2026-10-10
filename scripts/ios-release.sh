@@ -31,8 +31,8 @@ BUILD_NUMBER="${BUILD_NUMBER:-$(date -u +%Y%m%d%H%M)}"
 rm -rf "$ARCHIVE" "$OUT/export"
 mkdir -p "$OUT"
 
-# A command-line build setting reaches every target, so the app and both
-# extensions share the build number. CALL_LAB_CONDITION is empty unless --lab;
+# A command-line build setting reaches every target, so the app and the
+# widget extension share the build number. CALL_LAB_CONDITION is empty unless --lab;
 # the app target adds it to its compilation conditions.
 ARCHIVE_CMD=(xcodebuild -project iOS/HoldFn.xcodeproj -scheme HoldFn -configuration Release
              -destination 'generic/platform=iOS' -archivePath "$ARCHIVE" -quiet
@@ -48,26 +48,26 @@ if [[ $LAB == 1 ]]; then ARCHIVE_CMD+=(CALL_LAB_CONDITION=CALL_LAB); else ARCHIV
 # flattened 1024 px images for the App Store, which must be opaque.
 check_archive() {
     local app="$ARCHIVE/Products/Applications/HoldFn.app"
-    local widgets="$app/PlugIns/HoldFnWidgets.appex" share="$app/PlugIns/HoldFnShare.appex"
+    local widgets="$app/PlugIns/HoldFnWidgets.appex"
     local fail=0
     key() { /usr/libexec/PlistBuddy -c "Print :$2" "$1/Info.plist" 2>/dev/null || true; }
     expect() { [[ "$1" == "$2" ]] || { echo "✗ $3 is '$1', expected '$2'" >&2; fail=1; }; }
     expect "$(key "$app" CFBundleIdentifier)" com.holdfn.HoldFn "app bundle id"
     expect "$(key "$widgets" CFBundleIdentifier)" com.holdfn.HoldFn.widgets "widgets bundle id"
-    expect "$(key "$share" CFBundleIdentifier)" com.holdfn.HoldFn.share "share bundle id"
     expect "$(key "$app" CFBundleDisplayName)" HoldFn "display name"
     expect "$(key "$app" DTPlatformName)" iphoneos "platform"
     expect "$(key "$app" MinimumOSVersion)" 26.0 "minimum iOS"
-    for ext in "$widgets" "$share"; do
-        expect "$(key "$ext" CFBundleVersion)" "$BUILD_NUMBER" "${ext##*/} build number"
-        expect "$(key "$ext" CFBundleShortVersionString)" "$(key "$app" CFBundleShortVersionString)" "${ext##*/} version"
-    done
+    expect "$(key "$widgets" CFBundleVersion)" "$BUILD_NUMBER" "widgets build number"
+    expect "$(key "$widgets" CFBundleShortVersionString)" "$(key "$app" CFBundleShortVersionString)" "widgets version"
+    expect "$(ls "$app/PlugIns")" HoldFnWidgets.appex "extensions"
     expect "$(key "$app" CFBundleVersion)" "$BUILD_NUMBER" "app build number"
     expect "$(key "$app" ITSAppUsesNonExemptEncryption)" false "ITSAppUsesNonExemptEncryption"
     expect "$(key "$app" NSSupportsLiveActivities)" true "NSSupportsLiveActivities"
     expect "$(key "$app" UIBackgroundModes:0)" audio "UIBackgroundModes"
     expect "$(key "$app" UIFileSharingEnabled)" true "UIFileSharingEnabled"
     expect "$(key "$app" LSSupportsOpeningDocumentsInPlace)" true "LSSupportsOpeningDocumentsInPlace"
+    expect "$(key "$app" CFBundleDocumentTypes:0:LSItemContentTypes:0)" public.audio "audio document types (Open in HoldFn)"
+    expect "$(key "$app" CFBundleDocumentTypes:0:LSHandlerRank)" Alternate "document types' handler rank"
     expect "$(key "$app" BGTaskSchedulerPermittedIdentifiers:0)" "com.holdfn.HoldFn.finish.*" "BGTaskSchedulerPermittedIdentifiers"
     [[ -n "$(key "$app" NSMicrophoneUsageDescription)" ]] || { echo "✗ no NSMicrophoneUsageDescription" >&2; fail=1; }
     expect "$(key "$app" CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName)" HoldFn "app icon name"
@@ -80,16 +80,9 @@ check_archive() {
     if [[ $LAB == 0 ]] && strings "$app/HoldFn" | grep -qE "Call Lab|Share Log and Audio"; then
         echo "✗ the Call Lab is in a build without --lab" >&2; fail=1
     fi
-    for bundle in "$app" "$widgets" "$share"; do
+    for bundle in "$app" "$widgets"; do
         [[ -f "$bundle/PrivacyInfo.xcprivacy" ]] || { echo "✗ no PrivacyInfo.xcprivacy in ${bundle##*/}" >&2; fail=1; }
     done
-    # Imports reach the app only through the App Group; an unsigned archive has no entitlements to read.
-    if [[ $DRY_RUN == 0 ]]; then
-        for bundle in "$app" "$share"; do
-            codesign -d --entitlements - --xml "$bundle" 2>/dev/null | grep -q group.com.holdfn.HoldFn \
-                || { echo "✗ no App Group entitlement in ${bundle##*/}" >&2; fail=1; }
-        done
-    fi
     [[ $fail == 0 ]] || return 1
     echo "✓ archive checks passed: $(key "$app" CFBundleShortVersionString) ($BUILD_NUMBER)$([[ $LAB == 1 ]] && echo ', Call Lab')"
 }
@@ -104,7 +97,7 @@ fi
 : "${ASC_KEY_PATH:?set ASC_KEY_PATH to the App Store Connect API key file (.p8)}"
 : "${ASC_KEY_ID:?set ASC_KEY_ID to the API key ID}"
 : "${ASC_ISSUER_ID:?set ASC_ISSUER_ID to the API key issuer ID}"
-# Lets automatic signing register the App IDs, App Group and profiles, and sign for distribution.
+# Lets automatic signing create the profiles for the two App IDs and sign for distribution.
 AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY_PATH"
       -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
 

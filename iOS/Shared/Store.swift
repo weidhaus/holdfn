@@ -19,16 +19,6 @@ enum Prefs {
     }
 }
 
-/// The App Group the app and the share extension share (§8.1): `Inbox/` for imports.
-enum AppGroup {
-    static let id = "group.com.holdfn.HoldFn"
-
-    static var inbox: URL? {
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: id)?
-            .appending(path: "Inbox", directoryHint: .isDirectory)
-    }
-}
-
 let storeLog = Logger(subsystem: "com.holdfn.HoldFn", category: "store")
 
 /// `meta.json`: Meetfacts' keys (`started`, `ended`, `duration_seconds`,
@@ -360,13 +350,58 @@ enum Store {
 
     // MARK: Import (§6.5)
 
-    /// Moves each file the share extension left in the App Group's Inbox/
-    /// into a recording of its own: kind imported, Settings' language, audio
-    /// as `mic.m4a` (AAC, any source AVFoundation can read). A file that can't
-    /// be read is kept in its recording with the reason, never dropped.
-    static func importInbox(into root: URL, language: Language) async {
-        guard let inbox = AppGroup.inbox,
-              let files = try? FileManager.default.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil,
+    /// Where an opened file waits until it is a recording: Application
+    /// Support, so Files never shows it half imported.
+    static var inbox: URL { .applicationSupportDirectory.appending(path: "Inbox", directoryHint: .isDirectory) }
+
+    /// Open in HoldFn (§6.5): copies each opened file into `inbox`, so its
+    /// import survives a kill; then any copy the system left in
+    /// `Documents/Inbox` without the open reaching HoldFn. The system's copies
+    /// are HoldFn's to remove once copied; a file opened in place is the
+    /// owner's and stays where it is.
+    static func receive(_ opened: [URL], base: URL, into inbox: URL = inbox) {
+        let fm = FileManager.default
+        let systemInbox = base.appending(path: "Inbox", directoryHint: .isDirectory)
+        for url in opened { receive(url, systemInbox: systemInbox, into: inbox) }
+        // Listed after the opened ones, which leave it as they are copied.
+        let left = (try? fm.contentsOfDirectory(at: systemInbox, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+        for url in left { receive(url, systemInbox: systemInbox, into: inbox) }
+        // Files shows Documents: no empty Inbox folder beside Recordings.
+        if (try? fm.contentsOfDirectory(atPath: systemInbox.path))?.isEmpty == true { try? fm.removeItem(at: systemInbox) }
+    }
+
+    private static func receive(_ url: URL, systemInbox: URL, into inbox: URL) {
+        let fm = FileManager.default
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        // Copied whole to the temporary folder, then moved in: the inbox never holds half a file.
+        let staged = fm.temporaryDirectory.appending(path: "receive-\(UUID().uuidString)")
+        var coordination: NSError?
+        var failure: Error?
+        // Coordinated, so a file in iCloud Drive is downloaded before it is read.
+        NSFileCoordinator().coordinate(readingItemAt: url, error: &coordination) { readable in
+            do { try fm.copyItem(at: readable, to: staged) } catch { failure = error }
+        }
+        do {
+            if let error = coordination ?? failure { throw error }
+            try fm.createDirectory(at: inbox, withIntermediateDirectories: true)
+            try fm.moveItem(at: staged, to: unique(url.lastPathComponent, in: inbox))
+            if url.resolvingSymlinksInPath().deletingLastPathComponent().path == systemInbox.resolvingSymlinksInPath().path {
+                try? fm.removeItem(at: url)
+            }
+            storeLog.info("received \(url.lastPathComponent, privacy: .public)")
+        } catch {
+            try? fm.removeItem(at: staged)
+            storeLog.error("could not receive \(url.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// Moves each file in the inbox into a recording of its own: kind
+    /// imported, Settings' language, audio as `mic.m4a` (AAC, any source
+    /// AVFoundation can read). A file that can't be read is kept in its
+    /// recording with the reason, never dropped.
+    static func importInbox(from inbox: URL = inbox, into root: URL, language: Language) async {
+        guard let files = try? FileManager.default.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil,
                                                                        options: [.skipsHiddenFiles]),
               !files.isEmpty
         else { return }
@@ -478,6 +513,18 @@ enum Store {
         var n = 2
         while FileManager.default.fileExists(atPath: candidate.path) {
             candidate = root.appending(path: "\(base)-\(n)", directoryHint: .isDirectory)
+            n += 1
+        }
+        return candidate
+    }
+
+    /// "Memo.m4a", else "Memo 2.m4a", "Memo 3.m4a".
+    private static func unique(_ name: String, in folder: URL) -> URL {
+        let base = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
+        var candidate = folder.appending(path: name)
+        var n = 2
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            candidate = folder.appending(path: ext.isEmpty ? "\(base) \(n)" : "\(base) \(n).\(ext)")
             n += 1
         }
         return candidate
