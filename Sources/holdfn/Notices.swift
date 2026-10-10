@@ -104,6 +104,11 @@ enum Notices {
           https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml
           https://creativecommons.org/licenses/by/4.0/
 
+        Parakeet TDT 0.6B v2 (Core ML) — CC BY 4.0
+          NVIDIA, converted to Core ML by Fluid Inference.
+          https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v2-coreml
+          https://creativecommons.org/licenses/by/4.0/
+
         Whisper (Core ML) — MIT License
           OpenAI, converted to Core ML by Argmax.
           https://huggingface.co/argmaxinc/whisperkit-coreml
