@@ -215,7 +215,10 @@ struct CaptureBar: View {
                 Task { await engine.record(.note, language: language) }
             }
 
-            Button { sheet = .consent } label: {
+            Button {
+                // The consent sheet first (§4), while it is on.
+                if Ask.isEnabled { sheet = .consent } else { Task { await engine.record(.conversation, language: language) } }
+            } label: {
                 // A 402 pt iPhone leaves each side about 140 pt beside the centred
                 // button: without room, the symbol drops first, then the word.
                 ViewThatFits(in: .horizontal) {

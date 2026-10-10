@@ -6,7 +6,7 @@ struct CaptureView: View {
     @Environment(Engine.self) private var engine
     /// Stop, or Done: open that recording. nil: Close, nothing to open.
     let close: (Recording.ID?) -> Void
-    /// Record Again after a conversation: the consent sheet first (§4).
+    /// Record Again after a conversation: the consent sheet first (§4), while `Ask.isEnabled`.
     let askAgain: () -> Void
     @ScaledMetric(relativeTo: .largeTitle) private var timeSize: CGFloat = 52
     /// The first 10 seconds of a conversation (§4).
@@ -168,7 +168,8 @@ struct CaptureView: View {
                 Button {
                     // The same kind. A conversation asks again: §4 asks before every
                     // recording of other people, so the new file starts with the yes.
-                    if c.kind == .conversation {
+                    // With the consent step off (`Ask.isEnabled`), it records at once.
+                    if c.kind == .conversation, Ask.isEnabled {
                         engine.dismissCapture()
                         askAgain()
                     } else {

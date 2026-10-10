@@ -41,10 +41,11 @@ extension Engine {
             case .noInput: c.noInput = true; c.levels = Array(repeating: 0, count: 6)
             case .lowSpace: c.minutesLeft = 23
             // With `-HoldFnScreen consent`: a conversation 3 seconds in, the consent sheet
-            // turned into the Capture sheet, asking for the yes (§4).
+            // turned into the Capture sheet, asking for the yes (§4). With the consent
+            // step off (`Ask.isEnabled`): the Capture sheet, no consent record, no prompt.
             case .recording where Launch.screen == .consent:
                 c.kind = .conversation
-                c.consent = .init(confirmedAt: now.addingTimeInterval(-5), language: Ask.sie.rawValue, wording: Ask.sie.question)
+                c.consent = Ask.isEnabled ? .init(confirmedAt: now.addingTimeInterval(-5), language: Ask.sie.rawValue, wording: Ask.sie.question) : nil
                 c.phase = .recording(since: now.addingTimeInterval(-3))
                 c.live = .init(finalized: "", volatile: "Ja, das ist in Ordnung")
             default: break
@@ -137,7 +138,7 @@ private struct FixtureWriter {
             meta.ended = started.addingTimeInterval(Double(seconds))
             meta.durationSeconds = seconds
         }
-        if kind == .conversation {
+        if kind == .conversation, Ask.isEnabled {
             meta.consent = .init(confirmedAt: started.addingTimeInterval(-5), language: Ask.sie.rawValue, wording: Ask.sie.question)
         }
         if deleted { meta.deletedAt = Date(timeIntervalSinceNow: -3 * 24 * 3600) }

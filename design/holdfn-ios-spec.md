@@ -11,7 +11,7 @@ Design handoff · 9 October 2026. HoldFn on the iPhone is a recording client: sp
 Three jobs, in this order:
 
 1. **Quick capture.** Thoughts and dictated words. One tap in the app, or the Action button, Control Center, the Lock Screen or Siri; speak; stop. The transcript is there seconds after Stop. Recordings of 2 minutes or more are also summarised: title, overview, key points, decisions, action items.
-2. **Conversations.** Recorded in the room by this iPhone, including a call that is on speaker on *another* device. Same pipeline, after a consent step (§4).
+2. **Conversations.** Recorded in the room by this iPhone, including a call that is on speaker on *another* device. Same pipeline, after a consent step (§4; switched off for now).
 3. **Calls.** A third-party iPhone app cannot get call audio (§3). Calls are recorded where that works: platform calls on the Mac (C8); iPhone and FaceTime calls relayed to the Mac only if the Mac test passes (C9, unverified); or by this iPhone as a conversation when the call is on another device's speaker. Recordings made anywhere else come in through Open in HoldFn (§6.5).
 
 **Not in scope:**
@@ -96,7 +96,7 @@ Researched 9 October 2026 for an owner in Germany (EU), iOS 26 and 27, macOS 26 
 
 ### 3.2 What v1 does
 
-- **Calls the Mac takes → Meetfacts on the Mac** (C8; C9 once the Mac test passes), tested first (M0, §8.4). The iPhone app adds nothing. Meetfacts follow-ups, in the Meetfacts repository: the consent step of §4 before recording a call (D12); if M-2 shows the meeting reminder doesn't fire, detection of Phone and FaceTime calls whose audio runs in a process without a bundle id; the scoped tap or mic-track fixes M-4 and M-5 call for; chunking long transcripts for Apple's model instead of cutting them at 8,000 characters (`Summary/Summarizer.swift`), written for the iPhone in M1 and copied back.
+- **Calls the Mac takes → Meetfacts on the Mac** (C8; C9 once the Mac test passes), tested first (M0, §8.4). The iPhone app adds nothing. Meetfacts follow-ups, in the Meetfacts repository: the consent step of §4 before recording a call (D12; switched off for now); if M-2 shows the meeting reminder doesn't fire, detection of Phone and FaceTime calls whose audio runs in a process without a bundle id; the scoped tap or mic-track fixes M-4 and M-5 call for; chunking long transcripts for Apple's model instead of cutting them at 8,000 characters (`Summary/Summarizer.swift`), written for the iPhone in M1 and copied back.
 - **Conversations, and calls on another device's speaker → Record a Conversation** (C7, §4).
 - **Recordings from anywhere → Open in HoldFn** (§6.5), from the share sheet's app row or Files: Voice Memos, another recorder, a recording made by a call route outside HoldFn.
 - **An incoming call during a capture** (C2): HoldFn asks not to be interrupted by the ring ([`setPrefersNoInterruptionsFromSystemAlerts(true)`](https://developer.apple.com/documentation/avfaudio/avaudiosession/setprefersnointerruptionsfromsystemalerts(_:)); effective only with the banner call style). When the call interrupts, the recording stops and keeps everything before; HoldFn shows "Stopped by a call" only when [`CXCallObserver`](https://developer.apple.com/documentation/callkit/cxcallobserver) reports a call that hasn't ended (§5.3), and **never records again on its own**. **Record Again** starts a new recording.
@@ -166,6 +166,8 @@ Not in the Lab: screen capture (C5). Even if the microphone output carried the o
 **Service tests**, only after D4 or D5: carrier merge on the owner's SIM; DTMF "1" through the conference after the merge (decides the announcement trigger); German on-device transcription of an 8 kHz line recording; the easybell SIP client on the Mac for 30+ minutes; the Teams admin consent; the Zoom plan and a private app listing `/users/me/recordings`.
 
 ## 4. Consent
+
+**Disabled by the owner on 2026-10-10 (code kept):** `Ask.isEnabled = false` in `iOS/Shared/Store.swift`. Record a Conversation (the button, Record Again) starts recording at the tap, as quick capture does, still as a conversation: no sheet, no 10 s prompt, no `consent` in `meta.json`, and onboarding drops its "Other people" line. The rest of this section is the step as it returns when the switch is set to true.
 
 **Where:** before every recording of other people: Record a Conversation (in the room, or a call on another device's speaker); the Meetfacts call follow-up (D12); any recording line later. Not before quick capture: §201 StGB protects "das nichtöffentlich gesprochene Wort eines anderen", not your own ([§201](https://www.gesetze-im-internet.de/stgb/__201.html)). Quick capture (one tap, Siri, the Action button, Control Center) has no consent step, so onboarding says once: "Recording other people? Use Conversation and ask first." (§5.6).
 
@@ -241,7 +243,7 @@ Yesterday
 - **Tap**: starts recording and opens the Capture sheet. Hands-free, like Fn+Shift on the Mac.
 - **Touch and hold**: records from touch-down while held. A glass panel above the button shows the level bars and the live words (the Mac overlay's grammar). Releasing after 0.4 s or more stops and opens the new recording. Releasing sooner counts as a tap: it keeps recording and opens the sheet.
 - **Language menu** (Deutsch, English): the recording's language, default from Settings.
-- **Conversation**: the consent sheet (§4), then the Capture sheet titled "Conversation".
+- **Conversation**: the consent sheet (§4, while its switch is on), then the Capture sheet titled "Conversation".
 
 **The Capture sheet:**
 
@@ -323,7 +325,7 @@ Inline title "Welcome". The icon at 88 pt, "HoldFn" (Title 2 semibold), "Speak. 
 - **Microphone** (`mic`): "To record you." **Allow** asks the system ([`requestRecordPermission`](https://developer.apple.com/documentation/avfaudio/avaudioapplication/requestrecordpermission(completionhandler:))). Denied: "Not allowed" and **Open Settings**.
 - **Speech** (`waveform`): "To turn speech into text on this iPhone." Shown only if S-1 shows `SpeechTranscriber` needs speech-recognition authorization.
 - **German speech model** (`arrow.down.circle`; the language from §5.5): **Download** with progress; offline: "Downloads when this iPhone is online. You can record now."
-- **Other people** (`person.2`): "Recording other people? Use Conversation and ask first."
+- **Other people** (`person.2`): "Recording other people? Use Conversation and ask first." (While §4's switch is on.)
 
 **Continue** is enabled once the microphone was answered either way (recording without permission shows §5.3's alert). Footer: "HoldFn sends nothing anywhere. Recordings are included in this iPhone's backups." (With D10, both footers gain "unless you add your own server for summaries".)
 
@@ -418,7 +420,7 @@ One control, **HoldFn Recording**, a [`ControlWidgetButton`](https://developer.a
 | Stop Recording | `LiveActivityIntent` | the Live Activity's Stop; Siri. As Chronato's state-changing intents |
 | Get Latest Transcript | returns text | for Shortcuts: append to a note, send, copy. The iPhone's stand-in for typing at the cursor |
 
-Siri phrases ([`AppShortcutsProvider`](https://developer.apple.com/documentation/appintents/appshortcutsprovider)): "Record with HoldFn", "Stop recording in HoldFn"; „Aufnahme mit HoldFn starten", „Aufnahme in HoldFn beenden". The conversation flow has no intent: it needs the consent sheet.
+Siri phrases ([`AppShortcutsProvider`](https://developer.apple.com/documentation/appintents/appshortcutsprovider)): "Record with HoldFn", "Stop recording in HoldFn"; „Aufnahme mit HoldFn starten", „Aufnahme in HoldFn beenden". The conversation flow has no intent: it needs the consent sheet (while §4's switch is on).
 
 ### 6.5 Open in HoldFn
 
@@ -500,8 +502,8 @@ Not shared: transcription engines (Parakeet and WhisperKit on the Mac, Apple's o
 
 | Milestone | Contents | Done when |
 |---|---|---|
-| **M0 · Mac test** | the Mac test M-1 to M-5 (§3.4) and the Meetfacts follow-ups it calls for; Meetfacts' consent step (D12). No iPhone code | C8 and C9 have results in §3.1, and the owner records a call on the Mac the way the result allows |
-| **M1 · v1 TestFlight** | §5–§7: Library, Capture, Conversation with consent, Recording, Settings, onboarding, Live Activity, control, intents, Open in HoldFn; the Call Lab (C-4, C-6) in `--lab` builds | §8.5 passes; the owner has the build |
+| **M0 · Mac test** | the Mac test M-1 to M-5 (§3.4) and the Meetfacts follow-ups it calls for; Meetfacts' consent step (D12; switched off for now). No iPhone code | C8 and C9 have results in §3.1, and the owner records a call on the Mac the way the result allows |
+| **M1 · v1 TestFlight** | §5–§7: Library, Capture, Conversation with consent (switched off, §4), Recording, Settings, onboarding, Live Activity, control, intents, Open in HoldFn; the Call Lab (C-4, C-6) in `--lab` builds | §8.5 passes; the owner has the build |
 | **M2 · Tests** | S-1 to S-7, Call Lab C-4 (C-6 if D4 is weighed); §3.1 updated with results. If S-5 shows Apple's summaries unavailable or poor in German: your server (D10). If S-1 shows weak German, or speakers are wanted: Parakeet v3 and the diarizer through FluidAudio (the Mac apps' engine; iPhone memory and speed unverified) | every unverified point in this spec has a result |
 | **M3 · Mac hand-off** (D6) | iCloud Drive folder, Meetfacts watches it; Meetfacts recordings readable on the iPhone | a recording made on the iPhone appears in Meetfacts, and the reverse |
 | **M4 · Call routes** (D4, D5) | the chosen recording line with §4's announcement; the chosen transcript importers | its service tests (§3.4) pass |
@@ -525,7 +527,7 @@ On the owner's iPhone (iOS 26 or later):
 9. A 20-minute German recording: a fact said only in the last 2 minutes appears in the summary, and the footer names the engine and the parts. Summarise Automatically off: nothing is summarised until Summarise is tapped. Airplane mode with the model installed: recording, transcript and summary all work.
 10. Lock Screen control and Action button with HoldFn force-quit start a recording with the indicator and Live Activity; or, if S-3 fails, open HoldFn and record with no further tap; Stop keeps the file.
 11. A Voice Memos `.m4a` sent to HoldFn from the share sheet opens HoldFn and is transcribed at once; killed before it is imported, at the next open (S-6).
-12. Record a Conversation never records before **Everyone Agreed**; `meta.json` holds the consent, and the file's first seconds hold the question and the answers.
+12. While §4's switch is on: Record a Conversation never records before **Everyone Agreed**; `meta.json` holds the consent, and the file's first seconds hold the question and the answers.
 13. No request leaves the app: Instruments' Network template shows none during record, transcribe, summarise and import; the code has no `URLSession`.
 
 ## 9. Owner decisions
@@ -546,4 +548,4 @@ On the owner's iPhone (iOS 26 or later):
 | D9 | Pause and Continue in one file: later, if wanted. If kept, the session stays active while paused: the app keeps running only while its session is active ([DTS, thread 826462](https://developer.apple.com/forums/thread/826462)), so Resume from the Lock Screen would otherwise need a background activation | not in v1 |
 | D10 | Summaries by your server: only if S-5 shows Apple's summaries unavailable or poor in German. Then: HTTPS only (tailnet certificate or reverse proxy), or also plain HTTP on the home network (Local Network permission, [TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy), and an ATS exception, [`NSAllowsLocalNetworking`](https://developer.apple.com/documentation/bundleresources/information-property-list/nsapptransportsecurity/nsallowslocalnetworking)) | not in v1; HTTPS only if chosen |
 | D11 | Wording for work conversations (GDPR applies): say how long recordings are kept, and check your employer's policy before recording colleagues; drop "geht an niemanden weiter" if transcripts are shared | the wording in §4 |
-| D12 | Meetfacts consent step: a sheet before every recording, or only when a call is detected | before every recording |
+| D12 | Meetfacts consent step: a sheet before every recording, or only when a call is detected | before every recording; the owner disabled it on 2026-10-10 (code kept, meetfacts#13), as HoldFn's (§4) |

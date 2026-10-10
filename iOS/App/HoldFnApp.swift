@@ -159,7 +159,9 @@ enum Launch {
     /// §5.3's states open the Capture sheet by themselves, from the engine's capture.
     static var sheet: Sheet? {
         switch screen {
-        case .consent: .consent
+        // With the consent step off (`Ask.isEnabled`), the conversation fixture
+        // shows the Capture sheet, as the Conversation button does.
+        case .consent: (Ask.isEnabled || fixture != .recording) ? .consent : nil
         case .settings, .lab: .settings
         case .recording, .hold, nil: nil
         }
