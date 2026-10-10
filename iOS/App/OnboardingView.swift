@@ -90,7 +90,7 @@ struct OnboardingView: View {
         case .downloaded?: "Downloaded"
         case .downloading(let fraction)?: "Downloading… \(Format.percent(fraction))"
         case .preparing?: "Preparing…"
-        case .notDownloaded? where downloadEnded: "Downloads when this iPhone is online. You can record now."
+        case .notDownloaded? where downloadEnded: "Downloads by itself on Wi-Fi. You can record now."
         default: "About 500 MB, once. Then HoldFn works offline."
         }
     }
