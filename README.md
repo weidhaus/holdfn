@@ -325,3 +325,5 @@ Licence. It stays MIT: anyone may fork from that commit under those terms.
 Third-party code licences are in [NOTICE](NOTICE). Model weight terms — and
 what CC-BY-4.0 obliges us to credit — are in [MODELS.md](MODELS.md).
 Brand assets and rules are in [Branding/](Branding/brand.md).
+
+<!-- WEI-345 CI trigger test: verifying Actions fires after re-enabling the check.yml workflow. Safe to delete this line/branch after verification. -->
