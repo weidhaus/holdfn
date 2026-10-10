@@ -1,5 +1,6 @@
 import AVFoundation
 import BackgroundTasks
+import Network
 import Observation
 import UIKit
 import os
@@ -112,6 +113,9 @@ final class Engine {
     private(set) var parakeet: SpeechModel.Status?
     /// Its folder's size, for Settings.
     private(set) var parakeetBytes: Int64 = 0
+    /// An automatic download waits for Wi-Fi (§8.2, D17): Settings and the
+    /// Recording screen say so, with Download Now.
+    private(set) var waitsForWiFi = false
     /// Why Apple Intelligence can't summarise a language, in §5.7's words.
     private(set) var summaryUnavailable: [Language: String] = [:]
     /// Summarise was tapped (this session).
@@ -144,6 +148,10 @@ final class Engine {
     @ObservationIgnored private var triedDownload: Set<Language> = []
     @ObservationIgnored private var fetchingParakeet = false
     @ObservationIgnored private var triedParakeet = false
+    /// The network now, from `NWPathMonitor`; nil until its first path.
+    @ObservationIgnored private var path: NWPath?
+    /// An automatic download: stopped when the network stops being Wi-Fi.
+    @ObservationIgnored private var automaticFetch: Task<Void, Never>?
     /// Transcribe Again… in a language (§5.4): Apple's in it, until it ran.
     @ObservationIgnored private var again: [Recording.ID: Language] = [:]
     @ObservationIgnored private var refreshing = false
@@ -174,6 +182,15 @@ final class Engine {
         // No take exists yet, so a "Recording" Live Activity is one a crash or
         // a kill left ticking (§5.8). Stopped ones keep saying what happened.
         if !isFixture { LiveActivitySync.endLeftovers() }
+        // Automatic downloads follow the network (D17): its changes, no polling.
+        if !isFixture {
+            Task { [weak self] in
+                for await path in NWPathMonitor() {
+                    guard let self else { return }
+                    self.networkChanged(path)
+                }
+            }
+        }
         Self.current = self
     }
 
@@ -200,6 +217,7 @@ final class Engine {
             models[language] = await SpeechModel.status(language)
         }
         if !fetchingParakeet { await refreshParakeet() }
+        if waitsForWiFi { fetchParakeetIfMissing() }
         AppleSummaryEngine.logAvailability()
         summaryUnavailable = [:]
         for language in Language.allCases {
@@ -624,17 +642,24 @@ final class Engine {
 
     // MARK: Speech model
 
-    /// Parakeet's download (D14): onboarding's and Settings' Download, else
-    /// after the first Stop that finds it missing, or for a recording waiting
-    /// for it, once per foreground.
-    func downloadParakeet() {
+    /// Parakeet's download (D14): onboarding's and Settings' Download and
+    /// Download Now, on any network; `automatically` (after the first Stop
+    /// that finds it missing, or for a recording waiting for it, once per
+    /// foreground) only on Wi-Fi, else it waits for Wi-Fi (D17).
+    func downloadParakeet(automatically: Bool = false) {
         guard !isFixture, !fetchingParakeet else { return }
+        guard mayDownload(automatically: automatically) else {
+            if !waitsForWiFi { transcriberLog.info("speech model download waits for Wi-Fi") }
+            waitsForWiFi = true
+            return
+        }
+        waitsForWiFi = false
         fetchingParakeet = true
         triedParakeet = true
         // Only the speaker model missing: Parakeet stays Downloaded and keeps transcribing.
         let shows = parakeet != .downloaded
         if shows { parakeet = .downloading(0) }
-        Task {
+        let fetch = Task {
             do {
                 try await Parakeet.shared.download { status in
                     Task { @MainActor in if shows, self.fetchingParakeet { self.parakeet = status } }
@@ -642,15 +667,46 @@ final class Engine {
             } catch {
                 transcriberLog.error("speech model download: \(error.localizedDescription, privacy: .public)")
             }
+            automaticFetch = nil
             fetchingParakeet = false
             await refreshParakeet()
+            // Stopped off Wi-Fi: the automatic rule again, which waits for Wi-Fi
+            // and then resumes from the partial files.
+            if Task.isCancelled {
+                triedParakeet = false
+                fetchParakeetIfMissing()
+            }
             drain()
         }
+        if automatically { automaticFetch = fetch }
     }
 
     private func fetchParakeetIfMissing() {
         guard !triedParakeet, parakeet == .notDownloaded || parakeet == .downloaded && !Parakeet.hasSpeakerModel else { return }
-        downloadParakeet()
+        downloadParakeet(automatically: true)
+    }
+
+    /// Wi-Fi came or went (D17): a download waiting for it starts while HoldFn
+    /// is open; an automatic one stops when the network stops being Wi-Fi.
+    private func networkChanged(_ path: NWPath) {
+        self.path = path
+        if !mayDownload(automatically: true) {
+            automaticFetch?.cancel()
+        } else if waitsForWiFi, !appIsInBackground {
+            fetchParakeetIfMissing()
+        }
+    }
+
+    private func mayDownload(automatically: Bool) -> Bool {
+        Self.mayDownload(automatically: automatically, satisfied: path?.status == .satisfied,
+                         expensive: path?.isExpensive ?? true, constrained: path?.isConstrained ?? true)
+    }
+
+    /// D17: Download, tapped, on any network; automatically only on Wi-Fi or
+    /// another network that isn't expensive (cellular, a hotspot), and not in
+    /// Low Data Mode.
+    nonisolated static func mayDownload(automatically: Bool, satisfied: Bool, expensive: Bool, constrained: Bool) -> Bool {
+        !automatically || satisfied && !expensive && !constrained
     }
 
     private func refreshParakeet() async {
@@ -776,7 +832,7 @@ final class Engine {
 
     /// What no file can say, for `-HoldFnFixture` (§8.1).
     func showFixture(capture: Capture?, phases: [Recording.ID: Phase] = [:], models: [Language: SpeechModel.Status],
-                     parakeet: SpeechModel.Status, summaryUnavailable: [Language: String] = [:]) {
+                     parakeet: SpeechModel.Status, waitsForWiFi: Bool = false, summaryUnavailable: [Language: String] = [:]) {
         guard isFixture else { return }
         recordings = Store.list(root)
         deleted = Store.list(Store.deleted(in: base))
@@ -786,6 +842,7 @@ final class Engine {
         self.models = models
         self.parakeet = parakeet
         parakeetBytes = parakeet == .downloaded ? 483_000_000 : 0
+        self.waitsForWiFi = waitsForWiFi
         self.summaryUnavailable = summaryUnavailable
     }
 }
