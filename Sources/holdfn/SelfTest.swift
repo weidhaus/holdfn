@@ -115,6 +115,7 @@ struct SelfTest: ParsableCommand {
             ("transcriptRecall", transcriptRecall),
             ("config", config),
             ("hotkeyStateMachine", hotkeyStateMachine),
+            ("takeGeneration", takeGeneration),
             ("textCleaner", textCleaner),
             ("whisperSanitize", whisperSanitize),
             ("audioFormat", audioFormat),
@@ -1540,6 +1541,19 @@ struct SelfTest: ParsableCommand {
         c.expect(
             HotkeyMonitor.step(state: &st, hotkey: ropt, latch: shift, keyCode: 56, flags: up),
             .released, "an unrelated event showing the flag clear releases the take")
+    }
+
+    /// A take started while the last one is still transcribing: the older
+    /// completion lands mid-take and must not put the menu bar back to idle.
+    private func takeGeneration(_ c: Checks) {
+        print("\nTakeSession.Generation")
+        var g = TakeSession.Generation()
+        g.advance()
+        let first = g.current
+        c.expect(g.isCurrent(first), true, "a take's own completion resets the menu bar")
+        g.advance()
+        c.expect(g.isCurrent(first), false, "an older completion cannot reset a newer take")
+        c.expect(g.isCurrent(g.current), true, "and the newer take's own still can")
     }
 
     /// Recording a key, and keeping it across a restart.
