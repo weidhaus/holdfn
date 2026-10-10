@@ -22,39 +22,52 @@ struct BundleCommand: ParsableCommand {
         help: "Signing identity. Defaults to the local development certificate.")
     var identity: String?
 
+    /// Why this build must not be shipped, or nil if it may be.
+    ///
+    /// Both refusals are about the same trap: exiting 0 after producing an
+    /// artifact nobody can sell. A release build with placeholder Polar ids
+    /// takes a customer's money and then refuses their licence key, and an
+    /// ad-hoc or self-signed bundle cannot be notarized, so Gatekeeper
+    /// refuses it on a customer's Mac. `run()` only consults this under
+    /// `#if !DEBUG` — local dev builds run against the stubbed placeholders
+    /// and a development certificate on purpose — but it is compiled, and
+    /// checked by `selftest`, in both configurations. That is deliberate:
+    /// behind the `#if` the gate is unreachable from a test, which is how
+    /// WEI-88 shipped broken.
+    ///
+    /// `polarIdentifiersUnset` is passed in rather than read from
+    /// `PolarConfig` so the configured case is reachable at all: every id in
+    /// the checked-in config is still a placeholder today, so a check reading
+    /// it directly could only ever see the first refusal.
+    static func releaseBlocker(identity: String, polarIdentifiersUnset: [String]) -> String? {
+        if !polarIdentifiersUnset.isEmpty {
+            let unset = polarIdentifiersUnset.joined(separator: ", ")
+            return """
+                ✗ refusing to bundle a release build: PolarConfig.isConfigured is false
+                  still a placeholder: \(unset)
+                """
+        }
+        // Same predicate the signer uses to decide on a timestamp: only a
+        // real Developer ID gets one.
+        if !Install.usesTimestamp(identity: identity) {
+            return """
+                ✗ refusing to bundle a release build: \(identity) cannot be notarized
+                  need a Developer ID Application identity — pass --identity
+                """
+        }
+        return nil
+    }
+
     func run() throws {
         let installer = Install()
         let identity = self.identity ?? installer.defaultSigningIdentity()
 
-        // A release build shipped with placeholder Polar ids takes a
-        // customer's money and then refuses their licence key. Debug builds
-        // are for local development, where placeholders are expected, so the
-        // gate only applies once `#if DEBUG` is compiled out — the same
-        // signal `swift build -c release` already leaves in the binary.
         #if !DEBUG
-            if !PolarConfig.isConfigured {
-                let unset = PolarConfig.unconfiguredIdentifierNames.joined(separator: ", ")
-                FileHandle.standardError.write(
-                    Data(
-                        "✗ refusing to bundle a release build: PolarConfig.isConfigured is false\n"
-                            .utf8))
-                FileHandle.standardError.write(Data("  still a placeholder: \(unset)\n".utf8))
-                throw ExitCode(1)
-            }
-
-            // Ad-hoc ("-") and self-signed identities produce a bundle that
-            // cannot be notarized, and Gatekeeper refuses an un-notarized app
-            // on a customer's Mac. Signing anyway and printing a warning makes
-            // exit 0 mean "built", not "shippable", which is the same trap the
-            // placeholder check above closes. Same predicate the signer uses to
-            // decide on a timestamp: only a real Developer ID gets one.
-            if !Install.usesTimestamp(identity: identity) {
-                FileHandle.standardError.write(
-                    Data(
-                        "✗ refusing to bundle a release build: \(identity) cannot be notarized\n"
-                            .utf8))
-                FileHandle.standardError.write(
-                    Data("  need a Developer ID Application identity — pass --identity\n".utf8))
+            if let blocker = Self.releaseBlocker(
+                identity: identity,
+                polarIdentifiersUnset: PolarConfig.unconfiguredIdentifierNames)
+            {
+                FileHandle.standardError.write(Data("\(blocker)\n".utf8))
                 throw ExitCode(1)
             }
         #endif
