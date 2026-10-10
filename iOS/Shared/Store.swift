@@ -91,8 +91,7 @@ enum Ask: String, CaseIterable, Identifiable, Sendable {
     /// prompt and no `consent` in `meta.json`; onboarding drops its "Other
     /// people" line; fixture conversations carry no consent record.
     /// Disabled by the owner on 2026-10-10; set to true to bring it back.
-    /// Also restore then: the self-test's "Consent (§4), switched off" checks
-    /// (they expect it off) and the "disabled" notes in the spec (§4, D12) and
+    /// Also update then the "disabled" notes in the spec (§4, D12) and
     /// iOS/README.md.
     static let isEnabled = false
 
