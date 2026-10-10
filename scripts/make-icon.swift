@@ -9,6 +9,8 @@
 // Writes into <dir>:
 //   AppIcon.icns          every macOS iconset size (AppIcon.write); 16 px is the pixel redraw (BrandMark.small)
 //   logo-1024.png         that macOS icon at 1024 px, for presentations and the README
+//   AppIcon-iOS-1024.png  the iPhone icon drawn flat: full bleed, no alpha. A 264 px copy is
+//                         iOS/App/Assets.xcassets/Brandmark.imageset/Brandmark.png
 //   mark.svg, logo.svg    the flat mark: one colour (currentColor), and in two colours for web pages
 //   HoldFn.icon/Assets/   lines.svg and caret.svg, the Icon Composer layers (icon.json is edited by
 //                         hand or in Icon Composer; this script never touches it)
@@ -106,6 +108,17 @@ func fillFlat(_ ctx: CGContext, _ path: CGPath, _ color: UInt32) {
     ctx.addPath(path)
     ctx.setFillColor(rgb(color, 1))
     ctx.fillPath()
+}
+
+/// The iPhone icon: the tile fills the square and the system rounds it, so no
+/// shadow and no edge light; opaque, as App Store Connect wants (as Chronato's).
+func iOSIcon(_ pixels: Int) -> CGImage {
+    let ctx = context(pixels, pixels, opaque: true)
+    let rect = CGRect(x: 0, y: 0, width: pixels, height: pixels), look = Mark.Look.dark
+    Mark.fill(ctx, CGPath(rect: rect, transform: nil), look.tile)
+    Mark.fill(ctx, transformed(m.lines, grid(rect)), look.lines)
+    Mark.fill(ctx, transformed(m.caretPath, grid(rect)), look.caret)
+    return ctx.makeImage()!
 }
 
 // MARK: - SVG
@@ -408,11 +421,12 @@ enum MakeIcon {
         try fm.moveItem(at: out.appendingPathComponent(name), to: icns)
 
         try writePNG(Mark.icon(1024), to: out.appendingPathComponent("logo-1024.png"))
+        try writePNG(iOSIcon(1024), to: out.appendingPathComponent("AppIcon-iOS-1024.png"))
         try writePNG(drawBoard(), to: out.appendingPathComponent("brand-board.png"))
         try markSVG.write(to: out.appendingPathComponent("mark.svg"), atomically: true, encoding: .utf8)
         try logoSVG.write(to: out.appendingPathComponent("logo.svg"), atomically: true, encoding: .utf8)
         try layerSVG(m.lines, fill: "#FFFFFF").write(to: layers.appendingPathComponent("lines.svg"), atomically: true, encoding: .utf8)
         try layerSVG(m.caretPath, fill: "#5E9BF5").write(to: layers.appendingPathComponent("caret.svg"), atomically: true, encoding: .utf8)
-        print("✓ \(out.path): AppIcon.icns, logo-1024.png, brand-board.png, mark.svg, logo.svg, HoldFn.icon/Assets")
+        print("✓ \(out.path): AppIcon.icns, logo-1024.png, AppIcon-iOS-1024.png, brand-board.png, mark.svg, logo.svg, HoldFn.icon/Assets")
     }
 }
