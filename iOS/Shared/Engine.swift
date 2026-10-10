@@ -102,6 +102,8 @@ final class Engine {
     private(set) var requested: Set<Recording.ID> = []
     /// Settings › Storage: the sum of the folders.
     private(set) var storageBytes: Int64 = 0
+    /// Opened files HoldFn couldn't copy (§6.5): their names, for the alert.
+    private(set) var couldNotOpen: [String] = []
 
     /// `Documents`; fixtures use a folder of their own.
     let base: URL
@@ -125,7 +127,6 @@ final class Engine {
     @ObservationIgnored private var downloading: Set<Language> = []
     @ObservationIgnored private var triedDownload: Set<Language> = []
     @ObservationIgnored private var refreshing = false
-    @ObservationIgnored private var refreshAgain = false
     /// Files opened in HoldFn, received at the next refresh (§6.5).
     @ObservationIgnored private var opened: [URL] = []
     /// Recovery leaves what this process started alone.
@@ -157,18 +158,14 @@ final class Engine {
     /// Recently Deleted of what is 30 days old, receive and import opened
     /// files, rebuild the Library from the folders, then work through what is left.
     func refresh() async {
-        guard !isFixture else { return }
-        guard !refreshing else {
-            refreshAgain = true
-            return
-        }
+        guard !isFixture, !refreshing else { return }
         refreshing = true
         let base = base, root = root, launched = launched, opened = opened
         self.opened = []
-        await Task.detached {
+        couldNotOpen += await Task.detached {
             Store.recoverAll(in: root, before: launched)
             Store.purgeDeleted(base: base)
-            Store.receive(opened, base: base)
+            return Store.receive(opened, base: base)
         }.value
         await Store.importInbox(into: root, language: Prefs.defaultLanguage)
         await reload()
@@ -182,11 +179,8 @@ final class Engine {
         }
         drain()
         refreshing = false
-        // Asked for while it ran (a file opened in HoldFn): once more, so nothing waits for the next open.
-        if refreshAgain {
-            refreshAgain = false
-            await refresh()
-        }
+        // A file opened while it ran: once more, so it doesn't wait for the next open.
+        if !self.opened.isEmpty { await refresh() }
     }
 
     /// Open in HoldFn (§6.5): a file from the share sheet or Files, copied
@@ -196,6 +190,8 @@ final class Engine {
         opened.append(url)
         await refresh()
     }
+
+    func dismissCouldNotOpen() { couldNotOpen = [] }
 
     /// The Library, Recently Deleted and their size, from the folders.
     func reload() async {

@@ -358,22 +358,28 @@ enum Store {
     /// import survives a kill; then any copy the system left in
     /// `Documents/Inbox` without the open reaching HoldFn. The system's copies
     /// are HoldFn's to remove once copied; a file opened in place is the
-    /// owner's and stays where it is.
-    static func receive(_ opened: [URL], base: URL, into inbox: URL = inbox) {
+    /// owner's and stays where it is. Returns the opened files it couldn't copy.
+    @discardableResult
+    static func receive(_ opened: [URL], base: URL, into inbox: URL = inbox) -> [String] {
         let fm = FileManager.default
         let systemInbox = base.appending(path: "Inbox", directoryHint: .isDirectory)
-        for url in opened { receive(url, systemInbox: systemInbox, into: inbox) }
+        let failed = opened.filter { !receive($0, systemInbox: systemInbox, into: inbox) }.map(\.lastPathComponent)
         // Listed after the opened ones, which leave it as they are copied.
         let left = (try? fm.contentsOfDirectory(at: systemInbox, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
-        for url in left { receive(url, systemInbox: systemInbox, into: inbox) }
+        for url in left { _ = receive(url, systemInbox: systemInbox, into: inbox) }
         // Files shows Documents: no empty Inbox folder beside Recordings.
         if (try? fm.contentsOfDirectory(atPath: systemInbox.path))?.isEmpty == true { try? fm.removeItem(at: systemInbox) }
+        return failed
     }
 
-    private static func receive(_ url: URL, systemInbox: URL, into inbox: URL) {
+    private static func receive(_ url: URL, systemInbox: URL, into inbox: URL) -> Bool {
         let fm = FileManager.default
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        // The directory, not the file, resolved: the file may be gone.
+        let systemCopy = url.deletingLastPathComponent().resolvingSymlinksInPath().path == systemInbox.resolvingSymlinksInPath().path
+        // A system copy the sweep already took (a cold launch's open arrives while it runs).
+        if systemCopy, !fm.fileExists(atPath: url.path) { return true }
         // Copied whole to the temporary folder, then moved in: the inbox never holds half a file.
         let staged = fm.temporaryDirectory.appending(path: "receive-\(UUID().uuidString)")
         var coordination: NSError?
@@ -386,13 +392,13 @@ enum Store {
             if let error = coordination ?? failure { throw error }
             try fm.createDirectory(at: inbox, withIntermediateDirectories: true)
             try fm.moveItem(at: staged, to: unique(url.lastPathComponent, in: inbox))
-            if url.resolvingSymlinksInPath().deletingLastPathComponent().path == systemInbox.resolvingSymlinksInPath().path {
-                try? fm.removeItem(at: url)
-            }
+            if systemCopy { try? fm.removeItem(at: url) }
             storeLog.info("received \(url.lastPathComponent, privacy: .public)")
+            return true
         } catch {
             try? fm.removeItem(at: staged)
             storeLog.error("could not receive \(url.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            return false
         }
     }
 
