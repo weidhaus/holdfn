@@ -664,15 +664,18 @@ final class Engine {
                 try await Parakeet.shared.download { status in
                     Task { @MainActor in if shows, self.fetchingParakeet { self.parakeet = status } }
                 }
+            } catch _ where Task.isCancelled {
+                transcriberLog.info("speech model download stopped off Wi-Fi")
             } catch {
                 transcriberLog.error("speech model download: \(error.localizedDescription, privacy: .public)")
             }
             automaticFetch = nil
             fetchingParakeet = false
             await refreshParakeet()
-            // Stopped off Wi-Fi: the automatic rule again, which waits for Wi-Fi
-            // and then resumes from the partial files.
-            if Task.isCancelled {
+            // Stopped off Wi-Fi, or a tapped one failed off Wi-Fi: the automatic
+            // rule again, which waits for Wi-Fi and then resumes from the partial
+            // files. Only while it may not start, so it can't loop on Wi-Fi.
+            if Task.isCancelled || !mayDownload(automatically: true) {
                 triedParakeet = false
                 fetchParakeetIfMissing()
             }
