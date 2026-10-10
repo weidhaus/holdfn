@@ -13,7 +13,7 @@ import FluidAudio
 ///
 /// Its models are downloaded once from Hugging Face by FluidAudio's own
 /// downloader into `Library/Application Support/FluidAudio/Models/`, then it
-/// makes no requests (D14, §7).
+/// makes no requests (D14, §7): FluidAudio is offline except inside `download`.
 actor Parakeet {
     static let shared = Parakeet()
 
@@ -22,29 +22,57 @@ actor Parakeet {
     /// A transcription or a separation runs: nothing is released under it.
     private var busy = 0
 
-    /// Both models on the iPhone, checked without a request.
-    nonisolated static var isDownloaded: Bool {
-        let diarizer = OfflineDiarizerModels.defaultModelsDirectory().appending(path: Repo.diarizer.folderName)
-        return AsrModels.modelsExist(at: folder, version: .v3)
-            && ModelNames.OfflineDiarizer.requiredModels.allSatisfy { FileManager.default.fileExists(atPath: diarizer.appending(path: $0).path) }
+    /// Every network path goes through this instance, so FluidAudio is
+    /// offline before the first: a model that fails to load isn't deleted and
+    /// downloaded again unseen (`loaded`).
+    private init() { ModelHub.offlineMode = true }
+
+    /// Parakeet on the iPhone, checked without a request. The speaker model
+    /// is apart: without it a conversation has no speakers (D15).
+    nonisolated static var isDownloaded: Bool { AsrModels.modelsExist(at: folder, version: .v3) }
+
+    nonisolated static var hasSpeakerModel: Bool {
+        let diarizer = models.appending(path: Repo.diarizer.folderName)
+        return ModelNames.OfflineDiarizer.requiredModels.allSatisfy { FileManager.default.fileExists(atPath: diarizer.appending(path: $0).path) }
     }
 
     /// Parakeet's own folder, for its size in Settings.
     nonisolated static var folder: URL { AsrModels.defaultCacheDirectory(for: .v3) }
+    /// FluidAudio's `Models`, where both repos go.
+    private nonisolated static var models: URL { MLModelConfigurationUtils.defaultModelsDirectory() }
 
-    /// Onboarding's and Settings' Download, or after a Stop that found it
-    /// missing: whatever is missing of both models, then their first load.
+    /// Onboarding's and Settings' Download, or after a Stop that found a model
+    /// missing: whatever is missing of both models, then Parakeet's first load.
     func download(progress: @escaping @Sendable (SpeechModel.Status) -> Void) async throws {
         transcriberLog.info("speech model download started")
-        _ = try await loaded { progress(Self.status($0)) }
-        progress(.preparing)
-        _ = try await Self.diarizer()
-        // It can be downloaded again: not in iCloud Backup (§7). Not Caches,
-        // which the system may empty, costing another 480 MB.
-        var store = OfflineDiarizerModels.defaultModelsDirectory().deletingLastPathComponent()
+        // It can be downloaded again: not in iCloud Backup (§7), from the first
+        // partial file on. Not Caches, which the system may empty, costing another 500 MB.
+        var store = Self.models.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try? store.setResourceValues(values)
+        do {
+            ModelHub.offlineMode = false
+            defer { ModelHub.offlineMode = true }
+            // The files alone: a failed download keeps its partial files to
+            // resume, where `downloadAndLoad` would delete the whole repo.
+            if !Self.isDownloaded {
+                try await ModelHub.download(.parakeetV3, to: Self.models, variant: ParakeetEncoderPrecision.int8.rawValue,
+                                            progressHandler: { progress(Self.status($0)) })
+            }
+            // The speaker model's 21 MB reports no progress: it comes under "Preparing…".
+            progress(.preparing)
+            if !Self.hasSpeakerModel {
+                // Best effort: Parakeet works without it (D15).
+                do {
+                    try await ModelHub.download(.diarizer, to: Self.models, variant: "offline")
+                } catch {
+                    transcriberLog.error("speaker model download: \(error.localizedDescription, privacy: .public)")
+                }
+            }
+        }
+        _ = try await loaded()
         transcriberLog.info("speech model downloaded")
     }
 
@@ -87,6 +115,8 @@ actor Parakeet {
 
     /// Who spoke when (D15): FluidAudio's offline diarizer, Meetfacts' pipeline.
     func speakers(_ url: URL) async throws -> [Turn] {
+        // Not on the iPhone: the transcript without speakers; the next Stop downloads it.
+        guard Self.hasSpeakerModel else { throw DownloadError.modelMissing(repo: Repo.diarizer.folderName, missing: []) }
         busy += 1
         defer { busy -= 1 }
         let started = Date()
@@ -114,6 +144,13 @@ actor Parakeet {
             return try await task.value
         } catch {
             if loading == task { loading = nil }
+            // Offline, FluidAudio doesn't delete and download it again: HoldFn
+            // deletes it, Settings shows Not downloaded, and the download's rules
+            // apply. Only a complete one: partial files stay to resume.
+            if !(error is CancellationError), Self.isDownloaded {
+                transcriberLog.error("parakeet didn't load, deleted: \(error.localizedDescription, privacy: .public)")
+                try? FileManager.default.removeItem(at: Self.folder)
+            }
             throw error
         }
     }
@@ -144,6 +181,7 @@ actor Parakeet {
 actor Parakeet {
     static let shared = Parakeet()
     nonisolated static var isDownloaded: Bool { false }
+    nonisolated static var hasSpeakerModel: Bool { false }
     nonisolated static var folder: URL { .applicationSupportDirectory }
     func download(progress: @escaping @Sendable (SpeechModel.Status) -> Void) async throws {}
     func load() async throws {}
@@ -178,7 +216,8 @@ extension Parakeet {
     }
 
     /// Meetfacts' `ParakeetEngine.segments`: a line ends at a sentence end,
-    /// before a silence over a second, or at 60 words.
+    /// before a silence over a second, or at 60 words. A number's full stop
+    /// is German's ordinal ("am 14. November"), not a sentence end.
     static func segments(from words: [Word]) -> [Transcript.Segment] {
         var out: [Transcript.Segment] = []
         var current: [Word] = []
@@ -191,7 +230,8 @@ extension Parakeet {
         for word in words {
             if let last = current.last, word.start - last.end > 1 { flush() }
             current.append(word)
-            if [".", "?", "!"].contains(where: { word.text.hasSuffix($0) }) || current.count >= 60 { flush() }
+            let ordinal = word.text.count > 1 && word.text.hasSuffix(".") && word.text.dropLast().allSatisfy(\.isNumber)
+            if !ordinal && [".", "?", "!"].contains(where: { word.text.hasSuffix($0) }) || current.count >= 60 { flush() }
         }
         flush()
         return out

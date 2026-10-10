@@ -144,7 +144,7 @@ struct RecordingView: View {
             Menu {
                 Button("Rename…", systemImage: "pencil") { renaming = r }
                 Menu("Transcribe Again…", systemImage: "waveform") { TranscribeAgainChoices(recording: r) }
-                    .disabled(r.meta.ended == nil)
+                    .disabled(r.meta.ended == nil || !TranscribeAgainChoices.any(engine))
                 Button("Summarise Again", systemImage: "apple.intelligence") { Task { await engine.summarise(r) } }
                     .disabled(!Self.canSummariseAgain(summary))
                 Divider()
@@ -209,13 +209,13 @@ private struct StateSection: View {
                         Text("Downloading… \(Format.percent(fraction))").font(.subheadline).monospacedDigit()
                             .foregroundStyle(Studio.textSecondary)
                     }
-                    footer("HoldFn is downloading its speech model, about 480 MB. Then it works offline.")
+                    footer("HoldFn is downloading its speech model, about 500 MB. Then it works offline.")
                 case .preparing?:
                     HStack(spacing: Studio.Space.s) {
                         ProgressView()
                         Text("Preparing…").font(.subheadline).foregroundStyle(Studio.textSecondary)
                     }
-                    footer("HoldFn is downloading its speech model, about 480 MB. Then it works offline.")
+                    footer("HoldFn is downloading its speech model, about 500 MB. Then it works offline.")
                 default:
                     footer("It downloads when this iPhone is online.")
                 }
@@ -240,6 +240,7 @@ private struct StateSection: View {
                 } label: {
                     CommandLabel("Transcribe Again…", "waveform")
                 }
+                .disabled(!TranscribeAgainChoices.any(engine))
             case .transcribeFailed(let why):
                 Problem(why)
                 Button { Task { await engine.transcribeAgain(recording) } } label: { CommandLabel("Try Again", "arrow.clockwise") }
@@ -262,11 +263,20 @@ private struct TranscribeAgainChoices: View {
     @Environment(Engine.self) private var engine
     let recording: Recording
 
+    /// No Parakeet and no Apple transcriber (the Simulator): nothing to offer.
+    static func any(_ engine: Engine) -> Bool {
+        engine.parakeet == .downloaded || !languages(engine).isEmpty
+    }
+
+    private static func languages(_ engine: Engine) -> [Language] {
+        Language.allCases.filter { engine.models[$0] != .unavailable }
+    }
+
     var body: some View {
         if engine.parakeet == .downloaded {
             Button("Automatically") { Task { await engine.transcribeAgain(recording) } }
         }
-        ForEach(Language.allCases.filter { engine.models[$0] != .unavailable }) { language in
+        ForEach(Self.languages(engine)) { language in
             Button(language.name) { Task { await engine.transcribeAgain(recording, language: language) } }
         }
     }
