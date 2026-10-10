@@ -13,6 +13,10 @@
 # but the gate is absent from the binary, so "the release gate passes" cannot
 # be checked at all on that build (WEI-207).
 #
+# 937b9a6 signs Developer ID builds with the team-pinned designated
+# requirement. A build without it carries an identifier-only requirement, and
+# Sparkle and TCC then trust any code that claims our identifier.
+#
 #   RELEASE_REF=origin/main ./scripts/check-release-ref.sh
 #   ./scripts/check-release-ref.sh v1.2.0
 #
@@ -25,7 +29,8 @@ if [ -z "$RELEASE_REF" ]; then
 fi
 
 REQUIRED="bc8d593 WEI-90 licence-seal fix
-0b40d01 WEI-80 release gate"
+0b40d01 WEI-80 release gate
+937b9a6 team-pinned designated requirement"
 
 missing=0
 while read -r sha label; do

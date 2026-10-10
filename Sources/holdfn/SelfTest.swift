@@ -120,6 +120,7 @@ struct SelfTest: ParsableCommand {
             ("vocabulary", vocabulary),
             ("parakeetInput", parakeetInput),
             ("installerOutput", installerOutput),
+            ("signing", signing),
             ("loginItemPlist", loginItemPlist),
             ("updaterRelaunchOwnership", updaterRelaunchOwnership),
             ("licence", licenceGate),
@@ -1189,6 +1190,76 @@ struct SelfTest: ParsableCommand {
         }
         c.expect(installer.run("/nonexistent-holdfn-test", []).status, -1,
                  "reports failure to launch a tool")
+    }
+
+    /// Which identity signs a bundle, and what its designated requirement
+    /// lets through. Sparkle installs, and TCC grants, whatever satisfies the
+    /// installed app's requirement, so an identifier-only one on a Developer
+    /// ID build hands both to any code that claims our identifier.
+    private func signing(_ c: Checks) {
+        print("\nInstall.designatedRequirement")
+        let team = Install.designatedRequirement(identity: "09D5CCFB52D8C2AB7D3157347479701E767BB7DB")
+        c.expect(team, "designated => identifier \"com.holdfn.HoldFn\" and anchor apple generic"
+                    + " and certificate 1[field.1.2.840.113635.100.6.2.6] exists"
+                    + " and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
+                    + " and certificate leaf[subject.OU] = \"5SB3S8ESR3\"",
+                 "a Developer ID build pins the identifier, Developer ID (not Apple Development) and the team")
+        c.expect(Install.designatedRequirement(identity: "Developer ID Application: Someone (5SB3S8ESR3)"),
+                 team, "named or by SHA-1, the same requirement")
+        c.expect(Install.designatedRequirement(identity: "holdfn-dev"),
+                 "designated => identifier \"com.holdfn.HoldFn\"",
+                 "the self-signed dev certificate stays identifier-only, so grants survive a rebuild")
+        c.expect(Install.designatedRequirement(identity: "-"),
+                 "designated => identifier \"com.holdfn.HoldFn\"", "and so does ad-hoc")
+
+        print("\nInstall.developerIDs / chooseDeveloperID")
+        let old = "09D5CCFB52D8C2AB7D3157347479701E767BB7DB"
+        let new = "1111111111111111111111111111111111111111"
+        let undated = "6666666666666666666666666666666666666666"
+        let lineOld = "  1) \(old) \"Developer ID Application: Old Name (5SB3S8ESR3)\""
+        let lineNew = "  3) \(new) \"Developer ID Application: New Name (5SB3S8ESR3)\""
+        let lineUndated = "  8) \(undated) \"Developer ID Application: Unknown Date (5SB3S8ESR3)\""
+        let others = """
+              4) AF0CAABDD00812CCE3F43500173DED99AB492430 "Apple Development: Created via API (RP4AXPC5H3)"
+              5) 2222222222222222222222222222222222222222 "Developer ID Application: Someone Else (ABCDE12345)"
+              6) 4444444444444444444444444444444444444444 "Developer ID Application: Revoked (5SB3S8ESR3)" (CSSMERR_TP_CERT_REVOKED)
+              7) 5555555555555555555555555555555555555555 "Developer ID Application: Evil (5SB3S8ESR3) (ABCDE12345)"
+                 7 valid identities found
+            """
+        let both = Install.developerIDs(in: [lineOld, lineOld, lineNew, others].joined(separator: "\n"))
+        c.expect(both.map(\.sha1), [old, new],
+                 "one entry per certificate, our team's valid Developer IDs only")
+        c.expect(both.first?.name, "Developer ID Application: Old Name (5SB3S8ESR3)", "the name is kept for logs")
+        // Stands in for the keychain: the two certificates' real notBefore dates.
+        let oldStart = Date(timeIntervalSince1970: 1_789_912_963)
+        let dates = [old: oldStart, new: Date(timeIntervalSince1970: 1_791_533_783)]
+        func pick(_ lines: [String], _ override: String?, _ dates: [String: Date]) -> String {
+            let ids = Install.developerIDs(in: (lines + [others]).joined(separator: "\n"))
+            do {
+                return try Install.chooseDeveloperID(ids, override: override, notBefore: { dates[$0] })?.sha1
+                    ?? "fallback"
+            } catch {
+                let listed = !ids.isEmpty && ids.allSatisfy { "\(error)".contains($0.sha1) }
+                return listed ? "refused, listing each" : "refused"
+            }
+        }
+        c.expect(pick([lineOld, lineOld], nil, dates), old,
+                 "the same certificate in two keychains is one identity, not an ambiguity")
+        c.expect(pick([lineOld, lineOld, lineNew], nil, dates), new, "two different ones: the newest certificate wins")
+        c.expect(pick([lineNew, lineOld], nil, dates), new, "whichever order they are listed in")
+        c.expect(pick([lineOld, lineUndated], nil, dates), "refused, listing each",
+                 "a date that cannot be read might be the newest, so it stops")
+        c.expect(pick([lineOld, lineNew], nil, [old: oldStart, new: oldStart]), "refused, listing each",
+                 "and so do two certificates of the same date")
+        c.expect(pick([lineOld, lineUndated, lineNew], nil, dates.merging([undated: oldStart]) { $1 }), new,
+                 "a shared date below the newest does not matter")
+        c.expect(pick([lineOld, lineNew], old.lowercased(), dates), old,
+                 "DEVELOPER_ID_SHA1 picks one, in any case, over the newest")
+        c.expect(pick([lineOld, lineNew], "2222222222222222222222222222222222222222", dates), "refused, listing each",
+                 "another team's certificate is not ours to pick")
+        c.expect(pick([], old, dates), "refused", "an override that is not in the keychain is an error, not a fallback")
+        c.expect(pick([], nil, dates), "fallback",
+                 "none of ours (other teams, Apple Development, invalid) falls back to the dev certificate or ad-hoc")
     }
 
     // MARK: -

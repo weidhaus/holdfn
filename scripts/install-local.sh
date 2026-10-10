@@ -52,11 +52,16 @@ bold "→ building $NAME"
 # A Developer ID is preferred (it also satisfies Gatekeeper for distribution).
 # Failing that, a self-signed code-signing certificate works just as well for
 # this purpose: see the hint below for creating one.
-# `|| true` is load bearing: with no Developer ID, grep matches nothing and
-# exits 1, and under `set -e` with pipefail a failing command substitution in
-# an assignment kills the script — silently, right after the build.
-IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null \
-    | grep 'Developer ID Application' | head -1 | sed 's/.*"\(.*\)"/\1/' || true)"
+#
+# Same rule as Install.developerIDIdentity(), in scripts/lib/identity.sh: this
+# team's Developer ID Application identities, one per SHA-1 (the same
+# certificate in the login and the System keychain is listed twice), signed by
+# SHA-1 because a name can match more than one certificate. Several different
+# ones: the newest certificate wins, unless DEVELOPER_ID_SHA1 names one.
+source "$REPO/scripts/lib/identity.sh"
+TEAM="$TEAM_ID"
+DEVID="$(developer_id < <(security find-identity -v -p codesigning 2>/dev/null))" || exit 1
+IDENTITY="${DEVID%% *}"
 if [ -z "$IDENTITY" ]; then
     # Deliberately not `find-identity -v`: a self-signed certificate reports
     # CSSMERR_TP_NOT_TRUSTED and is filtered out by -v, yet codesign signs with
@@ -68,14 +73,17 @@ if [ -z "$IDENTITY" ]; then
 fi
 
 if [ -n "$IDENTITY" ]; then
-    bold "→ signing as $IDENTITY"
+    WHO="$IDENTITY"
+    [ "$IDENTITY" = holdfn-dev ] || WHO="${DEVID#* } ($IDENTITY)"
+    bold "→ signing as $WHO"
     # --timestamp needs Apple's timestamp authority, which a self-signed
     # identity has no business contacting; it matters only for notarization.
     TS="--timestamp"
-    case "$IDENTITY" in *-dev) TS="--timestamp=none" ;; esac
+    REQ="designated => identifier \"$LABEL\" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$TEAM\""
+    case "$IDENTITY" in *-dev) TS="--timestamp=none"; REQ="designated => identifier \"$LABEL\"" ;; esac
     # Pin the identifier and the designated requirement to match the .app
-    # wrapper exactly. TCC matches on the whole requirement, so a wrapper
-    # pinned to the identifier and a bare binary pinned to identifier + cert
+    # wrapper exactly (Install.designatedRequirement). TCC matches on the whole
+    # requirement, so a wrapper and a bare binary with different requirements
     # are two different apps as far as Privacy is concerned — you grant one and
     # the other, the one that actually runs, stays blocked.
     # No --options runtime here, deliberately. The hardened runtime turns on
@@ -87,7 +95,7 @@ if [ -n "$IDENTITY" ]; then
     # directory, never distributed.
     codesign --force $TS \
         --identifier "$LABEL" \
-        --requirements "=designated => identifier \"$LABEL\"" \
+        --requirements "=$REQ" \
         --sign "$IDENTITY" "$BIN" 2>&1 | sed 's/^/  /' || true
     codesign --verify --verbose=1 "$BIN" 2>&1 | sed 's/^/  /' || true
 else
