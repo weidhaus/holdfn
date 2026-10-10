@@ -42,4 +42,47 @@ while read -r sha label; do
     fi
 done <<< "$REQUIRED"
 
+# --- content assertions on the tree at the release ref ---
+#
+# Commit ancestry is not enough. SUFeedURL is a compile-time string in
+# Info.plist, so a ref can carry every required commit above and still bake in
+# an update feed URL that no customer can reach. That failure is silent in the
+# worst way: the DMG installs, the app runs, and it simply never updates again
+# for the life of that install. WEI-232 repoints the feed at the Cloudflare
+# host because raw.githubusercontent.com/weidhaus/downloads needs a login.
+#
+# The appcast entry itself is already covered elsewhere: aviary/release.sh
+# verifies the written sparkle:edSignature against the SUPublicEDKey embedded
+# in the app being shipped. Nothing checked where that app looks for the feed.
+
+PLIST="Sources/holdfn/Info.plist"
+
+plist_string() {
+    # Print the <string> value that follows <key>$1</key>, read from the ref.
+    git show "$RELEASE_REF:$PLIST" \
+        | awk -v k="<key>$1</key>" '
+            index($0, k) { getline; print; exit }
+          ' \
+        | sed -e 's/.*<string>//' -e 's|</string>.*||' -e 's/^[[:space:]]*//'
+}
+
+feed="$(plist_string SUFeedURL || true)"
+
+if [ -z "$feed" ]; then
+    echo "refusing: no SUFeedURL in $PLIST at '$RELEASE_REF'"
+    missing=1
+elif printf '%s' "$feed" | grep -qi 'githubusercontent\.com\|github\.com'; then
+    echo "refusing: SUFeedURL still points at the private weidhaus/downloads repo"
+    echo "          $feed"
+    echo "          Sparkle cannot authenticate, so this build never updates (WEI-232)."
+    missing=1
+elif ! printf '%s' "$feed" | grep -q '^https://'; then
+    echo "refusing: SUFeedURL is not https, so Sparkle will reject the feed"
+    echo "          $feed"
+    missing=1
+else
+    echo "ok: SUFeedURL is on a credential-free https host"
+    echo "    $feed"
+fi
+
 exit "$missing"
