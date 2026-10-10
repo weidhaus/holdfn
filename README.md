@@ -273,6 +273,38 @@ swift build -c release
 .build/release/holdfn --help
 ```
 
+## Shipping a release
+
+`holdfn bundle` builds the artifact you distribute — the same wrapper the
+installer makes, signed with whatever identity you name.
+
+```sh
+swift build -c release
+.build/release/holdfn bundle --output ~/Desktop --identity "Developer ID Application: ..."
+```
+
+A Release build **refuses** to produce a bundle it would be wrong to ship, and
+exits 1 without writing an `.app`:
+
+- the signing identity cannot be notarized — ad-hoc (`-`) or a self-signed
+  `*-dev` certificate. Gatekeeper refuses an un-notarized app on a customer's
+  Mac, so a bundle signed that way is not a release artifact.
+- a Polar identifier in `PolarConfig` is still a `REPLACE-ME-` placeholder. A
+  build shipped that way takes a customer's money and then refuses their
+  licence key. The error names which id is unset.
+
+Debug builds are deliberately exempt: `swift build` then `.build/debug/holdfn
+bundle` still signs with the local development certificate and only warns. The
+refusals themselves are checked in both configurations by `holdfn selftest
+--only releaseGate` — they live in `BundleCommand.releaseBlocker`, apart from
+the `#if !DEBUG` that calls it, because a gate only reachable in a Release build
+is a gate nothing tests.
+
+**What breaks first.** Every Polar id in the checked-in `PolarConfig` is still
+a placeholder, so a Release `bundle` stops at the first refusal today and never
+reaches the identity check. Filling the ids in is what makes the signing
+identity the thing that can block a release.
+
 ## Licence
 
 [Functional Source License 1.1, Apache 2.0 future licence](LICENSE)
