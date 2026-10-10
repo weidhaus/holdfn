@@ -15,8 +15,8 @@ struct RecordingActivityAttributes: ActivityAttributes {
         var started: Date
         /// When an interruption stopped it.
         var stopped: Date?
-        var language: Language
-        /// "iPhone Microphone" (§6.2's Lock Screen).
+        /// "iPhone Microphone" (§6.2's Lock Screen). No language: it isn't
+        /// known until the transcript (D13).
         var input = ""
     }
 }
@@ -79,7 +79,7 @@ enum LiveActivitySync {
 // No transcript text: it is private and would not fit the 4 KB budget.
 
 /// Lock Screen and banner: the mark, "Recording" and the ticking time, the
-/// language and input, Stop; once an interruption stopped it, the Idle mark
+/// input, Stop; once an interruption stopped it, the Idle mark
 /// and what happened, no button.
 struct LockScreenView: View {
     let state: RecordingActivityAttributes.ContentState
@@ -92,7 +92,7 @@ struct LockScreenView: View {
             VStack(alignment: .leading, spacing: Studio.Space.xs) {
                 switch state.phase {
                 case .recording:
-                    // Stop beside the time; the language and input below both, full width.
+                    // Stop beside the time; the input below both, full width.
                     HStack(alignment: .top) {
                         VStack(alignment: .leading, spacing: Studio.Space.xs) {
                             Text("Recording").font(.headline)
@@ -101,7 +101,7 @@ struct LockScreenView: View {
                         Spacer(minLength: Studio.Space.s)
                         StopButton()
                     }
-                    Text(state.detail).font(.subheadline).foregroundStyle(.secondary)
+                    Text(state.input).font(.subheadline).foregroundStyle(.secondary)
                 case .stoppedByCall:
                     Text("Stopped by a call at \((state.stopped ?? state.started).clockTime)")
                         .font(.headline)
@@ -115,11 +115,6 @@ struct LockScreenView: View {
         }
         .padding(Studio.Space.l)
     }
-}
-
-extension RecordingActivityAttributes.ContentState {
-    /// "Deutsch · iPhone Microphone".
-    var detail: String { [language.name, input].filter { !$0.isEmpty }.joined(separator: " · ") }
 }
 
 /// The ticking time, monospaced digits (§6.1); nothing else animates.
@@ -171,13 +166,13 @@ struct IslandTime: View {
     }
 }
 
-/// The expanded island's bottom: "Recording · Deutsch" and Stop.
+/// The expanded island's bottom: "Recording" and Stop.
 struct IslandExpandedBottom: View {
     let state: RecordingActivityAttributes.ContentState
 
     var body: some View {
         HStack {
-            Text("Recording · \(state.language.name)").font(.subheadline).foregroundStyle(.secondary)
+            Text("Recording").font(.subheadline).foregroundStyle(.secondary)
             Spacer(minLength: Studio.Space.s)
             StopButton()
         }

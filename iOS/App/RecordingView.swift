@@ -76,11 +76,12 @@ struct RecordingView: View {
         .sensoryFeedback(trigger: Self.failure(status, summary)) { old, new in old == nil && new != nil ? .error : nil }
     }
 
-    /// Title 2 semibold; when, how long, the language, where it came from.
+    /// Title 2 semibold; when, how long, the language (once the transcript
+    /// says which, §5.8), where it came from.
     private func header(_ r: Recording) -> some View {
         var parts = [Format.dayAndTime(r.meta.started)]
         if r.meta.ended != nil { parts.append(Format.duration(r.duration)) }
-        parts.append(r.language.name)
+        if r.hasTranscript { parts.append(r.language.name) }
         switch r.kind {
         case .note: parts.append("Recorded on iPhone")
         case .conversation: parts.append("Conversation recorded on iPhone")
@@ -142,12 +143,8 @@ struct RecordingView: View {
 
             Menu {
                 Button("Rename…", systemImage: "pencil") { renaming = r }
-                Menu("Transcribe Again…", systemImage: "waveform") {
-                    ForEach(Language.allCases) { language in
-                        Button(language.name) { Task { await engine.transcribeAgain(r, language: language) } }
-                    }
-                }
-                .disabled(r.meta.ended == nil)
+                Menu("Transcribe Again…", systemImage: "waveform") { TranscribeAgainChoices(recording: r) }
+                    .disabled(r.meta.ended == nil)
                 Button("Summarise Again", systemImage: "apple.intelligence") { Task { await engine.summarise(r) } }
                     .disabled(!Self.canSummariseAgain(summary))
                 Divider()
@@ -204,14 +201,24 @@ private struct StateSection: View {
                     Text("Saving…").foregroundStyle(Studio.textSecondary)
                 }
             case .waitingForModel:
-                Text("Waiting for the \(recording.language.english) speech model").foregroundStyle(Studio.textPrimary)
-                if case .downloading(let fraction)? = engine.models[recording.language] {
+                // Neither Parakeet nor Apple's model is here (§5.7): Parakeet's progress.
+                Text("Waiting for the speech model").foregroundStyle(Studio.textPrimary)
+                switch engine.parakeet {
+                case .downloading(let fraction)?:
                     ProgressView(value: fraction) {
                         Text("Downloading… \(Format.percent(fraction))").font(.subheadline).monospacedDigit()
                             .foregroundStyle(Studio.textSecondary)
                     }
+                    footer("HoldFn is downloading its speech model, about 480 MB. Then it works offline.")
+                case .preparing?:
+                    HStack(spacing: Studio.Space.s) {
+                        ProgressView()
+                        Text("Preparing…").font(.subheadline).foregroundStyle(Studio.textSecondary)
+                    }
+                    footer("HoldFn is downloading its speech model, about 480 MB. Then it works offline.")
+                default:
+                    footer("It downloads when this iPhone is online.")
                 }
-                footer("It downloads when this iPhone is online.")
             case .waitingToTranscribe:
                 Text("Waiting to transcribe").foregroundStyle(Studio.textPrimary)
                 footer("Transcription continues when HoldFn is open.")
@@ -220,12 +227,16 @@ private struct StateSection: View {
                 ProgressView(value: fraction) {
                     Text("Transcribing… \(Format.percent(fraction))").monospacedDigit().foregroundStyle(Studio.textPrimary)
                 }
+            case .separatingSpeakers:
+                // Not measured: no percentage (§5.8).
+                HStack(spacing: Studio.Space.s) {
+                    ProgressView()
+                    Text("Separating speakers…").foregroundStyle(Studio.textPrimary)
+                }
             case .noSpeech:
                 Text("HoldFn didn't hear any speech in this recording.").foregroundStyle(Studio.textPrimary)
                 Menu {
-                    ForEach(Language.allCases) { language in
-                        Button(language.name) { Task { await engine.transcribeAgain(recording, language: language) } }
-                    }
+                    TranscribeAgainChoices(recording: recording)
                 } label: {
                     CommandLabel("Transcribe Again…", "waveform")
                 }
@@ -241,6 +252,23 @@ private struct StateSection: View {
 
     private func footer(_ text: String) -> some View {
         Text(text).font(.subheadline).foregroundStyle(Studio.textSecondary)
+    }
+}
+
+/// Transcribe Again… (§5.4): Automatically is Parakeet, once it is
+/// downloaded; a language is Apple's transcriber in it, the remedy when
+/// Parakeet got the language wrong.
+private struct TranscribeAgainChoices: View {
+    @Environment(Engine.self) private var engine
+    let recording: Recording
+
+    var body: some View {
+        if engine.parakeet == .downloaded {
+            Button("Automatically") { Task { await engine.transcribeAgain(recording) } }
+        }
+        ForEach(Language.allCases.filter { engine.models[$0] != .unavailable }) { language in
+            Button(language.name) { Task { await engine.transcribeAgain(recording, language: language) } }
+        }
     }
 }
 
@@ -322,7 +350,7 @@ private struct SummarySection: View {
 }
 
 /// The Transcript tab: each line with its time, a button that plays from
-/// there (§5.4).
+/// there; a speaker's label above each turn (§5.4).
 private struct TranscriptSection: View {
     let recording: Recording
     let transcript: Transcript?
@@ -333,8 +361,15 @@ private struct TranscriptSection: View {
 
     var body: some View {
         let width = recording.duration >= 3600 ? long : short
-        ForEach(Array((transcript?.segments ?? []).enumerated()), id: \.offset) { _, segment in
+        let segments = transcript?.segments ?? []
+        ForEach(Array(segments.enumerated()), id: \.offset) { index, segment in
             let seconds = TimeInterval(segment.start_ms) / 1000
+            if !segment.speaker.isEmpty, index == 0 || segments[index - 1].speaker != segment.speaker {
+                Text(segment.speaker)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Studio.textSecondary)
+                    .padding(.top, index == 0 ? 0 : Studio.Space.s)
+            }
             HStack(alignment: .firstTextBaseline, spacing: Studio.Space.m) {
                 Button(Transcript.clock(segment.start_ms)) { player.play(from: seconds) }
                     .buttonStyle(.plain)
@@ -348,10 +383,20 @@ private struct TranscriptSection: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        Text("Transcribed on this iPhone · \(recording.language.name)")
+        Text(Self.provenance(transcript, recording))
             .font(.subheadline)
             .foregroundStyle(Studio.textSecondary)
             .padding(.top, Studio.Space.s)
+    }
+
+    /// The real provenance (§5.4): "Transcribed by Parakeet on this iPhone ·
+    /// Deutsch · 2 speakers".
+    static func provenance(_ transcript: Transcript?, _ recording: Recording) -> String {
+        let engine = transcript?.engine == Parakeet.engineName ? "Parakeet" : "Apple"
+        var parts = ["Transcribed by \(engine) on this iPhone", recording.language.name]
+        let speakers = Set((transcript?.segments ?? []).map(\.speaker).filter { !$0.isEmpty }).count
+        if speakers > 1 { parts.append("\(speakers) speakers") }
+        return parts.joined(separator: " · ")
     }
 }
 

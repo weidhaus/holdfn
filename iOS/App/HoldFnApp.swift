@@ -175,7 +175,8 @@ enum Fixture: String, CaseIterable {
     case starting, cantStart, recording, noLivePreview, stoppedByCall, stoppedByOtherApp, noInput, lowSpace, spaceStop, limit
     case micDenied
     // §5.7 States: the Library row's state line; with `-HoldFnScreen recording`, the Recording screen
-    case saving, waitingForModel, waitingToTranscribe, transcribing, summarising, ready, noSpeech, transcribeFailed, noAI
+    case saving, waitingForModel, waitingToTranscribe, transcribing, separatingSpeakers, summarising, ready, noSpeech
+    case transcribeFailed, noAI
     case summaryFailed, recovered, recentlyDeleted
     case empty, library, onboarding
 }

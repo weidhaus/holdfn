@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		4F1D0000000000000000000D /* HoldFn.icon in Resources */ = {isa = PBXBuildFile; fileRef = 4F1D0000000000000000000C /* HoldFn.icon */; };
 		4F1D0000000000000000000E /* HoldFnWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 4F1D00000000000000000005 /* HoldFnWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		4F1D0000000000000000002D /* FluidAudio in Frameworks */ = {isa = PBXBuildFile; productRef = 4F1D0000000000000000002C /* FluidAudio */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -69,6 +70,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				4F1D0000000000000000002D /* FluidAudio in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -126,6 +128,7 @@
 			);
 			name = HoldFn;
 			packageProductDependencies = (
+				4F1D0000000000000000002C /* FluidAudio */,
 			);
 			productName = HoldFn;
 			productReference = 4F1D00000000000000000004 /* HoldFn.app */;
@@ -181,6 +184,9 @@
 			);
 			mainGroup = 4F1D00000000000000000002;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				4F1D0000000000000000002B /* XCRemoteSwiftPackageReference "FluidAudio" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 4F1D00000000000000000003 /* Products */;
 			projectDirPath = "";
@@ -442,6 +448,25 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		4F1D0000000000000000002B /* XCRemoteSwiftPackageReference "FluidAudio" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/FluidInference/FluidAudio.git";
+			requirement = {
+				kind = exactVersion;
+				version = 0.15.5;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		4F1D0000000000000000002C /* FluidAudio */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 4F1D0000000000000000002B /* XCRemoteSwiftPackageReference "FluidAudio" */;
+			productName = FluidAudio;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 4F1D00000000000000000001 /* Project object */;
 }

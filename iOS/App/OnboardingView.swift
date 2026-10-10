@@ -34,7 +34,7 @@ struct OnboardingView: View {
 
                 Section {
                     step("mic", "Microphone", permission == .denied ? "Not allowed" : "To record you.") { microphone }
-                    step("arrow.down.circle", "\(language.english) speech model", modelDetail) { model }
+                    step("arrow.down.circle", "Speech model", modelDetail) { model }
                     // Only with the consent step (§4).
                     if Ask.isEnabled {
                         step("person.2", "Other people", "Recording other people? Use Conversation and ask first.") { EmptyView() }
@@ -46,14 +46,14 @@ struct OnboardingView: View {
                         .fontWeight(.semibold)
                         .disabled(permission == .undetermined)
                 } footer: {
-                    Text("HoldFn sends nothing anywhere. Recordings are included in this iPhone's backups.")
+                    Text("HoldFn downloads its speech model once. Your recordings and transcripts stay on this iPhone, and recordings are included in its backups.")
                         .foregroundStyle(Studio.textSecondary)
                 }
             }
             .navigationTitle("Welcome")
             .navigationBarTitleDisplayMode(.inline)
-            .onChange(of: engine.models[language]) { old, new in
-                if case .downloading? = old, new == .notDownloaded { downloadEnded = true }
+            .onChange(of: engine.parakeet) { old, new in
+                if old != nil, old != .notDownloaded, new == .notDownloaded { downloadEnded = true }
             }
         }
     }
@@ -72,21 +72,26 @@ struct OnboardingView: View {
         }
     }
 
+    /// Parakeet and Apple's model for the live preview's language (§5.6), with Parakeet's progress.
     @ViewBuilder private var model: some View {
-        switch engine.models[language] {
-        case .notDownloaded?: Button("Download") { engine.downloadModel(language) }
+        switch engine.parakeet {
+        case .notDownloaded?:
+            Button("Download") {
+                engine.downloadParakeet()
+                if engine.models[language] == .notDownloaded { engine.downloadModel(language) }
+            }
         case .downloaded?: Image(systemName: "checkmark").foregroundStyle(.tint).accessibilityLabel("Downloaded")
         default: EmptyView()
         }
     }
 
     private var modelDetail: String {
-        switch engine.models[language] {
+        switch engine.parakeet {
         case .downloaded?: "Downloaded"
         case .downloading(let fraction)?: "Downloading… \(Format.percent(fraction))"
-        case .unavailable?: "Not available on this iPhone"
+        case .preparing?: "Preparing…"
         case .notDownloaded? where downloadEnded: "Downloads when this iPhone is online. You can record now."
-        default: "Downloads once, then works offline."
+        default: "About 480 MB, once. Then HoldFn works offline."
         }
     }
 

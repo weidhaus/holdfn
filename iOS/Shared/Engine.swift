@@ -11,6 +11,8 @@ let engineLog = Logger(subsystem: "com.holdfn.HoldFn", category: "engine")
 /// (Store), and finishes each recording one at a time: AAC, the transcript
 /// (Transcriber), the summary (Summarizer). The filesystem is the queue: what
 /// a folder lacks is what is left to do, so a crash or a kill just retries.
+/// Parakeet writes the transcript (D13), Apple's transcriber the live preview
+/// and the fallback (§8.2).
 ///
 /// One per process: the app's, which App Intents and the Live Activity's
 /// buttons act on too (`shared`).
@@ -31,6 +33,7 @@ final class Engine {
         }
 
         var kind: Meta.Kind
+        /// The live preview's, and Apple's if it writes the transcript (§5.5).
         var language: Language
         var consent: Meta.Consent?
         var phase: Phase
@@ -59,13 +62,22 @@ final class Engine {
     enum Phase: Equatable {
         case saving
         case transcribing(Double)
+        /// A conversation, after Parakeet (D15).
+        case separatingSpeakers
         case summarising(Summarizer.Stage)
+    }
+
+    /// Which transcriber writes a recording's transcript (§8.2).
+    enum Route: Equatable {
+        case parakeet
+        case apple(Language)
     }
 
     /// A recording's state line and Recording screen (§5.7).
     enum Status: Equatable {
         case recording, saving, waitingForModel, waitingToTranscribe
         case transcribing(Double)
+        case separatingSpeakers
         case summarising(Summarizer.Stage)
         case ready, noSpeech
         case transcribeFailed(String)
@@ -94,8 +106,12 @@ final class Engine {
     private(set) var deleted: [Recording] = []
     private(set) var capture: Capture?
     private(set) var phases: [Recording.ID: Phase] = [:]
-    /// The speech model per language (§5.5).
+    /// Apple's speech model per language (§5.5).
     private(set) var models: [Language: SpeechModel.Status] = [:]
+    /// Parakeet, downloaded once (§5.5, D14); nil until the first refresh.
+    private(set) var parakeet: SpeechModel.Status?
+    /// Its folder's size, for Settings.
+    private(set) var parakeetBytes: Int64 = 0
     /// Why Apple Intelligence can't summarise a language, in §5.7's words.
     private(set) var summaryUnavailable: [Language: String] = [:]
     /// Summarise was tapped (this session).
@@ -126,6 +142,10 @@ final class Engine {
     @ObservationIgnored private var attempted: Set<String> = []
     @ObservationIgnored private var downloading: Set<Language> = []
     @ObservationIgnored private var triedDownload: Set<Language> = []
+    @ObservationIgnored private var fetchingParakeet = false
+    @ObservationIgnored private var triedParakeet = false
+    /// Transcribe Again… in a language (§5.4): Apple's in it, until it ran.
+    @ObservationIgnored private var again: [Recording.ID: Language] = [:]
     @ObservationIgnored private var refreshing = false
     /// Files opened in HoldFn, received at the next refresh (§6.5).
     @ObservationIgnored private var opened: [URL] = []
@@ -144,7 +164,12 @@ final class Engine {
                                                    queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 if self?.capture?.isLive == true { self?.takeWentBackground = true }
+                self?.releaseIfIdle()
             }
+        }
+        _ = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil,
+                                                   queue: .main) { _ in
+            Task { await Parakeet.shared.release() }
         }
         // No take exists yet, so a "Recording" Live Activity is one a crash or
         // a kill left ticking (§5.8). Stopped ones keep saying what happened.
@@ -170,9 +195,12 @@ final class Engine {
         await Store.importInbox(into: root, language: Prefs.defaultLanguage)
         await reload()
         triedDownload = []
+        triedParakeet = false
         for language in Language.allCases where !downloading.contains(language) {
             models[language] = await SpeechModel.status(language)
         }
+        if !fetchingParakeet { await refreshParakeet() }
+        AppleSummaryEngine.logAvailability()
         summaryUnavailable = [:]
         for language in Language.allCases {
             summaryUnavailable[language] = AppleSummaryEngine.unavailableReason(for: language)
@@ -266,6 +294,9 @@ final class Engine {
         live = preview
         capture?.input = recorder.inputName
         engineLog.info("recording \(id, privacy: .public): \(kind.rawValue, privacy: .public), \(language.rawValue, privacy: .public)")
+        // Stop finds Parakeet warm (acceptance 5); Apple's model comes for the live preview.
+        if parakeet == .downloaded, !appIsInBackground { Task { try? await Parakeet.shared.load() } }
+        if models[language] == .notDownloaded { downloadModel(language) }
         watch()
         await reload()
     }
@@ -304,7 +335,7 @@ final class Engine {
         if c.phase == .starting {
             let since = Date.now
             c.phase = .recording(since: since)
-            LiveActivitySync.start(.init(phase: .recording, started: since, language: c.language, input: c.input))
+            LiveActivitySync.start(.init(phase: .recording, started: since, input: c.input))
         }
         c.levels.removeFirst()
         c.levels.append(level)
@@ -365,7 +396,7 @@ final class Engine {
         }
         if case .recording(let since) = c.phase, reason == .call || reason == .otherApp {
             LiveActivitySync.end(.init(phase: reason == .call ? .stoppedByCall : .stoppedByOtherApp, started: since,
-                                       stopped: .now, language: c.language, input: c.input))
+                                       stopped: .now, input: c.input))
         } else {
             LiveActivitySync.end(nil)
         }
@@ -375,7 +406,9 @@ final class Engine {
         let title = Store.load(dir)?.title ?? id
         let preview = live
         live = nil
-        let usesLive = Self.liveIsTranscript(reason: reason, wentBackground: takeWentBackground, previewFailed: c.noLivePreview)
+        let usesLive = Self.liveIsTranscript(reason: reason, wentBackground: takeWentBackground, previewFailed: c.noLivePreview,
+                                             parakeetDownloaded: parakeet == .downloaded)
+        fetchParakeetIfMissing()
         // A Stop tap may start finishing in the background (§8.2), when there
         // is more to do than the live text: the file again, or a summary.
         // Also a Stop from the Live Activity, with HoldFn in the background:
@@ -406,17 +439,26 @@ final class Engine {
         kind != .conversation || consent != nil || !Ask.isEnabled
     }
 
-    /// §8.2's final rule: the live analyzer's finalised results are the
-    /// transcript when they cover the whole file without a gap: a foreground
-    /// take, no interruption, a live preview throughout.
-    nonisolated static func liveIsTranscript(reason: StopReason, wentBackground: Bool, previewFailed: Bool) -> Bool {
-        reason != .call && reason != .otherApp && !wentBackground && !previewFailed
+    /// §8.2's third rule: until Parakeet is downloaded, the live analyzer's
+    /// finalised results are the transcript when they cover the whole file
+    /// without a gap: a foreground take, no interruption, a live preview throughout.
+    nonisolated static func liveIsTranscript(reason: StopReason, wentBackground: Bool, previewFailed: Bool,
+                                             parakeetDownloaded: Bool) -> Bool {
+        !parakeetDownloaded && reason != .call && reason != .otherApp && !wentBackground && !previewFailed
+    }
+
+    /// §8.2's rules for the file: Transcribe Again in a language is Apple's in
+    /// it (`again`); else Parakeet once it is downloaded; else Apple's in the
+    /// recording's language once its model is here; nil: wait for one.
+    nonisolated static func route(again: Bool, language: Language, parakeet: Bool, apple: SpeechModel.Status?) -> Route? {
+        if parakeet, !again { return .parakeet }
+        return apple == .downloaded ? .apple(language) : nil
     }
 
     // MARK: The queue
 
     private enum Job {
-        case transcribe(Recording), summarise(Recording)
+        case transcribe(Recording, Route), summarise(Recording)
     }
 
     /// One at a time, newest first, while HoldFn is open or finishing after a Stop tap.
@@ -426,7 +468,7 @@ final class Engine {
         work = Task {
             while !Task.isCancelled, canWork, let job = nextJob() {
                 switch job {
-                case .transcribe(let recording): await runTranscription(recording)
+                case .transcribe(let recording, let route): await runTranscription(recording, route)
                 case .summarise(let recording): await runSummary(recording)
                 }
             }
@@ -434,6 +476,7 @@ final class Engine {
             // A take still saving (the live text, AAC) isn't in the queue yet:
             // finish() drains again once it is, so the finishing task stays for it.
             guard !phases.values.contains(.saving) else { return }
+            releaseIfIdle()
             // In the background before the finishing task launched: it runs the queue when it does.
             if canWork || !finisher.isPending { finisher.end() }
         }
@@ -446,15 +489,14 @@ final class Engine {
         for recording in recordings where phases[recording.id] == nil {
             if recording.needsTranscript {
                 guard !attempted.contains("t" + recording.id) else { continue }
-                switch models[recording.language] {
-                case .downloaded?:
+                fetchParakeetIfMissing()
+                let language = again[recording.id] ?? recording.language
+                if let route = Self.route(again: again[recording.id] != nil, language: language,
+                                          parakeet: parakeet == .downloaded, apple: models[language]) {
                     attempted.insert("t" + recording.id)
-                    return .transcribe(recording)
-                case .notDownloaded? where !triedDownload.contains(recording.language):
-                    downloadModel(recording.language)
-                default:
-                    break
+                    return .transcribe(recording, route)
                 }
+                if models[language] == .notDownloaded, !triedDownload.contains(language) { downloadModel(language) }
                 continue
             }
             if recording.wantsSummary(automatically: automatically, requested: requested.contains(recording.id)),
@@ -466,20 +508,62 @@ final class Engine {
         return nil
     }
 
-    private func runTranscription(_ recording: Recording) async {
+    private func runTranscription(_ recording: Recording, _ route: Route) async {
         let id = recording.id
         phases[id] = .transcribing(0)
+        let report: @Sendable (Double) -> Void = { [weak self] fraction in
+            Task { @MainActor in self?.progress(id, .transcribing(fraction)) }
+        }
         do {
-            let transcript = try await Transcriber.transcribe(recording.audio, language: recording.language) { [weak self] fraction in
-                Task { @MainActor in self?.progress(id, .transcribing(fraction)) }
+            let transcript: Transcript
+            switch route {
+            case .parakeet:
+                do {
+                    transcript = try await parakeetTranscript(recording, progress: report)
+                } catch let failure where !(Task.isCancelled || failure is CancellationError || appIsInBackground) {
+                    // Rule 2's fallback: Apple's, in the recording's language, in the same job.
+                    transcriberLog.error("parakeet failed on \(id, privacy: .public), Apple's instead: \(failure.localizedDescription, privacy: .public)")
+                    phases[id] = .transcribing(0)
+                    do {
+                        transcript = try await Transcriber.transcribe(recording.audio, language: recording.language, progress: report)
+                    } catch Transcriber.Failure.unavailable, Transcriber.Failure.unsupported {
+                        // No Apple transcriber for it on this iPhone: Parakeet's reason is the one to show.
+                        throw failure
+                    }
+                }
+            case .apple(let language):
+                transcript = try await Transcriber.transcribe(recording.audio, language: language, progress: report)
             }
             try transcript.write(to: recording.dir, title: recording.title)
-            engineLog.info("transcribed \(id, privacy: .public): \(transcript.segments.count) segments")
+            again[id] = nil
+            engineLog.info("transcribed \(id, privacy: .public) (\(transcript.engine, privacy: .public)): \(transcript.segments.count) segments")
         } catch {
             failed(recording, error, transcript: true)
         }
         phases[id] = nil
         await reload(recording)
+    }
+
+    /// Parakeet's transcript; its language, recognised from the text, into
+    /// meta.json (the Library's, and the summary's, §8.2); a conversation's
+    /// speakers, or none if separating them fails (Meetfacts' rule).
+    private func parakeetTranscript(_ recording: Recording, progress: @escaping @Sendable (Double) -> Void) async throws -> Transcript {
+        let id = recording.id
+        var segments = try await Parakeet.shared.transcribe(recording.audio, progress: progress)
+        if recording.kind == .conversation, !segments.isEmpty {
+            phases[id] = .separatingSpeakers
+            do {
+                segments = Parakeet.label(segments, turns: try await Parakeet.shared.speakers(recording.audio))
+            } catch where !Task.isCancelled {
+                transcriberLog.error("speakers of \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        if let language = Language.recognised(in: segments.map(\.text).joined(separator: " ")),
+           var meta = Store.readMeta(recording.dir), meta.locale != language.rawValue {
+            meta.locale = language.rawValue
+            try Store.writeMeta(meta, to: recording.dir)
+        }
+        return Parakeet.transcript(segments)
     }
 
     private func runSummary(_ recording: Recording) async {
@@ -504,6 +588,7 @@ final class Engine {
         phases[id] = phase
         switch phase {
         case .transcribing(let fraction): finisher.report("Transcribing", fraction)
+        case .separatingSpeakers: finisher.report("Separating speakers", 1)
         case .summarising(.starting): finisher.report("Summarising", 0)
         case .summarising(.condensing(let part, let of)): finisher.report("Summarising", Double(part - 1) / Double(of))
         case .summarising(.writing): finisher.report("Summarising", 0.9)
@@ -529,7 +614,45 @@ final class Engine {
 
     // MARK: Speech model
 
-    /// Settings' and onboarding's Download; also started when a recording waits for it.
+    /// Parakeet's download (D14): onboarding's and Settings' Download, else
+    /// after the first Stop that finds it missing, once per foreground.
+    func downloadParakeet() {
+        guard !isFixture, !fetchingParakeet else { return }
+        fetchingParakeet = true
+        triedParakeet = true
+        parakeet = .downloading(0)
+        Task {
+            do {
+                try await Parakeet.shared.download { status in
+                    Task { @MainActor in if self.fetchingParakeet { self.parakeet = status } }
+                }
+            } catch {
+                transcriberLog.error("speech model download: \(error.localizedDescription, privacy: .public)")
+            }
+            fetchingParakeet = false
+            await refreshParakeet()
+            drain()
+        }
+    }
+
+    private func fetchParakeetIfMissing() {
+        if parakeet == .notDownloaded, !triedParakeet { downloadParakeet() }
+    }
+
+    private func refreshParakeet() async {
+        parakeet = Parakeet.isDownloaded ? .downloaded : .notDownloaded
+        parakeetBytes = await Task.detached { Store.size(of: Parakeet.folder) }.value
+    }
+
+    /// Parakeet's half a gigabyte goes when HoldFn is in the background with
+    /// nothing left to do (§8.2); a memory warning releases it too.
+    private func releaseIfIdle() {
+        guard appIsInBackground, work == nil, capture?.isLive != true else { return }
+        Task { await Parakeet.shared.release() }
+    }
+
+    /// Apple's model: Settings' and onboarding's Download; also started when a
+    /// take starts without it, and when a recording waits for it.
     func downloadModel(_ language: Language) {
         guard !isFixture, !downloading.contains(language) else { return }
         downloading.insert(language)
@@ -557,6 +680,7 @@ final class Engine {
         if capture?.isLive == true, capture?.id == recording.id { return .recording }
         switch phases[recording.id] {
         case .transcribing(let fraction)?: return .transcribing(fraction)
+        case .separatingSpeakers?: return .separatingSpeakers
         case .summarising(let stage)?: return .summarising(stage)
         case .saving? where recording.preview == nil: return .saving
         default: break
@@ -564,11 +688,10 @@ final class Engine {
         if let preview = recording.preview { return preview.isEmpty ? .noSpeech : .ready }
         if let error = recording.meta.transcribeError { return .transcribeFailed(error) }
         if recording.meta.ended == nil { return .saving }
-        switch models[recording.language] {
-        case .unavailable?: return .transcribeFailed(Transcriber.Failure.unavailable.localizedDescription)
-        case .notDownloaded?, .downloading?: return .waitingForModel
-        default: return .waitingToTranscribe
-        }
+        let language = again[recording.id] ?? recording.language
+        let route = Self.route(again: again[recording.id] != nil, language: language,
+                               parakeet: parakeet == .downloaded, apple: models[language])
+        return route == nil ? .waitingForModel : .waitingToTranscribe
     }
 
     func summaryStatus(of recording: Recording) -> SummaryStatus {
@@ -606,8 +729,10 @@ final class Engine {
         await reload()
     }
 
-    /// Transcribe Again… with a language, and Try Again after Couldn't transcribe.
+    /// Transcribe Again… (Automatically: nil; a language: Apple's in it,
+    /// remembered until it runs, §8.2), and Try Again after Couldn't transcribe.
     func transcribeAgain(_ recording: Recording, language: Language? = nil) async {
+        again[recording.id] = language
         do { try Store.reset(recording.dir, transcript: true, locale: language) } catch { engineLog.error("reset: \(error.localizedDescription, privacy: .public)") }
         await reload(recording)
         drain()
@@ -636,8 +761,8 @@ final class Engine {
     // MARK: Fixtures
 
     /// What no file can say, for `-HoldFnFixture` (§8.1).
-    func showFixture(capture: Capture?, phases: [Recording.ID: Phase] = [:],
-                     models: [Language: SpeechModel.Status], summaryUnavailable: [Language: String] = [:]) {
+    func showFixture(capture: Capture?, phases: [Recording.ID: Phase] = [:], models: [Language: SpeechModel.Status],
+                     parakeet: SpeechModel.Status, summaryUnavailable: [Language: String] = [:]) {
         guard isFixture else { return }
         recordings = Store.list(root)
         deleted = Store.list(Store.deleted(in: base))
@@ -645,6 +770,8 @@ final class Engine {
         self.capture = capture
         self.phases = phases
         self.models = models
+        self.parakeet = parakeet
+        parakeetBytes = parakeet == .downloaded ? 461_000_000 : 0
         self.summaryUnavailable = summaryUnavailable
     }
 }

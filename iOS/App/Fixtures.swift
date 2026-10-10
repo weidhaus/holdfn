@@ -12,10 +12,14 @@ extension Engine {
         try? FileManager.default.removeItem(at: base)
         let engine = Engine(base: base, isFixture: true)
         var models: [Language: SpeechModel.Status] = [.german: .downloaded, .english: .downloaded]
+        var parakeet = SpeechModel.Status.downloaded
         guard fixture != .empty, fixture != .onboarding else {
             // Onboarding with its Download button.
-            if fixture == .onboarding { models = [.german: .notDownloaded, .english: .notDownloaded] }
-            engine.showFixture(capture: nil, models: models)
+            if fixture == .onboarding {
+                models = [.german: .notDownloaded, .english: .notDownloaded]
+                parakeet = .notDownloaded
+            }
+            engine.showFixture(capture: nil, models: models, parakeet: parakeet)
             return engine
         }
 
@@ -72,18 +76,23 @@ extension Engine {
         // §5.7: the newest recording in that state.
         case .saving:
             phases[writer.write(minutesAgo: 1, seconds: 192)] = .saving
+        // With `-HoldFnScreen settings`: Downloading the speech model (§5.7).
         case .waitingForModel:
             writer.write(minutesAgo: 1, seconds: 192)
-            models[.german] = .downloading(0.4)
+            models = [.german: .notDownloaded, .english: .notDownloaded]
+            parakeet = .downloading(0.4)
         case .waitingToTranscribe:
             writer.write(minutesAgo: 1, seconds: 192, kind: .imported) { $0.sourceName = "Neue Aufnahme 3.m4a" }
         case .transcribing:
             phases[writer.write(minutesAgo: 1, seconds: 1480)] = .transcribing(0.4)
+        case .separatingSpeakers:
+            phases[writer.write(minutesAgo: 1, seconds: 1480, kind: .conversation)] = .separatingSpeakers
         case .summarising:
             phases[writer.write(minutesAgo: 30, seconds: 1480, kind: .conversation, transcript: FixtureWriter.conversation)] =
                 .summarising(.condensing(part: 2, of: 4))
+        // A conversation Parakeet transcribed, with its speakers (D15).
         case .ready:
-            writer.write(minutesAgo: 1, seconds: 1480, kind: .conversation, transcript: FixtureWriter.conversation,
+            writer.write(minutesAgo: 1, seconds: 1480, kind: .conversation, transcript: FixtureWriter.speakers,
                          summary: FixtureWriter.conversationSummary)
         case .noSpeech:
             writer.write(minutesAgo: 1, seconds: 9, transcript: [])
@@ -91,7 +100,8 @@ extension Engine {
             writer.write(minutesAgo: 1, seconds: 192) { $0.transcribeError = "The audio file couldn't be read." }
         case .noAI:
             writer.write(minutesAgo: 1, seconds: 192, transcript: FixtureWriter.note)
-            unavailable[.german] = "Apple Intelligence is off. Turn it on in Settings › Apple Intelligence & Siri."
+            // appleIntelligenceNotEnabled is every language's (D16); `-HoldFnScreen settings` shows it too.
+            unavailable = [.german: AppleSummaryEngine.notEnabled, .english: AppleSummaryEngine.notEnabled]
         case .summaryFailed:
             writer.write(minutesAgo: 1, seconds: 192, transcript: FixtureWriter.note) {
                 $0.summaryError = SummaryError.declined.errorDescription
@@ -104,7 +114,7 @@ extension Engine {
         case .empty, .library, .onboarding:
             break
         }
-        engine.showFixture(capture: capture, phases: phases, models: models, summaryUnavailable: unavailable)
+        engine.showFixture(capture: capture, phases: phases, models: models, parakeet: parakeet, summaryUnavailable: unavailable)
         return engine
     }
 }
@@ -146,17 +156,21 @@ private struct FixtureWriter {
         guard let dir = try? Store.create(in: deleted ? Store.deleted(in: root.deletingLastPathComponent()) : root, meta: meta)
         else { return "" }
         FileManager.default.createFile(atPath: dir.appending(path: "mic.caf").path, contents: Data(count: 4096))
+        // Parakeet's when it has speakers, as only Parakeet's can.
         if let transcript {
-            try? Transcriber.transcript(transcript, language: language).write(to: dir, title: dir.lastPathComponent)
+            let written = transcript.contains { !$0.speaker.isEmpty }
+                ? Parakeet.transcript(transcript) : Transcriber.transcript(transcript, language: language)
+            try? written.write(to: dir, title: dir.lastPathComponent)
         }
         try? summary?.write(to: dir, title: summary?.title ?? dir.lastPathComponent)
         return dir.lastPathComponent
     }
 
-    static func lines(_ lines: [(Int, String)]) -> [Transcript.Segment] {
+    static func lines(_ lines: [(Int, String)], speakers: [Int] = []) -> [Transcript.Segment] {
         lines.enumerated().map { index, line in
             let end = index + 1 < lines.count ? lines[index + 1].0 : line.0 + 8
-            return Transcript.Segment(speaker: "", start_ms: line.0 * 1000, end_ms: end * 1000, text: line.1)
+            let speaker = index < speakers.count ? "Speaker \(speakers[index])" : ""
+            return Transcript.Segment(speaker: speaker, start_ms: line.0 * 1000, end_ms: end * 1000, text: line.1)
         }
     }
 
@@ -182,6 +196,16 @@ private struct FixtureWriter {
         (911, "Lena kümmert sich um die Ummeldung, ich um den Nachsendeauftrag."),
         (1402, "Zum Schluss: Kartons holen wir am Samstag beim Baumarkt."),
     ])
+
+    /// §5.4's conversation: Speaker 1 and Speaker 2 at their turns.
+    static let speakers = lines([
+        (0, "Also, der Umzug ist jetzt für den 14. November geplant."),
+        (31, "Ist der Transporter schon bestellt?"),
+        (36, "Noch nicht, das mache ich diese Woche."),
+        (304, "Die Küche bleibt in der alten Wohnung, der Vermieter übernimmt sie."),
+        (911, "Ich kümmere mich um die Ummeldung, du um den Nachsendeauftrag."),
+        (1402, "Zum Schluss: Kartons holen wir am Samstag beim Baumarkt."),
+    ], speakers: [1, 2, 1, 1, 2, 1])
 
     static let conversationSummary = MeetingSummary(
         title: "Gespräch mit Lena über den Umzug",

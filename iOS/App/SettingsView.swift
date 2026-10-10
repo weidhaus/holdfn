@@ -16,19 +16,23 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    Picker("Language", selection: $language) {
+                    Picker("Live Preview", selection: $language) {
                         ForEach(Language.allCases) { Text($0.name).tag($0) }
                     }
                 } footer: {
-                    footer("HoldFn transcribes each recording in one language. To change it for a recording, use Transcribe Again.")
+                    footer("HoldFn recognises the language of each recording by itself. The live preview while you record is in this language, and so is Apple's transcriber when it stands in for Parakeet.")
                 }
 
                 Section {
-                    ForEach(Language.allCases) { SpeechModelRow(language: $0) }
+                    SpeechModelRow(title: "Parakeet v3", status: engine.parakeet,
+                                   size: engine.parakeetBytes.formatted(.byteCount(style: .file))) { engine.downloadParakeet() }
+                    ForEach(Language.allCases) { language in
+                        SpeechModelRow(title: language.name, status: engine.models[language]) { engine.downloadModel(language) }
+                    }
                 } header: {
                     Text("Speech Model")
                 } footer: {
-                    footer("Speech is turned into text on this iPhone. The model downloads once and is kept in system storage, not in HoldFn's.")
+                    footer("Speech is turned into text on this iPhone. Parakeet recognises the language and, in a conversation, who spoke. It downloads once from Hugging Face, about 480 MB, and isn't in backups. Apple's models show the live preview and transcribe until Parakeet is ready.")
                 }
 
                 Section {
@@ -79,6 +83,7 @@ struct SettingsView: View {
                     }
                     .padding(.vertical, Studio.Space.xs)
                     .accessibilityElement(children: .combine)
+                    NavigationLink("Acknowledgements") { AcknowledgementsView() }
                     #if CALL_LAB
                     // Lab builds only (§3.4): `scripts/ios-release.sh --lab`.
                     NavigationLink("Call Lab") { CallLabView() }
@@ -86,7 +91,7 @@ struct SettingsView: View {
                 } header: {
                     Text("About")
                 } footer: {
-                    footer("Speak. Continue. HoldFn sends nothing anywhere. Recordings are included in this iPhone's backups.")
+                    footer("Speak. Continue. HoldFn downloads its speech model once. Your recordings and transcripts stay on this iPhone, and recordings are included in its backups.")
                 }
             }
             .navigationTitle("Settings")
@@ -111,23 +116,28 @@ struct SettingsView: View {
     }
 }
 
-/// One language's speech model (§5.5): Downloaded, Downloading… 40 %, or
-/// Not downloaded with Download.
+/// A speech model (§5.5), Parakeet's or one language's of Apple's:
+/// Downloaded, Downloading… 40 %, Preparing…, or Not downloaded with Download.
 struct SpeechModelRow: View {
-    @Environment(Engine.self) private var engine
-    let language: Language
+    let title: String
+    let status: SpeechModel.Status?
+    /// "461 MB", after Downloaded.
+    var size: String?
+    let download: () -> Void
 
     var body: some View {
-        LabeledContent(language.name) {
-            switch engine.models[language] {
+        LabeledContent(title) {
+            switch status {
             case .downloaded?:
-                Text("Downloaded").foregroundStyle(Studio.textSecondary)
+                Text(["Downloaded", size].compactMap { $0 }.joined(separator: " · ")).foregroundStyle(Studio.textSecondary)
             case .downloading(let fraction)?:
                 Text("Downloading… \(Format.percent(fraction))").monospacedDigit().foregroundStyle(Studio.textSecondary)
+            case .preparing?:
+                Text("Preparing…").foregroundStyle(Studio.textSecondary)
             case .notDownloaded?:
                 HStack(spacing: Studio.Space.m) {
                     Text("Not downloaded").foregroundStyle(Studio.textSecondary)
-                    Button("Download") { engine.downloadModel(language) }.buttonStyle(.borderless)
+                    Button("Download", action: download).buttonStyle(.borderless)
                 }
             case .unavailable?:
                 Text("Not available on this iPhone").foregroundStyle(Studio.textSecondary)
@@ -189,4 +199,56 @@ struct RecentlyDeletedView: View {
         return [Format.dayAndTime(r.meta.started), Format.duration(r.duration),
                 days == 1 ? "removed in 1 day" : "removed in \(days) days"].joined(separator: " · ")
     }
+}
+
+/// Settings › About › Acknowledgements (§5.5): FluidAudio and what it
+/// compiles in, and the models HoldFn downloads, as `MODELS.md` records them.
+/// fastcluster's BSD licence asks for its notice in full.
+struct AcknowledgementsView: View {
+    var body: some View {
+        Form {
+            entry("FluidAudio", "Apache License 2.0. Fluid Inference.", "https://github.com/FluidInference/FluidAudio")
+            entry("Parakeet TDT 0.6B v3", "CC BY 4.0. NVIDIA, converted to Core ML by Fluid Inference.",
+                  "https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml")
+            entry("Speaker model", "CC BY 4.0. From pyannote's community-1 and WeSpeaker, converted to Core ML by Fluid Inference.",
+                  "https://huggingface.co/FluidInference/speaker-diarization-coreml")
+            entry("VBx", "Apache License 2.0. Copyright 2021–2024 BUT Speech@FIT. Compiled into FluidAudio.",
+                  "https://github.com/BUTSpeechFIT/VBx")
+            Section {
+                Text(Self.fastcluster).font(.footnote).foregroundStyle(Studio.textPrimary).textSelection(.enabled)
+            } header: {
+                Text("fastcluster")
+            } footer: {
+                Text("Compiled into FluidAudio.").foregroundStyle(Studio.textSecondary)
+            }
+        }
+        .navigationTitle("Acknowledgements")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func entry(_ name: String, _ detail: String, _ link: String) -> some View {
+        Section {
+            VStack(alignment: .leading, spacing: Studio.Space.xs) {
+                Text(name).foregroundStyle(Studio.textPrimary)
+                Text(detail).font(.subheadline).foregroundStyle(Studio.textSecondary)
+            }
+            .accessibilityElement(children: .combine)
+            Link(link.replacingOccurrences(of: "https://", with: ""), destination: URL(string: link)!).font(.subheadline)
+        }
+    }
+
+    /// FluidAudio's `ThirdPartyLicenses/fastcluster-LICENSE.md`, as it is.
+    static let fastcluster = """
+        Copyright:
+          * Until package version 1.1.23: © 2011 Daniel Müllner <https://danifold.net>
+          * All changes from version 1.1.24 on: © Google Inc. <https://www.google.com>
+        All rights reserved.
+
+        Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+
+          * Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+          * Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+
+        THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+        """
 }
