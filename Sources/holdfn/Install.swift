@@ -395,6 +395,36 @@ struct Install: ParsableCommand {
             + " and certificate leaf[subject.OU] = \"\(teamID)\""
     }
 
+    /// Each Mach-O under `bundle` that is anything but arm64 alone, with its
+    /// architectures. lipo fails on a file that is not Mach-O, which skips it;
+    /// a tree where lipo recognised nothing is reported too, so a lipo that
+    /// cannot run never passes the check unchecked.
+    static func nonArm64Binaries(in bundle: URL) -> [String] {
+        var found: [String] = []
+        var machOs = 0
+        let files = FileManager.default.enumerator(
+            at: bundle, includingPropertiesForKeys: [.isRegularFileKey])
+        while let file = files?.nextObject() as? URL {
+            guard (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true
+            else { continue }
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: "/usr/bin/lipo")
+            task.arguments = ["-archs", file.path]
+            let pipe = Pipe()
+            task.standardOutput = pipe
+            task.standardError = FileHandle.nullDevice
+            guard (try? task.run()) != nil else { continue }
+            let archs = String(
+                decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
+            task.waitUntilExit()
+            guard task.terminationStatus == 0 else { continue }
+            machOs += 1
+            if archs != "arm64" { found.append("\(file.path): \(archs)") }
+        }
+        return machOs == 0 ? ["lipo found no binary in \(bundle.path)"] : found
+    }
+
     /// Install the wrapper the LaunchAgent runs, signed for this machine.
     func installAppBundle(binary: String) throws -> String {
         let exe = appBundleURL.appendingPathComponent("Contents/MacOS/holdfn")
@@ -441,7 +471,18 @@ struct Install: ParsableCommand {
         try fm.createDirectory(at: frameworks, withIntermediateDirectories: true)
         let destination = frameworks.appendingPathComponent("Sparkle.framework", isDirectory: true)
         if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
-        try fm.copyItem(at: source, to: destination)
+        // Sparkle ships universal; HoldFn is Apple silicon only. `ditto
+        // --arch arm64` keeps the framework's symlinks and drops the Intel
+        // slice from every binary in it, Autoupdate, Updater.app and the XPC
+        // services included. Before signing: thinning breaks the signatures,
+        // and the loop below replaces them.
+        let copied = run(
+            "/usr/bin/ditto", ["--arch", "arm64", source.path, destination.path])
+        if copied.status != 0 {
+            FileHandle.standardError.write(Data(
+                "ditto could not copy Sparkle.framework:\n\(copied.stderr)\n".utf8))
+            throw ExitCode(1)
+        }
 
         // @executable_path rather than @loader_path: the executable is what
         // moves into Contents/MacOS, and Frameworks is its sibling.
@@ -604,6 +645,15 @@ struct Install: ParsableCommand {
         guard Bundle(url: staging)?.bundleIdentifier == Self.label else {
             FileHandle.standardError.write(Data(
                 "staged bundle has no usable bundle identifier\n".utf8
+            ))
+            throw ExitCode(1)
+        }
+        // Every Mach-O must be arm64 and nothing else: one Intel slice and
+        // Finder calls the app Universal and offers "Open using Rosetta".
+        let notArm64 = Self.nonArm64Binaries(in: staging)
+        guard notArm64.isEmpty else {
+            FileHandle.standardError.write(Data(
+                "expected arm64 only:\n\(notArm64.joined(separator: "\n"))\n".utf8
             ))
             throw ExitCode(1)
         }
