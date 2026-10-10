@@ -2,6 +2,8 @@
 
 Design handoff · 9 October 2026. HoldFn on the iPhone is a recording client: speak, get a transcript, get a summary. It follows the Meetfacts + HoldFn art direction (`design/application-art-direction.md` in the Meetfacts repository), HoldFn's brand guide (`Branding/brand.md`, on `design/holdfn-mark` until it merges) and takes its structure from Chronato's iPhone spec (`design/chronato-ios-spec.md` in `weidhaus/Chronato`): native iOS 26, the Studio material language (graphite, satin silver, one restrained accent: Ocean), system typography, honest states, no decorative chrome. Measurements are iOS points. Example content is fictional.
 
+**Updated 10 October 2026 (D13–D16):** Parakeet v3 through FluidAudio is the default transcriber and recognises the language by itself; Apple's transcriber is the live preview and the fallback; conversations get Speaker 1 / Speaker 2; the speech model is downloaded once (§5.5, §7, §8.2).
+
 **Nothing here is implemented yet;** §8 is the plan. Claims about Apple APIs link to developer.apple.com, WWDC sessions or Apple engineers on the Developer Forums; anything else is marked *secondary*. *Unverified* means no source confirmed it, and each such point has a test in §3.4.
 
 ## 1. Product boundary and intent
@@ -11,15 +13,15 @@ Design handoff · 9 October 2026. HoldFn on the iPhone is a recording client: sp
 Three jobs, in this order:
 
 1. **Quick capture.** Thoughts and dictated words. One tap in the app, or the Action button, Control Center, the Lock Screen or Siri; speak; stop. The transcript is there seconds after Stop. Recordings of 2 minutes or more are also summarised: title, overview, key points, decisions, action items.
-2. **Conversations.** Recorded in the room by this iPhone, including a call that is on speaker on *another* device. Same pipeline, after a consent step (§4; switched off for now).
+2. **Conversations.** Recorded in the room by this iPhone, including a call that is on speaker on *another* device. Same pipeline, after a consent step (§4; switched off for now); the transcript shows Speaker 1, Speaker 2 (D15).
 3. **Calls.** A third-party iPhone app cannot get call audio (§3). Calls are recorded where that works: platform calls on the Mac (C8); iPhone and FaceTime calls relayed to the Mac only if the Mac test passes (C9, unverified); or by this iPhone as a conversation when the call is on another device's speaker. Recordings made anywhere else come in through Open in HoldFn (§6.5).
 
 **Not in scope:**
 - Dictation into other apps, a HoldFn keyboard (no microphone, above).
 - Recording a cellular, FaceTime or VoIP call on the same iPhone; becoming the default dialer (§3).
 - Meeting bots, cloud transcription, paid services. Each is an owner decision in §9, not v1.
-- Speaker separation. One mixed track, no diarization in v1 (§8.4, M2).
-- Automatic language detection: Apple's transcriber takes one locale per recording ([Speech](https://developer.apple.com/documentation/speech)). The user picks Deutsch or English.
+- Naming speakers or recognising voices across recordings (Meetfacts' voice profiles). Speakers are numbered per recording.
+- Choosing the language per recording: Parakeet recognises it (D13). Apple's transcriber, which takes one locale per recording ([Speech](https://developer.apple.com/documentation/speech)), uses the language in Settings only as the live preview and the fallback.
 - Editing transcripts; action items as checkboxes or reminders (the art direction: an action item is prose). Rename only.
 - Pause, and continuing after an interruption in the same file (D9). An interruption stops the recording; **Record Again** starts a new one.
 - Summaries by the owner's own server (D10, M2 at the earliest).
@@ -150,7 +152,7 @@ Log         14:22:05.120  interruption began  reason=default
 
 Not in the Lab: screen capture (C5). Even if the microphone output carried the owner's own voice during a call, it would be half a conversation behind a screen-recording indicator, so it would not become a product route.
 
-**Stack tests**, with the normal M1 build. **Precondition for S-1 and S-5:** the owner's iPhone model (§9). `SpeechTranscriber` has hardware requirements Apple doesn't list ([forum, Apple](https://developer.apple.com/forums/thread/801197)), and Apple Intelligence needs an eligible iPhone ([Apple](https://support.apple.com/en-us/121115)).
+**Stack tests**, with the normal M1 build. **Precondition for S-1, S-5 and S-8:** the owner's iPhone model (§9). `SpeechTranscriber` has hardware requirements Apple doesn't list ([forum, Apple](https://developer.apple.com/forums/thread/801197)), and Apple Intelligence needs an eligible iPhone ([Apple](https://support.apple.com/en-us/121115)).
 
 | Test | Steps | Pass |
 |---|---|---|
@@ -162,6 +164,7 @@ Not in the Lab: screen capture (C5). Even if the microphone output carried the o
 | S-5 Summary | `SystemLanguageModel.default.availability`, `contextSize`; summarise a 20-min German transcript in parts; time it; 10 real transcripts with and without `@Generable` | available on the owner's EU account; time recorded; count of `guardrailViolation`; decides D10 |
 | S-6 Import | Send a Voice Memos `.m4a` and a 200 MB file to HoldFn from the share sheet; open an `.m4a` in iCloud Drive from Files › Share › HoldFn | each opens HoldFn and is transcribed at once; the iCloud Drive file is downloaded first and stays where it was; Files › On My iPhone › HoldFn shows no `Inbox` folder afterwards (where the system puts its copies with `LSSupportsOpeningDocumentsInPlace` on: `Documents/Inbox` in the Simulator, 10 October 2026; on the device: this test) |
 | S-7 Siri | "Aufnahme mit HoldFn starten" on the EU-account iPhone | the intent runs (classic App Shortcuts in the EU: assumed, unverified) |
+| S-8 Parakeet on the iPhone | Download the speech model on Wi-Fi; time it. Note the first load ("Preparing…"), then a warm load after a relaunch. Transcribe a 30 s German note, a 30 s English note and a 20-min German recording; watch memory in Xcode's gauge. Record a 10-min conversation of two people in the room, and one with a call on a Mac's speaker. Leave HoldFn right after Stopping a 20-min recording (S-3b) | the model's size (≈ 480 MB measured on the Mac); the first load (FluidAudio measured 3.4 s on an iPhone 16 Pro Max and 4.4 s on an iPhone 13, but with the encoder on the GPU, [Benchmarks](https://github.com/FluidInference/FluidAudio/blob/main/Documentation/Benchmarks.md); HoldFn keeps FluidAudio's default, the Neural Engine, whose first load on iPhone is unmeasured); the 30 s notes within 2 s of Stop (acceptance 5); each note in its own language with no setting changed; no English phrases at the seams of the German recording (FluidAudio's issue #594, [LongTranscription](https://github.com/FluidInference/FluidAudio/blob/main/Documentation/ASR/LongTranscription.md)); peak memory and no kill; two speakers found in each conversation, not more; whether Parakeet runs in the continued-processing task in the background (GPU work is not allowed in the background, [Apple](https://developer.apple.com/documentation/metal/preparing-your-metal-app-to-run-in-the-background); the Neural Engine: unverified) |
 
 **Service tests**, only after D4 or D5: carrier merge on the owner's SIM; DTMF "1" through the conference after the merge (decides the announcement trigger); German on-device transcription of an 8 kHz line recording; the easybell SIP client on the Mac for 30+ minutes; the Teams admin consent; the Zoom plan and a private app listing `/users/me/recordings`.
 
@@ -181,7 +184,7 @@ HoldFn isn't recording yet.                   Headline
 In Germany, recording someone without their   textSecondary
 agreement is an offence (§ 201 StGB). Ask first.
 Ask                                           section
-  [Deutsch, Sie | Deutsch, du | English]      segmented, from the recording language
+  [Deutsch, Sie | Deutsch, du | English]      segmented, from the language in Settings
   „Bevor wir anfangen: …"                      Body, selectable, the question below
   footer: If anyone says no, don't record.
 ```
@@ -206,7 +209,7 @@ Ask                                           section
 ### 5.1 Structure
 
 - One `NavigationStack`. Root: **Recordings** (large title), the Library. Push: a Recording. Sheets: Capture (large detent; no swipe-down while recording), Record a Conversation (§4), Settings (its own `NavigationStack`, from the `gearshape` toolbar button).
-- At the bottom of the Library, over the list, the **capture bar**: the language menu, the record button, Conversation. All `.buttonStyle(.glass)` ([iOS 26](https://developer.apple.com/documentation/swiftui/primitivebuttonstyle/glass)), never glass-prominent.
+- At the bottom of the Library, over the list, the **capture bar**: the record button, centred, and Conversation (no language menu: D13). All `.buttonStyle(.glass)` ([iOS 26](https://developer.apple.com/documentation/swiftui/primitivebuttonstyle/glass)), never glass-prominent.
 - Until the microphone has been asked for, the app shows onboarding (§5.6).
 - **Appearance** (Settings): Match System, Light, Dark, Chronato's `AppearanceMode` under the key `appearance`.
 
@@ -227,8 +230,10 @@ Yesterday
   ⤓ 18:02 · 0:41 · English                              square.and.arrow.down for imports
   Pick up the parcel before seven…                      the transcript's first words
 ──────────────────────────────────────────────────────
-  [Deutsch ▾]            (  ●  )            [👥 Conversation]
+                         (  ●  )            [👥 Conversation]
 ```
+
+- The language in a row is the transcript's (recognised by Parakeet, or the one Apple's transcriber used); a recording without a transcript shows none.
 
 - Grouped by day: Today, Yesterday, then dates. Newest first.
 - Title: the user's name, else the summary's title, else "Recording 14:20".
@@ -242,7 +247,6 @@ Yesterday
 
 - **Tap**: starts recording and opens the Capture sheet. Hands-free, like Fn+Shift on the Mac.
 - **Touch and hold**: records from touch-down while held. A glass panel above the button shows the level bars and the live words (the Mac overlay's grammar). Releasing after 0.4 s or more stops and opens the new recording. Releasing sooner counts as a tap: it keeps recording and opens the sheet.
-- **Language menu** (Deutsch, English): the recording's language, default from Settings.
 - **Conversation**: the consent sheet (§4, while its switch is on), then the Capture sheet titled "Conversation".
 
 **The Capture sheet:**
@@ -252,15 +256,15 @@ Recording                                               inline title ("Conversat
         ● Recording                                     recordingInk dot + word
         3:12                                            52 pt light, Text(timerInterval:)
         ▁▃▅▂▆▃                                           six level bars, accentInk; hidden from VoiceOver
-        Deutsch · iPhone Microphone                     textSecondary: language, current input
+        iPhone Microphone                               textSecondary: current input
   Live text
     Ich muss morgen noch das Angebot fertig machen,     finalised: textPrimary
     und dann …                                          the volatile tail: textSecondary
-    footer: A preview. The transcript is made from the recording when you stop.
+    footer: A preview in Deutsch. The transcript is made from the recording when you stop.
                         (  ■  )                          Stop where the record button was
 ```
 
-The thumb doesn't move: Stop sits where Record was. States:
+The thumb doesn't move: Stop sits where Record was. The live text is Apple's transcriber in the language set in Settings (§5.5), so the footer names it; the transcript is made after Stop by Parakeet, in whatever language was spoken (§8.2). States:
 
 | State | Shown |
 |---|---|
@@ -296,14 +300,22 @@ Summary
 Transcript
   0:00  Ich muss morgen noch das Angebot fertig machen …    timestamp: Subheadline mono, textSecondary
   0:42  Und dann die drei Beispiele …
-  footer: Transcribed on this iPhone · Deutsch
+  footer: Transcribed by Parakeet on this iPhone · Deutsch
+Transcript of a conversation
+  Speaker 1                                                 Subheadline semibold, textSecondary; when the speaker changes
+  0:00  Also, der Umzug ist jetzt für den 14. November …
+  Speaker 2
+  0:31  Ist der Transporter schon bestellt?
+  footer: Transcribed by Parakeet on this iPhone · Deutsch · 2 speakers
 ```
 
 - **Default tab:** Summary when one exists or is being written, else Transcript.
 - **Timestamps** are buttons: seek and play ("Play from 42 seconds" for VoiceOver). Text is selectable.
 - **Copy** (`doc.on.doc`) copies the shown tab as plain text; a `.success` haptic and a VoiceOver announcement "Copied".
 - **Share** (`square.and.arrow.up`, a [`ShareLink`](https://developer.apple.com/documentation/swiftui/sharelink) menu): Summary, Transcript (text); Audio (`.m4a`, exported from `mic.caf` when shared); Markdown (`transcript.md`, `summary.md` from the folder).
-- **More** (`ellipsis.circle`): Rename…, Transcribe Again… (choose the language), Summarise Again, Delete.
+- **More** (`ellipsis.circle`): Rename…, Transcribe Again… (**Automatically**: Parakeet, shown once it is downloaded; **Deutsch**, **English**: Apple's transcriber in that language, the remedy when Parakeet got the language wrong), Summarise Again, Delete.
+- **Speakers** (conversations transcribed by Parakeet, D15): numbered by first appearance; a label above the first line of each turn. One speaker found: no labels. Copy, Share and the summary's input carry them as "Speaker 1: …".
+- **Transcript footer**, the real provenance: "Transcribed by Parakeet on this iPhone" or "Transcribed by Apple on this iPhone", the language, and for conversations the number of speakers.
 - **Summary footer**, always the real provenance: "Summarised by Apple Intelligence on this iPhone", and "from the whole transcript in 2 parts".
 - The player is off while a recording runs: "Playback is off while recording."
 
@@ -311,12 +323,12 @@ Transcript
 
 One grouped form:
 
-- **Language:** picker Deutsch / English (default: the first of the iPhone's languages that matches, else English). Footer: "HoldFn transcribes each recording in one language. To change it for a recording, use Transcribe Again."
-- **Speech model:** one row per language: "Downloaded", "Downloading… 40 %" (from the asset request's progress, [WWDC25-277](https://developer.apple.com/videos/play/wwdc2025/277/)), "Not downloaded" with **Download**. Footer: "Speech is turned into text on this iPhone. The model downloads once and is kept in system storage, not in HoldFn's."
+- **Live Preview:** picker Deutsch / English (default: the first of the iPhone's languages that matches, else English; the key stays `language`). Footer: "HoldFn recognises the language of each recording by itself. The live preview while you record is in this language, and so is Apple's transcriber when it stands in for Parakeet." No "Automatic" choice: Parakeet takes no language for German or English (FluidAudio's language hint only filters scripts, Latin against Cyrillic, [`TokenLanguageFilter`](https://github.com/FluidInference/FluidAudio/blob/main/Documentation/ASR/TokenLanguageFilter.md)), so this picker only ever meant Apple's preview and fallback.
+- **Speech Model:** first row **Parakeet v3**: "Downloaded · 461 MB", "Downloading… 40 %" (FluidAudio's download progress), "Preparing…" (its first load, indeterminate), "Not downloaded" with **Download**. Then one row per language for Apple's model, as before: "Downloaded", "Downloading… 40 %" (from the asset request's progress, [WWDC25-277](https://developer.apple.com/videos/play/wwdc2025/277/)), "Not downloaded" with **Download**. Footer: "Speech is turned into text on this iPhone. Parakeet recognises the language and, in a conversation, who spoke. It downloads once from Hugging Face, about 480 MB, and isn't in backups. Apple's models show the live preview and transcribe until Parakeet is ready."
 - **Summaries:** Apple Intelligence's status in words (§5.7); toggle **Summarise Automatically**, footer "By Apple Intelligence on this iPhone, for recordings of 2 minutes or more. Otherwise a recording has a Summarise button."
 - **Storage:** "Recordings 1.2 GB" (sum of the folders); **Recently Deleted** (count) → list with Recover, Delete Now. Footer: "Recordings are in Files › On My iPhone › HoldFn and in this iPhone's backups."
 - **Appearance:** Match System, Light, Dark (`circle.lefthalf.filled`, `sun.max`, `moon`); footer "The Live Activity and the control follow the system."
-- **About:** the icon at 56 pt, "HoldFn", "Version 1.0 (build)"; footer "Speak. Continue. HoldFn sends nothing anywhere. Recordings are included in this iPhone's backups." Call Lab (lab builds only).
+- **About:** the icon at 56 pt, "HoldFn", "Version 1.0 (build)"; **Acknowledgements** (a pushed page of text: FluidAudio, Apache 2.0, with the fastcluster BSD notice and VBx, Apache 2.0, it includes; Parakeet TDT 0.6B v3, NVIDIA, CC BY 4.0, converted by Fluid Inference; the speaker model, from pyannote community-1 and WeSpeaker, CC BY 4.0, converted by Fluid Inference; as `MODELS.md` and the Mac's notices); footer "Speak. Continue. HoldFn downloads its speech model once. Your recordings and transcripts stay on this iPhone, and recordings are included in its backups." Call Lab (lab builds only).
 
 ### 5.6 Onboarding
 
@@ -324,10 +336,10 @@ Inline title "Welcome". The icon at 88 pt, "HoldFn" (Title 2 semibold), "Speak. 
 
 - **Microphone** (`mic`): "To record you." **Allow** asks the system ([`requestRecordPermission`](https://developer.apple.com/documentation/avfaudio/avaudioapplication/requestrecordpermission(completionhandler:))). Denied: "Not allowed" and **Open Settings**.
 - **Speech** (`waveform`): "To turn speech into text on this iPhone." Shown only if S-1 shows `SpeechTranscriber` needs speech-recognition authorization.
-- **German speech model** (`arrow.down.circle`; the language from §5.5): **Download** with progress; offline: "Downloads when this iPhone is online. You can record now."
+- **Speech model** (`arrow.down.circle`): "About 480 MB, once. Then HoldFn works offline." **Download** fetches Parakeet and Apple's model for the language in §5.5, with Parakeet's progress; offline: "Downloads when this iPhone is online. You can record now."
 - **Other people** (`person.2`): "Recording other people? Use Conversation and ask first." (While §4's switch is on.)
 
-**Continue** is enabled once the microphone was answered either way (recording without permission shows §5.3's alert). Footer: "HoldFn sends nothing anywhere. Recordings are included in this iPhone's backups." (With D10, both footers gain "unless you add your own server for summaries".)
+**Continue** is enabled once the microphone was answered either way (recording without permission shows §5.3's alert). Footer: "HoldFn downloads its speech model once. Your recordings and transcripts stay on this iPhone, and recordings are included in its backups." (With D10, both footers gain "unless you add your own server for summaries".)
 
 ### 5.7 States
 
@@ -337,21 +349,23 @@ The pipeline of one recording, with the Library row's state line and the Recordi
 |---|---|---|---|
 | Recording | "● Recording 3:12" | opens the Capture sheet | Live Activity (§6.2) |
 | Saving | "Saving…" | progress indicator | — |
-| Waiting for the speech model | "Waiting for the German speech model" | the same, footer "It downloads when this iPhone is online." and the download's progress | — |
+| Downloading the speech model | — (recordings meanwhile go to Apple's transcriber, if its model is here) | — | Settings and onboarding: "Downloading… 40 %", then "Preparing…" (§5.5) |
+| Waiting for the speech model | "Waiting for the speech model" (neither Parakeet nor Apple's model for the language is on the iPhone) | the same, footer "HoldFn is downloading its speech model, about 480 MB. Then it works offline." with Parakeet's progress; offline: "It downloads when this iPhone is online." | — |
 | Waiting to transcribe | "Waiting to transcribe" | "Transcription continues when HoldFn is open." (an import HoldFn was left during; stops from the Live Activity, unless S-3b passes; recordings stopped by an interruption in the background) | — |
 | Transcribing | "Transcribing… 40 %" (audio covered / duration) | determinate progress | the system's progress for a `BGContinuedProcessingTask` if the user leaves after Stop ([Apple](https://developer.apple.com/documentation/backgroundtasks/performing-long-running-tasks-on-ios-and-ipados)) |
+| Separating speakers | "Separating speakers…" (conversations, after Parakeet) | indeterminate indicator, "Separating speakers…"; the transcript appears with its speakers | as above |
 | Summarising | "Summarising…" | "Summarising — part 2 of 4" | as above |
 | Ready | the overview, else the transcript's first words | content | — |
 | No speech | "No speech" | "HoldFn didn't hear any speech in this recording." **Transcribe Again…** | — |
-| Couldn't transcribe | ⚠ "Couldn't transcribe" | ⚠ the reason; **Try Again** | — |
+| Couldn't transcribe | ⚠ "Couldn't transcribe" (Parakeet and then Apple's transcriber failed, or Apple's alone before Parakeet is here) | ⚠ the reason; **Try Again** | — |
 | No Apple Intelligence | — (the transcript is the content) | Summary tab: the reason | — |
 | Couldn't summarise | — | ⚠ the reason (e.g. "Apple Intelligence declined to summarise this transcript."); **Try Again** | — |
 | Recovered | metadata "Recovered" | footer "HoldFn stopped unexpectedly during this recording. The audio up to 14:32 is kept." | — |
 | Recently Deleted | in Recently Deleted for 30 days | Recover, Delete Now | — |
 
-**No Apple Intelligence**, the reasons in words ([`SystemLanguageModel`](https://developer.apple.com/documentation/foundationmodels/systemlanguagemodel); Meetfacts' sentences, for iPhone): off: "Apple Intelligence is off. Turn it on in Settings › Apple Intelligence & Siri."; not eligible: "This iPhone can't run Apple Intelligence."; model not ready: "Apple Intelligence is still downloading its model. HoldFn summarises when it's ready."; language: "Apple Intelligence can't summarise in this language."
+**No Apple Intelligence**, the reasons in words ([`SystemLanguageModel`](https://developer.apple.com/documentation/foundationmodels/systemlanguagemodel); Meetfacts' sentences, for iPhone): `appleIntelligenceNotEnabled`: "iOS reports Apple Intelligence as unavailable to apps. Check that Apple Intelligence is on, that Siri (or Press Side Button for Siri) is on, and that Siri's language is the same as the iPhone's." iOS returns that reason not only when the toggle is off (D16): also when Siri is off (iOS 27, Apple Developer Forums [thread 835211](https://developer.apple.com/forums/thread/835211), *secondary*) and when Siri's language differs from the iPhone's (*secondary*, [thread 805378](https://developer.apple.com/forums/thread/805378)), so "Apple Intelligence is off" was wrong while it was on. Not eligible: "This iPhone can't run Apple Intelligence."; model not ready: "Apple Intelligence is still downloading its model. HoldFn summarises when it's ready."; language: "Apple Intelligence can't summarise in this language." Every refresh logs the raw availability with `os_log` (subsystem `com.holdfn.HoldFn`, category `summary`).
 
-**Offline**, honestly: recording, transcription (once the model is on the iPhone) and Apple Intelligence summaries need no connection, so nothing says "offline" until something needs one: the model download.
+**Offline**, honestly: recording, transcription (once the model is on the iPhone) and Apple Intelligence summaries need no connection, so nothing says "offline" until something needs one: the speech model's download.
 
 ### 5.8 Honest wording
 
@@ -361,7 +375,9 @@ The pipeline of one recording, with the Library row's state line and the Recordi
 - Progress is a percentage only where it is measured (audio covered); otherwise an indeterminate indicator or "part 2 of 4".
 - "Copied" only after the pasteboard write; no "Saved", "Synced", "Transcribed successfully"; never "in the cloud".
 - No absolute storage claims: recordings are in this iPhone's backups (§7).
-- The summary footer names the engine that wrote it.
+- The summary footer and the transcript footer name the engine that wrote them.
+- No language is shown for a recording until its transcript says which one was spoken.
+- "HoldFn downloads its speech model once", never "sends nothing anywhere": the download is a network request (§7).
 
 ### 5.9 Motion and haptics
 
@@ -393,7 +409,7 @@ Chronato's rules apply (its §10): the system re-renders archived control and Li
 
 ### 6.2 Live Activity and Dynamic Island
 
-Every recording has a Live Activity: required when recording through `AudioRecordingIntent` ("If you don't start a Live Activity, the audio recording stops", [Apple](https://developer.apple.com/documentation/appintents/audiorecordingintent)), and kept for in-app recordings so the Lock Screen always shows that the mic is on. `ContentState`: state (recording, stopped by a call, stopped by another app), the start date for the timer, the language. At Stop it ends and is dismissed. When an interruption stops the recording, it ends with the stopped state, which the default dismissal policy keeps on the Lock Screen for up to four hours ([ActivityKit](https://developer.apple.com/documentation/activitykit/activityuidismissalpolicy/default)).
+Every recording has a Live Activity: required when recording through `AudioRecordingIntent` ("If you don't start a Live Activity, the audio recording stops", [Apple](https://developer.apple.com/documentation/appintents/audiorecordingintent)), and kept for in-app recordings so the Lock Screen always shows that the mic is on. `ContentState`: state (recording, stopped by a call, stopped by another app), the start date for the timer, the input (no language: it isn't known until the transcript, D13). At Stop it ends and is dismissed. When an interruption stops the recording, it ends with the stopped state, which the default dismissal policy keeps on the Lock Screen for up to four hours ([ActivityKit](https://developer.apple.com/documentation/activitykit/activityuidismissalpolicy/default)).
 
 **Live Activities off for HoldFn** ([`areActivitiesEnabled`](https://developer.apple.com/documentation/activitykit/activityauthorizationinfo/areactivitiesenabled) false): a recording started outside the app would stop (the `AudioRecordingIntent` rule above), so the intent doesn't start one; the control and Siri open HoldFn to the Capture sheet, which records in the foreground (how an intent opens the app: S-3). In-app recordings don't depend on the Live Activity.
 
@@ -401,8 +417,8 @@ Every recording has a Live Activity: required when recording through `AudioRecor
 |---|---|---|
 | Island, compact | leading: the mark, *Listening* glyph (white lines, heavy Ocean caret); trailing: the time, Subheadline semibold, 60 pt wide | the system's (an ended activity) |
 | Island, minimal | the *Listening* mark | the system's |
-| Island, expanded | the mark; the time; "Recording · Deutsch"; **Stop** | the system's |
-| Lock Screen | the mark (caret `#3A78D6`); "Recording" and the time (Title 2, monospaced); "Deutsch · iPhone Microphone"; **Stop** | the *Idle* mark; "Stopped by a call at 14:22" or "Stopped: another app took the microphone"; "Everything before is kept."; no button |
+| Island, expanded | the mark; the time; "Recording"; **Stop** | the system's |
+| Lock Screen | the mark (caret `#3A78D6`); "Recording" and the time (Title 2, monospaced); "iPhone Microphone"; **Stop** | the *Idle* mark; "Stopped by a call at 14:22" or "Stopped: another app took the microphone"; "Everything before is kept."; no button |
 | Keyline | Ocean | none |
 
 The caret is the live element: heavy and coloured while recording, thin and grey when stopped. **Stop** runs Stop Recording (§6.4), a `LiveActivityIntent`, so it runs in the app's process, where the recorder is. An intent runs in the widget extension unless it sets `openAppWhenRun` or adopts `AudioPlaybackIntent`, `ForegroundContinuableIntent`, `LiveActivityIntent` or `PushToTalkTransmissionIntent` ([Apple](https://developer.apple.com/documentation/widgetkit/adding-interactivity-to-widgets-and-live-activities)); `AudioRecordingIntent` is not on that list and does not inherit from `LiveActivityIntent` ([Apple](https://developer.apple.com/documentation/appintents/audiorecordingintent)). Whether Stop works while the iPhone is locked: S-3.
@@ -415,7 +431,7 @@ One control, **HoldFn Recording**, a [`ControlWidgetButton`](https://developer.a
 
 | Intent | Kind | Notes |
 |---|---|---|
-| Start Recording (optional language) | `AudioRecordingIntent` and `LiveActivityIntent` | Siri and Shortcuts. `AudioRecordingIntent` is the documented way to record from outside the app ([Apple](https://developer.apple.com/documentation/appintents/audiorecordingintent)); `LiveActivityIntent` runs it in the app's process and lets it start the Live Activity from a control without opening the app ([Apple](https://developer.apple.com/documentation/appintents/liveactivityintent)). Adopting both protocols in one intent: unverified (S-3) |
+| Start Recording (optional language: the live preview's and the fallback's, §5.5) | `AudioRecordingIntent` and `LiveActivityIntent` | Siri and Shortcuts. `AudioRecordingIntent` is the documented way to record from outside the app ([Apple](https://developer.apple.com/documentation/appintents/audiorecordingintent)); `LiveActivityIntent` runs it in the app's process and lets it start the Live Activity from a control without opening the app ([Apple](https://developer.apple.com/documentation/appintents/liveactivityintent)). Adopting both protocols in one intent: unverified (S-3) |
 | Record or Stop | the same | the control (§6.3): stops when recording, else starts |
 | Stop Recording | `LiveActivityIntent` | the Live Activity's Stop; Siri. As Chronato's state-changing intents |
 | Get Latest Transcript | returns text | for Shortcuts: append to a note, send, copy. The iPhone's stand-in for typing at the cursor |
@@ -434,13 +450,15 @@ The file opens HoldFn itself. SwiftUI's [`onOpenURL`](https://developer.apple.co
 
 | File | What |
 |---|---|
-| `meta.json` | `started`, `ended`, `duration_seconds`, `files: {"mic": "mic.caf"}` (Meetfacts' keys); HoldFn's own: `kind` (note, conversation, imported), `locale`, `interrupted` (`{at_ms, reason}`, reason `call` or `other`, §5.3), `consent`, `recovered`, `source_name` for imports |
+| `meta.json` | `started`, `ended`, `duration_seconds`, `files: {"mic": "mic.caf"}` (Meetfacts' keys); HoldFn's own: `kind` (note, conversation, imported), `locale` (the language in Settings until Parakeet's transcript replaces it with the language it recognised, §8.2), `interrupted` (`{at_ms, reason}`, reason `call` or `other`, §5.3), `consent`, `recovered`, `source_name` for imports |
 | `mic.caf` | 16 kHz mono 16-bit LPCM while recording, written buffer by buffer: CAF survives a crash because its data size can stay unset ([CAF spec](https://developer.apple.com/library/archive/documentation/MusicAudio/Reference/CAFSpec/CAF_overview/CAF_overview.html)); about 115 MB/h. After a clean stop, AAC in place, still in the CAF container (Meetfacts' `Transcode.toAAC`, about 29 MB/h); a failed compression keeps the LPCM. Shared as `.m4a`, exported when shared (§5.4) |
-| `transcript.json`, `.md` | Meetfacts' `Transcript` (`segments: [{speaker, start_ms, end_ms, text}]`, speaker empty in v1) |
+| `transcript.json`, `.md` | Meetfacts' `Transcript` (`segments: [{speaker, start_ms, end_ms, text}]`; speaker "Speaker 1", "Speaker 2" in a conversation transcribed by Parakeet, else empty; `engine`/`model` "parakeet"/"parakeet-tdt-0.6b-v3-coreml", Meetfacts' strings, or "Apple SpeechTranscriber"/the locale) |
 | `summary.json`, `.md` | Meetfacts' `MeetingSummary` (title, overview, key points, decisions, action items, engine, date) |
 | `name.txt` | the user's name for it |
 
 **Visible in Files** (On My iPhone › HoldFn) through [`UIFileSharingEnabled`](https://developer.apple.com/documentation/bundleresources/information-property-list/uifilesharingenabled) and [`LSSupportsOpeningDocumentsInPlace`](https://developer.apple.com/documentation/bundleresources/information-property-list/lssupportsopeningdocumentsinplace): that is the "export everything". The Library is rebuilt from the folders on every foreground, as Meetfacts does, so a folder changed in Files never breaks it.
+
+**The speech model** stays where FluidAudio puts it, as on the Mac: `Library/Application Support/FluidAudio/Models/parakeet-tdt-0.6b-v3/` (461 MB: the encoder 425 MB, decoder 23 MB, joint 12 MB, measured on the Mac on 10 October 2026) and `…/speaker-diarization/` (21 MB, the offline pipeline's files; Meetfacts' "~130 MB" comment predates it). After the download HoldFn sets `isExcludedFromBackup` on `Application Support/FluidAudio`: it can be downloaded again, so it shouldn't fill iCloud Backup ([Apple](https://developer.apple.com/documentation/foundation/optimizing-your-app-s-data-for-icloud-backup)); Caches would let the system delete it and cost another 480 MB. Not in Files (it is under `Library`). Removed with the app; no Delete button in v1.
 
 **Protection:** `completeUntilFirstUserAuthentication`, so a recording started from the Lock Screen can be written and transcribed while the iPhone stays locked ([Apple](https://developer.apple.com/documentation/foundation/fileprotectiontype/completeuntilfirstuserauthentication)). Recordings are part of the iPhone's backups, like any app data outside the caches ([Apple](https://developer.apple.com/documentation/foundation/optimizing-your-app-s-data-for-icloud-backup)).
 
@@ -455,9 +473,10 @@ The file opens HoldFn itself. SwiftUI's [`onOpenURL`](https://developer.apple.co
 **Privacy promises, and how they hold:**
 
 - HoldFn sends audio nowhere. Recordings are app data, so they are in this iPhone's backups, including iCloud Backup if it is on.
-- Text leaves the iPhone only when the owner shares or copies it. v1 has no network code; the speech model is downloaded by the system through `AssetInventory`.
+- Text leaves the iPhone only when the owner shares or copies it.
+- **The one network request is the speech model's download (D14):** Parakeet v3 and the speaker model, from `huggingface.co` (its file listing and files, which redirect to Hugging Face's download hosts), through FluidAudio's own downloader, once, the first time they're needed (§8.2). Hugging Face sees the iPhone's IP address and which public files it fetches; nothing about the owner or the recordings. HoldFn's own code makes no requests; Apple's models are downloaded by the system through `AssetInventory`. If a model on the iPhone fails to load, FluidAudio deletes and downloads it again ([`ModelHub.loadModels`](https://github.com/FluidInference/FluidAudio)): still the model download, so it counts as this request.
 - No analytics, no account, no phone-home.
-- `PrivacyInfo.xcprivacy`: no tracking, no collected data; required reasons ([Apple](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitype)): disk space `E174.1` (the free-space check that stops a recording) and `85F4.1` (shown as minutes left); user defaults `CA92.1` (`AppearanceMode`, Settings); file timestamp `C617.1` (folder sizes and dates in the app container).
+- `PrivacyInfo.xcprivacy`: no tracking, no collected data (unchanged: fetching public model files collects nothing; FluidAudio ships no manifest and its file-size reads fall under `C617.1` below); required reasons ([Apple](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitype)): disk space `E174.1` (the free-space check that stops a recording) and `85F4.1` (shown as minutes left); user defaults `CA92.1` (`AppearanceMode`, Settings); file timestamp `C617.1` (folder sizes and dates in the app container).
 
 ## 8. Technical plan
 
@@ -471,19 +490,31 @@ Chronato's iPhone project, copied and renamed, in this repository:
 | Folders (Xcode 16 synchronized) | `App/` (app), `Shared/` (app + widget extension, `WIDGET_EXTENSION` in the widget build), `Widgets/`, `Config/` (Info.plist additions) |
 | Targets | HoldFn (app), HoldFnWidgets (control, Live Activity) |
 | Bundle ids | `com.holdfn.HoldFn` (the Mac app's id, as Chronato's iPhone app shares the Mac's; D1), `.widgets`; both registered in the developer account (10 October 2026) |
+| Package | [FluidAudio](https://github.com/FluidInference/FluidAudio) 0.15.5, exact (the version both Mac apps resolve; 0.x minors rename API; it supports iOS 17 and later, so nothing newer is needed), Apache 2.0 (its `LICENSE`; it compiles in fastcluster, BSD 2-clause, and VBx, Apache 2.0, both in its `ThirdPartyLicenses/`): Acknowledgements (§5.5). Linked into the app target only: the widget extension compiles `Shared/` but must not carry it, so `Shared/Parakeet.swift`, the only file that imports FluidAudio, is `#if !WIDGET_EXTENSION` |
 | App Group | none, and no entitlements: Open in HoldFn hands a file to the app itself (§6.5); the widget extension's intents run in the app's process (§6.2) |
 | Signing | team 5SB3S8ESR3, automatic; TestFlight through `scripts/ios-release.sh` (Chronato's, with `--dry-run` and `--lab`; `--lab` uploads go to the internal testers group only), the App Store Connect API key from the environment, UTC-timestamp build numbers |
 | Minimum | iOS 26.0, iPhone only. iOS 27 features behind `if #available` |
 | Info.plist | `NSMicrophoneUsageDescription` "HoldFn records your voice and turns it into text on this iPhone."; `UIBackgroundModes` `audio` ([DTS, thread 826462](https://developer.apple.com/forums/thread/826462)); `NSSupportsLiveActivities`; `BGTaskSchedulerPermittedIdentifiers` for the finishing task; `UIFileSharingEnabled`, `LSSupportsOpeningDocumentsInPlace`; `CFBundleDocumentTypes` for audio, Alternate (§6.5); `ITSAppUsesNonExemptEncryption` NO; `NSSpeechRecognitionUsageDescription` only if S-1 needs it |
 | Icon | `../Branding/HoldFn.icon`, referenced (lands with `design/holdfn-mark`, D2); the 88 pt `Brandmark` image from a full-bleed iOS PNG that `make icon` writes, as Chronato's |
-| Verification | `-HoldFnFixture <state>`: one argument per row of §5.3's and §5.7's state tables, named after the row (`starting`, `cantStart`, `recording`, `noLivePreview`, `stoppedByCall`, `stoppedByOtherApp`, `noInput`, `lowSpace`, `spaceStop`, `limit`, `micDenied`, `saving`, `waitingForModel`, `waitingToTranscribe`, `transcribing`, `summarising`, `ready`, `noSpeech`, `transcribeFailed`, `noAI`, `summaryFailed`, `recovered`, `recentlyDeleted`), plus `empty`, `library`, `onboarding`; `-HoldFnScreen recording|consent|settings`; `-appearance light|dark`; Debug: `-HoldFnRenderWidgets YES` writes every control and Live Activity state to `Documents/WidgetGallery/*.png`, light and dark. Screenshots to look, never scripted taps |
+| Verification | `-HoldFnFixture <state>`: one argument per row of §5.3's and §5.7's state tables, named after the row (`starting`, `cantStart`, `recording`, `noLivePreview`, `stoppedByCall`, `stoppedByOtherApp`, `noInput`, `lowSpace`, `spaceStop`, `limit`, `micDenied`, `saving`, `waitingForModel` (with `-HoldFnScreen settings`: Downloading the speech model), `waitingToTranscribe`, `transcribing`, `separatingSpeakers`, `summarising`, `ready`, `noSpeech`, `transcribeFailed`, `noAI`, `summaryFailed`, `recovered`, `recentlyDeleted`), plus `empty`, `library`, `onboarding`; `ready` is a conversation with Speaker 1 and Speaker 2; `-HoldFnScreen recording|consent|settings`; `-appearance light|dark`; Debug: `-HoldFnRenderWidgets YES` writes every control and Live Activity state to `Documents/WidgetGallery/*.png`, light and dark. Screenshots to look, never scripted taps |
 
 ### 8.2 Engine
 
 - **Recorder** (`Shared/Recorder.swift`, app only): `AVAudioSession` `.record` while recording, `.playback` for the player; activated in the foreground (DTS, [thread 826462](https://developer.apple.com/forums/thread/826462)); from outside the app through `AudioRecordingIntent`: unverified (S-3). `setPrefersNoInterruptionsFromSystemAlerts(true)`. `AVAudioEngine` input tap → `AVAudioConverter` to 16 kHz mono → `AVAudioFile` CAF. Interruptions: the legacy notification on 26, the resumption notifications on 27 ([Apple](https://developer.apple.com/documentation/avfaudio/handling-audio-interruptions)); at `began`, read `CXCallObserver` for a call that hasn't ended (reason `call`, else `other`), stop, close the file, write `meta.json`, end the Live Activity with the stopped state; never record again by itself. A free-space check before and during recording. Logs session activation, interruptions, route changes and `CXCallObserver` events with `os_log` (subsystem `com.holdfn.HoldFn`, category `recorder`), readable in Console on the Mac.
-- **Transcriber** (`Shared/Transcriber.swift`): `SpeechAnalyzer` + `SpeechTranscriber` for the recording's locale, assets through `AssetInventory` ([WWDC25-277](https://developer.apple.com/videos/play/wwdc2025/277/)). `DictationTranscriber`, Apple's path for older hardware ([forum, Apple](https://developer.apple.com/forums/thread/801197)), only if S-1 shows `SpeechTranscriber.isAvailable == false` on the owner's iPhone. Live: buffers in, volatile results as the preview; if the analyzer can't start (`insufficientResources`, the system limits simultaneous analyzers, [Apple](https://developer.apple.com/documentation/speech/speechanalyzer)), the Capture sheet says so (§5.3) and the recording carries on. File transcriptions run one at a time, in a queue. **Final:** if the live analyzer's finalised results cover the whole file without a gap (a foreground take, no interruption, a live preview throughout), they are the transcript at once, which keeps a quick note fast; otherwise the file is analysed again after Stop (`analyzeSequence(from:)`), inside a `BGContinuedProcessingTask` started by the Stop tap ([Apple](https://developer.apple.com/documentation/backgroundtasks/bgcontinuedprocessingtask)) with real progress.
-- **Summaries** (`Shared/Summary/`): Meetfacts' `MeetingSummary`, `SummaryPrompt`, `Summarizer` and `AppleSummaryEngine`, copied with one change: the Apple engine chunks by `tokenCount(for:)` against `contextSize` and condenses, Apple's recipe ([TN3193](https://developer.apple.com/documentation/technotes/tn3193-managing-the-on-device-foundation-model-s-context-window)), instead of truncating. `String` output with [`permissiveContentTransformations`](https://developer.apple.com/documentation/foundationmodels/systemlanguagemodel/guardrails/permissivecontenttransformations), parsed by `SummaryPrompt.parse`; `@Generable` only if S-5 shows parsing failing. The output language is pinned to the recording's ([Apple](https://developer.apple.com/documentation/foundationmodels/supporting-languages-and-locales-with-foundation-models)). Apple Intelligence works in the EU and in German since iOS 18.4 ([Apple](https://www.apple.com/newsroom/2025/03/apple-intelligence-features-expand-to-new-languages-and-regions-today/)). Summaries run in the foreground or in the finishing task. `rateLimited` applies only in the background ([Apple](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/generationerror/ratelimited(_:))); whether the finishing task counts as background is unverified (S-3b). `OMLXEngine` (as `ServerEngine`) comes only with D10.
-- **Not in v1:** the owner's own server (D10); Apple's Private Cloud Compute model (iOS 27, entitlement, text leaves the phone, [Apple](https://developer.apple.com/documentation/foundationmodels/privatecloudcomputelanguagemodel)); Parakeet or WhisperKit; diarization; vocabulary.
+- **Transcriber** (`Shared/Transcriber.swift`, `Shared/Parakeet.swift`): two engines. **Parakeet is the default** (D13), Apple's transcriber the live preview and the fallback. File transcriptions run one at a time, in a queue, inside a `BGContinuedProcessingTask` started by the Stop tap ([Apple](https://developer.apple.com/documentation/backgroundtasks/bgcontinuedprocessingtask)) with real progress.
+  - **Parakeet TDT 0.6B v3** through FluidAudio (`FluidInference/parakeet-tdt-0.6b-v3-coreml`; 25 European languages, German 5.9 % WER on FLEURS, [Benchmarks](https://github.com/FluidInference/FluidAudio/blob/main/Documentation/Benchmarks.md)). An actor holding `AsrManager` and `AsrModels`, HoldFn Mac's `ParakeetTranscriber` pattern: `AsrModels.downloadAndLoad(version: .v3)`, `loadModels`, a fresh `TdtDecoderState` per file, then `transcribe(url, decoderState:)` on the whole file: batch, not streaming; files over 30 s are read from disk in chunks at constant memory (`transcribeDiskBacked`). One difference from the Mac's `.default`: `ASRConfig(melChunkContext: false)`, FluidAudio's setting for v3 multilingual long-form audio, because the default context makes v3 drift into English at chunk seams (issue #594, [LongTranscription](https://github.com/FluidInference/FluidAudio/blob/main/Documentation/ASR/LongTranscription.md)); S-8 checks it. Segments from the token timings (`buildWordTimings`), grouped as Meetfacts' `ParakeetEngine` does: at a sentence end, a gap over 1 s, or 60 words. Progress from `transcriptionProgressStream` (files over 15 s). The encoder on the Neural Engine, the preprocessor on the CPU (FluidAudio's defaults): the GPU is not allowed in the background, where the finishing task runs ([Apple](https://developer.apple.com/documentation/metal/preparing-your-metal-app-to-run-in-the-background)). Under 0.3 s of audio (`ASRConstants.minimumAudioDurationSeconds`) is No speech, not a failure.
+  - **Language:** Parakeet returns none: `ASRResult` holds text, confidence and timings, and FluidAudio's `language:` parameter is an input hint that filters scripts. HoldFn runs [`NLLanguageRecognizer`](https://developer.apple.com/documentation/naturallanguage/nllanguagerecognizer) with `languageConstraints` German and English on the transcript's text and writes the result to `meta.json`'s `locale`: the transcript's language in the Library and the summary's output language, pinned as before. *ponytail:* two languages; a French recording is summarised in the nearer of the two; add `Language` cases when a third is wanted.
+  - **Speakers** (D15; conversations, after Parakeet): FluidAudio's `OfflineDiarizerManager` (pyannote community-1 segmentation, WeSpeaker embeddings, VBx clustering; Meetfacts' `SpeakerDiarizer`), `prepareModels(configuration:)` with `.cpuAndNeuralEngine` (its default `.all` may choose the GPU), `process(url)` → turns. Each segment takes the speaker overlapping it most, else the nearest turn within 2 s (Meetfacts' `SpeakerLabeler.label`, copied without the voice registry and the `speakers.json` sidecar), named "Speaker N" by first appearance; one speaker found: no labels. FluidAudio's default clustering threshold (0.6, for clean audio; Meetfacts uses 0.5 for call audio: S-8 decides). If it fails, the transcript is kept without speakers (Meetfacts' rule). The transcript is written once, after both.
+  - **The download** (D14): one step, through FluidAudio's own downloader: `AsrModels.downloadAndLoad`, then `OfflineDiarizerManager.prepareModels`; each fetches only what is missing from `huggingface.co` and compiles the models on their first load. Then `isExcludedFromBackup` (§7). Started by onboarding's or Settings' **Download**, else after the first Stop that finds it missing (the rule Apple's model has today: once per foreground). FluidAudio's `ProgressHandler` phases: `.listing` and `.downloading` → "Downloading… 40 %", `.compiling` → "Preparing…". It runs while HoldFn is open; left halfway, it continues at the next open (FluidAudio resumes partial files: unverified on iOS). "Downloaded" means `AsrModels.modelsExist` and the diarizer's files are there, checked without a request.
+  - **Memory:** Parakeet loads when a take starts in the foreground, so Stop finds it warm (acceptance 5); it stays loaded while HoldFn is open and is released when HoldFn goes to the background with nothing left to transcribe, and on a memory warning. Its footprint on the iPhone: S-8.
+  - **Apple's transcriber:** `SpeechAnalyzer` + `SpeechTranscriber` for the language in Settings, assets through `AssetInventory` ([WWDC25-277](https://developer.apple.com/videos/play/wwdc2025/277/)); its model downloads with onboarding's **Download**, and when a take starts without it. `DictationTranscriber`, Apple's path for older hardware ([forum, Apple](https://developer.apple.com/forums/thread/801197)), only if S-1 shows `SpeechTranscriber.isAvailable == false` on the owner's iPhone. Live: buffers in, volatile results as the preview; if the analyzer can't start (`insufficientResources`, the system limits simultaneous analyzers, [Apple](https://developer.apple.com/documentation/speech/speechanalyzer)), the Capture sheet says so (§5.3) and the recording carries on.
+  - **Which engine** writes the transcript:
+    1. Transcribe Again… in a language: Apple's, in that language (remembered in memory, as Summarise is; a kill before it runs means rule 2).
+    2. Parakeet downloaded: Parakeet. If it fails (not cancelled, not cut short by the background), Apple's in the recording's `locale`, in the same job, logged.
+    3. Otherwise Apple's: the live analyzer's finalised results when they cover the whole file without a gap (a foreground take, no interruption, a live preview throughout), at once, which keeps a quick note fast; else the file again (`analyzeSequence(from:)`) once its model is installed; with neither model, the recording waits for whichever arrives first (§5.7).
+  - Logs (`transcriber`): the engine chosen, a fallback and its reason, Parakeet's load time and real-time factor, the download's start and end.
+- **Summaries** (`Shared/Summary/`): Meetfacts' `MeetingSummary`, `SummaryPrompt`, `Summarizer` and `AppleSummaryEngine`, copied with one change: the Apple engine chunks by `tokenCount(for:)` against `contextSize` and condenses, Apple's recipe ([TN3193](https://developer.apple.com/documentation/technotes/tn3193-managing-the-on-device-foundation-model-s-context-window)), instead of truncating. `String` output with [`permissiveContentTransformations`](https://developer.apple.com/documentation/foundationmodels/systemlanguagemodel/guardrails/permissivecontenttransformations), parsed by `SummaryPrompt.parse`; `@Generable` only if S-5 shows parsing failing. The output language is pinned to the transcript's (recognised, above; [Apple](https://developer.apple.com/documentation/foundationmodels/supporting-languages-and-locales-with-foundation-models)). Availability is read at every refresh and logged raw (`os_log`, category `summary`); `appleIntelligenceNotEnabled` reads as §5.7 says (D16). Apple Intelligence works in the EU and in German since iOS 18.4 ([Apple](https://www.apple.com/newsroom/2025/03/apple-intelligence-features-expand-to-new-languages-and-regions-today/)). Summaries run in the foreground or in the finishing task. `rateLimited` applies only in the background ([Apple](https://developer.apple.com/documentation/foundationmodels/languagemodelsession/generationerror/ratelimited(_:))); whether the finishing task counts as background is unverified (S-3b). `OMLXEngine` (as `ServerEngine`) comes only with D10.
+- **Not in v1:** the owner's own server (D10); Apple's Private Cloud Compute model (iOS 27, entitlement, text leaves the phone, [Apple](https://developer.apple.com/documentation/foundationmodels/privatecloudcomputelanguagemodel)); WhisperKit; a live preview by Parakeet (v3 is batch; FluidAudio's streaming models are English-only or a different model, [Models](https://github.com/FluidInference/FluidAudio/blob/main/Documentation/Models.md)); naming speakers; vocabulary; deleting the speech model.
 
 ### 8.3 Shared with the Mac app
 
@@ -495,16 +526,17 @@ Little, by copy rather than a package (the art direction's rule for two small ap
 | The mark and the glyph states | numbers from `BrandMark.swift`, drawn in SwiftUI |
 | The icon | `Branding/HoldFn.icon`, referenced |
 | Summary code, session layout | from the Meetfacts repository (`Summary/`, `SessionStore`, `Transcode`); the chunking fix goes back to Meetfacts |
+| Parakeet and speakers | FluidAudio 0.15.5, the package the Mac apps use; the calls as HoldFn Mac's `ParakeetTranscriber`; segment grouping and speaker labelling copied from Meetfacts (`ParakeetEngine`, `SpeakerLabeler`) |
 
-Not shared: transcription engines (Parakeet and WhisperKit on the Mac, Apple's on the iPhone in v1), hotkey, text injection, licence, trial, Pro, Sparkle. With D10: `OMLX.address` (with the `https` default) and the Keychain service name.
+Not shared: WhisperKit and oMLX (Mac only), Apple's transcriber (iPhone only), voice profiles (Meetfacts only), hotkey, text injection, licence, trial, Pro, Sparkle. With D10: `OMLX.address` (with the `https` default) and the Keychain service name.
 
 ### 8.4 Milestones
 
 | Milestone | Contents | Done when |
 |---|---|---|
 | **M0 · Mac test** | the Mac test M-1 to M-5 (§3.4) and the Meetfacts follow-ups it calls for; Meetfacts' consent step (D12; switched off for now). No iPhone code | C8 and C9 have results in §3.1, and the owner records a call on the Mac the way the result allows |
-| **M1 · v1 TestFlight** | §5–§7: Library, Capture, Conversation with consent (switched off, §4), Recording, Settings, onboarding, Live Activity, control, intents, Open in HoldFn; the Call Lab (C-4, C-6) in `--lab` builds | §8.5 passes; the owner has the build |
-| **M2 · Tests** | S-1 to S-7, Call Lab C-4 (C-6 if D4 is weighed); §3.1 updated with results. If S-5 shows Apple's summaries unavailable or poor in German: your server (D10). If S-1 shows weak German, or speakers are wanted: Parakeet v3 and the diarizer through FluidAudio (the Mac apps' engine; iPhone memory and speed unverified) | every unverified point in this spec has a result |
+| **M1 · v1 TestFlight** | §5–§7: Library, Capture, Conversation with consent (switched off, §4), Recording, Settings, onboarding, Live Activity, control, intents, Open in HoldFn; Parakeet with speakers and Apple's fallback (D13–D15); the Call Lab (C-4, C-6) in `--lab` builds | §8.5 passes; the owner has the build |
+| **M2 · Tests** | S-1 to S-8, Call Lab C-4 (C-6 if D4 is weighed); §3.1 updated with results. If S-5 shows Apple's summaries unavailable or poor in German: your server (D10). If S-8 shows Parakeet too slow for acceptance 5: the live text becomes the transcript at once and Parakeet's replaces it | every unverified point in this spec has a result |
 | **M3 · Mac hand-off** (D6) | iCloud Drive folder, Meetfacts watches it; Meetfacts recordings readable on the iPhone | a recording made on the iPhone appears in Meetfacts, and the reverse |
 | **M4 · Call routes** (D4, D5) | the chosen recording line with §4's announcement; the chosen transcript importers | its service tests (§3.4) pass |
 | Later | Pause and Continue in one file (D9); a Home Screen widget with the last recording; the mark as a custom control symbol | — |
@@ -515,26 +547,29 @@ Simulator, with fixtures, light and dark (the transcriber isn't available in the
 
 1. Bars, sheets, buttons and the search are the system's; no cards, tinted rows, fills, shadows or gradients; the accent only as §2 allows; white never on Ocean.
 2. Every state of §5.3 and §5.7 reads as specified, with its words, through its `-HoldFnFixture` argument (§8.1); the gallery shows every control and Live Activity state.
-3. The HoldFn scheme builds without warnings; `scripts/ios-release.sh --dry-run` passes.
+3. The HoldFn scheme builds without warnings; `scripts/ios-release.sh --dry-run` passes, and it fails if `URLSession` appears in `iOS/` (FluidAudio's downloader is the only network code, acceptance 13). The widget extension doesn't link FluidAudio. `-HoldFnSelfTest YES` passes, with checks for the speaker labels (most overlap, the nearest turn within 2 s, one speaker no labels), the language recognised in a German and an English transcript, and the engine rules of §8.2 (which engine, when the live text is the transcript). Speakers are not checked in the Simulator: FluidAudio found its diarizer's results random there ([report](https://github.com/FluidInference/FluidAudio/blob/main/Documentation/Diarization/InvestigationReport.md)).
 
 On the owner's iPhone (iOS 26 or later):
 
 4. Tap: *Recording* appears only with the first buffer. Say "eins" the moment the finger lands: "eins" is the first transcript word in 9 of 10 takes. Touch and hold, release: the recording opens with its transcript.
-5. A 30-second note recorded in the foreground shows its transcript within 2 s of Stop.
+5. A 30-second note recorded in the foreground shows its transcript within 2 s of Stop: Parakeet's, with the speech model downloaded (loaded when the take started; S-8); before the download, the live text (Apple's).
 6. 30 minutes locked (S-2): one complete file, no kill.
 7. A call during a recording: "Stopped by a call at …"; the audio before is kept; nothing during or after the call is recorded; **Record Again** starts a new recording; HoldFn never records by itself; the `recorder` log shows the interruption and the call. If a Clock alarm interrupts a recording, it reads "Stopped: another app took the microphone."
 8. Killed during a recording: the next launch shows it Recovered, with the audio up to the kill. Killed during a call that stopped a recording (7): the call finished the take, so the next launch shows it "Stopped by a call", not Recovered, with the audio up to the call (§7).
-9. A 20-minute German recording: a fact said only in the last 2 minutes appears in the summary, and the footer names the engine and the parts. Summarise Automatically off: nothing is summarised until Summarise is tapped. Airplane mode with the model installed: recording, transcript and summary all work.
+9. A 20-minute German recording: a fact said only in the last 2 minutes appears in the summary, and the footer names the engine and the parts. Summarise Automatically off: nothing is summarised until Summarise is tapped. Airplane mode with the speech model downloaded: recording, transcript, speakers and summary all work.
 10. Lock Screen control and Action button with HoldFn force-quit start a recording with the indicator and Live Activity; or, if S-3 fails, open HoldFn and record with no further tap; Stop keeps the file.
 11. A Voice Memos `.m4a` sent to HoldFn from the share sheet opens HoldFn and is transcribed at once; killed before it is imported, at the next open (S-6).
 12. While §4's switch is on: Record a Conversation never records before **Everyone Agreed**; `meta.json` holds the consent, and the file's first seconds hold the question and the answers.
-13. No request leaves the app: Instruments' Network template shows none during record, transcribe, summarise and import; the code has no `URLSession`.
+13. The only requests are the speech model's download (D14): the App Privacy Report (Settings › Privacy & Security) and Instruments' Network template show HoldFn reaching `huggingface.co` and Hugging Face's download hosts only while the model downloads, and nothing during record, transcribe, separate speakers, summarise and import with the model downloaded; HoldFn's own code has no `URLSession` (acceptance 3).
+14. A German note, then an English note, no setting changed: each transcript in its language, each summary in its language, the Library showing Deutsch and English.
+15. A 10-minute conversation of two people in the room: the transcript shows Speaker 1 and Speaker 2 at their turns, and Copy carries them; a note shows no speakers. If speaker separation fails, the transcript is kept without them.
+16. Before the download, offline: a note is transcribed by Apple's transcriber, and its footer says so; Settings shows Parakeet "Not downloaded". Online again, the download starts after the next Stop, shows "Downloading… %" then "Preparing…", and the next note is transcribed by Parakeet. With Apple Intelligence on and Siri off, Settings › Summaries shows §5.7's sentence for `appleIntelligenceNotEnabled`, and Console shows the raw availability under the `summary` category.
 
 ## 9. Owner decisions
 
 **Cost of v1:** no new cost: it uses the existing Developer Program membership; the own server (D10, if chosen) needs HTTPS set up by the owner.
 
-**Owner input before S-1 and S-5:** the iPhone model. The speech model's hardware requirement and Apple Intelligence eligibility both depend on it (§3.4).
+**Owner input before S-1, S-5 and S-8:** the iPhone model. Apple's speech model's hardware requirement, Apple Intelligence eligibility and Parakeet's speed and memory all depend on it (§3.4).
 
 | # | Decision | Default in this spec |
 |---|---|---|
@@ -549,3 +584,7 @@ On the owner's iPhone (iOS 26 or later):
 | D10 | Summaries by your server: only if S-5 shows Apple's summaries unavailable or poor in German. Then: HTTPS only (tailnet certificate or reverse proxy), or also plain HTTP on the home network (Local Network permission, [TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy), and an ATS exception, [`NSAllowsLocalNetworking`](https://developer.apple.com/documentation/bundleresources/information-property-list/nsapptransportsecurity/nsallowslocalnetworking)) | not in v1; HTTPS only if chosen |
 | D11 | Wording for work conversations (GDPR applies): say how long recordings are kept, and check getolo's policy before recording colleagues; drop "geht an niemanden weiter" if transcripts are shared | the wording in §4 |
 | D12 | Meetfacts consent step: a sheet before every recording, or only when a call is detected | before every recording; the owner disabled it on 2026-10-10 (code kept, meetfacts#13), as HoldFn's (§4) |
+| D13 | Transcriber | **decided by the owner, 2026-10-10:** FluidAudio's Parakeet v3 is the default, with automatic language detection (no per-recording German/English choice); Apple's `SpeechAnalyzer`/`SpeechTranscriber` stays as the fallback (before Parakeet's model is downloaded, if the download fails, if Parakeet fails on a file) and as the live preview (§8.2) |
+| D14 | Network | **decided by the owner, 2026-10-10:** the Parakeet model is downloaded once from Hugging Face, through FluidAudio's own downloader, the first time it's needed, then HoldFn works offline. Audio and transcripts never leave the iPhone. The privacy wording says HoldFn downloads its speech model once, instead of "sends nothing anywhere"; acceptance 13: the only network request is that download (§7) |
+| D15 | Speakers | **decided by the owner, 2026-10-10:** FluidAudio's diarizer, as Meetfacts uses it, for conversations: Speaker 1, Speaker 2 (§5.4, §8.2) |
+| D16 | Apple Intelligence wording | **decided by the owner, 2026-10-10 (bug):** Settings said "Apple Intelligence is off" while it was on. `appleIntelligenceNotEnabled` also comes when Siri is off or Siri's language differs from the iPhone's; the message names those checks, and each refresh logs the raw availability (§5.7) |
