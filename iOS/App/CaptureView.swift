@@ -6,6 +6,8 @@ struct CaptureView: View {
     @Environment(Engine.self) private var engine
     /// Stop, or Done: open that recording. nil: Close, nothing to open.
     let close: (Recording.ID?) -> Void
+    /// Record Again after a conversation: the consent sheet first (§4).
+    let askAgain: () -> Void
     @ScaledMetric(relativeTo: .largeTitle) private var timeSize: CGFloat = 52
     /// The first 10 seconds of a conversation (§4).
     @State private var asking = false
@@ -164,8 +166,14 @@ struct CaptureView: View {
                 .accessibilityLabel("Stop")
             } else if case .stopped = c.phase {
                 Button {
-                    // The same kind; a conversation keeps the yes it was started with.
-                    Task { await engine.record(c.kind, language: c.language, consent: c.consent) }
+                    // The same kind. A conversation asks again: §4 asks before every
+                    // recording of other people, so the new file starts with the yes.
+                    if c.kind == .conversation {
+                        engine.dismissCapture()
+                        askAgain()
+                    } else {
+                        Task { await engine.record(c.kind, language: c.language) }
+                    }
                 } label: {
                     Label("Record Again", systemImage: "record.circle")
                 }
@@ -221,13 +229,15 @@ struct ConsentSheet: View {
 
     var body: some View {
         if started || engine.capture.map({ $0.phase != .micDenied }) == true {
-            CaptureView(close: close)
+            CaptureView(close: close) { started = false }
                 .interactiveDismissDisabled(engine.capture?.isLive == true)
                 .presentationDetents([.large])
                 .onAppear { started = true }
         } else {
+            // Large: at the medium detent the question's end and the footer
+            // were below the fold, and inline the title is cut (below).
             form
-                .presentationDetents([.medium, .large])
+                .presentationDetents([.large])
                 .modifier(MicrophoneAlert())
         }
     }

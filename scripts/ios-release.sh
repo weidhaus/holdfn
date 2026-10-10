@@ -37,7 +37,8 @@ mkdir -p "$OUT"
 ARCHIVE_CMD=(xcodebuild -project iOS/HoldFn.xcodeproj -scheme HoldFn -configuration Release
              -destination 'generic/platform=iOS' -archivePath "$ARCHIVE" -quiet
              CURRENT_PROJECT_VERSION="$BUILD_NUMBER")
-[[ $LAB == 0 ]] || ARCHIVE_CMD+=(CALL_LAB_CONDITION=CALL_LAB)
+# Always on the command line: an exported CALL_LAB_CONDITION would otherwise reach a release build.
+if [[ $LAB == 1 ]]; then ARCHIVE_CMD+=(CALL_LAB_CONDITION=CALL_LAB); else ARCHIVE_CMD+=(CALL_LAB_CONDITION=); fi
 
 # What App Store Connect would reject after a long upload, and what the spec
 # needs (§8.1): an extension whose version differs from the app's, a missing
@@ -74,6 +75,11 @@ check_archive() {
     car="$(xcrun assetutil --info "$app/Assets.car" 2>/dev/null || echo '[]')"
     expect "$(jq '[.[] | select(.Name == "HoldFn" and .AssetType == "IconImageStack")] | length > 0' <<<"$car")" true "layered app icon in Assets.car"
     expect "$(jq '[.[] | select(.Name == "HoldFn" and .AssetType == "Icon Image" and .PixelWidth == 1024)] | length > 0 and all(.Opaque == true)' <<<"$car")" true "opaque 1024 px app icon in Assets.car"
+    # The Call Lab only in --lab builds (§3.4): an App Store build never contains it.
+    # A Swift literal of 15 bytes or less can live inside the code, so also a longer one.
+    if [[ $LAB == 0 ]] && strings "$app/HoldFn" | grep -qE "Call Lab|Share Log and Audio"; then
+        echo "✗ the Call Lab is in a build without --lab" >&2; fail=1
+    fi
     for bundle in "$app" "$widgets" "$share"; do
         [[ -f "$bundle/PrivacyInfo.xcprivacy" ]] || { echo "✗ no PrivacyInfo.xcprivacy in ${bundle##*/}" >&2; fail=1; }
     done

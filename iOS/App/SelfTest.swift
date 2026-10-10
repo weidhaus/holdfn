@@ -121,6 +121,7 @@ enum SelfTest {
         c.expect(meta.durationSeconds, 1, "its length is the audio's")
         c.expect(meta.ended.map { Int($0.timeIntervalSince(started)) }, 1, "ended where the audio ends")
         c.expect(meta.kind, .conversation, "kind and language survive")
+        c.expect(formatID(crashed.appending(path: "mic.caf")), kAudioFormatMPEG4AAC, "and compressed to AAC, as after a clean stop")
 
         let shell = try Store.create(in: root, meta: Meta(started: started.addingTimeInterval(60), locale: "de-DE"))
         Store.recover(shell)
@@ -142,6 +143,14 @@ enum SelfTest {
         let finished = try Store.create(in: root, meta: Meta(started: started, ended: started, durationSeconds: 7, locale: "de-DE"))
         Store.recover(finished)
         c.expect(Store.readMeta(finished)?.recovered, nil, "a finished recording is untouched")
+
+        // Killed while compressing: the temporary file and the LPCM are left.
+        let audio = finished.appending(path: "mic.caf")
+        try sine(seconds: 1, to: audio)
+        FileManager.default.createFile(atPath: Transcode.temp(for: audio).path, contents: Data("half".utf8))
+        Store.recover(finished)
+        c.expect(FileManager.default.fileExists(atPath: Transcode.temp(for: audio).path), false, "a compression's leftover is removed")
+        c.expect(formatID(audio), kAudioFormatMPEG4AAC, "and the LPCM compressed again")
     }
 
     // MARK: Transcript and rules
@@ -158,6 +167,8 @@ enum SelfTest {
         c.expect(Engine.liveIsTranscript(reason: .call, wentBackground: false, previewFailed: false), false, "not after an interruption")
         c.expect(Engine.liveIsTranscript(reason: .user, wentBackground: true, previewFailed: false), false, "not after the background")
         c.expect(Engine.liveIsTranscript(reason: .user, wentBackground: false, previewFailed: true), false, "not without a live preview throughout")
+        c.expect([LivePreview.spaced("Welt", after: "Hallo"), LivePreview.spaced(" Welt", after: "Hallo"), LivePreview.spaced("Hallo", after: "")],
+                 [" Welt", " Welt", "Hallo"], "live words never run together")
 
         var r = Recording(dir: URL(filePath: "/x"), meta: Meta(started: .now, ended: .now, durationSeconds: 119, locale: "de-DE"), preview: "Hallo")
         c.expect(r.wantsSummary(automatically: true, requested: false), false, "under 2 minutes: not automatically")
@@ -290,6 +301,12 @@ enum SelfTest {
         c.expect(kept.map { FileManager.default.fileExists(atPath: $0.audio.path) }, true, "and is kept, not dropped")
     }
 
+    /// The file's format; the AVAudioFile stays alive while its description is read.
+    private static func formatID(_ url: URL) -> AudioFormatID? {
+        guard let file = try? AVAudioFile(forReading: url) else { return nil }
+        return file.fileFormat.streamDescription.pointee.mFormatID
+    }
+
     /// A 440 Hz tone as the recorder writes it: 16 kHz mono 16-bit LPCM.
     private static func sine(seconds: Double, to url: URL) throws {
         let file = try AVAudioFile(forWriting: url, settings: Recorder.fileFormat.settings, commonFormat: .pcmFormatInt16, interleaved: true)
@@ -386,7 +403,7 @@ extension SelfTest {
             return Set(all.filter { found[$0.id] != nil }.map(\.title))
         }
         c.expect(await LibrarySearch.run("  ", in: all) == nil, true, "blank: not searching")
-        c.expect(await titles("BEISPIELE freitag"), ["Ideen für den Vortrag", "Recording \(all[3].meta.started.formatted(date: .omitted, time: .shortened))"],
+        c.expect(await titles("BEISPIELE freitag"), ["Ideen für den Vortrag", "Recording \(all[3].meta.started.clockTime)"],
                  "every term, any case, in summary or transcript")
         c.expect(await titles("kuche vermieter"), ["Gespräch mit Lena über den Umzug"], "diacritics ignored (Küche)")
         c.expect(await titles("beispiele umzug"), [], "a term missing: no match")

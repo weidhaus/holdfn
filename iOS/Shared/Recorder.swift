@@ -132,8 +132,10 @@ final class Recorder {
                 let context = note.userInfo?[AVAudioSession.deactivationContextKey] as? AVAudioSession.DeactivationContext
                 let bySystem = context?.source == .system
                 let reason = context?.interruptionContext?.reason.rawValue
-                recorderLog.info("session inactive: source=\(bySystem ? "system" : "app", privacy: .public) reason=\(reason.map(String.init) ?? "-", privacy: .public)")
-                guard bySystem else { return }
+                recorderLog.info("session inactive: source=\(bySystem ? "system" : context == nil ? "-" : "app", privacy: .public) reason=\(reason.map(String.init) ?? "-", privacy: .public)")
+                // stop() removes these observers before HoldFn's own deactivation,
+                // so a missing context is the system's too.
+                guard context?.source != .app else { return }
                 MainActor.assumeIsolated { self?.interrupted() }
             }
             on(AVAudioSession.resumptionRecommendationNotification) { note in

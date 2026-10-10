@@ -2,23 +2,29 @@ import AVFoundation
 import SwiftUI
 
 /// Chronato's formats (§2): durations `m:ss` or `h:mm:ss`; "14:20" today,
-/// else "Fri, 9 Oct, 17:30"; the user's locale decides 24 or 12 hours.
+/// else "Fri, 9 Oct, 17:30". Fixed patterns in English, as the UI (D8): the
+/// region's would make "Thu 8. Oct" and "0:40", which reads as a duration.
 enum Format {
-    /// English, as the UI (D8), in the iPhone's region. The app has a de.lproj
-    /// for the German Siri phrases, which on a German iPhone would otherwise
-    /// make "Fri, 9 Oct" "Fr. 9. Okt." beside the English words.
+    /// English, as the UI (D8), in the iPhone's region, for spoken durations.
     static let locale = Locale(identifier: "en_" + (Locale.current.region?.identifier ?? "US"))
 
     static func duration(_ seconds: TimeInterval) -> String { Transcript.clock(Int(max(0, seconds)) * 1000) }
 
-    static func time(_ date: Date) -> String { date.formatted(date: .omitted, time: .shortened) }
+    static func time(_ date: Date) -> String { date.clockTime }
 
     /// The Library's sections: Today, Yesterday, else "Fri, 9 Oct".
     static func day(_ date: Date) -> String {
         if Calendar.current.isDateInToday(date) { return "Today" }
         if Calendar.current.isDateInYesterday(date) { return "Yesterday" }
-        return date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).locale(locale))
+        return dayFormat.string(from: date)
     }
+
+    private static let dayFormat: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "EEE, d MMM"
+        return f
+    }()
 
     /// "Today, 14:20", "Yesterday, 18:02", else "Fri, 9 Oct, 17:30".
     static func dayAndTime(_ date: Date) -> String { "\(day(date)), \(time(date))" }
