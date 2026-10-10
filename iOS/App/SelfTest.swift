@@ -17,6 +17,7 @@ enum SelfTest {
             do {
                 try metaKeys(checks)
                 try store(checks, base: dir.appending(path: "store"))
+                consent(checks)
                 try recovery(checks, root: dir.appending(path: "recover"))
                 try transcriptAndRules(checks)
                 summaryParsing(checks)
@@ -105,6 +106,18 @@ enum SelfTest {
         c.expect(Store.minutesLeft(free: Store.stopBelow + Store.bytesPerHour), nil, "an hour left: no warning")
         c.expect(Store.minutesLeft(free: Store.stopBelow + Store.bytesPerHour / 2), 30, "N = 60 × (free − 200 MB) ÷ 115 MB")
         c.expect(Store.minutesLeft(free: 100_000_000), 0, "never negative")
+    }
+
+    // MARK: Consent
+
+    /// §4's rule follows `Ask.isEnabled`: on, a conversation needs Everyone
+    /// Agreed's record; off (the owner's choice, 2026-10-10), it starts at the tap.
+    private static func consent(_ c: Checks) {
+        print("\nConsent (§4), \(Ask.isEnabled ? "on" : "switched off")")
+        c.expect(Engine.mayStart(.conversation, consent: nil), !Ask.isEnabled, "a conversation without a consent record starts only with the step off")
+        c.expect(Engine.mayStart(.note, consent: nil), true, "a note as before")
+        let convs = Engine.fixture(.ready).recordings.filter { $0.meta.kind == .conversation }
+        c.expect(!convs.isEmpty && convs.allSatisfy { ($0.meta.consent != nil) == Ask.isEnabled }, true, "fixture conversations carry consent only with the step on")
     }
 
     // MARK: Recovery

@@ -86,6 +86,15 @@ struct Meta: Codable, Hashable, Sendable {
 enum Ask: String, CaseIterable, Identifiable, Sendable {
     case sie, du, english
 
+    /// The consent step (§4). Off: Record a Conversation (the button, Record
+    /// Again) starts recording at the tap, with no consent sheet, no 10 s "Ask"
+    /// prompt and no `consent` in `meta.json`; onboarding drops its "Other
+    /// people" line; fixture conversations carry no consent record.
+    /// Disabled by the owner on 2026-10-10; set to true to bring it back.
+    /// Also update then the "disabled" notes in the spec (§4, D12) and
+    /// iOS/README.md.
+    static let isEnabled = false
+
     var id: String { rawValue }
 
     var name: String {

@@ -216,11 +216,10 @@ final class Engine {
     // MARK: Recording
 
     /// Starts a recording (§5.3): the Capture sheet follows `capture`. A
-    /// conversation brings the consent record (§4). Never called by HoldFn
-    /// itself, only from someone's tap, the control or Siri.
+    /// conversation brings the consent record (§4), while `Ask.isEnabled`.
+    /// Never called by HoldFn itself, only from someone's tap, the control or Siri.
     func record(_ kind: Meta.Kind = .note, language: Language? = nil, consent: Meta.Consent? = nil) async {
-        // A conversation only after Everyone Agreed (§4): its record comes along.
-        guard !isFixture, capture?.isLive != true, kind != .conversation || consent != nil else { return }
+        guard !isFixture, capture?.isLive != true, Self.mayStart(kind, consent: consent) else { return }
         let language = language ?? Prefs.defaultLanguage
         capture = Capture(kind: kind, language: language, consent: consent, phase: .starting)
         tapped = .now
@@ -399,6 +398,12 @@ final class Engine {
             await reload()
             drain()
         }
+    }
+
+    /// A conversation only after Everyone Agreed (§4): its record comes along.
+    /// With the consent step off (`Ask.isEnabled`), at the tap, without one.
+    nonisolated static func mayStart(_ kind: Meta.Kind, consent: Meta.Consent?) -> Bool {
+        kind != .conversation || consent != nil || !Ask.isEnabled
     }
 
     /// §8.2's final rule: the live analyzer's finalised results are the
