@@ -1,31 +1,15 @@
 import AppKit
 import Foundation
 
-/// Builds holdfn's application icon at install time from the same bird that
-/// sits in the menu bar.
+/// Builds HoldFn's application icon at install time from `BrandMark`, the
+/// same drawing as Branding/AppIcon.icns: the graphite tile, two silver lines
+/// and the ocean caret, with the 16 px pixel redraw.
 ///
 /// Generated rather than shipped so the binary stays self-contained — there is
-/// no resource bundle to install alongside it, which is the reason the SVG is
-/// inline in the first place. Without an icon the .app shows the blank
-/// placeholder document, and anything holdfn posts inherits it.
+/// no resource bundle to install alongside it. Without an icon the .app shows
+/// the blank placeholder document, and anything holdfn posts inherits it.
+/// A bundle built in a checkout also gets the Icon Composer icon (`add`).
 enum AppIcon {
-    /// The menu-bar bird is a template outline sized for 16pt. An app icon has
-    /// to read at 16px and at 512px, on light and dark, so it gets a filled
-    /// rounded square behind it rather than a bare glyph — and a heavier stroke
-    /// than the menu bar uses, because a 1.5 hairline disappears once the glyph
-    /// is scaled down into a notification badge.
-    private static let svg = """
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" \
-        stroke="#B5D1FF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">\
-        <path d="M16 7h.01"/>\
-        <path d="M3.4 18H12a8 8 0 0 0 8-8V7a4 4 0 0 0-7.28-2.3L2 20"/>\
-        <path d="m20 7 2 .5-2 .5"/>\
-        <path d="M10 18v3"/>\
-        <path d="M14 17.75V21"/>\
-        <path d="M7 18a6 6 0 0 0 3.84-10.61"/>\
-        </svg>
-        """
-
     /// Sizes macOS expects in an iconset, as (filename, pixel size).
     private static let sizes: [(String, Int)] = [
         ("icon_16x16.png", 16), ("icon_16x16@2x.png", 32),
@@ -34,6 +18,68 @@ enum AppIcon {
         ("icon_256x256.png", 256), ("icon_256x256@2x.png", 512),
         ("icon_512x512.png", 512), ("icon_512x512@2x.png", 1024),
     ]
+
+    /// Both icons into `resources`, named in `info`: holdfn.icns drawn from
+    /// BrandMark always (CFBundleIconFile), and Branding/HoldFn.icon compiled
+    /// into Assets.car (CFBundleIconName) when this binary was built in a
+    /// checkout and Xcode's actool is here, as Chronato's build-app.sh does.
+    /// macOS takes Assets.car when it is there (on 26 with the system's
+    /// glass); holdfn.icns is for every other copy.
+    static func add(to info: inout [String: Any], resources: URL, binary: String) {
+        if let icns = write(into: resources) { info["CFBundleIconFile"] = icns }
+        guard let document = layeredSource(binary: binary) else { return }
+        let minimum = info["LSMinimumSystemVersion"] as? String ?? "14.0"
+        if let name = compile(document, into: resources, minimum: minimum) { info["CFBundleIconName"] = name }
+    }
+
+    /// Branding/HoldFn.icon in the checkout `binary` was built in
+    /// (`<checkout>/.build/<triple>/<config>/holdfn`), or nil. Any other copy,
+    /// a customer's included, has none and so never runs xcrun, which on a Mac
+    /// without the developer tools offers to install them.
+    static func layeredSource(binary: String) -> URL? {
+        let parts = URL(fileURLWithPath: binary).resolvingSymlinksInPath().pathComponents
+        guard let build = parts.lastIndex(of: ".build") else { return nil }
+        let document = URL(fileURLWithPath: NSString.path(withComponents: Array(parts[..<build])))
+            .appendingPathComponent("Branding/HoldFn.icon")
+        return FileManager.default.fileExists(atPath: document.path) ? document : nil
+    }
+
+    /// actool with an absolute input path: it hands the job to a shared
+    /// daemon that resolves a relative one against its own directory. Returns
+    /// the icon's name, or nil after saying why: the bundle then has only
+    /// holdfn.icns, the same drawing without the system's glass.
+    private static func compile(_ document: URL, into resources: URL, minimum: String) -> String? {
+        let fm = FileManager.default
+        let out = fm.temporaryDirectory.appendingPathComponent("holdfn-icon-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: out) }
+        let name = document.deletingPathExtension().lastPathComponent
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+        task.arguments = [
+            "actool", document.path, "--compile", out.path, "--platform", "macosx",
+            "--minimum-deployment-target", minimum, "--app-icon", name,
+            "--output-partial-info-plist", out.appendingPathComponent("partial.plist").path,
+            "--output-format", "human-readable-text",
+        ]
+        // actool reports its errors on stdout.
+        let pipe = Pipe()
+        task.standardOutput = pipe
+        task.standardError = pipe
+        var said = "xcrun did not start"
+        if (try? fm.createDirectory(at: out, withIntermediateDirectories: true)) != nil, (try? task.run()) != nil {
+            said = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            task.waitUntilExit()
+            let car = resources.appendingPathComponent("Assets.car")
+            if task.terminationStatus == 0,
+               (try? fm.copyItem(at: out.appendingPathComponent("Assets.car"), to: car)) != nil {
+                return name
+            }
+        }
+        let why = said.split(separator: "\n").first { $0.contains("error") } ?? Substring(said)
+        FileHandle.standardError.write(Data(
+            "note: no Assets.car, the app icon is holdfn.icns only. actool: \(why)\n".utf8))
+        return nil
+    }
 
     /// Render the icon into `directory` as holdfn.icns. Returns its filename,
     /// or nil if anything went wrong — an app without an icon is worse-looking,
@@ -64,39 +110,8 @@ enum AppIcon {
         return "holdfn.icns"
     }
 
-    /// One square PNG: rounded slate background, bird centred on top.
+    /// One square PNG of the icon.
     private static func render(pixels: Int) -> Data? {
-        guard let svgData = svg.data(using: .utf8), let bird = NSImage(data: svgData) else {
-            return nil
-        }
-        let size = CGFloat(pixels)
-        guard
-            let rep = NSBitmapImageRep(
-                bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels,
-                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
-        else { return nil }
-
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-
-        // macOS app icons sit in a rounded square with a margin; matching that
-        // keeps it from looking oversized beside every other icon.
-        let inset = size * 0.08
-        let box = NSRect(x: inset, y: inset, width: size - inset * 2, height: size - inset * 2)
-        let corner = box.width * 0.22
-        // Studio.surface's dark value, and the blue the recording overlay
-        // already uses. The icon used to be white on slate, which made it look
-        // like a different product from the bird in the window.
-        NSColor(hex: 0x1D2326).setFill()
-        NSBezierPath(roundedRect: box, xRadius: corner, yRadius: corner).fill()
-
-        let glyph = box.insetBy(dx: box.width * 0.18, dy: box.height * 0.18)
-        bird.draw(
-            in: glyph, from: .zero, operation: .sourceOver, fraction: 1,
-            respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
-
-        NSGraphicsContext.restoreGraphicsState()
-        return rep.representation(using: .png, properties: [:])
+        NSBitmapImageRep(cgImage: BrandMark.icon(pixels)).representation(using: .png, properties: [:])
     }
 }
