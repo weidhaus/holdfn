@@ -295,7 +295,11 @@ final class Engine {
         capture?.input = recorder.inputName
         engineLog.info("recording \(id, privacy: .public): \(kind.rawValue, privacy: .public), \(language.rawValue, privacy: .public)")
         // Stop finds Parakeet warm (acceptance 5); Apple's model comes for the live preview.
-        if parakeet == .downloaded, !appIsInBackground { Task { try? await Parakeet.shared.load() } }
+        if parakeet == .downloaded, !appIsInBackground {
+            Task {
+                do { try await Parakeet.shared.load() } catch { await refreshParakeet() }
+            }
+        }
         if models[language] == .notDownloaded { downloadModel(language) }
         watch()
         await reload()
@@ -523,11 +527,15 @@ final class Engine {
                 } catch let failure where !(Task.isCancelled || failure is CancellationError || appIsInBackground) {
                     // Rule 2's fallback: Apple's, in the recording's language, in the same job.
                     transcriberLog.error("parakeet failed on \(id, privacy: .public), Apple's instead: \(failure.localizedDescription, privacy: .public)")
+                    // A model that didn't load is deleted (Parakeet's `loaded`): Not downloaded.
+                    await refreshParakeet()
                     phases[id] = .transcribing(0)
                     do {
                         transcript = try await Transcriber.transcribe(recording.audio, language: recording.language, progress: report)
-                    } catch Transcriber.Failure.unavailable, Transcriber.Failure.unsupported {
-                        // No Apple transcriber for it on this iPhone: Parakeet's reason is the one to show.
+                    } catch let apple as Transcriber.Failure {
+                        // No Apple transcriber for it on this iPhone, or not yet: Parakeet's
+                        // reason is the one to show, with Try Again, not a silent wait.
+                        if case .modelMissing = apple { downloadModel(recording.language) }
                         throw failure
                     }
                 }
@@ -551,7 +559,7 @@ final class Engine {
         let id = recording.id
         var segments = try await Parakeet.shared.transcribe(recording.audio, progress: progress)
         if recording.kind == .conversation, !segments.isEmpty {
-            phases[id] = .separatingSpeakers
+            self.progress(id, .separatingSpeakers)
             do {
                 segments = Parakeet.label(segments, turns: try await Parakeet.shared.speakers(recording.audio))
             } catch where !Task.isCancelled {
@@ -585,6 +593,8 @@ final class Engine {
 
     private func progress(_ id: Recording.ID, _ phase: Phase) {
         guard phases[id] != nil else { return }
+        // Parakeet's last progress may arrive after it finished.
+        if case .transcribing = phase, phases[id] == .separatingSpeakers { return }
         phases[id] = phase
         switch phase {
         case .transcribing(let fraction): finisher.report("Transcribing", fraction)
@@ -615,16 +625,19 @@ final class Engine {
     // MARK: Speech model
 
     /// Parakeet's download (D14): onboarding's and Settings' Download, else
-    /// after the first Stop that finds it missing, once per foreground.
+    /// after the first Stop that finds it missing, or for a recording waiting
+    /// for it, once per foreground.
     func downloadParakeet() {
         guard !isFixture, !fetchingParakeet else { return }
         fetchingParakeet = true
         triedParakeet = true
-        parakeet = .downloading(0)
+        // Only the speaker model missing: Parakeet stays Downloaded and keeps transcribing.
+        let shows = parakeet != .downloaded
+        if shows { parakeet = .downloading(0) }
         Task {
             do {
                 try await Parakeet.shared.download { status in
-                    Task { @MainActor in if self.fetchingParakeet { self.parakeet = status } }
+                    Task { @MainActor in if shows, self.fetchingParakeet { self.parakeet = status } }
                 }
             } catch {
                 transcriberLog.error("speech model download: \(error.localizedDescription, privacy: .public)")
@@ -636,7 +649,8 @@ final class Engine {
     }
 
     private func fetchParakeetIfMissing() {
-        if parakeet == .notDownloaded, !triedParakeet { downloadParakeet() }
+        guard !triedParakeet, parakeet == .notDownloaded || parakeet == .downloaded && !Parakeet.hasSpeakerModel else { return }
+        downloadParakeet()
     }
 
     private func refreshParakeet() async {
@@ -771,7 +785,7 @@ final class Engine {
         self.phases = phases
         self.models = models
         self.parakeet = parakeet
-        parakeetBytes = parakeet == .downloaded ? 461_000_000 : 0
+        parakeetBytes = parakeet == .downloaded ? 483_000_000 : 0
         self.summaryUnavailable = summaryUnavailable
     }
 }

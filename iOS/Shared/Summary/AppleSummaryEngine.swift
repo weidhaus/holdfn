@@ -15,7 +15,7 @@ struct AppleSummaryEngine: SummaryEngine {
 
     /// At every refresh: what iOS reports, as it reports it (D16).
     static func logAvailability() {
-        summaryLog.info("availability: \(String(describing: SystemLanguageModel.default.availability), privacy: .public)")
+        summaryLog.notice("availability: \(String(describing: SystemLanguageModel.default.availability), privacy: .public)")
     }
 
     /// Why it can't summarise in `language`, in §5.7's words; nil when it can.

@@ -245,6 +245,8 @@ enum SelfTest {
         c.expect(lines.map(\.start_ms), [0, 1000, 3000], "with its first word's time")
         c.expect(Parakeet.segments(from: words((0 ..< 61).map { ("w", Double($0) * 0.4) })).map { $0.text.split(separator: " ").count },
                  [60, 1], "and at 60 words")
+        c.expect(Parakeet.segments(from: words([("am", 0), ("14.", 0.4), ("November", 0.8), ("geplant.", 1.2)])).map(\.text),
+                 ["am 14. November geplant."], "a number's full stop is an ordinal, not a sentence end")
 
         let segments = [(0, 4_000), (4_500, 9_000), (9_500, 12_000), (30_000, 31_000), (13_000, 14_000)].map {
             Transcript.Segment(speaker: "", start_ms: $0.0, end_ms: $0.1, text: "x")

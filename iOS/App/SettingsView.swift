@@ -11,6 +11,7 @@ struct SettingsView: View {
     @State private var showsDeleted = Launch.fixture == .recentlyDeleted
     /// `-HoldFnScreen lab` opens the Call Lab in lab builds.
     @State private var showsLab = Launch.screen == .lab
+    @State private var showsAcknowledgements = Launch.screen == .acknowledgements
 
     var body: some View {
         NavigationStack {
@@ -32,7 +33,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Speech Model")
                 } footer: {
-                    footer("Speech is turned into text on this iPhone. Parakeet recognises the language and, in a conversation, who spoke. It downloads once from Hugging Face, about 480 MB, and isn't in backups. Apple's models show the live preview and transcribe until Parakeet is ready.")
+                    footer("Speech is turned into text on this iPhone. Parakeet recognises the language and, in a conversation, who spoke. It downloads once from Hugging Face, about 500 MB, and isn't in backups. Apple's models show the live preview and transcribe until Parakeet is ready.")
                 }
 
                 Section {
@@ -99,6 +100,7 @@ struct SettingsView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
             .navigationDestination(isPresented: $showsDeleted) { RecentlyDeletedView() }
+            .navigationDestination(isPresented: $showsAcknowledgements) { AcknowledgementsView() }
             #if CALL_LAB
             .navigationDestination(isPresented: $showsLab) { CallLabView() }
             #endif
@@ -121,7 +123,7 @@ struct SettingsView: View {
 struct SpeechModelRow: View {
     let title: String
     let status: SpeechModel.Status?
-    /// "461 MB", after Downloaded.
+    /// "483 MB", after Downloaded.
     var size: String?
     let download: () -> Void
 
@@ -207,13 +209,13 @@ struct RecentlyDeletedView: View {
 struct AcknowledgementsView: View {
     var body: some View {
         Form {
-            entry("FluidAudio", "Apache License 2.0. Fluid Inference.", "https://github.com/FluidInference/FluidAudio")
+            entry("FluidAudio", "Apache License 2.0. Fluid Inference.", "https://github.com/FluidInference/FluidAudio", licence: Self.apache)
             entry("Parakeet TDT 0.6B v3", "CC BY 4.0. NVIDIA, converted to Core ML by Fluid Inference.",
-                  "https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml")
+                  "https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml", licence: Self.ccBy)
             entry("Speaker model", "CC BY 4.0. From pyannote's community-1 and WeSpeaker, converted to Core ML by Fluid Inference.",
-                  "https://huggingface.co/FluidInference/speaker-diarization-coreml")
+                  "https://huggingface.co/FluidInference/speaker-diarization-coreml", licence: Self.ccBy)
             entry("VBx", "Apache License 2.0. Copyright 2021–2024 BUT Speech@FIT. Compiled into FluidAudio.",
-                  "https://github.com/BUTSpeechFIT/VBx")
+                  "https://github.com/BUTSpeechFIT/VBx", licence: Self.apache)
             Section {
                 Text(Self.fastcluster).font(.footnote).foregroundStyle(Studio.textPrimary).textSelection(.enabled)
             } header: {
@@ -226,14 +228,20 @@ struct AcknowledgementsView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private func entry(_ name: String, _ detail: String, _ link: String) -> some View {
+    /// The licence texts (Apache 2.0 §4(a), CC BY 4.0 §3(a)(1)(C)).
+    private static let apache = "https://www.apache.org/licenses/LICENSE-2.0"
+    private static let ccBy = "https://creativecommons.org/licenses/by/4.0/"
+
+    private func entry(_ name: String, _ detail: String, _ link: String, licence: String) -> some View {
         Section {
             VStack(alignment: .leading, spacing: Studio.Space.xs) {
                 Text(name).foregroundStyle(Studio.textPrimary)
                 Text(detail).font(.subheadline).foregroundStyle(Studio.textSecondary)
             }
             .accessibilityElement(children: .combine)
-            Link(link.replacingOccurrences(of: "https://", with: ""), destination: URL(string: link)!).font(.subheadline)
+            ForEach([link, licence], id: \.self) { url in
+                Link(url.replacingOccurrences(of: "https://", with: ""), destination: URL(string: url)!).font(.subheadline)
+            }
         }
     }
 
