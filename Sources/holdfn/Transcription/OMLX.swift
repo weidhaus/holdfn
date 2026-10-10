@@ -22,12 +22,44 @@ enum OMLX {
     /// The scheme is optional because nobody types one for a machine on their
     /// own network: `mac-studio.local:8000` and `192.168.1.5:8000` are what
     /// people actually write down.
+    ///
+    /// The scheme we supply is `https`, except for loopback. This request body
+    /// is the recording — the one thing holdfn otherwise never puts on a wire —
+    /// so the address somebody types without thinking about it must not be the
+    /// cleartext one. Plain HTTP is still reachable by typing it, which is the
+    /// point: it becomes a choice rather than the default. Loopback keeps
+    /// `http` because the traffic never leaves the machine and oMLX serves
+    /// plain HTTP there, so `https` would only break the common case without
+    /// protecting anything.
     static func address(_ typed: String) -> URL? {
         let trimmed = typed.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return nil }
-        let text = trimmed.contains("://") ? trimmed : "http://\(trimmed)"
+        var text = trimmed
+        if !trimmed.contains("://") {
+            // Resolve the host first, so we know whether to supply http or https.
+            guard let bare = URL(string: "http://\(trimmed)"), let host = bare.host(), !host.isEmpty
+            else { return nil }
+            text = "\(isLoopback(host) ? "http" : "https")://\(trimmed)"
+        }
         guard let url = URL(string: text), let host = url.host(), !host.isEmpty else { return nil }
         return url
+    }
+
+    /// A host whose traffic cannot leave this Mac.
+    static func isLoopback(_ host: String) -> Bool {
+        let name = host.lowercased()
+        return name == "127.0.0.1" || name == "localhost" || name == "::1" || name == "[::1]"
+    }
+
+    /// Why this address puts the recording on the wire in the clear, or nil if
+    /// it does not. `HubPanes` shows this under the server field; nothing
+    /// blocks the address, because the user is the controller for this transfer
+    /// and may well have a reason. They should not be able to miss it, though.
+    static func insecureWarning(for url: URL) -> String? {
+        guard url.scheme?.lowercased() == "http", let host = url.host(), !isLoopback(host)
+        else { return nil }
+        return "\(host) is plain HTTP, so your recordings travel to it unencrypted "
+            + "and anything on the path can read them. Use an https:// address if that server has one."
     }
 
     /// Stored model ids carry this prefix, so the registry can tell one of
