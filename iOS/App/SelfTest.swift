@@ -151,6 +151,19 @@ enum SelfTest {
         Store.recover(finished)
         c.expect(FileManager.default.fileExists(atPath: Transcode.temp(for: audio).path), false, "a compression's leftover is removed")
         c.expect(formatID(audio), kAudioFormatMPEG4AAC, "and the LPCM compressed again")
+
+        // Acceptance 8: killed after a call stopped the take. The interruption
+        // wrote meta.json (ended, interrupted: call) before the kill, so the
+        // call finished the take: Stopped by a call, not Recovered.
+        let byCall = try Store.create(in: root, meta: Meta(started: started.addingTimeInterval(180), ended: started.addingTimeInterval(181),
+                                                           durationSeconds: 1, locale: "de-DE", interrupted: .init(atMs: 1_000, reason: .call)))
+        let callAudio = byCall.appending(path: "mic.caf")
+        try sine(seconds: 1, to: callAudio)
+        FileManager.default.createFile(atPath: Transcode.temp(for: callAudio).path, contents: Data("half".utf8))
+        Store.recover(byCall)
+        c.expect(Store.readMeta(byCall)?.recovered, nil, "killed after a call stopped it: not Recovered")
+        c.expect(Store.readMeta(byCall)?.interrupted?.reason, .call, "but Stopped by a call")
+        c.expect(formatID(callAudio), kAudioFormatMPEG4AAC, "with its audio up to the call")
     }
 
     // MARK: Transcript and rules
@@ -280,18 +293,35 @@ enum SelfTest {
         c.expect(abs(total - 160_000) < 100, true, "a third of the frames, none dropped (\(total) of 160,000)")
 
         print("\nImport")
+        let fm = FileManager.default
         let root = dir.appending(path: "Recordings")
-        let inbox = dir.appending(path: "Inbox")
-        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
-        let memo = inbox.appending(path: "Neue Aufnahme.m4a")
-        try FileManager.default.copyItem(at: m4a, to: memo)
-        await Store.importFile(memo, into: root, language: .english)
-        let imported = try c.unwrap(Store.list(root).first)
-        c.expect(imported.kind, .imported, "an Inbox file becomes an imported recording")
+        let inbox = dir.appending(path: "Import")
+        // Open in HoldFn (§6.5): the system's copy in Documents/Inbox, and a file opened in place.
+        let documents = dir.appending(path: "Documents")
+        let systemInbox = documents.appending(path: "Inbox")
+        try fm.createDirectory(at: systemInbox, withIntermediateDirectories: true)
+        let copied = systemInbox.appending(path: "Neue Aufnahme.m4a")
+        let inPlace = dir.appending(path: "Neue Aufnahme.m4a")
+        try fm.copyItem(at: m4a, to: copied)
+        try fm.copyItem(at: m4a, to: inPlace)
+        Store.receive([copied, inPlace], base: documents, into: inbox)
+        c.expect((try? fm.contentsOfDirectory(atPath: inbox.path))?.sorted(), ["Neue Aufnahme 2.m4a", "Neue Aufnahme.m4a"],
+                 "an opened file is copied into the import inbox, one of the same name beside it")
+        c.expect(fm.fileExists(atPath: systemInbox.path), false, "the system's copy is removed, and its empty Inbox folder")
+        c.expect(fm.fileExists(atPath: inPlace.path), true, "a file opened in place stays where it is")
+        try fm.createDirectory(at: systemInbox, withIntermediateDirectories: true)
+        try fm.copyItem(at: m4a, to: systemInbox.appending(path: "Memo.m4a"))
+        Store.receive([], base: documents, into: inbox)
+        c.expect(fm.fileExists(atPath: inbox.appending(path: "Memo.m4a").path), true, "a copy the system left without an open is received too")
+
+        await Store.importInbox(from: inbox, into: root, language: .english)
+        c.expect(Store.list(root).count, 3, "each inbox file becomes a recording")
+        let imported = try c.unwrap(Store.list(root).first { $0.meta.sourceName == "Neue Aufnahme.m4a" })
+        c.expect(imported.kind, .imported, "of kind imported")
         c.expect([imported.meta.files["mic"], imported.meta.sourceName], ["mic.m4a", "Neue Aufnahme.m4a"], "its audio and its name")
         c.expect(imported.language, .english, "in Settings' language")
         c.expect(imported.needsTranscript, true, "waiting to transcribe")
-        c.expect(FileManager.default.fileExists(atPath: memo.path), false, "and leaves the Inbox")
+        c.expect((try? fm.contentsOfDirectory(atPath: inbox.path))?.isEmpty, true, "and leaves the inbox")
 
         let junk = inbox.appending(path: "voice.ogg")
         try Data("not audio".utf8).write(to: junk)

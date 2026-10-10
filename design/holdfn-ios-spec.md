@@ -12,7 +12,7 @@ Three jobs, in this order:
 
 1. **Quick capture.** Thoughts and dictated words. One tap in the app, or the Action button, Control Center, the Lock Screen or Siri; speak; stop. The transcript is there seconds after Stop. Recordings of 2 minutes or more are also summarised: title, overview, key points, decisions, action items.
 2. **Conversations.** Recorded in the room by this iPhone, including a call that is on speaker on *another* device. Same pipeline, after a consent step (§4).
-3. **Calls.** A third-party iPhone app cannot get call audio (§3). Calls are recorded where that works: platform calls on the Mac (C8); iPhone and FaceTime calls relayed to the Mac only if the Mac test passes (C9, unverified); or by this iPhone as a conversation when the call is on another device's speaker. Recordings made anywhere else come in through the Share sheet.
+3. **Calls.** A third-party iPhone app cannot get call audio (§3). Calls are recorded where that works: platform calls on the Mac (C8); iPhone and FaceTime calls relayed to the Mac only if the Mac test passes (C9, unverified); or by this iPhone as a conversation when the call is on another device's speaker. Recordings made anywhere else come in through Open in HoldFn (§6.5).
 
 **Not in scope:**
 - Dictation into other apps, a HoldFn keyboard (no microphone, above).
@@ -98,7 +98,7 @@ Researched 9 October 2026 for an owner in Germany (EU), iOS 26 and 27, macOS 26 
 
 - **Calls the Mac takes → Meetfacts on the Mac** (C8; C9 once the Mac test passes), tested first (M0, §8.4). The iPhone app adds nothing. Meetfacts follow-ups, in the Meetfacts repository: the consent step of §4 before recording a call (D12); if M-2 shows the meeting reminder doesn't fire, detection of Phone and FaceTime calls whose audio runs in a process without a bundle id; the scoped tap or mic-track fixes M-4 and M-5 call for; chunking long transcripts for Apple's model instead of cutting them at 8,000 characters (`Summary/Summarizer.swift`), written for the iPhone in M1 and copied back.
 - **Conversations, and calls on another device's speaker → Record a Conversation** (C7, §4).
-- **Recordings from anywhere → the Share sheet** (§6.5): Voice Memos, another recorder, a recording made by a call route outside HoldFn.
+- **Recordings from anywhere → Open in HoldFn** (§6.5), from the share sheet's app row or Files: Voice Memos, another recorder, a recording made by a call route outside HoldFn.
 - **An incoming call during a capture** (C2): HoldFn asks not to be interrupted by the ring ([`setPrefersNoInterruptionsFromSystemAlerts(true)`](https://developer.apple.com/documentation/avfaudio/avaudiosession/setprefersnointerruptionsfromsystemalerts(_:)); effective only with the banner call style). When the call interrupts, the recording stops and keeps everything before; HoldFn shows "Stopped by a call" only when [`CXCallObserver`](https://developer.apple.com/documentation/callkit/cxcallobserver) reports a call that hasn't ended (§5.3), and **never records again on its own**. **Record Again** starts a new recording.
 
 ### 3.3 What waits for a test or a decision
@@ -160,7 +160,7 @@ Not in the Lab: screen capture (C5). Even if the microphone output carried the o
 | S-3b Finishing after a Live Activity stop | As S-3, then check whether a `BGContinuedProcessingTask` submitted from the stop intent is accepted; separately, leave HoldFn right after a foreground Stop of a 20-min recording | if not accepted, transcription waits for the next foreground (the spec's default). Summary and file transcription keep running in the continued-processing task while backgrounded; count `rateLimited` |
 | S-4 Live text while locked | Record with the live preview; lock 5 min while speaking; unlock | whether live results continued; the design doesn't depend on it |
 | S-5 Summary | `SystemLanguageModel.default.availability`, `contextSize`; summarise a 20-min German transcript in parts; time it; 10 real transcripts with and without `@Generable` | available on the owner's EU account; time recorded; count of `guardrailViolation`; decides D10 |
-| S-6 Import | Share a Voice Memos `.m4a` and a 200 MB file to HoldFn | both copied; both transcribed on next open |
+| S-6 Import | Send a Voice Memos `.m4a` and a 200 MB file to HoldFn from the share sheet; open an `.m4a` in iCloud Drive from Files › Share › HoldFn | each opens HoldFn and is transcribed at once; the iCloud Drive file is downloaded first and stays where it was; Files › On My iPhone › HoldFn shows no `Inbox` folder afterwards (where the system puts its copies with `LSSupportsOpeningDocumentsInPlace` on: unverified) |
 | S-7 Siri | "Aufnahme mit HoldFn starten" on the EU-account iPhone | the intent runs (classic App Shortcuts in the EU: assumed, unverified) |
 
 **Service tests**, only after D4 or D5: carrier merge on the owner's SIM; DTMF "1" through the conference after the merge (decides the announcement trigger); German on-device transcription of an 8 kHz line recording; the easybell SIP client on the Mac for 30+ minutes; the Teams admin consent; the Zoom plan and a private app listing `/users/me/recordings`.
@@ -336,7 +336,7 @@ The pipeline of one recording, with the Library row's state line and the Recordi
 | Recording | "● Recording 3:12" | opens the Capture sheet | Live Activity (§6.2) |
 | Saving | "Saving…" | progress indicator | — |
 | Waiting for the speech model | "Waiting for the German speech model" | the same, footer "It downloads when this iPhone is online." and the download's progress | — |
-| Waiting to transcribe | "Waiting to transcribe" | "Transcription continues when HoldFn is open." (imports; stops from the Live Activity, unless S-3b passes; recordings stopped by an interruption in the background) | — |
+| Waiting to transcribe | "Waiting to transcribe" | "Transcription continues when HoldFn is open." (an import HoldFn was left during; stops from the Live Activity, unless S-3b passes; recordings stopped by an interruption in the background) | — |
 | Transcribing | "Transcribing… 40 %" (audio covered / duration) | determinate progress | the system's progress for a `BGContinuedProcessingTask` if the user leaves after Stop ([Apple](https://developer.apple.com/documentation/backgroundtasks/performing-long-running-tasks-on-ios-and-ipados)) |
 | Summarising | "Summarising…" | "Summarising — part 2 of 4" | as above |
 | Ready | the overview, else the transcript's first words | content | — |
@@ -420,9 +420,11 @@ One control, **HoldFn Recording**, a [`ControlWidgetButton`](https://developer.a
 
 Siri phrases ([`AppShortcutsProvider`](https://developer.apple.com/documentation/appintents/appshortcutsprovider)): "Record with HoldFn", "Stop recording in HoldFn"; „Aufnahme mit HoldFn starten", „Aufnahme in HoldFn beenden". The conversation flow has no intent: it needs the consent sheet.
 
-### 6.5 Share extension
+### 6.5 Open in HoldFn
 
-**HoldFn** in the share sheet for audio and video files (the documented route, [App Extension guide](https://developer.apple.com/library/archive/documentation/General/Conceptual/ExtensibilityPG/Share.html)). It copies the file into the App Group's `Inbox/` and does nothing heavy (its memory limits are not documented here; unverified). Its sheet: the file name, "Added to HoldFn. It's transcribed when you open HoldFn." and **Done**; for a file AVFoundation can't read (e.g. Ogg Opus voice messages; unverified): "HoldFn can't read this file." On launch and foreground the app moves Inbox files into recordings (kind *imported*, the language from Settings) and transcribes them while open. A continued-processing task may only start from someone's action in the app ([Apple](https://developer.apple.com/documentation/backgroundtasks/performing-long-running-tasks-on-ios-and-ipados)), so imports finish in the foreground.
+**HoldFn** in the share sheet's app row and in "Open in…" for audio files: the app declares audio document types ([`CFBundleDocumentTypes`](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundledocumenttypes): `public.audio`, `com.apple.m4a-audio`, `public.mpeg-4-audio`, `com.microsoft.waveform-audio`, `public.aiff-audio`, `public.mp3`), with `LSHandlerRank` Alternate, so HoldFn is never the default app for them. Audio only; no share extension and no App Group (owner decision, 10 October 2026).
+
+The file opens HoldFn itself. SwiftUI's [`onOpenURL`](https://developer.apple.com/documentation/swiftui/view/onopenurl(perform:)) receives it, also the URL a cold launch brings (checked in the Simulator with `simctl openurl`). HoldFn copies it into its own import inbox, `Library/Application Support/Inbox/`, which Files doesn't show: inside the file's security scope when it is opened in place from Files ([`LSSupportsOpeningDocumentsInPlace`](https://developer.apple.com/documentation/bundleresources/information-property-list/lssupportsopeningdocumentsinplace)), and through `NSFileCoordinator`, so a file in iCloud Drive is downloaded before it is read. A file opened in place stays where it is; a copy the system made in `Documents/Inbox/` is removed once copied (one left there without the open reaching HoldFn is received at the next launch or foreground). Then the import as before: exported to `.m4a` in the temporary folder, then its recording folder (kind *imported*, the language from Settings), transcribed at once, since HoldFn is open. A kill or a failed export leaves the inbox file for the next open. A file AVFoundation can't read (e.g. Ogg Opus voice messages; unverified) becomes a recording that says "HoldFn can't read this file." and keeps the file.
 
 ## 7. Data and privacy
 
@@ -440,7 +442,7 @@ Siri phrases ([`AppShortcutsProvider`](https://developer.apple.com/documentation
 
 **Protection:** `completeUntilFirstUserAuthentication`, so a recording started from the Lock Screen can be written and transcribed while the iPhone stays locked ([Apple](https://developer.apple.com/documentation/foundation/fileprotectiontype/completeuntilfirstuserauthentication)). Recordings are part of the iPhone's backups, like any app data outside the caches ([Apple](https://developer.apple.com/documentation/foundation/optimizing-your-app-s-data-for-icloud-backup)).
 
-**Recovery:** at launch, a folder with `mic.caf` and no `ended` is finished from the file (Meetfacts' `recoverMeta`), marked `recovered` and transcribed. At an interruption, HoldFn stops: it closes the file and writes `meta.json` with `interrupted` before the app can be suspended, so a kill during a call loses nothing.
+**Recovery:** at launch, a folder with `mic.caf` and no `ended` is finished from the file (Meetfacts' `recoverMeta`), marked `recovered` and transcribed. At an interruption, HoldFn stops: it closes the file and writes `meta.json` with `ended` and `interrupted` before the app can be suspended, so a kill during a call loses nothing. The call finished that take: it reads "Stopped by a call" (§5.4), not Recovered.
 
 **Retention:** kept until deleted. Delete moves the folder to `Documents/Recently Deleted/`; it is removed 30 days later, at a launch. **Delete Now** asks: "Delete this recording now? This can't be undone."
 
@@ -464,13 +466,13 @@ Chronato's iPhone project, copied and renamed, in this repository:
 | Item | Value |
 |---|---|
 | Location | `iOS/HoldFn.xcodeproj` in `weidhaus/holdfn`. It does not reference the root Swift package (an AppKit executable) |
-| Folders (Xcode 16 synchronized) | `App/` (app), `Shared/` (app + widget extension, `WIDGET_EXTENSION` in the widget build), `Widgets/`, `Share/`, `Config/` (Info.plist additions, entitlements) |
-| Targets | HoldFn (app), HoldFnWidgets (control, Live Activity), HoldFnShare (share extension) |
-| Bundle ids | `com.holdfn.HoldFn` (the Mac app's id, as Chronato's iPhone app shares the Mac's; D1), `.widgets`, `.share` |
-| App Group | `group.com.holdfn.HoldFn`: `Inbox/` for imports |
+| Folders (Xcode 16 synchronized) | `App/` (app), `Shared/` (app + widget extension, `WIDGET_EXTENSION` in the widget build), `Widgets/`, `Config/` (Info.plist additions) |
+| Targets | HoldFn (app), HoldFnWidgets (control, Live Activity) |
+| Bundle ids | `com.holdfn.HoldFn` (the Mac app's id, as Chronato's iPhone app shares the Mac's; D1), `.widgets`; both registered in the developer account (10 October 2026) |
+| App Group | none, and no entitlements: Open in HoldFn hands a file to the app itself (§6.5); the widget extension's intents run in the app's process (§6.2) |
 | Signing | team 5SB3S8ESR3, automatic; TestFlight through `scripts/ios-release.sh` (Chronato's, with `--dry-run` and `--lab`; `--lab` uploads go to the internal testers group only), the App Store Connect API key from the environment, UTC-timestamp build numbers |
 | Minimum | iOS 26.0, iPhone only. iOS 27 features behind `if #available` |
-| Info.plist | `NSMicrophoneUsageDescription` "HoldFn records your voice and turns it into text on this iPhone."; `UIBackgroundModes` `audio` ([DTS, thread 826462](https://developer.apple.com/forums/thread/826462)); `NSSupportsLiveActivities`; `BGTaskSchedulerPermittedIdentifiers` for the finishing task; `UIFileSharingEnabled`, `LSSupportsOpeningDocumentsInPlace`; `ITSAppUsesNonExemptEncryption` NO; `NSSpeechRecognitionUsageDescription` only if S-1 needs it |
+| Info.plist | `NSMicrophoneUsageDescription` "HoldFn records your voice and turns it into text on this iPhone."; `UIBackgroundModes` `audio` ([DTS, thread 826462](https://developer.apple.com/forums/thread/826462)); `NSSupportsLiveActivities`; `BGTaskSchedulerPermittedIdentifiers` for the finishing task; `UIFileSharingEnabled`, `LSSupportsOpeningDocumentsInPlace`; `CFBundleDocumentTypes` for audio, Alternate (§6.5); `ITSAppUsesNonExemptEncryption` NO; `NSSpeechRecognitionUsageDescription` only if S-1 needs it |
 | Icon | `../Branding/HoldFn.icon`, referenced (lands with `design/holdfn-mark`, D2); the 88 pt `Brandmark` image from a full-bleed iOS PNG that `make icon` writes, as Chronato's |
 | Verification | `-HoldFnFixture <state>`: one argument per row of §5.3's and §5.7's state tables, named after the row (`starting`, `cantStart`, `recording`, `noLivePreview`, `stoppedByCall`, `stoppedByOtherApp`, `noInput`, `lowSpace`, `spaceStop`, `limit`, `micDenied`, `saving`, `waitingForModel`, `waitingToTranscribe`, `transcribing`, `summarising`, `ready`, `noSpeech`, `transcribeFailed`, `noAI`, `summaryFailed`, `recovered`, `recentlyDeleted`), plus `empty`, `library`, `onboarding`; `-HoldFnScreen recording|consent|settings`; `-appearance light|dark`; Debug: `-HoldFnRenderWidgets YES` writes every control and Live Activity state to `Documents/WidgetGallery/*.png`, light and dark. Screenshots to look, never scripted taps |
 
@@ -499,7 +501,7 @@ Not shared: transcription engines (Parakeet and WhisperKit on the Mac, Apple's o
 | Milestone | Contents | Done when |
 |---|---|---|
 | **M0 · Mac test** | the Mac test M-1 to M-5 (§3.4) and the Meetfacts follow-ups it calls for; Meetfacts' consent step (D12). No iPhone code | C8 and C9 have results in §3.1, and the owner records a call on the Mac the way the result allows |
-| **M1 · v1 TestFlight** | §5–§7: Library, Capture, Conversation with consent, Recording, Settings, onboarding, Live Activity, control, intents, share extension; the Call Lab (C-4, C-6) in `--lab` builds | §8.5 passes; the owner has the build |
+| **M1 · v1 TestFlight** | §5–§7: Library, Capture, Conversation with consent, Recording, Settings, onboarding, Live Activity, control, intents, Open in HoldFn; the Call Lab (C-4, C-6) in `--lab` builds | §8.5 passes; the owner has the build |
 | **M2 · Tests** | S-1 to S-7, Call Lab C-4 (C-6 if D4 is weighed); §3.1 updated with results. If S-5 shows Apple's summaries unavailable or poor in German: your server (D10). If S-1 shows weak German, or speakers are wanted: Parakeet v3 and the diarizer through FluidAudio (the Mac apps' engine; iPhone memory and speed unverified) | every unverified point in this spec has a result |
 | **M3 · Mac hand-off** (D6) | iCloud Drive folder, Meetfacts watches it; Meetfacts recordings readable on the iPhone | a recording made on the iPhone appears in Meetfacts, and the reverse |
 | **M4 · Call routes** (D4, D5) | the chosen recording line with §4's announcement; the chosen transcript importers | its service tests (§3.4) pass |
@@ -519,10 +521,10 @@ On the owner's iPhone (iOS 26 or later):
 5. A 30-second note recorded in the foreground shows its transcript within 2 s of Stop.
 6. 30 minutes locked (S-2): one complete file, no kill.
 7. A call during a recording: "Stopped by a call at …"; the audio before is kept; nothing during or after the call is recorded; **Record Again** starts a new recording; HoldFn never records by itself; the `recorder` log shows the interruption and the call. If a Clock alarm interrupts a recording, it reads "Stopped: another app took the microphone."
-8. Killed during a recording, and once during a call: the next launch shows it Recovered, with the audio up to the kill or the call.
+8. Killed during a recording: the next launch shows it Recovered, with the audio up to the kill. Killed during a call that stopped a recording (7): the call finished the take, so the next launch shows it "Stopped by a call", not Recovered, with the audio up to the call (§7).
 9. A 20-minute German recording: a fact said only in the last 2 minutes appears in the summary, and the footer names the engine and the parts. Summarise Automatically off: nothing is summarised until Summarise is tapped. Airplane mode with the model installed: recording, transcript and summary all work.
 10. Lock Screen control and Action button with HoldFn force-quit start a recording with the indicator and Live Activity; or, if S-3 fails, open HoldFn and record with no further tap; Stop keeps the file.
-11. A Voice Memos `.m4a` shared to HoldFn is transcribed at the next open.
+11. A Voice Memos `.m4a` sent to HoldFn from the share sheet opens HoldFn and is transcribed at once; killed before it is imported, at the next open (S-6).
 12. Record a Conversation never records before **Everyone Agreed**; `meta.json` holds the consent, and the file's first seconds hold the question and the answers.
 13. No request leaves the app: Instruments' Network template shows none during record, transcribe, summarise and import; the code has no `URLSession`.
 
@@ -534,8 +536,8 @@ On the owner's iPhone (iOS 26 or later):
 
 | # | Decision | Default in this spec |
 |---|---|---|
-| D1 | Bundle id `com.holdfn.HoldFn` shared with the Mac app (as Chronato's), and an App Store Connect record "HoldFn" for iOS (created by the owner; the name must be free on the App Store) | shared id |
-| D2 | First TestFlight waits for `design/holdfn-mark` to merge (icon and mark) | wait |
+| D1 | Bundle id `com.holdfn.HoldFn` shared with the Mac app (as Chronato's), and an App Store Connect record "HoldFn" for iOS (created by the owner; the name must be free on the App Store) | shared id. `com.holdfn.HoldFn` and `com.holdfn.HoldFn.widgets` are registered (10 October 2026); the App Store Connect record doesn't exist yet: the owner creates it |
+| D2 | First TestFlight waits for `design/holdfn-mark` to merge (icon and mark) | wait (confirmed 10 October 2026: no upload before the merge) |
 | D4 | After M2: an iPhone call route — none; own line (C12: easybell + SIP on the always-on Mac, €0.99/mo after 6 months); Telnyx (C11, ≈ $3.50/mo, US processor); Twilio only with a business registration (C10) | none until M2 results |
 | D5 | Transcript import for calls joined on the iPhone: Zoom (Pro, meetings you host), Teams (employer's admin consent), Meet (Business Standard), or none | none |
 | D6 | Mac hand-off through iCloud Drive (M3) | yes, after M2 |

@@ -125,6 +125,9 @@ final class Engine {
     @ObservationIgnored private var downloading: Set<Language> = []
     @ObservationIgnored private var triedDownload: Set<Language> = []
     @ObservationIgnored private var refreshing = false
+    @ObservationIgnored private var refreshAgain = false
+    /// Files opened in HoldFn, received at the next refresh (§6.5).
+    @ObservationIgnored private var opened: [URL] = []
     /// Recovery leaves what this process started alone.
     @ObservationIgnored private let launched = Date()
 
@@ -151,16 +154,21 @@ final class Engine {
     // MARK: Launch and foreground
 
     /// At launch and every foreground (§7): recover crashed takes, empty
-    /// Recently Deleted of what is 30 days old, import the Inbox, rebuild the
-    /// Library from the folders, then work through what is left.
+    /// Recently Deleted of what is 30 days old, receive and import opened
+    /// files, rebuild the Library from the folders, then work through what is left.
     func refresh() async {
-        guard !isFixture, !refreshing else { return }
+        guard !isFixture else { return }
+        guard !refreshing else {
+            refreshAgain = true
+            return
+        }
         refreshing = true
-        defer { refreshing = false }
-        let base = base, root = root, launched = launched
+        let base = base, root = root, launched = launched, opened = opened
+        self.opened = []
         await Task.detached {
             Store.recoverAll(in: root, before: launched)
             Store.purgeDeleted(base: base)
+            Store.receive(opened, base: base)
         }.value
         await Store.importInbox(into: root, language: Prefs.defaultLanguage)
         await reload()
@@ -173,6 +181,20 @@ final class Engine {
             summaryUnavailable[language] = AppleSummaryEngine.unavailableReason(for: language)
         }
         drain()
+        refreshing = false
+        // Asked for while it ran (a file opened in HoldFn): once more, so nothing waits for the next open.
+        if refreshAgain {
+            refreshAgain = false
+            await refresh()
+        }
+    }
+
+    /// Open in HoldFn (§6.5): a file from the share sheet or Files, copied
+    /// into the import inbox and imported, then transcribed while HoldFn is open.
+    func open(_ url: URL) async {
+        guard !isFixture else { return }
+        opened.append(url)
+        await refresh()
     }
 
     /// The Library, Recently Deleted and their size, from the folders.

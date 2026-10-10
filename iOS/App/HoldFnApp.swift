@@ -100,6 +100,8 @@ struct RootView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await engine.refresh() } }
         }
+        // Open in HoldFn (§6.5), also the URL a cold launch brings.
+        .onOpenURL { url in Task { await engine.open(url) } }
     }
 
     /// The sheet that is up: the consent sheet hosts its own capture, so the

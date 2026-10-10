@@ -13,8 +13,7 @@ Mac app, AppKit); what the two share is copied (§8.3).
 | `App/` | HoldFn | The SwiftUI app (§5): `HoldFnApp.swift` (the root, its sheets and haptics, the launch arguments `Launch` and `Fixture`), `LibraryView.swift` (the Library, search, the capture bar, the record button and its hold panel), `CaptureView.swift` (the Capture sheet and Record a Conversation), `RecordingView.swift` (a Recording and its player), `SettingsView.swift` (Settings, Recently Deleted), `OnboardingView.swift`, `Common.swift` (formats, the error and warning rows, the rename and microphone alerts); the fixtures (`Fixtures.swift`), the Debug self-test (`SelfTest.swift`), the `Brandmark` image; the Call Lab (`CallLab.swift`, lab builds only); the German Siri phrases (`AppShortcuts.xcstrings`). |
 | `Shared/` | HoldFn + HoldFnWidgets | The engine (below); Studio tokens (`Studio.swift`, the Mac's names and values, Ocean only), the mark (`Brand.swift`), `Language`, the Live Activity's attributes, views and `LiveActivitySync`, App Intents, the widget gallery, `PrivacyInfo.xcprivacy`, AccentColor (`accentInk`). |
 | `Widgets/` | HoldFnWidgets | The widget extension: the HoldFn Recording control and the Live Activity. |
-| `Share/` | HoldFnShare | The share extension (audio and video files) and its own privacy manifest. |
-| `Config/` | none (build settings point here) | Info.plist additions and entitlements. |
+| `Config/` | none (build settings point here) | Info.plist additions. |
 
 The folders are Xcode 16 *synchronized folders*: a file added to one belongs
 to its targets without editing `project.pbxproj`. The one file outside them is
@@ -27,9 +26,9 @@ them); `iOS/.gitignore` keeps this one.
 
 ## Identifiers
 
-- App `com.holdfn.HoldFn` (the Mac app's id, D1), extensions `com.holdfn.HoldFn.widgets` and `com.holdfn.HoldFn.share`; team `5SB3S8ESR3`, automatic signing; iOS 26.0, iPhone only.
-- App Group `group.com.holdfn.HoldFn`, app and share extension: `Inbox/` for imports. The widget extension needs none: its buttons run intents in the app's process.
-- Info.plist (`Config/HoldFn-Info.plist`): the keys of §8.1. The continued-processing task is registered as `com.holdfn.HoldFn.finish.*`, the wildcard form `BGContinuedProcessingTaskRequest` asks for.
+- App `com.holdfn.HoldFn` (the Mac app's id, D1), widget extension `com.holdfn.HoldFn.widgets`, both registered in the developer account; team `5SB3S8ESR3`, automatic signing; iOS 26.0, iPhone only. The App Store Connect app record for iOS doesn't exist yet: the owner creates it (D1).
+- No App Group and no entitlements: Open in HoldFn hands a file to the app itself (§6.5), and the widget extension's buttons run intents in the app's process.
+- Info.plist (`Config/HoldFn-Info.plist`): the keys of §8.1, with the audio document types (`public.audio` and its common kinds, `LSHandlerRank` Alternate) that put HoldFn in the share sheet's app row and in "Open in…". The continued-processing task is registered as `com.holdfn.HoldFn.finish.*`, the wildcard form `BGContinuedProcessingTaskRequest` asks for.
 
 ## Build and run in the simulator
 
@@ -40,9 +39,10 @@ xcodebuild -project iOS/HoldFn.xcodeproj -scheme HoldFn \
   -destination 'platform=iOS Simulator,name=iPhone 17' build
 ```
 
-Simulator builds sign to run locally and need no provisioning profile; the
-App Group is embedded as a simulated entitlement. The speech transcriber is
-not available in the simulator, so the app is checked there with fixtures.
+Simulator builds sign to run locally and need no provisioning profile. The
+speech transcriber is not available in the simulator, so the app is checked
+there with fixtures. `xcrun simctl openurl "iPhone 17" "file:///path/to/Memo.m4a"`
+opens an audio file in HoldFn, as "Open in…" does.
 
 ```sh
 xcrun simctl boot "iPhone 17"
@@ -100,13 +100,14 @@ done
 `models`, `summaryUnavailable`, `storageBytes`, `status(of:)`,
 `summaryStatus(of:)`), only its methods change it (`record`, `stop`,
 `dismissCapture`, `rename`, `delete`, `restore`, `deleteNow`,
-`transcribeAgain`, `summarise`, `downloadModel`, `audioToShare`). The app
-creates it and calls `refresh()` at launch and on every return to the
-foreground; `Engine.shared` is the one intents act on.
+`transcribeAgain`, `summarise`, `downloadModel`, `audioToShare`, `open`). The
+app creates it and calls `refresh()` at launch and on every return to the
+foreground, and `open(_:)` with each file opened in HoldFn; `Engine.shared` is
+the one intents act on.
 
 | File | What |
 |---|---|
-| `Store.swift` | `Documents/Recordings/<yyyy.MM.dd-HHmm>/` in Meetfacts' session layout: `meta.json` (`Meta`: Meetfacts' keys plus `kind`, `locale`, `interrupted {at_ms, reason}`, `consent {confirmed_at, language, wording}`, `recovered`, `source_name`, and HoldFn's `deleted_at`, `transcribe_error`, `summary_error`), `name.txt`; `Recording`; crash recovery; Recently Deleted (30 days); the Inbox import; free space; `Prefs`, `AppGroup`, `Ask` (§4's wording). |
+| `Store.swift` | `Documents/Recordings/<yyyy.MM.dd-HHmm>/` in Meetfacts' session layout: `meta.json` (`Meta`: Meetfacts' keys plus `kind`, `locale`, `interrupted {at_ms, reason}`, `consent {confirmed_at, language, wording}`, `recovered`, `source_name`, and HoldFn's `deleted_at`, `transcribe_error`, `summary_error`), `name.txt`; `Recording`; crash recovery; Recently Deleted (30 days); Open in HoldFn (`receive`: a copy into the import inbox, `Library/Application Support/Inbox/`) and the import; free space; `Prefs`, `Ask` (§4's wording). |
 | `Recorder.swift` | `AVAudioSession` `.record`, not mixable, no interruptions from system alerts; an `AVAudioEngine` tap through `Resampler` to 16 kHz mono 16-bit LPCM `mic.caf`; interruptions (the legacy notification on 26, `didBecomeInactive` on 27) stop it for good, `call` when `CXCallObserver` has a call that hasn't ended, else `other`; a new input carries on in the same file. Logs to `com.holdfn.HoldFn` / `recorder`. |
 | `Transcriber.swift` | `SpeechAnalyzer` + `SpeechTranscriber`: a file with progress; `SpeechModel` (`AssetInventory` status and download); `LivePreview`, volatile and finalised text while recording, and the transcript itself when it covered a foreground, uninterrupted take. |
 | `Transcript.swift`, `Transcode.swift` | Meetfacts' `Transcript` and `Transcode.toAAC`, copied; `exportM4A` for Share › Audio and imports. |
@@ -127,10 +128,12 @@ xcrun simctl launch --console-pty "iPhone 17" com.holdfn.HoldFn -HoldFnSelfTest 
 
 It covers `meta.json`'s keys and reading a Meetfacts one, the store (names,
 titles, Transcribe Again, Recently Deleted, the 30-day purge, Recover), crash
-recovery (AAC after it, and after a kill mid-compression), the transcript, the
+recovery (AAC after it, after a kill mid-compression, and a kill after a call
+stopped the take: Stopped by a call, not Recovered), the transcript, the
 live-text rule and word joining, the automatic-summary rule,
 summary parsing, the summarizer's parts against a fake 100-token engine, AAC
-and `.m4a`, the resampler (100 buffers, no frame lost), the import, and every
+and `.m4a`, the resampler (100 buffers, no frame lost), Open in HoldFn's
+copy into the import inbox and the import, and every
 §5.7 state through its fixture. `-HoldFnSelfTestRecord YES` adds two seconds
 from the microphone through the engine, once the microphone is allowed
 (`xcrun simctl privacy "iPhone 17" grant microphone com.holdfn.HoldFn`); on a
@@ -149,7 +152,7 @@ five recordings; a §5.7 state adds the newest one in that state (the one
 | HoldFn Recording control | `Widgets/` | A `ControlWidgetButton` (`mic`) running Record or Stop: Control Center, the Lock Screen, the Action button. |
 | App Intents | `Shared/Intents.swift` | Start Recording (optional language) and Record or Stop are `AudioRecordingIntent` and `LiveActivityIntent`, `supportedModes` background plus `.foreground(.dynamic)`: with Live Activities off, the microphone not yet allowed, or a session the background couldn't activate while no call holds the microphone (S-3's fallback), they `continueInForeground` and record there, where the Capture sheet follows the take. Stop Recording is a `LiveActivityIntent`; Get Latest Transcript returns the newest finished recording's text. All act on `Engine.shared`, which is the app's engine. |
 | Siri | `HoldFnShortcuts`, `App/AppShortcuts.xcstrings` | "Record with HoldFn", "Stop recording in HoldFn"; „Aufnahme mit HoldFn starten", „Aufnahme in HoldFn beenden" (D8). The catalog puts a `de.lproj` in the app, so on a German iPhone the system draws its own words in German (search's Cancel, `ContentUnavailableView.search`); HoldFn's dates and times are fixed English patterns ("Fri, 9 Oct", "00:40"). |
-| Share extension | `Share/` | Copies each audio or video file AVFoundation can read into the App Group's `Inbox/`; the app imports it at its next launch or foreground. The recording's folder appears only once the `.m4a` is exported; a kill or a failed export leaves the Inbox file for the next open. |
+| Open in HoldFn | `Config/HoldFn-Info.plist`, `App/HoldFnApp.swift`, `Store.receive` | The audio document types put HoldFn in the share sheet's app row and in "Open in…". `onOpenURL` (SwiftUI also delivers a cold launch's URL there) hands the file to `Engine.open`; the next refresh copies it, with its security scope and through `NSFileCoordinator`, into `Library/Application Support/Inbox/` and imports it at once. The system's copy in `Documents/Inbox/` is removed once copied (one left there without an open is received at the next refresh); a file opened in place stays where it is. The recording's folder appears only once the `.m4a` is exported; a kill or a failed export leaves the inbox file for the next open. |
 | Finishing after a Live Activity Stop | `Engine`, `Finisher` | The stop submits the continued-processing task too; whether the system accepts it from the background is S-3b (`engine` log: "finishing task not accepted" or "running"). |
 
 **Call Lab** (§3.4, `App/CallLab.swift`, only with `CALL_LAB`): C-4 and
@@ -198,15 +201,17 @@ ASC_KEY_PATH=~/.appstoreconnect/private_keys/AuthKey_XXXXXXXXXX.p8 ASC_KEY_ID=XX
 ```
 
 The script archives the `HoldFn` scheme (Release, generic iOS device) into
-`dist/ios/`, checks the archive (bundle ids, matching versions and build
-numbers of the app and both extensions, the §8.1 Info.plist keys, the icon,
-the privacy manifests; on a signed archive the App Group) and exports it with
+`dist/ios/`, checks the archive (the two bundle ids and no other extension,
+matching versions and build numbers of the app and the widget extension, the
+§8.1 Info.plist keys with the document types, the icon, both privacy
+manifests) and exports it with
 `iOS/ExportOptions.plist` (`app-store-connect`, `destination` `upload`), which
 uploads it. It signs in with an App Store Connect API key from the environment
-only; `-allowProvisioningUpdates` lets automatic signing register the App IDs,
-the App Group and the profiles. The build number is a UTC timestamp (or
-`BUILD_NUMBER`); `MARKETING_VERSION` is the version testers see. The upload
-needs the App Store Connect app record for iOS first (D1).
+only; `-allowProvisioningUpdates` lets automatic signing create the profiles
+for the two App IDs. The build number is a UTC timestamp (or `BUILD_NUMBER`);
+`MARKETING_VERSION` is the version testers see. The upload needs the App Store
+Connect app record for iOS first (D1), and the first one waits for
+`design/holdfn-mark` to merge (D2).
 
 **`--lab`** sets `CALL_LAB_CONDITION=CALL_LAB`, which the app target adds to
 its compilation conditions, so the Call Lab (§3.4, Settings › About) is

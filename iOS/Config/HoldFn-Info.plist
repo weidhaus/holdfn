@@ -4,12 +4,34 @@
      These are the spec's (§8.1): the microphone; audio in the background, so a recording carries on with the
      iPhone locked; the Live Activity; the continued-processing task that finishes a transcript after Stop
      (BGContinuedProcessingTaskRequest wants a wildcard identifier); Files › On My iPhone › HoldFn; no encryption
-     beyond the system's. NSSpeechRecognitionUsageDescription only if S-1 shows SpeechTranscriber needs it. -->
+     beyond the system's. NSSpeechRecognitionUsageDescription only if S-1 shows SpeechTranscriber needs it.
+     The audio document types put HoldFn in the share sheet's app row and in "Open in…" for audio files (§6.5);
+     Alternate, so HoldFn is never the default app for them. -->
 <plist version="1.0">
 <dict>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>com.holdfn.HoldFn.finish.*</string>
+	</array>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Audio</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.audio</string>
+				<string>com.apple.m4a-audio</string>
+				<string>public.mpeg-4-audio</string>
+				<string>com.microsoft.waveform-audio</string>
+				<string>public.aiff-audio</string>
+				<string>public.mp3</string>
+			</array>
+		</dict>
 	</array>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
