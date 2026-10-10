@@ -2,7 +2,8 @@ import AVFoundation
 import SwiftUI
 
 /// Onboarding (§5.6), until the microphone has been asked for: the mark
-/// large once, then what HoldFn needs and the one rule about other people.
+/// large once, then what HoldFn needs and, with the consent step on
+/// (`Ask.isEnabled`), the one rule about other people.
 /// The Speech step waits for S-1: it is shown only if `SpeechTranscriber`
 /// turns out to need speech-recognition authorization.
 struct OnboardingView: View {
@@ -34,7 +35,10 @@ struct OnboardingView: View {
                 Section {
                     step("mic", "Microphone", permission == .denied ? "Not allowed" : "To record you.") { microphone }
                     step("arrow.down.circle", "\(language.english) speech model", modelDetail) { model }
-                    step("person.2", "Other people", "Recording other people? Use Conversation and ask first.") { EmptyView() }
+                    // Only with the consent step (§4).
+                    if Ask.isEnabled {
+                        step("person.2", "Other people", "Recording other people? Use Conversation and ask first.") { EmptyView() }
+                    }
                 }
 
                 Section {

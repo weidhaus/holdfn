@@ -17,6 +17,7 @@ enum SelfTest {
             do {
                 try metaKeys(checks)
                 try store(checks, base: dir.appending(path: "store"))
+                try consentOff(checks, root: dir.appending(path: "consent"))
                 try recovery(checks, root: dir.appending(path: "recover"))
                 try transcriptAndRules(checks)
                 summaryParsing(checks)
@@ -105,6 +106,21 @@ enum SelfTest {
         c.expect(Store.minutesLeft(free: Store.stopBelow + Store.bytesPerHour), nil, "an hour left: no warning")
         c.expect(Store.minutesLeft(free: Store.stopBelow + Store.bytesPerHour / 2), 30, "N = 60 × (free − 200 MB) ÷ 115 MB")
         c.expect(Store.minutesLeft(free: 100_000_000), 0, "never negative")
+    }
+
+    // MARK: Consent, switched off
+
+    /// `Ask.isEnabled` is false (§4): a conversation starts at the tap, and
+    /// the folder it starts has no consent in `meta.json`.
+    private static func consentOff(_ c: Checks, root: URL) throws {
+        print("\nConsent (§4), switched off")
+        c.expect(Engine.mayStart(.conversation, consent: nil), true, "a conversation starts without a consent record")
+        c.expect(Engine.mayStart(.note, consent: nil), true, "a note as before")
+        let dir = try Store.create(in: root, meta: Meta(started: .now, kind: .conversation, locale: "de-DE"))
+        let json = try JSONSerialization.jsonObject(with: Data(contentsOf: dir.appending(path: "meta.json"))) as? [String: Any]
+        c.expect(json?["kind"] as? String, "conversation", "meta.json: a conversation")
+        c.expect(json?.keys.contains("consent"), false, "meta.json has no consent record")
+        c.expect(Engine.fixture(.ready).recordings.first?.meta.consent, nil, "fixture conversations have none either")
     }
 
     // MARK: Recovery
