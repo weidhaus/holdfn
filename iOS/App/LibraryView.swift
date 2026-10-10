@@ -109,11 +109,12 @@ struct LibraryRow: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// "👥 11:05 · 24:40 · Deutsch": person.2 for conversations, a tray for imports.
+    /// "👥 11:05 · 24:40 · Deutsch": person.2 for conversations, a tray for
+    /// imports; the language once the transcript says which (§5.8).
     private var metadata: some View {
         var parts = [Format.time(recording.meta.started)]
         if recording.meta.ended != nil { parts.append(Format.duration(recording.duration)) }
-        parts.append(recording.language.name)
+        if recording.hasTranscript { parts.append(recording.language.name) }
         if recording.meta.recovered == true { parts.append("Recovered") }
         return HStack(spacing: Studio.Space.xs) {
             switch recording.kind {
@@ -143,9 +144,10 @@ struct LibraryRow: View {
                     Text("Starting…")
                 }
             case .saving: Text("Saving…")
-            case .waitingForModel: Text("Waiting for the \(recording.language.english) speech model")
+            case .waitingForModel: Text("Waiting for the speech model")
             case .waitingToTranscribe: Text("Waiting to transcribe")
             case .transcribing(let fraction): Text("Transcribing… \(Format.percent(fraction))").monospacedDigit()
+            case .separatingSpeakers: Text("Separating speakers…")
             case .summarising: Text("Summarising…")
             case .noSpeech: Text("No speech")
             case .transcribeFailed: Problem("Couldn't transcribe")
@@ -162,16 +164,15 @@ extension String {
     var nonEmpty: String? { isEmpty ? nil : self }
 }
 
-/// The capture bar (§5.1, §5.3): the language menu, the record button and
-/// Conversation, over the list, all glass, never glass-prominent. The thumb
-/// doesn't move: the Capture sheet's Stop takes the record button's place.
+/// The capture bar (§5.1, §5.3): the record button, centred, and
+/// Conversation, over the list, all glass, never glass-prominent. No language
+/// menu: Parakeet recognises the language (D13). The thumb doesn't move: the
+/// Capture sheet's Stop takes the record button's place.
 struct CaptureBar: View {
     @Environment(Engine.self) private var engine
     @Binding var sheet: Sheet?
     @Binding var holding: Bool
     let open: (Recording.ID) -> Void
-    /// Settings' language: changing it here changes the default too.
-    @AppStorage(Prefs.language) private var language = Language.preferred
 
     var body: some View {
         VStack(spacing: Studio.Space.s) {
@@ -187,37 +188,23 @@ struct CaptureBar: View {
 
     private var bar: some View {
         HStack {
-            Menu {
-                Picker("Language", selection: $language) {
-                    ForEach(Language.allCases) { Text($0.name).tag($0) }
-                }
-            } label: {
-                // As Conversation: without room, the chevrons drop, then the name shortens.
-                ViewThatFits(in: .horizontal) {
-                    Label(language.name, systemImage: "chevron.up.chevron.down").labelStyle(TrailingIcon())
-                    Text(language.name)
-                    Text(language.locale.language.languageCode?.identifier.uppercased() ?? language.name)
-                }
-                .lineLimit(1)
-            }
-            .buttonStyle(.glass)
-            .accessibilityLabel("Language, \(language.name)")
-            .frame(maxWidth: .infinity, alignment: .leading)
+            // Balances Conversation, so the record button stays centred.
+            Spacer().frame(maxWidth: .infinity)
 
             RecordButton(isRecording: holding && engine.capture?.isLive == true) {
                 holding = true
-                Task { await engine.record(.note, language: language) }
+                Task { await engine.record(.note) }
             } release: { held in
                 holding = false
                 // Released sooner, it was a tap: the recording goes on and the sheet opens.
                 if held >= 0.4, let id = engine.stop() { open(id) }
             } tap: {
-                Task { await engine.record(.note, language: language) }
+                Task { await engine.record(.note) }
             }
 
             Button {
                 // The consent sheet first (§4), while it is on.
-                if Ask.isEnabled { sheet = .consent } else { Task { await engine.record(.conversation, language: language) } }
+                if Ask.isEnabled { sheet = .consent } else { Task { await engine.record(.conversation) } }
             } label: {
                 // A 402 pt iPhone leaves each side about 140 pt beside the centred
                 // button: without room, the symbol drops first, then the word.
@@ -309,16 +296,6 @@ private struct HoldPanel: View {
         .padding(Studio.Space.l)
         .frame(maxWidth: .infinity, alignment: .leading)
         .glassEffect(.regular, in: .rect(cornerRadius: 24))
-    }
-}
-
-/// The title, then the symbol: "Deutsch ⌃⌄", as a menu's value reads.
-private struct TrailingIcon: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: Studio.Space.xs) {
-            configuration.title
-            configuration.icon.imageScale(.small)
-        }
     }
 }
 

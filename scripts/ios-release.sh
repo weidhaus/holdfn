@@ -43,7 +43,7 @@ if [[ $LAB == 1 ]]; then ARCHIVE_CMD+=(CALL_LAB_CONDITION=CALL_LAB); else ARCHIV
 # What App Store Connect would reject after a long upload, and what the spec
 # needs (§8.1): an extension whose version differs from the app's, a missing
 # export-compliance key, Info.plist key, icon or privacy manifest, an icon with
-# alpha, a simulator build. The icon is Branding/HoldFn.icon, compiled by
+# alpha, a simulator build; network code of HoldFn's own, FluidAudio in the widget extension. The icon is Branding/HoldFn.icon, compiled by
 # actool into Assets.car: the layered stack iOS 26 draws with Liquid Glass and
 # flattened 1024 px images for the App Store, which must be opaque.
 check_archive() {
@@ -79,6 +79,14 @@ check_archive() {
     # A Swift literal of 15 bytes or less can live inside the code, so also a longer one.
     if [[ $LAB == 0 ]] && strings "$app/HoldFn" | grep -qE "Call Lab|Share Log and Audio"; then
         echo "✗ the Call Lab is in a build without --lab" >&2; fail=1
+    fi
+    # FluidAudio's model download is the only network code (§7, acceptance 3 and 13), and the
+    # widget extension doesn't carry FluidAudio (§8.1).
+    if grep -rq URLSession iOS; then
+        echo "✗ URLSession in iOS/: HoldFn's own code makes no requests" >&2; fail=1
+    fi
+    if strings "$widgets/HoldFnWidgets" | grep -q FluidAudio; then
+        echo "✗ the widget extension links FluidAudio" >&2; fail=1
     fi
     # App Store Connect rejects intent and shortcut metadata that says "Siri" (ITMS-90626).
     if grep -rqi siri "$app/Metadata.appintents" "$widgets/Metadata.appintents" 2>/dev/null; then

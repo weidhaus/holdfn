@@ -68,8 +68,9 @@ struct CaptureView: View {
                 } header: {
                     Text("Live text")
                 } footer: {
+                    // Apple's, in Settings' language; the transcript is Parakeet's, in whatever was spoken (§5.3).
                     if !c.noLivePreview {
-                        Text("A preview. The transcript is made from the recording when you stop.")
+                        Text("A preview in \(c.language.name). The transcript is made from the recording when you stop.")
                             .foregroundStyle(Studio.textSecondary)
                     }
                 }
@@ -77,7 +78,8 @@ struct CaptureView: View {
         }
     }
 
-    /// The state, the time, the bars, the language and input, centred.
+    /// The state, the time, the bars and the input, centred. No language: it
+    /// isn't known until the transcript (D13).
     @ViewBuilder private func hero(_ c: Engine.Capture) -> some View {
         VStack(spacing: Studio.Space.s) {
             switch c.phase {
@@ -108,8 +110,8 @@ struct CaptureView: View {
             case .micDenied:
                 EmptyView()
             }
-            if case .cantStart = c.phase {} else {
-                Text([c.language.name, c.input].filter { !$0.isEmpty }.joined(separator: " · "))
+            if case .cantStart = c.phase {} else if !c.input.isEmpty {
+                Text(c.input)
                     .font(.subheadline)
                     .foregroundStyle(Studio.textSecondary)
             }

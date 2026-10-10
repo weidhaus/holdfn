@@ -20,6 +20,7 @@ enum SelfTest {
                 consent(checks)
                 try recovery(checks, root: dir.appending(path: "recover"))
                 try transcriptAndRules(checks)
+                parakeet(checks)
                 summaryParsing(checks)
                 await summarizer(checks)
                 try await audio(checks, dir: dir.appending(path: "audio"))
@@ -190,10 +191,14 @@ enum SelfTest {
         c.expect(Store.preview(of: Transcript(engine: "", model: "", created_at: "", segments: [.init(speaker: "", start_ms: 0, end_ms: 0, text: String(repeating: "a", count: 400))])).count,
                  160, "the Library's preview is about two lines")
 
-        c.expect(Engine.liveIsTranscript(reason: .user, wentBackground: false, previewFailed: false), true, "a foreground take: the live text is the transcript")
-        c.expect(Engine.liveIsTranscript(reason: .call, wentBackground: false, previewFailed: false), false, "not after an interruption")
-        c.expect(Engine.liveIsTranscript(reason: .user, wentBackground: true, previewFailed: false), false, "not after the background")
-        c.expect(Engine.liveIsTranscript(reason: .user, wentBackground: false, previewFailed: true), false, "not without a live preview throughout")
+        func live(_ reason: StopReason = .user, background: Bool = false, failed: Bool = false, parakeet: Bool = false) -> Bool {
+            Engine.liveIsTranscript(reason: reason, wentBackground: background, previewFailed: failed, parakeetDownloaded: parakeet)
+        }
+        c.expect(live(), true, "before Parakeet, a foreground take: the live text is the transcript")
+        c.expect(live(.call), false, "not after an interruption")
+        c.expect(live(background: true), false, "not after the background")
+        c.expect(live(failed: true), false, "not without a live preview throughout")
+        c.expect(live(parakeet: true), false, "with Parakeet downloaded, Parakeet writes it")
         c.expect([LivePreview.spaced("Welt", after: "Hallo"), LivePreview.spaced(" Welt", after: "Hallo"), LivePreview.spaced("Hallo", after: "")],
                  [" Welt", " Welt", "Hallo"], "live words never run together")
 
@@ -209,6 +214,63 @@ enum SelfTest {
         r.preview = ""
         c.expect(r.wantsSummary(automatically: true, requested: true), false, "no speech, nothing to summarise")
         c.expect(Ask.default(for: .german), .sie, "the consent wording follows the language")
+    }
+
+    // MARK: Parakeet
+
+    /// §8.2's engine rules, the language, words into lines and lines into
+    /// speakers: the pure parts, as the models don't run here reliably.
+    private static func parakeet(_ c: Checks) {
+        print("\nParakeet, language, speakers (§8.2)")
+        func route(again: Bool = false, parakeet: Bool, apple: SpeechModel.Status?) -> Engine.Route? {
+            Engine.route(again: again, language: .german, parakeet: parakeet, apple: apple)
+        }
+        c.expect(route(parakeet: true, apple: .downloaded), .parakeet, "Parakeet downloaded: Parakeet")
+        c.expect(route(parakeet: true, apple: nil), .parakeet, "also without Apple's model")
+        c.expect(route(again: true, parakeet: true, apple: .downloaded), .apple(.german), "Transcribe Again in a language: Apple's, in it")
+        c.expect(route(again: true, parakeet: true, apple: .notDownloaded), nil, "which waits for its model")
+        c.expect(route(parakeet: false, apple: .downloaded), .apple(.german), "before Parakeet: Apple's")
+        c.expect(route(parakeet: false, apple: .notDownloaded), nil, "neither: wait for the speech model")
+        c.expect(route(parakeet: false, apple: .unavailable), nil, "no SpeechTranscriber (the Simulator): wait for Parakeet")
+
+        func may(automatically: Bool, satisfied: Bool = true, expensive: Bool = false, constrained: Bool = false) -> Bool {
+            Engine.mayDownload(automatically: automatically, satisfied: satisfied, expensive: expensive, constrained: constrained)
+        }
+        c.expect(may(automatically: true), true, "the speech model downloads by itself on Wi-Fi (D17)")
+        c.expect(may(automatically: true, expensive: true), false, "not on cellular or a hotspot")
+        c.expect(may(automatically: true, constrained: true), false, "not in Low Data Mode")
+        c.expect(may(automatically: true, expensive: true, constrained: true), false, "nor both")
+        c.expect(may(automatically: true, satisfied: false), false, "not offline")
+        c.expect([may(automatically: false), may(automatically: false, expensive: true), may(automatically: false, constrained: true),
+                  may(automatically: false, expensive: true, constrained: true)], [true, true, true, true],
+                 "Download, tapped: on any network")
+
+        c.expect(Language.recognised(in: "Ich muss morgen noch das Angebot fertig machen und die Beispiele an Lena schicken."),
+                 .german, "a German transcript is German")
+        c.expect(Language.recognised(in: "Pick up the parcel before seven, and call the bakery about Sunday."),
+                 .english, "an English one English")
+        c.expect(Language.recognised(in: ""), nil, "no text, no language")
+
+        func words(_ list: [(String, Double)]) -> [Parakeet.Word] { list.map { .init(text: $0.0, start: $0.1, end: $0.1 + 0.3) } }
+        let lines = Parakeet.segments(from: words([("Hallo", 0), ("zusammen.", 0.4), ("Wie", 1), ("geht's", 1.4), ("weiter", 3)]))
+        c.expect(lines.map(\.text), ["Hallo zusammen.", "Wie geht's", "weiter"], "a line ends at a sentence end and before a pause over 1 s")
+        c.expect(lines.map(\.start_ms), [0, 1000, 3000], "with its first word's time")
+        c.expect(Parakeet.segments(from: words((0 ..< 61).map { ("w", Double($0) * 0.4) })).map { $0.text.split(separator: " ").count },
+                 [60, 1], "and at 60 words")
+        c.expect(Parakeet.segments(from: words([("am", 0), ("14.", 0.4), ("November", 0.8), ("geplant.", 1.2)])).map(\.text),
+                 ["am 14. November geplant."], "a number's full stop is an ordinal, not a sentence end")
+
+        let segments = [(0, 4_000), (4_500, 9_000), (9_500, 12_000), (30_000, 31_000), (13_000, 14_000)].map {
+            Transcript.Segment(speaker: "", start_ms: $0.0, end_ms: $0.1, text: "x")
+        }
+        let turns = [Parakeet.Turn(speaker: "S7", start: 0, end: 5), .init(speaker: "S2", start: 5, end: 12.5)]
+        c.expect(Parakeet.label(segments, turns: turns).map(\.speaker), ["Speaker 1", "Speaker 2", "Speaker 2", "", "Speaker 2"],
+                 "the speaker overlapping most, numbered by first appearance; the nearest within 2 s; none further")
+        c.expect(Parakeet.label(segments, turns: [.init(speaker: "S1", start: 0, end: 40)]).map(\.speaker), Array(repeating: "", count: 5),
+                 "one speaker found: no labels")
+        let talk = Transcript(engine: "", model: "", created_at: "", segments: Parakeet.label(segments, turns: turns))
+        c.expect(talk.plainText.split(separator: "\n").map(String.init), ["Speaker 1: x", "Speaker 2: x", "x", "x", "Speaker 2: x"],
+                 "Copy, Share and the summary carry Speaker N: where the speaker changes")
     }
 
     // MARK: Summary
@@ -417,8 +479,8 @@ enum SelfTest {
             return (engine, engine.recordings.first)
         }
         let expected: [(Fixture, Engine.Status)] = [
-            (.saving, .saving), (.waitingForModel, .waitingForModel), (.waitingToTranscribe, .waitingToTranscribe),
-            (.transcribing, .transcribing(0.4)), (.summarising, .summarising(.condensing(part: 2, of: 4))),
+            (.saving, .saving), (.waitingForModel, .waitingForModel), (.waitingForWiFi, .waitingForModel), (.waitingToTranscribe, .waitingToTranscribe),
+            (.transcribing, .transcribing(0.4)), (.separatingSpeakers, .separatingSpeakers), (.summarising, .summarising(.condensing(part: 2, of: 4))),
             (.ready, .ready), (.noSpeech, .noSpeech), (.transcribeFailed, .transcribeFailed("The audio file couldn't be read.")),
             (.recording, .recording),
         ]
@@ -427,7 +489,8 @@ enum SelfTest {
             c.expect(recording.map(engine.status), status, "\(fixture.rawValue)")
         }
         var (engine, recording) = newest(.noAI)
-        c.expect(recording.map(engine.summaryStatus), .unavailable("Apple Intelligence is off. Turn it on in Settings › Apple Intelligence & Siri."), "noAI")
+        c.expect(recording.map(engine.summaryStatus), .unavailable(AppleSummaryEngine.notEnabled), "noAI")
+        c.expect(AppleSummaryEngine.notEnabled.contains("Siri (or Press Side Button for Siri) is on"), true, "naming the Siri checks (D16)")
         (engine, recording) = newest(.summaryFailed)
         c.expect(recording.map(engine.summaryStatus), .failed("Apple Intelligence declined to summarise this transcript."), "summaryFailed")
         (engine, recording) = newest(.recovered)
@@ -436,6 +499,13 @@ enum SelfTest {
         c.expect(engine.deleted.count, 1, "recentlyDeleted")
         (engine, recording) = newest(.ready)
         c.expect(recording?.summary?.parts, 2, "ready: the summary in 2 parts")
+        let ready = recording.flatMap { try? Transcript.read(from: $0.dir) }
+        c.expect([ready?.engine ?? "", Set(ready?.segments.map(\.speaker) ?? []).sorted().joined(separator: ",")],
+                 [Parakeet.engineName, "Speaker 1,Speaker 2"], "ready: Parakeet's, Speaker 1 and Speaker 2")
+        (engine, _) = newest(.waitingForModel)
+        c.expect(engine.parakeet, .downloading(0.4), "waitingForModel: Parakeet downloading")
+        (engine, _) = newest(.waitingForWiFi)
+        c.expect([engine.parakeet == .notDownloaded, engine.waitsForWiFi], [true, true], "waitingForWiFi: not downloaded, waiting for Wi-Fi")
         (engine, _) = newest(.library)
         c.expect(engine.recordings.count, 5, "library")
         c.expect(Engine.fixture(.empty).recordings.isEmpty, true, "empty")

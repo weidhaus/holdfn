@@ -18,7 +18,8 @@ extension Language: AppEnum {
     static let caseDisplayRepresentations: [Language: DisplayRepresentation] = [.german: "Deutsch", .english: "English"]
 }
 
-/// Start Recording (§6.4): a note in the given language, else Settings'.
+/// Start Recording (§6.4): a note; the language, if given, is the live
+/// preview's and Apple's fallback's (§5.5), else Settings'.
 struct StartRecordingIntent: AudioRecordingIntent, LiveActivityIntent {
     static let title: LocalizedStringResource = "Start Recording"
     static var description: IntentDescription { "Starts a HoldFn recording. Stop it from the Live Activity or the control." }
