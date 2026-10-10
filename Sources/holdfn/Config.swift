@@ -75,8 +75,10 @@ enum Config {
     /// A whole address rather than a port, because the useful case is not a
     /// moved port — it is a Mac Studio under the desk doing the work for a
     /// laptop. Worth saying out loud: pointing this somewhere else sends the
-    /// dictation to that machine. It stays off the internet, but "on this
-    /// Mac" becomes "on that one".
+    /// recording to that machine. Whether it stays off the internet is the
+    /// user's own network's business, not something holdfn can promise — "on
+    /// this Mac" becomes "on that one", and `OMLX.address` supplies https for
+    /// anything that is not loopback because of it.
     static func omlxHost() -> URL? {
         guard let typed = string("omlx_host") else { return nil }
         return OMLX.address(typed)
