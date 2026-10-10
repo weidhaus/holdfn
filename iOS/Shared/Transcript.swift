@@ -2,7 +2,8 @@ import Foundation
 
 /// Meetfacts' canonical transcript (`Transcription/Transcript.swift`), copied:
 /// the property names are the JSON schema, so Meetfacts reads HoldFn's folders
-/// as they are (§7). The speaker is empty in v1: one mixed track, no diarization.
+/// as they are (§7). The speaker is "Speaker 1", "Speaker 2" in a conversation
+/// Parakeet transcribed (D15), else empty.
 struct Transcript: Codable, Sendable {
     struct Segment: Codable, Hashable, Sendable {
         var speaker: String
@@ -43,8 +44,17 @@ struct Transcript: Codable, Sendable {
         return lines.joined(separator: "\n")
     }
 
-    /// The text alone, for Copy, Share and the summary.
-    var plainText: String { segments.map(\.text).joined(separator: "\n") }
+    /// The text, for Copy, Share and the summary: a line per segment,
+    /// "Speaker 1: " where the speaker changes (§5.4).
+    var plainText: String {
+        var lines: [String] = []
+        var speaker = ""
+        for segment in segments {
+            lines.append(segment.speaker.isEmpty || segment.speaker == speaker ? segment.text : "\(segment.speaker): \(segment.text)")
+            speaker = segment.speaker
+        }
+        return lines.joined(separator: "\n")
+    }
 
     static func clock(_ ms: Int) -> String {
         let total = ms / 1000

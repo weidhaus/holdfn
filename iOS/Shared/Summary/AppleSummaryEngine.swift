@@ -13,6 +13,11 @@ struct AppleSummaryEngine: SummaryEngine {
 
     private var model: SystemLanguageModel { SystemLanguageModel(guardrails: .permissiveContentTransformations) }
 
+    /// At every refresh: what iOS reports, as it reports it (D16).
+    static func logAvailability() {
+        summaryLog.info("availability: \(String(describing: SystemLanguageModel.default.availability), privacy: .public)")
+    }
+
     /// Why it can't summarise in `language`, in §5.7's words; nil when it can.
     static func unavailableReason(for language: Language) -> String? {
         let model = SystemLanguageModel.default
@@ -20,7 +25,9 @@ struct AppleSummaryEngine: SummaryEngine {
         case .available:
             return model.supportsLocale(language.locale) ? nil : SummaryError.language.errorDescription
         case .unavailable(.appleIntelligenceNotEnabled):
-            return "Apple Intelligence is off. Turn it on in Settings › Apple Intelligence & Siri."
+            // Not only the switch (D16): iOS also says this when Siri is off or
+            // speaks another language than the iPhone.
+            return notEnabled
         case .unavailable(.deviceNotEligible):
             return "This iPhone can't run Apple Intelligence."
         case .unavailable(.modelNotReady):
@@ -29,6 +36,8 @@ struct AppleSummaryEngine: SummaryEngine {
             return "Apple Intelligence isn't available right now."
         }
     }
+
+    static let notEnabled = "iOS reports Apple Intelligence as unavailable to apps. Check that Apple Intelligence is on, that Siri (or Press Side Button for Siri) is on, and that Siri's language is the same as the iPhone's."
 
     func budget(_ language: Language) async -> Int {
         let fixed = await tokens(SummaryPrompt.instructions(language) + SummaryPrompt.build(transcript: ""))

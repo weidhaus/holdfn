@@ -1,7 +1,9 @@
 import Foundation
+import NaturalLanguage
 
-/// A recording's language. Apple's transcriber takes one locale per recording,
-/// so the user picks it (§1, §5.5); the UI itself is English (D8).
+/// A recording's language: the one Parakeet's transcript is in (D13), or the
+/// one Apple's transcriber was given (the live preview's, §5.5). The UI itself
+/// is English (D8).
 enum Language: String, CaseIterable, Codable, Hashable, Identifiable, Sendable {
     case german = "de-DE"
     case english = "en-US"
@@ -17,11 +19,17 @@ enum Language: String, CaseIterable, Codable, Hashable, Identifiable, Sendable {
         }
     }
 
-    /// In the UI's English sentences: "Waiting for the German speech model".
-    var english: String {
-        switch self {
-        case .german: "German"
-        case .english: "English"
+    /// Parakeet names no language (§8.2), so the transcript's text decides,
+    /// between the two HoldFn has; nil when there is no text to tell.
+    /// ponytail: two languages; a French recording counts as the nearer one. Add cases for a third.
+    static func recognised(in text: String) -> Language? {
+        let recognizer = NLLanguageRecognizer()
+        recognizer.languageConstraints = [.german, .english]
+        recognizer.processString(text)
+        switch recognizer.dominantLanguage {
+        case .german?: return .german
+        case .english?: return .english
+        default: return nil
         }
     }
 
