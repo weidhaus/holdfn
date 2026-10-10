@@ -161,7 +161,7 @@ enum Launch {
         switch screen {
         // With the consent step off (`Ask.isEnabled`), the conversation fixture
         // shows the Capture sheet, as the Conversation button does.
-        case .consent: Ask.isEnabled || fixture != .recording ? .consent : nil
+        case .consent: (Ask.isEnabled || fixture != .recording) ? .consent : nil
         case .settings, .lab: .settings
         case .recording, .hold, nil: nil
         }

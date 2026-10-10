@@ -17,7 +17,7 @@ enum SelfTest {
             do {
                 try metaKeys(checks)
                 try store(checks, base: dir.appending(path: "store"))
-                try consentOff(checks, root: dir.appending(path: "consent"))
+                consent(checks)
                 try recovery(checks, root: dir.appending(path: "recover"))
                 try transcriptAndRules(checks)
                 summaryParsing(checks)
@@ -108,19 +108,16 @@ enum SelfTest {
         c.expect(Store.minutesLeft(free: 100_000_000), 0, "never negative")
     }
 
-    // MARK: Consent, switched off
+    // MARK: Consent
 
-    /// `Ask.isEnabled` is false (§4): a conversation starts at the tap, and
-    /// the folder it starts has no consent in `meta.json`.
-    private static func consentOff(_ c: Checks, root: URL) throws {
-        print("\nConsent (§4), switched off")
-        c.expect(Engine.mayStart(.conversation, consent: nil), true, "a conversation starts without a consent record")
+    /// §4's rule follows `Ask.isEnabled`: on, a conversation needs Everyone
+    /// Agreed's record; off (the owner's choice, 2026-10-10), it starts at the tap.
+    private static func consent(_ c: Checks) {
+        print("\nConsent (§4), \(Ask.isEnabled ? "on" : "switched off")")
+        c.expect(Engine.mayStart(.conversation, consent: nil), !Ask.isEnabled, "a conversation without a consent record starts only with the step off")
         c.expect(Engine.mayStart(.note, consent: nil), true, "a note as before")
-        let dir = try Store.create(in: root, meta: Meta(started: .now, kind: .conversation, locale: "de-DE"))
-        let json = try JSONSerialization.jsonObject(with: Data(contentsOf: dir.appending(path: "meta.json"))) as? [String: Any]
-        c.expect(json?["kind"] as? String, "conversation", "meta.json: a conversation")
-        c.expect(json?.keys.contains("consent"), false, "meta.json has no consent record")
-        c.expect(Engine.fixture(.ready).recordings.first?.meta.consent, nil, "fixture conversations have none either")
+        let convs = Engine.fixture(.ready).recordings.filter { $0.meta.kind == .conversation }
+        c.expect(!convs.isEmpty && convs.allSatisfy { ($0.meta.consent != nil) == Ask.isEnabled }, true, "fixture conversations carry consent only with the step on")
     }
 
     // MARK: Recovery

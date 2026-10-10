@@ -122,7 +122,7 @@ struct GetLatestTranscriptIntent: AppIntent {
 }
 
 /// Siri's phrases (§6.4), in German too (D8): AppShortcuts.xcstrings.
-/// Conversations have none: they need the consent sheet.
+/// Conversations have none: they need the consent sheet (while `Ask.isEnabled`).
 struct HoldFnShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: StartRecordingIntent(), phrases: [
