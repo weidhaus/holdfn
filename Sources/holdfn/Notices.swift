@@ -5,7 +5,8 @@ import Foundation
 /// Apache-2.0 and CC-BY-4.0 both require attribution to reach the user, not
 /// merely to sit in a repository — so this is reachable from the app, not just
 /// from GitHub. Apache-2.0 also requires stating whether a component was
-/// modified; none are, and it says so.
+/// modified; none are, and it says so. fastcluster's BSD licence asks for its
+/// notice in full.
 ///
 /// The models are downloaded at runtime rather than redistributed, which
 /// removes most redistribution obligations but not the attribution.
@@ -29,7 +30,48 @@ enum Notices {
         reproduced in full at the links given.
 
         FluidAudio — Apache License 2.0
+          Fluid Inference.
           https://github.com/FluidInference/FluidAudio
+          https://www.apache.org/licenses/LICENSE-2.0
+
+        VBx — Apache License 2.0
+          Copyright 2021–2024 BUT Speech@FIT. Compiled into FluidAudio.
+          https://github.com/BUTSpeechFIT/VBx
+          https://www.apache.org/licenses/LICENSE-2.0
+
+        fastcluster — BSD 2-Clause License
+          Compiled into FluidAudio.
+
+          Copyright:
+            * Until package version 1.1.23: © 2011 Daniel Müllner
+              <https://danifold.net>
+            * All changes from version 1.1.24 on: © Google Inc.
+              <https://www.google.com>
+          All rights reserved.
+
+          Redistribution and use in source and binary forms, with or without
+          modification, are permitted provided that the following conditions
+          are met:
+
+            * Redistributions of source code must retain the above copyright
+              notice, this list of conditions and the following disclaimer.
+            * Redistributions in binary form must reproduce the above
+              copyright notice, this list of conditions and the following
+              disclaimer in the documentation and/or other materials provided
+              with the distribution.
+
+          THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+          "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+          LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+          FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+          COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+          INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
+          BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+          LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+          CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+          LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
+          ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+          POSSIBILITY OF SUCH DAMAGE.
 
         Sparkle — MIT License
           Copyright © 2006-2013 Andy Matuschak, © 2009-2013 Elgato Systems
@@ -60,6 +102,7 @@ enum Notices {
         Parakeet TDT 0.6B v3 (Core ML) — CC BY 4.0
           NVIDIA, converted to Core ML by Fluid Inference.
           https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml
+          https://creativecommons.org/licenses/by/4.0/
 
         Whisper (Core ML) — MIT License
           OpenAI, converted to Core ML by Argmax.
