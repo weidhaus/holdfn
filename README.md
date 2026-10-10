@@ -327,3 +327,4 @@ what CC-BY-4.0 obliges us to credit — are in [MODELS.md](MODELS.md).
 Brand assets and rules are in [Branding/](Branding/brand.md).
 
 <!-- WEI-345 CI trigger test: verifying Actions fires after re-enabling the check.yml workflow. Safe to delete this line/branch after verification. -->
+retest 1791645010
