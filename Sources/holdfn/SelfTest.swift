@@ -121,6 +121,7 @@ struct SelfTest: ParsableCommand {
             ("parakeetInput", parakeetInput),
             ("installerOutput", installerOutput),
             ("signing", signing),
+            ("appleSiliconOnly", appleSiliconOnly),
             ("loginItemPlist", loginItemPlist),
             ("updaterRelaunchOwnership", updaterRelaunchOwnership),
             ("licence", licenceGate),
@@ -1260,6 +1261,25 @@ struct SelfTest: ParsableCommand {
         c.expect(pick([], old, dates), "refused", "an override that is not in the keychain is an error, not a fallback")
         c.expect(pick([], nil, dates), "fallback",
                  "none of ours (other teams, Apple Development, invalid) falls back to the dev certificate or ad-hoc")
+    }
+
+    /// The gate that refuses a bundle with an Intel slice. This binary is
+    /// built arm64 alone; /bin/ls, like every system binary, is not.
+    private func appleSiliconOnly(_ c: Checks) throws {
+        print("\nInstall.nonArm64Binaries")
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("holdfn-arch-\(UUID().uuidString)")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        try Data("not a binary".utf8).write(to: dir.appendingPathComponent("notes.txt"))
+        c.expect(Install.nonArm64Binaries(in: dir).count, 1, "no binary at all is not a pass")
+        let own = Bundle.main.executablePath ?? CommandLine.arguments[0]
+        try fm.copyItem(atPath: own, toPath: dir.appendingPathComponent("holdfn").path)
+        c.expect(Install.nonArm64Binaries(in: dir), [], "arm64 alone passes, text is skipped")
+        try fm.copyItem(atPath: "/bin/ls", toPath: dir.appendingPathComponent("ls").path)
+        c.expect(
+            Install.nonArm64Binaries(in: dir).map { $0.contains("/ls: ") }, [true],
+            "a binary that is not arm64 alone is caught")
     }
 
     // MARK: -
