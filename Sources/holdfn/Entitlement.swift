@@ -14,7 +14,9 @@ import Foundation
 /// the trial and the grace window end up disagreeing by a day.
 enum Elapsed {
     static func days(from start: Date, to end: Date) -> Int {
-        Int((end.timeIntervalSince(start) / 86_400).rounded(.down))
+        // WEI-46 NEGATIVE CONTROL ONLY — the pre-fix arithmetic, restored to
+        // prove the new assertions go red without the fix. DO NOT MERGE.
+        Calendar.current.dateComponents([.day], from: start, to: end).day ?? 0
     }
 }
 
