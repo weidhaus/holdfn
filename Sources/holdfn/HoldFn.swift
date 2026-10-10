@@ -208,6 +208,10 @@ struct Run: ParsableCommand {
                 MainActor.assumeIsolated { done(key) }
             }
         }
+        // The tap delivers on the main queue (see HotkeyMonitor.handle).
+        monitor.onLock = { [weak menuBar] in
+            MainActor.assumeIsolated { menuBar?.setHandsFree() }
+        }
 
         menuBar.onModelChange = { [weak menuBar] model in
             Task.detached {
