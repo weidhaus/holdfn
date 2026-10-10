@@ -1,9 +1,9 @@
-// swift-tools-version:6.0
+// swift-tools-version:6.2
 import PackageDescription
 
 let package = Package(
-    name: "parrot",
-    platforms: [.macOS(.v14)],
+    name: "holdfn",
+    platforms: [.macOS(.v26)],
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.3.0"),
         .package(url: "https://github.com/argmaxinc/WhisperKit.git", from: "0.9.0"),
@@ -12,7 +12,7 @@ let package = Package(
     ],
     targets: [
         .executableTarget(
-            name: "parrot",
+            name: "holdfn",
             dependencies: [
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
                 .product(name: "WhisperKit", package: "WhisperKit"),
@@ -26,14 +26,14 @@ let package = Package(
             swiftSettings: [.swiftLanguageMode(.v6)],
             linkerSettings: [
                 // Embed Info.plist into the binary so TCC can attribute the
-                // accessibility + microphone permissions to parrot itself
+                // accessibility + microphone permissions to holdfn itself
                 // (stable bundle-id identity) when it runs as a LaunchAgent —
                 // there is no .app bundle to carry a plist.
                 .unsafeFlags([
                     "-Xlinker", "-sectcreate",
                     "-Xlinker", "__TEXT",
                     "-Xlinker", "__info_plist",
-                    "-Xlinker", "Sources/parrot/Info.plist",
+                    "-Xlinker", "Sources/holdfn/Info.plist",
                 ]),
             ]
         ),

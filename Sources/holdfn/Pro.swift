@@ -1,0 +1,56 @@
+import Foundation
+
+/// What Pro adds to HoldFn.
+///
+/// One list, used by the licence pane to say what is being offered and by
+/// each feature to ask whether it may run. Free dictates; Pro does it without
+/// you tidying up afterwards — every entry here is work HoldFn does *to* a
+/// take, or a way of starting one that does not need a finger held down.
+///
+/// Deliberately not on the list: the transcription models. They are other
+/// people's work, downloaded from Hugging Face at runtime, and making the
+/// free tier worse at the one job it has is not a gate — it is a defect with
+/// a price attached.
+enum ProFeature: String, CaseIterable, Identifiable {
+    case vocabulary
+    case fillerRemoval
+    case stopPhrase
+    case livePreview
+    case stickyHold
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .vocabulary: return "Vocabulary"
+        case .fillerRemoval: return "Filler removal"
+        case .stopPhrase: return "Spoken stop phrase"
+        case .livePreview: return "Live preview"
+        case .stickyHold: return "Sticky hold"
+        }
+    }
+
+    var blurb: String {
+        switch self {
+        case .vocabulary:
+            return "Your names, jargon and spellings, corrected in every take."
+        case .fillerRemoval:
+            return "The ums and likes, dropped before the text lands."
+        case .stopPhrase:
+            return "Finish a take by saying so, with no hand on the keyboard."
+        case .livePreview:
+            return "See the words appear while you are still speaking."
+        case .stickyHold:
+            return "Latch the key with a second one, and dictate without holding anything."
+        }
+    }
+}
+
+extension LicenceStore {
+    /// Whether Pro features may run at all.
+    ///
+    /// Every feature shares one gate on purpose. A per-feature entitlement is
+    /// a licence format change and a support burden, for a distinction nobody
+    /// buying a $19 app is asking for.
+    static var allowsPro: Bool { entitlement().allowsPro }
+}

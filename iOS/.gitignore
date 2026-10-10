@@ -1,0 +1,5 @@
+# The root .gitignore drops *.xcodeproj and *.xcworkspace (SwiftPM makes them
+# for the Mac package); this project is the iPhone app's own, so it is kept.
+!HoldFn.xcodeproj
+!HoldFn.xcodeproj/project.xcworkspace
+xcuserdata/

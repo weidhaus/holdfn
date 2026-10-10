@@ -1,0 +1,95 @@
+import ArgumentParser
+import Foundation
+
+/// Build a distributable .app, without installing anything.
+///
+/// The same wrapper the installer makes — same Info.plist, same generated
+/// icon, same identifier-pinned designated requirement — put somewhere of your
+/// choosing and signed with whatever identity you name. A release artifact has
+/// to be the bundle the daemon actually runs; rebuilding an approximation of
+/// it in a shell script is how the two quietly drift apart.
+struct BundleCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "bundle",
+        abstract: "Build a signed holdfn.app for distribution."
+    )
+
+    @Option(name: .long, help: "Directory to write holdfn.app into.")
+    var output: String
+
+    @Option(
+        name: .long,
+        help: "Signing identity. Defaults to the local development certificate.")
+    var identity: String?
+
+    func run() throws {
+        let installer = Install()
+        let (identity, name) = try self.identity.map { ($0, $0) } ?? installer.defaultSigningIdentity()
+
+        // A release build shipped with placeholder Polar ids takes a
+        // customer's money and then refuses their licence key. Debug builds
+        // are for local development, where placeholders are expected, so the
+        // gate only applies once `#if DEBUG` is compiled out — the same
+        // signal `swift build -c release` already leaves in the binary.
+        #if !DEBUG
+            if !PolarConfig.isConfigured {
+                let unset = PolarConfig.unconfiguredIdentifierNames.joined(separator: ", ")
+                FileHandle.standardError.write(
+                    Data(
+                        "✗ refusing to bundle a release build: PolarConfig.isConfigured is false\n"
+                            .utf8))
+                FileHandle.standardError.write(Data("  still a placeholder: \(unset)\n".utf8))
+                throw ExitCode(1)
+            }
+
+            // Ad-hoc ("-") and self-signed identities produce a bundle that
+            // cannot be notarized, and Gatekeeper refuses an un-notarized app
+            // on a customer's Mac. Signing anyway and printing a warning makes
+            // exit 0 mean "built", not "shippable", which is the same trap the
+            // placeholder check above closes. Same predicate the signer uses to
+            // decide on a timestamp: only a real Developer ID gets one.
+            if !Install.usesTimestamp(identity: identity) {
+                FileHandle.standardError.write(
+                    Data(
+                        "✗ refusing to bundle a release build: \(identity) cannot be notarized\n"
+                            .utf8))
+                FileHandle.standardError.write(
+                    Data("  need a Developer ID Application identity — pass --identity\n".utf8))
+                throw ExitCode(1)
+            }
+        #endif
+
+        let fm = FileManager.default
+        let directory = URL(
+            fileURLWithPath: (output as NSString).expandingTildeInPath, isDirectory: true)
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        let binary = Bundle.main.executablePath ?? CommandLine.arguments[0]
+        let destination = directory.appendingPathComponent("holdfn.app", isDirectory: true)
+
+        _ = try installer.makeAppBundle(
+            binary: binary, destination: destination, identity: identity)
+        let info = NSDictionary(contentsOf: destination.appendingPathComponent("Contents/Info.plist"))
+
+        // Without Assets.car macOS 26 shows holdfn.icns in its grey legacy
+        // tile: built, not shippable, as Chronato's build-app.sh dies here.
+        #if !DEBUG
+            if info?["CFBundleIconName"] == nil {
+                FileHandle.standardError.write(
+                    Data("✗ refusing to bundle a release build: no Assets.car (Xcode's actool)\n".utf8))
+                throw ExitCode(1)
+            }
+        #endif
+
+        print("✓ \(destination.path)")
+        print("  signed by: \(name)\(name == identity ? "" : " (\(identity))")")
+        if let iconName = info?["CFBundleIconName"] as? String {
+            print("  icon: Assets.car (\(iconName)), holdfn.icns as the fallback")
+        } else {
+            print("  ! icon: holdfn.icns only — Assets.car needs Xcode's actool and a build inside the checkout")
+        }
+        if !Install.usesTimestamp(identity: identity) {
+            print("  ! not timestamped — notarization needs a Developer ID identity")
+        }
+    }
+}

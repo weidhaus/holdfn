@@ -1,0 +1,226 @@
+# HoldFn for iPhone
+
+The iPhone app: speak, get a transcript, get a summary, all on the iPhone.
+Design and plan: [`design/holdfn-ios-spec.md`](../design/holdfn-ios-spec.md);
+§8 is the technical plan, §8.5 the acceptance. The project is Chronato's iPhone
+project, copied and renamed. It does not reference the root Swift package (the
+Mac app, AppKit); what the two share is copied (§8.3).
+
+## Layout
+
+| Folder | Target membership | What |
+|---|---|---|
+| `App/` | HoldFn | The SwiftUI app (§5): `HoldFnApp.swift` (the root, its sheets and haptics, the launch arguments `Launch` and `Fixture`), `LibraryView.swift` (the Library, search, the capture bar, the record button and its hold panel), `CaptureView.swift` (the Capture sheet and Record a Conversation), `RecordingView.swift` (a Recording and its player), `SettingsView.swift` (Settings, Recently Deleted), `OnboardingView.swift`, `Common.swift` (formats, the error and warning rows, the rename and microphone alerts); the fixtures (`Fixtures.swift`), the Debug self-test (`SelfTest.swift`), the `Brandmark` image; the Call Lab (`CallLab.swift`, lab builds only); the German Siri phrases (`AppShortcuts.xcstrings`). |
+| `Shared/` | HoldFn + HoldFnWidgets | The engine (below); Studio tokens (`Studio.swift`, the Mac's names and values, Ocean only), the mark (`Brand.swift`), `Language`, the Live Activity's attributes, views and `LiveActivitySync`, App Intents, the widget gallery, `PrivacyInfo.xcprivacy`, AccentColor (`accentInk`). |
+| `Widgets/` | HoldFnWidgets | The widget extension: the HoldFn Recording control and the Live Activity. |
+| `Config/` | none (build settings point here) | Info.plist additions. |
+
+The folders are Xcode 16 *synchronized folders*: a file added to one belongs
+to its targets without editing `project.pbxproj`. The one file outside them is
+the app icon, `../Branding/HoldFn.icon`, a plain file reference in the app
+target's Resources. The widget target compiles `Shared/` with
+`WIDGET_EXTENSION` set, for code that only the app may run.
+
+The repository's root `.gitignore` drops `*.xcodeproj` (SwiftPM generates
+them); `iOS/.gitignore` keeps this one.
+
+## Identifiers
+
+- App `com.holdfn.HoldFn` (the Mac app's id, D1), widget extension `com.holdfn.HoldFn.widgets`, both registered in the developer account; team `5SB3S8ESR3`, automatic signing; iOS 26.0, iPhone only. The App Store Connect app record for iOS doesn't exist yet: the owner creates it (D1).
+- No App Group and no entitlements: Open in HoldFn hands a file to the app itself (§6.5), and the widget extension's buttons run intents in the app's process.
+- Info.plist (`Config/HoldFn-Info.plist`): the keys of §8.1, with the audio document types (`public.audio` and its common kinds, `LSHandlerRank` Alternate) that put HoldFn in the share sheet's app row and in "Open in…". The continued-processing task is registered as `com.holdfn.HoldFn.finish.*`, the wildcard form `BGContinuedProcessingTaskRequest` asks for.
+
+## Build and run in the simulator
+
+From the repository root:
+
+```sh
+xcodebuild -project iOS/HoldFn.xcodeproj -scheme HoldFn \
+  -destination 'platform=iOS Simulator,name=iPhone 17' build
+```
+
+Simulator builds sign to run locally and need no provisioning profile. The
+speech transcriber is not available in the simulator, so the app is checked
+there with fixtures. `xcrun simctl openurl "iPhone 17" "file:///path/to/Memo.m4a"`
+opens an audio file in HoldFn, as "Open in…" does.
+
+```sh
+xcrun simctl boot "iPhone 17"
+xcrun simctl install "iPhone 17" <DerivedData>/Build/Products/Debug-iphonesimulator/HoldFn.app
+xcrun simctl launch "iPhone 17" com.holdfn.HoldFn -HoldFnFixture empty -appearance dark
+xcrun simctl io "iPhone 17" screenshot holdfn.png
+```
+
+Screenshots to look at, never scripted taps. The launch arguments (§8.1):
+
+| Argument | Shows |
+|---|---|
+| `-HoldFnFixture <state>` | one row of §5.3's or §5.7's state tables, named after the row: `starting`, `cantStart`, `recording`, `noLivePreview`, `stoppedByCall`, `stoppedByOtherApp`, `noInput`, `lowSpace`, `spaceStop`, `limit`, `micDenied`, `saving`, `waitingForModel`, `waitingToTranscribe`, `transcribing`, `summarising`, `ready`, `noSpeech`, `transcribeFailed`, `noAI`, `summaryFailed`, `recovered`, `recentlyDeleted`; and `empty`, `library`, `onboarding`. §5.3's states open the Capture sheet by themselves |
+| `-HoldFnScreen recording\|consent\|settings` | that screen over the Library: the Recording screen (the newest recording; with a §5.7 fixture, in that state), Record a Conversation, Settings. `-HoldFnFixture recording -HoldFnScreen consent`: the consent sheet turned into the Capture sheet of a conversation 3 s in, with its "Ask" prompt; `-HoldFnFixture recentlyDeleted -HoldFnScreen settings` opens Recently Deleted |
+| `-HoldFnScreen hold` | with a §5.3 fixture: the record button held, its panel of level bars and live words over the Library |
+| `-HoldFnTab summary\|transcript` | the Recording screen's tab (by default Summary only when there is one or it is being written) |
+| `-HoldFnSearch <terms>` | the Library filtered by a search (the field itself stays hidden until pulled down, as iOS does) |
+| `-HoldFnScreen lab` | Settings › Call Lab, in a build with `CALL_LAB_CONDITION=CALL_LAB` |
+| `-appearance light\|dark\|system` | Settings › Appearance itself (the `appearance` key) |
+| `-HoldFnRenderWidgets YES` | Debug: the control (Control Center, Lock Screen), the Live Activity on the Lock Screen in all three states, the island compact, minimal and expanded, and the marks, light and dark, as PNGs in `Documents/WidgetGallery`, drawn with the widget extension's own views |
+
+```sh
+xcrun simctl launch "iPhone 17" com.holdfn.HoldFn -HoldFnFixture empty -HoldFnRenderWidgets YES
+open "$(xcrun simctl get_app_container "iPhone 17" com.holdfn.HoldFn data)/Documents/WidgetGallery"
+```
+
+In Xcode, the shared scheme has these under Run › Arguments, switched off.
+`xcrun simctl ui "iPhone 17" appearance dark` switches the system's appearance.
+
+**State of the app:** every screen of §5 is built on the engine: the
+Library, Capture (tap, touch and hold), Record a Conversation, a Recording,
+Settings with Recently Deleted, onboarding (shown until the microphone has
+been asked for); and every surface of §6 (below), with the Call Lab in
+`--lab` builds.
+
+To screenshot every state, light and dark (`en_DE` gives the owner's 24-hour
+times):
+
+```sh
+for f in starting cantStart recording noLivePreview stoppedByCall stoppedByOtherApp noInput lowSpace spaceStop limit micDenied \
+         saving waitingForModel waitingToTranscribe transcribing summarising ready noSpeech transcribeFailed noAI summaryFailed \
+         recovered recentlyDeleted empty library onboarding; do
+  for a in light dark; do
+    xcrun simctl terminate "iPhone 17" com.holdfn.HoldFn; xcrun simctl ui "iPhone 17" appearance $a
+    xcrun simctl launch "iPhone 17" com.holdfn.HoldFn -AppleLocale en_DE -appearance $a -HoldFnFixture $f   # add -HoldFnScreen recording for §5.7
+    sleep 3; xcrun simctl io "iPhone 17" screenshot $f-$a.png
+  done
+done
+```
+
+## The engine (§8.2, §7)
+
+`Engine` (`Shared/Engine.swift`) is the single source of truth, as Chronato's
+`PhoneTracker`: views read it (`recordings`, `deleted`, `capture`, `phases`,
+`models`, `summaryUnavailable`, `storageBytes`, `status(of:)`,
+`summaryStatus(of:)`), only its methods change it (`record`, `stop`,
+`dismissCapture`, `rename`, `delete`, `restore`, `deleteNow`,
+`transcribeAgain`, `summarise`, `downloadModel`, `audioToShare`, `open`). The
+app creates it and calls `refresh()` at launch and on every return to the
+foreground, and `open(_:)` with each file opened in HoldFn; `Engine.shared` is
+the one intents act on.
+
+| File | What |
+|---|---|
+| `Store.swift` | `Documents/Recordings/<yyyy.MM.dd-HHmm>/` in Meetfacts' session layout: `meta.json` (`Meta`: Meetfacts' keys plus `kind`, `locale`, `interrupted {at_ms, reason}`, `consent {confirmed_at, language, wording}`, `recovered`, `source_name`, and HoldFn's `deleted_at`, `transcribe_error`, `summary_error`), `name.txt`; `Recording`; crash recovery; Recently Deleted (30 days); Open in HoldFn (`receive`: a copy into the import inbox, `Library/Application Support/Inbox/`) and the import; free space; `Prefs`, `Ask` (§4's wording). |
+| `Recorder.swift` | `AVAudioSession` `.record`, not mixable, no interruptions from system alerts; an `AVAudioEngine` tap through `Resampler` to 16 kHz mono 16-bit LPCM `mic.caf`; interruptions (the legacy notification on 26, `didBecomeInactive` on 27) stop it for good, `call` when `CXCallObserver` has a call that hasn't ended, else `other`; a new input carries on in the same file. Logs to `com.holdfn.HoldFn` / `recorder`. |
+| `Transcriber.swift` | `SpeechAnalyzer` + `SpeechTranscriber`: a file with progress; `SpeechModel` (`AssetInventory` status and download); `LivePreview`, volatile and finalised text while recording, and the transcript itself when it covered a foreground, uninterrupted take. |
+| `Transcript.swift`, `Transcode.swift` | Meetfacts' `Transcript` and `Transcode.toAAC`, copied; `exportM4A` for Share › Audio and imports. |
+| `Summary/` | Meetfacts' `MeetingSummary`, `SummaryPrompt`, `Summarizer`, `AppleSummaryEngine`, copied with TN3193's change: parts by the model's token count against its context size, condensed, then summarised; permissive guardrails; the output language pinned. |
+| `Engine.swift` | The take (`Capture`: starting, recording, can't start, stopped by a call, another app, a full iPhone or the 8-hour limit; levels, live text, no input, minutes left), finishing (meta.json first, then the live transcript, AAC, the queue), the one-at-a-time queue (transcribe, then summarise 2 minutes or more), `Finisher` (the `BGContinuedProcessingTask` a Stop tap submits, with progress). |
+
+The filesystem is the queue: what a folder lacks is what is left to do, so a
+kill retries at the next launch, and a folder changed in Files never breaks
+the Library. A failure is written to `meta.json` only when HoldFn was open and
+nothing cut the work short; Try Again clears it.
+
+**Self-test** (Debug): the engine's logic, in the Simulator, one line per
+check, exit status 0 or 1:
+
+```sh
+xcrun simctl launch --console-pty "iPhone 17" com.holdfn.HoldFn -HoldFnSelfTest YES
+```
+
+It covers `meta.json`'s keys and reading a Meetfacts one, the store (names,
+titles, Transcribe Again, Recently Deleted, the 30-day purge, Recover), crash
+recovery (AAC after it, after a kill mid-compression, and a kill after a call
+stopped the take: Stopped by a call, not Recovered), the transcript, the
+live-text rule and word joining, the automatic-summary rule,
+summary parsing, the summarizer's parts against a fake 100-token engine, AAC
+and `.m4a`, the resampler (100 buffers, no frame lost), Open in HoldFn's
+copy into the import inbox (a system copy already taken, a file it can't
+copy) and the import, and every
+§5.7 state through its fixture. `-HoldFnSelfTestRecord YES` adds two seconds
+from the microphone through the engine, once the microphone is allowed
+(`xcrun simctl privacy "iPhone 17" grant microphone com.holdfn.HoldFn`); on a
+Mac that gives the Simulator no microphone, CoreAudio aborts there.
+
+**Fixtures** (`App/Fixtures.swift`) are real folders in `Caches/Fixture`, read
+through the store: every fixture but `empty` and `onboarding` has the same
+five recordings; a §5.7 state adds the newest one in that state (the one
+`-HoldFnScreen recording` opens); a §5.3 state sets `capture`.
+
+## System surfaces (§6)
+
+| What | Where | How |
+|---|---|---|
+| Live Activity, Dynamic Island | `Shared/LiveActivity.swift`, `Widgets/` | Started with a take's first buffer; Stop ends it at once, an interruption ends it with the stopped state (kept up to four hours). At launch a "Recording" activity left by a crash or a kill is ended at once. The caret is the live element. Stop runs Stop Recording. |
+| HoldFn Recording control | `Widgets/` | A `ControlWidgetButton` (`mic`) running Record or Stop: Control Center, the Lock Screen, the Action button. |
+| App Intents | `Shared/Intents.swift` | Start Recording (optional language) and Record or Stop are `AudioRecordingIntent` and `LiveActivityIntent`, `supportedModes` background plus `.foreground(.dynamic)`: with Live Activities off, the microphone not yet allowed, or a session the background couldn't activate while no call holds the microphone (S-3's fallback), they `continueInForeground` and record there, where the Capture sheet follows the take. Stop Recording is a `LiveActivityIntent`; Get Latest Transcript returns the newest finished recording's text. All act on `Engine.shared`, which is the app's engine. |
+| Siri | `HoldFnShortcuts`, `App/AppShortcuts.xcstrings` | "Record with HoldFn", "Stop recording in HoldFn"; „Aufnahme mit HoldFn starten", „Aufnahme in HoldFn beenden" (D8). The catalog puts a `de.lproj` in the app, so on a German iPhone the system draws its own words in German (search's Cancel, `ContentUnavailableView.search`); HoldFn's dates and times are fixed English patterns ("Fri, 9 Oct", "00:40"). |
+| Open in HoldFn | `Config/HoldFn-Info.plist`, `App/HoldFnApp.swift`, `Store.receive` | The audio document types put HoldFn in the share sheet's app row and in "Open in…". `onOpenURL` (SwiftUI also delivers a cold launch's URL there) hands the file to `Engine.open`; the next refresh copies it, with its security scope and through `NSFileCoordinator`, into `Library/Application Support/Inbox/` and imports it at once. The system's copy in `Documents/Inbox/` is removed once copied (one left there without an open is received at the next refresh); a file opened in place stays where it is. The recording's folder appears only once the `.m4a` is exported; a kill or a failed export leaves the inbox file for the next open. |
+| Finishing after a Live Activity Stop | `Engine`, `Finisher` | The stop submits the continued-processing task too; whether the system accepts it from the background is S-3b (`engine` log: "finishing task not accepted" or "running"). |
+
+**Call Lab** (§3.4, `App/CallLab.swift`, only with `CALL_LAB`): C-4 and
+C-6 on the recorder's own session code (Mix with others switches it to
+`.playAndRecord` + `.mixWithOthers`). It logs one JSON line per event to
+`Caches/Call Lab/<time>.jsonl`, `{"event": …, "t": <ISO 8601 with ms>, …}`:
+`rms` every second (`dbfs`, `frames`), `interruption`, on iOS 27 `inactive`
+and `resumption`, `route`, `call` (CXCallObserver), `activate`, `engine`,
+`app` (foreground, background), `mediaServicesReset`. Share Log and Audio
+sends the log and the last CAF. A release archive has no trace of it:
+`scripts/ios-release.sh` fails a build without `--lab` whose binary contains it.
+
+## The mark and the icon
+
+`Shared/Brand.swift` draws the flat mark as a SwiftUI shape from the Mac's
+`BrandMark` numbers (`Sources/holdfn/UI/BrandMark.swift`, which needs AppKit):
+the master, and the glyph's Idle, Listening, Transcribing and Needs attention
+states. Change both together.
+
+The app icon is the Mac's Icon Composer document, `Branding/HoldFn.icon`,
+referenced rather than copied (`ASSETCATALOG_COMPILER_APPICON_NAME` `HoldFn`);
+actool compiles it into `Assets.car`: the layered stack iOS 26 draws with
+Liquid Glass and flattened 1024 px images for the App Store. To inspect what a
+build ships:
+
+```sh
+xcrun assetutil --info <HoldFn.app>/Assets.car | jq -r '.[] | select(.Name == "HoldFn") | [.AssetType, .Appearance // "any", .PixelWidth // ""] | @tsv'
+```
+
+The `Brandmark` image set that onboarding (88 pt) and About show is a 264 px
+copy of `Branding/AppIcon-iOS-1024.png`, the icon drawn full bleed and opaque,
+which `make icon` writes:
+
+```sh
+make icon
+sips -Z 264 Branding/AppIcon-iOS-1024.png --out iOS/App/Assets.xcassets/Brandmark.imageset/Brandmark.png
+```
+
+## TestFlight
+
+```sh
+scripts/ios-release.sh --dry-run        # unsigned Release archive + App Store checks, no Apple account
+scripts/ios-release.sh --lab --dry-run  # the same with the Call Lab compiled in
+ASC_KEY_PATH=~/.appstoreconnect/private_keys/AuthKey_XXXXXXXXXX.p8 ASC_KEY_ID=XXXXXXXXXX ASC_ISSUER_ID=<issuer uuid> \
+  scripts/ios-release.sh [--lab]        # archive, check, upload to App Store Connect
+```
+
+The script archives the `HoldFn` scheme (Release, generic iOS device) into
+`dist/ios/`, checks the archive (the two bundle ids and no other extension,
+matching versions and build numbers of the app and the widget extension, the
+§8.1 Info.plist keys with the document types, the icon, both privacy
+manifests) and exports it with
+`iOS/ExportOptions.plist` (`app-store-connect`, `destination` `upload`), which
+uploads it. It signs in with an App Store Connect API key from the environment
+only; `-allowProvisioningUpdates` lets automatic signing create the profiles
+for the two App IDs (a signed Release archive with both ids succeeds, 10 October
+2026; distribution signing is first exercised by the export). The build number is a UTC timestamp (or `BUILD_NUMBER`);
+`MARKETING_VERSION` is the version testers see. The upload needs the App Store
+Connect app record for iOS first (D1), and the first one waits for
+`design/holdfn-mark` to merge (D2).
+
+**`--lab`** sets `CALL_LAB_CONDITION=CALL_LAB`, which the app target adds to
+its compilation conditions, so the Call Lab (§3.4, Settings › About) is
+compiled in; and it exports with `testFlightInternalTestingOnly`, so the build
+can only reach internal testers. A build without `--lab` never contains it: the
+script passes `CALL_LAB_CONDITION=` (an exported one would otherwise reach the
+build) and fails the archive if its binary has the Call Lab's strings. To
+see the Call Lab in the simulator, build with `CALL_LAB_CONDITION=CALL_LAB`.
+
+`ITSAppUsesNonExemptEncryption` is `NO`: HoldFn has no network code at all (§7).
