@@ -170,8 +170,10 @@ final class Engine {
     @ObservationIgnored private var downloading: Set<Language> = []
     @ObservationIgnored private var triedDownload: Set<Language> = []
     @ObservationIgnored private var triedParakeet = false
-    /// The running Parakeet download, for Separate Speakers to wait on.
+    /// The running Parakeet or speaker model download, for Separate Speakers to wait on.
     @ObservationIgnored private var fetch: Task<Void, Never>?
+    /// Of `separating`, the ones Separate Speakers was tapped for: only those may download.
+    @ObservationIgnored private var separateTapped: Set<Recording.ID> = []
     /// An on-device summary uses the GPU: cancelled when HoldFn leaves the foreground (§8.2).
     @ObservationIgnored private var onDeviceRunning = false
     /// The network now, from `NWPathMonitor`; nil until its first path.
@@ -258,7 +260,7 @@ final class Engine {
             summaryUnavailable[language] = AppleSummaryEngine.unavailableReason(for: language)
         }
         summaryChoice = Prefs.summaryChoice
-        cloudKeys = Set(CloudProvider.allCases.filter { Keychain.key($0.account) != nil })
+        cloudKeys = Set(CloudProvider.allCases.filter { Keychain.hasKey($0.account) })
         if case .downloading = summaryModel {} else { summaryModel = Self.summaryModelStatus }
         drain()
         refreshing = false
@@ -562,8 +564,9 @@ final class Engine {
             if separating.contains(recording.id), recording.hasTranscript {
                 return .separate(recording)
             }
-            if recording.wantsSummary(automatically: automatically, requested: requested.contains(recording.id)),
-               !attempted.contains("s" + recording.id), case .success(let route) = summaryRoute(for: recording) {
+            if case .success(let route) = summaryRoute(for: recording), !attempted.contains("s" + recording.id),
+               recording.wantsSummary(automatically: automatically && mayAutoSummarise(recording, route),
+                                      requested: requested.contains(recording.id)) {
                 // The summary model only while HoldFn is open (GPU, §8.2); Claude and ChatGPT only online.
                 if route == .onDevice, appIsInBackground { continue }
                 if case .cloud = route, !isOnline { continue }
@@ -651,17 +654,20 @@ final class Engine {
     private func runSeparation(_ recording: Recording) async {
         let id = recording.id
         separating.remove(id)
+        // Only a tap downloads; one the model's arrival queued never does, so a model
+        // that doesn't load can't loop through downloads (`queueMissingSpeakers`).
+        let tapped = separateTapped.remove(id) != nil
         phases[id] = .separatingSpeakers
         do {
             var transcript = try Transcript.read(from: recording.dir)
             var reason: String?
             if !Parakeet.hasSpeakerModel {
                 await fetch?.value
-                if !Parakeet.hasSpeakerModel { reason = await fetchSpeakerModel() }
+                if !Parakeet.hasSpeakerModel { reason = tapped ? await fetchSpeakerModel() : Speakers.missing }
             }
             if reason == nil { (transcript.segments, reason) = try await speakers(of: transcript.segments, recording) }
             // A model that doesn't load: the tap is the choice to download it again, then once more.
-            if reason == Speakers.unloadable {
+            if tapped, reason == Speakers.unloadable {
                 Parakeet.deleteSpeakerModel()
                 reason = await fetchSpeakerModel()
                 if reason == nil { (transcript.segments, reason) = try await speakers(of: transcript.segments, recording) }
@@ -675,7 +681,10 @@ final class Engine {
             // The speaker model's arrival may have queued it again meanwhile.
             separating.remove(id)
         } catch {
-            if Task.isCancelled || error is CancellationError { separating.insert(id) }
+            if Task.isCancelled || error is CancellationError {
+                separating.insert(id)
+                if tapped { separateTapped.insert(id) }
+            }
             engineLog.error("separating \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
         phases[id] = nil
@@ -746,6 +755,19 @@ final class Engine {
     private func summaryRoute(for recording: Recording) -> Result<SummaryRoute, SummaryError> {
         Summarizer.route(summaryChoice, appleReason: summaryUnavailable[recording.language],
                          model: summaryModel, keys: cloudKeys)
+    }
+
+    /// Summarise Automatically may use `route` for `recording`: Claude and ChatGPT only for
+    /// recordings started after their one-time confirmation, so choosing one never sends the
+    /// recordings already there; those keep a Summarise button (D19). Fixtures count as confirmed.
+    private func mayAutoSummarise(_ recording: Recording, _ route: SummaryRoute) -> Bool {
+        guard case .cloud(let provider) = route else { return true }
+        return Self.sendsAutomatically(started: recording.meta.started,
+                                       confirmed: isFixture ? .distantPast : Prefs.confirmed(provider))
+    }
+
+    nonisolated static func sendsAutomatically(started: Date, confirmed: Date?) -> Bool {
+        confirmed.map { started >= $0 } ?? false
     }
 
     /// The Summarise button's footer: who gets the transcript.
@@ -820,7 +842,7 @@ final class Engine {
             automaticFetch = nil
             fetch = nil
             fetchingParakeet = false
-            await refreshParakeet()
+            await refreshParakeet(downloaded: true)
             // Stopped off Wi-Fi, or a tapped one failed off Wi-Fi: the automatic
             // rule again, which waits for Wi-Fi and then resumes from the partial
             // files. Only while it may not start, so it can't loop on Wi-Fi.
@@ -837,8 +859,11 @@ final class Engine {
     /// Settings' speaker model row: its 21 MB alone, on any network (D17).
     func downloadSpeakerModel() {
         guard !isFixture, !fetchingParakeet else { return }
-        Task {
+        fetchingParakeet = true
+        // `fetch`, so Separate Speakers waits for it instead of starting a second download.
+        fetch = Task {
             _ = await fetchSpeakerModel()
+            fetch = nil
             drain()
         }
     }
@@ -854,15 +879,16 @@ final class Engine {
             reason = "The speaker model didn't download: \(error.localizedDescription)"
         }
         fetchingParakeet = false
-        await refreshParakeet()
+        await refreshParakeet(downloaded: true)
         return Parakeet.hasSpeakerModel ? nil : reason ?? Speakers.missing
     }
 
-    /// The speaker model arrived (D15): conversations that missed it get their
-    /// speakers, read from disk, so one transcribed meanwhile counts.
+    /// The speaker model arrived, or came again (D15): conversations that missed
+    /// it or couldn't load it get their speakers, read from disk, so one
+    /// transcribed meanwhile counts. Queued like this, a separation never downloads.
     private func queueMissingSpeakers() {
         for recording in recordings where recording.kind == .conversation
-            && Store.readMeta(recording.dir)?.speakersError == Speakers.missing {
+            && [Speakers.missing, Speakers.unloadable].contains(Store.readMeta(recording.dir)?.speakersError) {
             separating.insert(recording.id)
         }
     }
@@ -901,11 +927,14 @@ final class Engine {
         !automatically || satisfied && !expensive && !constrained
     }
 
-    private func refreshParakeet() async {
+    /// After a download (`downloaded`), conversations that missed the speaker model
+    /// are queued even if it was there before: fetched again after a failed load, or
+    /// skipped while FluidAudio was online.
+    private func refreshParakeet(downloaded: Bool = false) async {
         parakeet = Parakeet.isDownloaded ? .downloaded : .notDownloaded
         let had = hasSpeakerModel
         hasSpeakerModel = Parakeet.hasSpeakerModel
-        if hasSpeakerModel, !had { queueMissingSpeakers() }
+        if hasSpeakerModel, !had || downloaded { queueMissingSpeakers() }
         parakeetBytes = await Task.detached { Store.size(of: Parakeet.folder) }.value
     }
 
@@ -972,7 +1001,8 @@ final class Engine {
             }
             return .unavailable(why.errorDescription ?? "")
         case .success(let route):
-            guard recording.wantsSummary(automatically: Prefs.summarisesAutomatically, requested: requested.contains(recording.id)) else {
+            guard recording.wantsSummary(automatically: Prefs.summarisesAutomatically && mayAutoSummarise(recording, route),
+                                         requested: requested.contains(recording.id)) else {
                 return .offered(route)
             }
             if case .cloud(let provider) = route, !isOnline {
@@ -1027,6 +1057,7 @@ final class Engine {
     /// Separate Speakers (§5.4), on a conversation without them.
     func separateSpeakers(_ recording: Recording) {
         separating.insert(recording.id)
+        separateTapped.insert(recording.id)
         drain()
     }
 
@@ -1044,12 +1075,12 @@ final class Engine {
         do { try Keychain.setKey(key?.trimmingCharacters(in: .whitespacesAndNewlines), account: provider.account) } catch {
             summaryLog.error("keychain: \(error.localizedDescription, privacy: .public)")
         }
-        cloudKeys = Set(CloudProvider.allCases.filter { Keychain.key($0.account) != nil })
+        cloudKeys = Set(CloudProvider.allCases.filter { Keychain.hasKey($0.account) })
         drain()
     }
 
     /// Settings' Download (D18): on any network, never by itself; left or
-    /// failed, "Download stopped", and the next tap resumes it.
+    /// failed, "Download stopped", and the next tap starts the weights again.
     func downloadSummaryModel() {
         guard !isFixture, summaryModel == .notDownloaded else { return }
         summaryModelStopped = false

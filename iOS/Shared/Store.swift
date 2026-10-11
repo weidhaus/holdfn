@@ -34,9 +34,9 @@ enum Prefs {
         return provider.models.first { $0.id == id } ?? provider.models[0]
     }
 
-    /// The one-time "Send transcripts to Anthropic?" was answered with Use Claude.
-    static func confirmed(_ provider: CloudProvider) -> Bool {
-        (UserDefaults.standard.dictionary(forKey: cloudConsent) ?? [:])[provider.rawValue] != nil
+    /// When the one-time "Send transcripts to Anthropic?" was answered with Use Claude, else nil.
+    static func confirmed(_ provider: CloudProvider) -> Date? {
+        (UserDefaults.standard.dictionary(forKey: cloudConsent) ?? [:])[provider.rawValue] as? Date
     }
 
     static func confirm(_ provider: CloudProvider) {

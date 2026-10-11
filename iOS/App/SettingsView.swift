@@ -147,7 +147,7 @@ struct SettingsView: View {
                 // Keeps the engine it was.
                 Button("Cancel", role: .cancel) {}
             } message: { provider in
-                Text("With \(provider.product), each summary sends the recording's transcript to \(provider.company) with your API key. Audio stays on this iPhone.")
+                Text("With \(provider.product), each summary sends the recording's transcript to \(provider.company) with your API key. Recordings you already have are sent only when you tap Summarise. Audio stays on this iPhone.")
             }
             .navigationDestination(isPresented: $showsAcknowledgements) { AcknowledgementsView() }
             #if CALL_LAB
@@ -168,7 +168,7 @@ struct SettingsView: View {
 
     /// A cloud engine only after its one-time confirmation (§5.5).
     private func choose(_ choice: SummaryChoice) {
-        if let provider = choice.provider, !Prefs.confirmed(provider), !engine.isFixture {
+        if let provider = choice.provider, Prefs.confirmed(provider) == nil, !engine.isFixture {
             confirming = provider
         } else {
             engine.choose(choice)
@@ -185,7 +185,7 @@ struct SettingsView: View {
         case .onDevice:
             "\(SummaryModel.name) runs on this iPhone while HoldFn is open. It downloads once from Hugging Face when you tap Download, about \(SummaryModel.size), and isn't in backups. Transcripts stay on this iPhone."
         case .claude:
-            "Each summary sends the transcript to Anthropic with your API key; you pay Anthropic for it. Anthropic deletes API requests within 30 days and doesn't train on them (its terms). Audio stays on this iPhone."
+            "Each summary sends the transcript to Anthropic with your API key; you pay Anthropic for it. Claude Haiku 5.5's prices are for transcripts up to 100,000 tokens; above that, $0.50 / $2.50. Anthropic deletes API requests within 30 days, keeps any its safety systems flag up to 2 years, and doesn't train on them (its terms). Audio stays on this iPhone."
         case .chatGPT:
             "Each summary sends the transcript to OpenAI with your API key; you pay OpenAI for it. HoldFn asks OpenAI not to store the reply; OpenAI keeps abuse-monitoring logs up to 30 days and doesn't train on API data (its terms). Audio stays on this iPhone."
         }

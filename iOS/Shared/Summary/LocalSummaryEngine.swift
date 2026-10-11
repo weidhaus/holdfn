@@ -44,7 +44,8 @@ extension SummaryModel {
     static let isSupported = true
 
     /// Settings' Download, on any network (D18). A failure or a cancellation
-    /// keeps the partial files, which the next Download resumes.
+    /// keeps the files already finished; swift-huggingface 0.11.0 doesn't resume
+    /// an interrupted file, so the next Download starts the weights again.
     static func download(progress: @escaping @Sendable (Double) -> Void) async throws {
         summaryLog.info("summary model download started")
         var store = folder
@@ -57,9 +58,6 @@ extension SummaryModel {
         _ = try await hub.downloadSnapshot(of: Repo.ID(stringLiteral: repo), revision: revision) { progress($0.fractionCompleted) }
         summaryLog.info("summary model downloaded: \(isDownloaded ? "complete" : "incomplete", privacy: .public)")
     }
-
-    /// A model that doesn't load is deleted and reads Not downloaded (Parakeet's rule).
-    static func delete() { try? FileManager.default.removeItem(at: folder) }
 }
 
 /// Qwen3 4B through mlx-swift-lm, from its folder: no network. One fresh
@@ -85,10 +83,9 @@ struct LocalSummaryEngine: SummaryEngine {
             summaryLog.info("summary model loaded in \(Date().timeIntervalSince(started), format: .fixed(precision: 1)) s")
             return LocalSummaryEngine(container: container)
         } catch {
-            if !(error is CancellationError) {
-                summaryLog.error("summary model didn't load, deleted: \(error.localizedDescription, privacy: .public)")
-                SummaryModel.delete()
-            }
+            // Kept: `isDownloaded` checked the weights' exact size, and a load can fail for
+            // memory or Metal; deleting would cost the 2.3 GB again. The summary says why, with Try Again.
+            summaryLog.error("summary model didn't load: \(error.localizedDescription, privacy: .public)")
             throw error
         }
     }
