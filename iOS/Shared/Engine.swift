@@ -127,6 +127,9 @@ final class Engine {
 
     /// `Documents`; fixtures use a folder of their own.
     let base: URL
+    /// Where a received file waits until it is a recording; the self-test
+    /// passes one of its own.
+    let inbox: URL
     /// Fictional data: no recording, no work, nothing read from or written to the real folders.
     let isFixture: Bool
     var root: URL { Store.recordings(in: base) }
@@ -155,13 +158,15 @@ final class Engine {
     /// Transcribe Again… in a language (§5.4): Apple's in it, until it ran.
     @ObservationIgnored private var again: [Recording.ID: Language] = [:]
     @ObservationIgnored private var refreshing = false
-    /// Files opened in HoldFn, received at the next refresh (§6.5).
-    @ObservationIgnored private var opened: [URL] = []
+    /// A file received since the running refresh began (§6.5): its import
+    /// follows at the end of that refresh, not at the next open.
+    @ObservationIgnored private var needsImport = false
     /// Recovery leaves what this process started alone.
     @ObservationIgnored private let launched = Date()
 
-    init(base: URL = .documentsDirectory, isFixture: Bool = false) {
+    init(base: URL = .documentsDirectory, inbox: URL = Store.inbox, isFixture: Bool = false) {
         self.base = base
+        self.inbox = inbox
         self.isFixture = isFixture
         recorder.onInterruption = { [weak self] reason, frames in self?.stopped(by: reason, frames: frames) }
         finisher.onExpiration = { [weak self] in self?.work?.cancel() }
@@ -197,19 +202,22 @@ final class Engine {
     // MARK: Launch and foreground
 
     /// At launch and every foreground (§7): recover crashed takes, empty
-    /// Recently Deleted of what is 30 days old, receive and import opened
-    /// files, rebuild the Library from the folders, then work through what is left.
+    /// Recently Deleted of what is 30 days old, import what is in the inbox,
+    /// rebuild the Library from the folders, then work through what is left.
+    /// An opened file is received in `open`, not here (WEI-378).
     func refresh() async {
         guard !isFixture, !refreshing else { return }
         refreshing = true
-        let base = base, root = root, launched = launched, opened = opened
-        self.opened = []
-        couldNotOpen += await Task.detached {
+        needsImport = false
+        let base = base, root = root, launched = launched, inbox = inbox
+        await Task.detached {
             Store.recoverAll(in: root, before: launched)
             Store.purgeDeleted(base: base)
-            return Store.receive(opened, base: base)
+            // A copy the system left in Documents/Inbox whose open never
+            // reached HoldFn: nobody else will take it.
+            Store.receive([], base: base, into: inbox)
         }.value
-        await Store.importInbox(into: root, language: Prefs.defaultLanguage)
+        await Store.importInbox(from: inbox, into: root, language: Prefs.defaultLanguage)
         await reload()
         triedDownload = []
         triedParakeet = false
@@ -225,15 +233,22 @@ final class Engine {
         }
         drain()
         refreshing = false
-        // A file opened while it ran: once more, so it doesn't wait for the next open.
-        if !self.opened.isEmpty { await refresh() }
+        // A file received while it ran: once more, so its import doesn't wait
+        // for the next open.
+        if needsImport { await refresh() }
     }
 
     /// Open in HoldFn (§6.5): a file from the share sheet or Files, copied
     /// into the import inbox and imported, then transcribed while HoldFn is open.
     func open(_ url: URL) async {
         guard !isFixture else { return }
-        opened.append(url)
+        let base = base, inbox = inbox
+        // Copied here, in the scope the open arrived with, and not at the next
+        // refresh: a share sheet hands over the sender's temporary export with
+        // a one-shot in-place grant, and neither need outlive a launch refresh
+        // — which is what a queued copy waited for (WEI-378).
+        couldNotOpen += await Task.detached { Store.receive([url], base: base, into: inbox) }.value
+        needsImport = true
         await refresh()
     }
 

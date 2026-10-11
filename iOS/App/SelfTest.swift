@@ -413,6 +413,30 @@ enum SelfTest {
         let kept = Store.list(root).first { $0.meta.sourceName == "voice.ogg" }
         c.expect(kept?.meta.transcribeError, "HoldFn can't read this file.", "an unreadable file says so")
         c.expect(kept.map { FileManager.default.fileExists(atPath: $0.audio.path) }, true, "and is kept, not dropped")
+
+        // An open that arrives while a refresh runs — a cold launch from
+        // Voice Memos' share sheet, where the launch refresh is always in
+        // flight (WEI-378). The file must be taken at once, inside the scope
+        // the open came with, not queued behind the rest of the refresh.
+        print("\nAn open mid-refresh (§6.5)")
+        let shared = dir.appending(path: "Sprachmemo.m4a")
+        try fm.copyItem(at: m4a, to: shared)
+        let shareInbox = dir.appending(path: "mid-refresh-inbox")
+        let engine = Engine(base: dir.appending(path: "mid-refresh"), inbox: shareInbox)
+        // Not awaited: the launch refresh does the real thing — the model
+        // status, Parakeet, Apple Intelligence — and the point is that the
+        // open does not wait for it.
+        _ = Task { await engine.refresh() }
+        // Long enough for that refresh to be past its guard and inside its work.
+        try? await Task.sleep(for: .milliseconds(50))
+        await engine.open(shared)
+        let waiting = ((try? fm.contentsOfDirectory(atPath: shareInbox.path))?.contains("Sprachmemo.m4a")) ?? false
+        let isRecording = { engine.recordings.contains { $0.meta.sourceName == "Sprachmemo.m4a" } }
+        c.expect(waiting || isRecording(), true, "an open that lands mid-refresh is received at once, not at the next refresh")
+        c.expect(engine.couldNotOpen, [], "and nothing is reported as unopenable")
+        c.expect(fm.fileExists(atPath: shared.path), true, "the file stays where it was: the copy is HoldFn's")
+        for _ in 0 ..< 80 where !isRecording() { try? await Task.sleep(for: .milliseconds(250)) }
+        c.expect(isRecording(), true, "and its import follows on the refresh it arrived during")
     }
 
     /// The file's format; the AVAudioFile stays alive while its description is read.
