@@ -41,8 +41,42 @@ enum OMLX {
             else { return nil }
             text = "\(isLoopback(host) ? "http" : "https")://\(trimmed)"
         }
-        guard let url = URL(string: text), let host = url.host(), !host.isEmpty else { return nil }
-        return url
+        guard let parts = URLComponents(string: text) else { return nil }
+        return server(parts)
+    }
+
+    /// The part of a typed address that is allowed to become a request.
+    ///
+    /// Everything refused here is something Foundation would accept and then
+    /// use to send the recording somewhere other than where the text reads:
+    ///
+    /// - A scheme this client does not speak. `URLSession` will take
+    ///   `ftp://` or `file://` and neither carries a multipart POST to an
+    ///   oMLX server; the typed text would look like a server anyway.
+    /// - Userinfo. In `https://box.example@elsewhere.test:8000` the recording
+    ///   goes to `elsewhere.test` — what precedes the `@` is a credential,
+    ///   and it is exactly where the eye looks for the host.
+    /// - A query or a fragment. This URL is the base that `/v1/...` is
+    ///   appended to, so neither reaches the request it appears to configure.
+    /// - A port outside the legal range, which cannot be the server.
+    ///
+    /// A trailing slash is trimmed rather than refused: it is a typo with one
+    /// obvious meaning, and `appending(path:)` would otherwise double it.
+    private static func server(_ typed: URLComponents) -> URL? {
+        var parts = typed
+        guard let scheme = parts.scheme?.lowercased(), scheme == "http" || scheme == "https"
+        else { return nil }
+        guard let host = parts.host, !host.isEmpty else { return nil }
+        guard parts.user == nil, parts.password == nil else { return nil }
+        guard parts.query == nil, parts.fragment == nil else { return nil }
+        guard parts.port.map({ $0 > 0 && $0 <= 65535 }) ?? true else { return nil }
+        // One spelling from here on, because `HTTPS://` is a legal way to type
+        // it and `insecureWarning` compares against the lowercase one. The
+        // host is left exactly as it arrived: reassigning it loses the
+        // brackets around an IPv6 literal.
+        parts.scheme = scheme
+        while parts.path.hasSuffix("/") { parts.path.removeLast() }
+        return parts.url
     }
 
     /// A host whose traffic cannot leave this Mac.
@@ -79,6 +113,7 @@ enum OMLX {
     /// common: start a server, paste a key, add a model, update oMLX.
     enum Trouble: Error, Equatable {
         case unreachable
+        case untrusted
         case needsKey
         case noStatus
         case missing(String)
@@ -174,12 +209,37 @@ enum OMLX {
 
     /// Every transport failure is the same thing to a user — nothing is
     /// listening there — so they all arrive as one case rather than as
-    /// whatever URLSession happened to call it.
+    /// whatever URLSession happened to call it. With one exception: a TLS
+    /// failure is a server that *is* there, and "no oMLX server at ..." sends
+    /// somebody looking for the wrong problem. That exception is what makes
+    /// the https default survivable: the commonest way to meet it is a server
+    /// on the LAN that only speaks cleartext, and the message has to say so
+    /// rather than claim nothing is listening.
     private static func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
         do {
             return try await URLSession.shared.data(for: request)
+        } catch let error as URLError where isTLSFailure(error.code) {
+            throw Trouble.untrusted
         } catch {
             throw Trouble.unreachable
+        }
+    }
+
+    /// The URLSession codes that mean the port answered and the connection
+    /// still could not be secured — a certificate this Mac will not accept,
+    /// or no TLS on the other end at all, which is what `secureConnectionFailed`
+    /// usually is on a LAN. Nothing here is recoverable by trusting it anyway
+    /// — the recording is the request body, so an unidentified server is not a
+    /// server we send it to.
+    private static func isTLSFailure(_ code: URLError.Code) -> Bool {
+        switch code {
+        case .secureConnectionFailed, .serverCertificateUntrusted,
+            .serverCertificateHasBadDate, .serverCertificateHasUnknownRoot,
+            .serverCertificateNotYetValid, .clientCertificateRejected,
+            .clientCertificateRequired:
+            return true
+        default:
+            return false
         }
     }
 
@@ -196,6 +256,8 @@ extension OMLX.Trouble: LocalizedError {
         switch self {
         case .unreachable:
             return "no oMLX server at \(OMLX.host.absoluteString)"
+        case .untrusted:
+            return "\(OMLX.host.host() ?? OMLX.host.absoluteString) answered, but holdfn could not open a verified HTTPS connection to it — either that server does not speak HTTPS, or its certificate could not be verified. holdfn does not send a recording to a server it cannot identify. Give that server a certificate this Mac trusts, or type the address with an explicit http:// to send the recording in the clear on purpose."
         case .needsKey:
             return "oMLX needs an API key — paste one in holdfn's Models settings, or turn off the key check in its dashboard"
         case .noStatus:

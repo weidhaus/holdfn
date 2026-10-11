@@ -53,6 +53,30 @@ struct SelfTest: ParsableCommand {
         c.expect(text(""), "nil", "empty is not an address")
         c.expect(text(":8000"), "nil", "a port with no host is not an address")
 
+        // Refused outright. Every one of these is something Foundation will
+        // accept and then use to send the recording somewhere other than
+        // where the typed text reads.
+        c.expect(text("ftp://box.example:8000"), "nil", "a scheme holdfn does not speak is not an address")
+        c.expect(text("file:///etc/hosts"), "nil", "and neither is a local file")
+        c.expect(
+            text("https://box.example@elsewhere.test:8000"), "nil",
+            "userinfo puts the real host after the @, so it is refused")
+        c.expect(text("https://user:pw@box.example:8000"), "nil", "a password in the address, same")
+        c.expect(text("https://box.example:8000?model=x"), "nil", "a query never reaches the request")
+        c.expect(text("https://box.example:8000#frag"), "nil", "nor does a fragment")
+        c.expect(text("https://box.example:0"), "nil", "port 0 is not a server")
+        c.expect(text("https://box.example:99999"), "nil", "nor is a port past 65535")
+
+        // Accepted, in one spelling.
+        c.expect(
+            text("HTTPS://box.example:8000"), "https://box.example:8000",
+            "an upper-case scheme is the same scheme")
+        c.expect(
+            text("http://box.example:8000/"), "http://box.example:8000",
+            "a trailing slash is trimmed, because appending(path:) would double it")
+        c.expect(OMLX.address("[::1]:8000")?.scheme, "http", "a bracketed IPv6 loopback keeps http")
+        c.expect(OMLX.isLoopback("::1"), true, "and ::1 is loopback with brackets or without")
+
         // Typing http:// anyway is allowed — the user is the controller for
         // this transfer — but the settings pane has to say what it costs.
         print("\nOMLX.insecureWarning")
@@ -64,6 +88,25 @@ struct SelfTest: ParsableCommand {
         c.expect(warned("http://localhost:8000"), false, "nor localhost by name")
         c.expect(warned("https://box.example"), false, "nor an https server")
         c.expect(warned("box.example:8000"), false, "and a bare host resolved to https needs no warning")
+
+        // A TLS failure is a server that is there. Saying "nothing is
+        // listening" sends somebody after the wrong fault.
+        c.expect(
+            OMLX.Trouble.untrusted.localizedDescription.contains("certificate"), true,
+            "an unverifiable certificate is reported as one")
+        c.expect(
+            OMLX.Trouble.untrusted.localizedDescription
+                == OMLX.Trouble.unreachable.localizedDescription,
+            false, "and not as the unreachable case, whose remedy is different")
+        // The commonest way to meet this case is a LAN server that only
+        // speaks cleartext, so the message must cover that and name the
+        // remedy for it rather than only blaming a certificate.
+        c.expect(
+            OMLX.Trouble.untrusted.localizedDescription.contains("does not speak HTTPS"),
+            true, "a server with no TLS at all is covered by the same message")
+        c.expect(
+            OMLX.Trouble.untrusted.localizedDescription.contains("http://"), true,
+            "and the explicit-cleartext remedy is named, since https is now the default")
 
         print("\nOMLX model ids")
         c.expect(OMLX.id(for: "whisper-large-v3"), "omlx:whisper-large-v3", "a served name gains the prefix")
