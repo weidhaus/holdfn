@@ -28,15 +28,19 @@ Acknowledgements), linked into the app target only. `Shared/Parakeet.swift`
 is the only file that imports it, behind `#if !WIDGET_EXTENSION`, with a stub
 for the widget extension, which never runs the engine.
 
-The summary model's packages (D18: mlx-swift-lm 3.32.3 for `MLXLLM` and
-`MLXLMCommon`, swift-transformers 1.3.4 for `Tokenizers`, swift-huggingface
-0.11.0 for the download, all exact) are not linked yet: MLX compiles Metal
-kernels, which needs Xcode's Metal Toolchain component
-(`xcodebuild -downloadComponent MetalToolchain`, not installed on the build Mac
-on 11 October 2026). `Shared/Summary/LocalSummaryEngine.swift` compiles its MLX
-part only when they are (`#if !WIDGET_EXTENSION && canImport(MLXLLM)`); without
-them `SummaryModel.isSupported` is false, Settings offers no On-device Model,
-and Automatic is Apple Intelligence alone.
+The summary model's packages (D18) are linked into the app target too, exact:
+mlx-swift-lm 3.32.3 (`MLXLLM`, `MLXLMCommon`; MIT, with mlx-swift 0.32.3),
+swift-transformers 1.3.4 (`Tokenizers`; Apache 2.0) and swift-huggingface
+0.11.0 (`HuggingFace`, the download; a direct dependency so its version is
+pinned below the 1.0.0 of 9 October 2026). MLX compiles Metal kernels, so a
+build needs Xcode's **Metal Toolchain** component
+(`xcodebuild -downloadComponent MetalToolchain`); without it the build fails at
+`mlx-swift_Cmlx`'s Metal files. `Shared/Summary/LocalSummaryEngine.swift`
+compiles its MLX part only with the packages (`#if !WIDGET_EXTENSION &&
+canImport(MLXLLM)`): unlinking them gives a build with no On-device Model
+(`SummaryModel.isSupported` false), Automatic then being Apple Intelligence
+alone. MLX doesn't run in the Simulator (no Metal GPU family it needs); the app
+still launches there.
 
 The repository's root `.gitignore` drops `*.xcodeproj` (SwiftPM generates
 them); `iOS/.gitignore` keeps this one.
