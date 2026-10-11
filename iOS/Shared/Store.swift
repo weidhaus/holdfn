@@ -7,6 +7,8 @@ enum Prefs {
     static let appearance = "appearance"
     static let language = "language"
     static let summariseAutomatically = "summariseAutomatically"
+    /// Settings › Last Shared File (§6.5): the last open and what came of it.
+    static let lastOpen = "lastOpen"
 
     /// The recording language Settings picked, else the iPhone's.
     static var defaultLanguage: Language {
@@ -363,16 +365,30 @@ enum Store {
     /// Support, so Files never shows it half imported.
     static var inbox: URL { .applicationSupportDirectory.appending(path: "Inbox", directoryHint: .isDirectory) }
 
+    /// An opened file HoldFn couldn't take (§6.5): its name and why, so the
+    /// alert and Settings › Last Shared File say it on the iPhone itself.
+    /// A share that fails on a device is otherwise a line in the unified log,
+    /// which wants a Mac to read (WEI-378).
+    struct Rejected: Equatable, Sendable, CustomStringConvertible {
+        var name: String
+        var reason: String
+
+        var description: String { "\(name) — \(reason)" }
+    }
+
     /// Open in HoldFn (§6.5): copies each opened file into `inbox`, so its
     /// import survives a kill; then any copy the system left in
     /// `Documents/Inbox` without the open reaching HoldFn. The system's copies
     /// are HoldFn's to remove once copied; a file opened in place is the
-    /// owner's and stays where it is. Returns the opened files it couldn't copy.
+    /// owner's and stays where it is. Returns the opened files it couldn't
+    /// copy, each with why.
     @discardableResult
-    static func receive(_ opened: [URL], base: URL, into inbox: URL = inbox) -> [String] {
+    static func receive(_ opened: [URL], base: URL, into inbox: URL = inbox) -> [Rejected] {
         let fm = FileManager.default
         let systemInbox = base.appending(path: "Inbox", directoryHint: .isDirectory)
-        let failed = opened.filter { !receive($0, systemInbox: systemInbox, into: inbox) }.map(\.lastPathComponent)
+        let failed = opened.compactMap { url in
+            receive(url, systemInbox: systemInbox, into: inbox).map { Rejected(name: url.lastPathComponent, reason: $0) }
+        }
         // Listed after the opened ones, which leave it as they are copied.
         let left = (try? fm.contentsOfDirectory(at: systemInbox, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
         for url in left { _ = receive(url, systemInbox: systemInbox, into: inbox) }
@@ -381,14 +397,15 @@ enum Store {
         return failed
     }
 
-    private static func receive(_ url: URL, systemInbox: URL, into inbox: URL) -> Bool {
+    /// Why the file couldn't be taken, or nil once it is in the inbox.
+    private static func receive(_ url: URL, systemInbox: URL, into inbox: URL) -> String? {
         let fm = FileManager.default
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         // The directory, not the file, resolved: the file may be gone.
         let systemCopy = url.deletingLastPathComponent().resolvingSymlinksInPath().path == systemInbox.resolvingSymlinksInPath().path
         // A system copy the sweep already took (a cold launch's open arrives while it runs).
-        if systemCopy, !fm.fileExists(atPath: url.path) { return true }
+        if systemCopy, !fm.fileExists(atPath: url.path) { return nil }
         // Copied whole to the temporary folder, then moved in: the inbox never holds half a file.
         let staged = fm.temporaryDirectory.appending(path: "receive-\(UUID().uuidString)")
         var coordination: NSError?
@@ -397,17 +414,35 @@ enum Store {
         NSFileCoordinator().coordinate(readingItemAt: url, error: &coordination) { readable in
             do { try fm.copyItem(at: readable, to: staged) } catch { failure = error }
         }
+        // A coordinated read can fail on a URL in the sender's own container —
+        // a share sheet's temporary export (WEI-378). The plain copy inside the
+        // same scope is worth one try before the file is reported unopenable;
+        // the first error is the one kept, being the more telling of the two.
+        if let first = coordination ?? failure {
+            try? fm.removeItem(at: staged)
+            do {
+                try fm.copyItem(at: url, to: staged)
+                coordination = nil
+                failure = nil
+                storeLog.info("coordinated read failed, copied \(url.lastPathComponent, privacy: .public) directly")
+            } catch {
+                failure = first
+            }
+        }
         do {
             if let error = coordination ?? failure { throw error }
             try fm.createDirectory(at: inbox, withIntermediateDirectories: true)
             try fm.moveItem(at: staged, to: unique(url.lastPathComponent, in: inbox))
             if systemCopy { try? fm.removeItem(at: url) }
             storeLog.info("received \(url.lastPathComponent, privacy: .public)")
-            return true
+            return nil
         } catch {
             try? fm.removeItem(at: staged)
             storeLog.error("could not receive \(url.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
-            return false
+            // The scope is named when it was refused: a share sheet's in-place
+            // grant is the one thing a Files open doesn't need, and the answer
+            // this says out loud is the next step on WEI-378.
+            return scoped ? error.localizedDescription : "\(error.localizedDescription) (no access to the file)"
         }
     }
 

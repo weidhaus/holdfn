@@ -7,6 +7,8 @@ struct SettingsView: View {
     @AppStorage(Prefs.language) private var language = Language.preferred
     @AppStorage(Prefs.summariseAutomatically) private var automatically = true
     @AppStorage(Prefs.appearance) private var appearance = AppearanceMode.system
+    /// The last Open in HoldFn and what came of it (§6.5); nothing until one arrives.
+    @AppStorage(Prefs.lastOpen) private var lastOpen: String?
     /// `-HoldFnFixture recentlyDeleted -HoldFnScreen settings` opens the list itself.
     @State private var showsDeleted = Launch.fixture == .recentlyDeleted
     /// `-HoldFnScreen lab` opens the Call Lab in lab builds.
@@ -65,6 +67,16 @@ struct SettingsView: View {
                     Text("Storage")
                 } footer: {
                     footer("Recordings are in Files › On My iPhone › HoldFn and in this iPhone's backups.")
+                }
+
+                if let lastOpen, !lastOpen.isEmpty {
+                    Section {
+                        Text(lastOpen).foregroundStyle(Studio.textPrimary).textSelection(.enabled)
+                    } header: {
+                        Text("Last Shared File")
+                    } footer: {
+                        footer("The last file opened in HoldFn from a share sheet or from Files, and what came of it. Nothing here after a share means the open never reached HoldFn.")
+                    }
                 }
 
                 Section {

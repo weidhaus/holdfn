@@ -122,8 +122,8 @@ final class Engine {
     private(set) var requested: Set<Recording.ID> = []
     /// Settings › Storage: the sum of the folders.
     private(set) var storageBytes: Int64 = 0
-    /// Opened files HoldFn couldn't copy (§6.5): their names, for the alert.
-    private(set) var couldNotOpen: [String] = []
+    /// Opened files HoldFn couldn't copy (§6.5): their names and why, for the alert.
+    private(set) var couldNotOpen: [Store.Rejected] = []
 
     /// `Documents`; fixtures use a folder of their own.
     let base: URL
@@ -243,13 +243,28 @@ final class Engine {
     func open(_ url: URL) async {
         guard !isFixture else { return }
         let base = base, inbox = inbox
+        // Written before the copy is tried, so an open that arrives and then
+        // fails, or is killed, still says it arrived: no line here after a
+        // share is how the owner tells an open that never reached HoldFn from
+        // one HoldFn couldn't take (WEI-378).
+        note(url.lastPathComponent, "arrived")
         // Copied here, in the scope the open arrived with, and not at the next
         // refresh: a share sheet hands over the sender's temporary export with
         // a one-shot in-place grant, and neither need outlive a launch refresh
         // — which is what a queued copy waited for (WEI-378).
-        couldNotOpen += await Task.detached { Store.receive([url], base: base, into: inbox) }.value
+        let rejected = await Task.detached { Store.receive([url], base: base, into: inbox) }.value
+        note(url.lastPathComponent, rejected.first?.reason ?? "received")
+        couldNotOpen += rejected
         needsImport = true
         await refresh()
+    }
+
+    /// Settings › Last Shared File (§6.5): the last open and what came of it,
+    /// so a share that fails on a device says why on the device — without the
+    /// Mac the unified log wants (WEI-378).
+    private func note(_ name: String, _ outcome: String) {
+        let at = Date.now.formatted(date: .abbreviated, time: .standard)
+        UserDefaults.standard.set("\(name) — \(outcome) · \(at)", forKey: Prefs.lastOpen)
     }
 
     func dismissCouldNotOpen() { couldNotOpen = [] }
