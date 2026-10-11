@@ -12,6 +12,7 @@ Verified 2026-09-04. Re-check before any release that changes the model set.
 | Parakeet TDT 0.6B v3 (default) | `FluidInference/parakeet-tdt-0.6b-v3-coreml` | CC-BY-4.0 | Yes — upstream card says "ready for commercial/non-commercial use" | No |
 | Parakeet TDT 0.6B v2 | `FluidInference/parakeet-tdt-0.6b-v2-coreml` | CC-BY-4.0 | Yes — same wording | No |
 | Whisper (all sizes, incl. large-v3-turbo) | `argmaxinc/whisperkit-coreml` | MIT | Yes | No |
+| Qwen3 4B Instruct 2507, 4-bit MLX (iPhone summaries, only after Download is tapped; row added 2026-10-11) | `mlx-community/Qwen3-4B-Instruct-2507-4bit`, revision `50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b` | Apache-2.0 (Qwen's card for `Qwen/Qwen3-4B-Instruct-2507`) | Yes | No |
 | Speaker model (iPhone conversations; row added 2026-10-10) | `FluidInference/speaker-diarization-coreml`, the offline Community-1 files | CC-BY-4.0 (the card's metadata says `scoped-cc-by-4.0`; its NOTICE.md gives the scope) | Yes | No |
 
 Upstream sources: Parakeet weights are NVIDIA's (`nvidia/parakeet-tdt-0.6b-v3`
@@ -21,7 +22,8 @@ pyannote's `speaker-diarization-community-1` (with its WeSpeaker embedding),
 converted to Core ML by FluidInference.
 
 **HoldFn for iPhone** downloads Parakeet v3 and the speaker model the same way,
-through FluidAudio, into its own container (`iOS/`, design/holdfn-ios-spec.md
+through FluidAudio, and the summary model, Qwen's weights converted to MLX by
+mlx-community, through swift-huggingface when the owner taps Download, into its own container (`iOS/`, design/holdfn-ios-spec.md
 §7). Its attribution surface is Settings › About › Acknowledgements.
 
 ## What this obliges us to do
