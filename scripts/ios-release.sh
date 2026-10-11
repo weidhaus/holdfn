@@ -85,7 +85,7 @@ check_archive() {
     # model downloads are FluidAudio's and swift-huggingface's. The widget extension carries neither
     # FluidAudio nor MLX (§8.1).
     local network
-    network="$(grep -rl URLSession iOS | grep -vx iOS/Shared/Summary/CloudSummaryEngine.swift || true)"
+    network="$(grep -rl --include='*.swift' URLSession iOS | grep -vx iOS/Shared/Summary/CloudSummaryEngine.swift || true)"
     if [[ -n "$network" ]]; then
         echo "✗ URLSession outside Shared/Summary/CloudSummaryEngine.swift: $network" >&2; fail=1
     fi

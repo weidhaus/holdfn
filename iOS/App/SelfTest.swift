@@ -352,6 +352,11 @@ enum SelfTest {
                  "Claude without its key: no engine, not ChatGPT or the summary model")
         c.expect(engine(route(.chatGPT, keys: [.openAI])), .cloud(.openAI), "ChatGPT with its key")
         c.expect(reason(route(.chatGPT)), "Add your OpenAI API key in Settings › Summaries.", "ChatGPT without it")
+        let consent = Date(timeIntervalSince1970: 1_000)
+        c.expect([Engine.sendsAutomatically(started: consent.addingTimeInterval(60), confirmed: consent),
+                  Engine.sendsAutomatically(started: consent.addingTimeInterval(-60), confirmed: consent),
+                  Engine.sendsAutomatically(started: consent, confirmed: nil)],
+                 [true, false, false], "Claude or ChatGPT summarise automatically only what was recorded after the confirmation")
     }
 
     /// The request bodies and headers, the replies, the error words and the
@@ -433,7 +438,7 @@ enum SelfTest {
                  [true, false], "OpenAI: a rate limit is retried, a quota isn't")
         c.expect([CloudSummaryEngine.delay(retryAfter: "5", retry: 0), CloudSummaryEngine.delay(retryAfter: nil, retry: 0),
                   CloudSummaryEngine.delay(retryAfter: nil, retry: 1), CloudSummaryEngine.delay(retryAfter: "120", retry: 0)],
-                 [5, 2, 8, 2], "retry-after up to 60 s, else 2 s then 8 s")
+                 [5, 2, 8, 60], "retry-after, at most 60 s; without it 2 s then 8 s")
 
         // Through the engine: the fake answers in turn, the sleeps are recorded, not slept.
         func fake(_ answers: [(Int, [String: String], String)], calls: Box<[URLRequest]>) -> CloudSummaryEngine.Transport {
@@ -472,8 +477,9 @@ enum SelfTest {
         let rejectedError = await failure { try await rejected.respond("P", language: .german) }
         c.expect([calls.value.count], [1], "401: not retried")
         c.expect(rejectedError, .provider("OpenAI didn't accept the API key. Check it in Settings › Summaries."), "the key, OpenAI's words")
-        c.expect([CloudSummaryEngine.isOffline(URLError(.notConnectedToInternet)), CloudSummaryEngine.isOffline(URLError(.badServerResponse))],
-                 [true, false], "offline waits, a bad response doesn't")
+        c.expect([CloudSummaryEngine.isOffline(URLError(.notConnectedToInternet)), CloudSummaryEngine.isOffline(URLError(.badServerResponse)),
+                  CloudSummaryEngine.isOffline(URLError(.timedOut))],
+                 [true, false, false], "offline waits; a bad response or a timeout (maybe answered, maybe billed) doesn't")
     }
 
     private static func failure(_ body: () async throws -> String) async -> SummaryError? {
@@ -498,10 +504,11 @@ enum SelfTest {
             c.expect("\(error)", "", "the Keychain accepts a key")
         }
         c.expect(Keychain.key(account, service: service), "sk-test-2", "a saved key reads back; saving again replaces it")
+        c.expect(Keychain.hasKey(account, service: service), true, "and is there, without reading it")
         c.expect(Keychain.key(account), nil, "in its own service: the app's isn't touched")
         c.expect(UserDefaults.standard.dictionaryRepresentation().values.contains { "\($0)".contains("sk-test") }, false, "never in UserDefaults")
         try? Keychain.setKey(nil, account: account, service: service)
-        c.expect(Keychain.key(account, service: service), nil, "Remove Key deletes it")
+        c.expect([Keychain.key(account, service: service) == nil, Keychain.hasKey(account, service: service)], [true, false], "Remove Key deletes it")
     }
 
     // MARK: Speakers
@@ -522,6 +529,8 @@ enum SelfTest {
         c.expect(Speakers.reason(CocoaError(.fileReadCorruptFile), modelPresent: true).hasPrefix("Speaker separation failed: "), true,
                  "the diarizer failing: its error")
         c.expect(Speakers.reason(Speakers.Unloadable(), modelPresent: true), Speakers.unloadable, "the model not loading: said so, for Separate Speakers to fetch it again")
+        c.expect(Speakers.reason(Speakers.Missing(), modelPresent: true), Speakers.missing,
+                 "its files there but still downloading: missing, so its arrival separates it")
         let parakeet = Parakeet.transcript(lines), apple = Transcriber.transcript(lines, language: .german)
         c.expect(Speakers.note(kind: .note, transcript: parakeet, error: nil), nil, "a note: no speakers line")
         c.expect(Speakers.note(kind: .conversation, transcript: Parakeet.transcript(labelled), error: nil), nil, "a conversation with speakers: none")

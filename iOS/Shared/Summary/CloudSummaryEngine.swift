@@ -186,9 +186,9 @@ final class CloudSummaryEngine: SummaryEngine {
             && (["insufficient_quota", "credit_balance_exhausted"].contains(code) || code.contains("spend")))
     }
 
-    /// `retry-after` when it is 60 s or less, else 2 s, then 8 s.
+    /// `retry-after`, at most 60 s; without it 2 s, then 8 s.
     static func delay(retryAfter: String?, retry: Int) -> TimeInterval {
-        if let seconds = retryAfter.flatMap(TimeInterval.init), seconds >= 0, seconds <= 60 { return seconds }
+        if let seconds = retryAfter.flatMap(TimeInterval.init), seconds >= 0 { return min(seconds, 60) }
         return retry == 0 ? 2 : 8
     }
 
@@ -224,10 +224,11 @@ final class CloudSummaryEngine: SummaryEngine {
 
     static let send: Transport = { try await session.data(for: $0) }
 
-    /// Offline, the connection lost or timed out: the summary waits for the network, not a failure.
+    /// Offline or the connection lost: the summary waits for the network, not a failure. Not a
+    /// timeout: after 600 s the provider may have answered, and sending again could cost twice.
     static func isOffline(_ error: Error) -> Bool {
         guard let error = error as? URLError else { return false }
-        return [.notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotFindHost, .cannotConnectToHost,
+        return [.notConnectedToInternet, .networkConnectionLost, .cannotFindHost, .cannotConnectToHost,
                 .dataNotAllowed, .internationalRoamingOff, .dnsLookupFailed].contains(error.code)
     }
 }
@@ -245,6 +246,11 @@ enum Keychain {
         var item: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data else { return nil }
         return String(data: data, encoding: .utf8)
+    }
+
+    /// Whether there is one, from its attributes: the secret isn't read.
+    static func hasKey(_ account: String, service: String = service) -> Bool {
+        SecItemCopyMatching(base(account, service) as CFDictionary, nil) == errSecSuccess
     }
 
     /// nil or empty removes it.

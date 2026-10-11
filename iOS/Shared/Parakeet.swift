@@ -129,8 +129,9 @@ actor Parakeet {
 
     /// Who spoke when (D15): FluidAudio's offline diarizer, Meetfacts' pipeline.
     func speakers(_ url: URL) async throws -> [Turn] {
-        // Not on the iPhone: the transcript without speakers, and `Speakers.missing`.
-        guard Self.hasSpeakerModel else { throw DownloadError.modelMissing(repo: Repo.diarizer.folderName, missing: []) }
+        // Not on the iPhone, or still downloading (FluidAudio writes into the final folder, and
+        // a failed load online would delete it and download again): `Speakers.missing`.
+        guard Self.hasSpeakerModel, ModelHub.offlineMode else { throw Speakers.Missing() }
         busy += 1
         defer { busy -= 1 }
         let started = Date()
@@ -307,6 +308,11 @@ enum Speakers {
         var errorDescription: String? { Speakers.unloadable }
     }
 
+    /// The speaker model isn't on the iPhone, or is downloading.
+    struct Missing: LocalizedError {
+        var errorDescription: String? { Speakers.missing }
+    }
+
     static func failed(_ error: Error) -> String { "Speaker separation failed: \(error.localizedDescription)" }
 
     /// After the diarizer: its labels, or the lines as they were, one speaker heard.
@@ -316,7 +322,7 @@ enum Speakers {
 
     /// The diarizer failed: its model missing, or its own error.
     static func reason(_ error: Error, modelPresent: Bool) -> String {
-        error is Unloadable ? unloadable : modelPresent ? failed(error) : missing
+        error is Unloadable ? unloadable : error is Missing || !modelPresent ? missing : failed(error)
     }
 
     /// The line under a transcript, with Separate Speakers: nil for a note,
