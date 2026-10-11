@@ -12,6 +12,10 @@ struct SettingsView: View {
     /// `-HoldFnScreen lab` opens the Call Lab in lab builds.
     @State private var showsLab = Launch.screen == .lab
     @State private var showsAcknowledgements = Launch.screen == .acknowledgements
+    @AppStorage(Prefs.claudeModel) private var claudeModel = CloudProvider.anthropic.models[0].id
+    @AppStorage(Prefs.openAIModel) private var openAIModel = CloudProvider.openAI.models[0].id
+    /// The one-time "Send transcripts to Anthropic?" (§5.5); `-HoldFnFixture cloudConfirm` shows it.
+    @State private var confirming: CloudProvider? = Launch.fixture == .cloudConfirm ? .anthropic : nil
 
     var body: some View {
         NavigationStack {
@@ -28,20 +32,53 @@ struct SettingsView: View {
                     SpeechModelRow(title: "Parakeet v3", status: engine.parakeet,
                                    size: engine.parakeetBytes.formatted(.byteCount(style: .file)),
                                    waitsForWiFi: engine.waitsForWiFi) { engine.downloadParakeet() }
+                    // Apart from Parakeet: without it a conversation has no speakers (D15). Its 21 MB
+                    // download reports no progress: a spinner while it runs.
+                    SpeechModelRow(title: "Speaker Model",
+                                   status: engine.hasSpeakerModel ? .downloaded : engine.fetchingParakeet ? nil : .notDownloaded,
+                                   size: "21 MB", downloadSize: "21 MB",
+                                   waitsForWiFi: engine.waitsForWiFi && engine.parakeet == .downloaded) { engine.downloadSpeakerModel() }
                     ForEach(Language.allCases) { language in
                         SpeechModelRow(title: language.name, status: engine.models[language]) { engine.downloadModel(language) }
                     }
                 } header: {
                     Text("Speech Model")
                 } footer: {
-                    footer("Speech is turned into text on this iPhone. Parakeet recognises the language and, in a conversation, who spoke. It downloads once from Hugging Face, about 500 MB, and isn't in backups. Apple's models show the live preview and transcribe until Parakeet is ready.")
+                    footer("Speech is turned into text on this iPhone. Parakeet recognises the language, and the speaker model who spoke in a conversation. They download once from Hugging Face, about 500 MB, and aren't in backups. Apple's models show the live preview and transcribe until Parakeet is ready.")
                 }
 
                 Section {
-                    if let why = engine.summaryUnavailable[language] {
-                        Text(why).foregroundStyle(Studio.textPrimary)
-                    } else {
-                        LabeledContent("Apple Intelligence") { Text("Available").foregroundStyle(Studio.textSecondary) }
+                    Picker("Engine", selection: Binding { engine.summaryChoice } set: { choose($0) }) {
+                        ForEach(SummaryChoice.allCases.filter { $0 != .onDevice || SummaryModel.isSupported }) { Text($0.name).tag($0) }
+                    }
+                    switch engine.summaryChoice {
+                    case .automatic:
+                        if let why = engine.summaryUnavailable[language] {
+                            Text(why).foregroundStyle(Studio.textPrimary)
+                        } else {
+                            LabeledContent("Apple Intelligence") { Text("Available").foregroundStyle(Studio.textSecondary) }
+                        }
+                        if SummaryModel.isSupported { summaryModelRow }
+                    case .onDevice:
+                        summaryModelRow
+                    case .claude, .chatGPT:
+                        let provider = engine.summaryChoice.provider ?? .anthropic
+                        NavigationLink {
+                            APIKeyView(provider: provider)
+                        } label: {
+                            LabeledContent("API Key") {
+                                Text(engine.cloudKeys.contains(provider) ? "Added" : "Not added").foregroundStyle(Studio.textSecondary)
+                            }
+                        }
+                        Picker("Model", selection: provider == .anthropic ? $claudeModel : $openAIModel) {
+                            ForEach(provider.models) { model in
+                                VStack(alignment: .leading) {
+                                    Text(model.name)
+                                    Text("\(model.price) per million tokens in / out").foregroundStyle(Studio.textSecondary)
+                                }
+                                .tag(model.id)
+                            }
+                        }
                     }
                     Toggle("Summarise Automatically", isOn: $automatically)
                         // The system's green: the white knob on Ocean ink would be 1.55:1 in dark (§2).
@@ -49,7 +86,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Summaries")
                 } footer: {
-                    footer("By Apple Intelligence on this iPhone, for recordings of 2 minutes or more. Otherwise a recording has a Summarise button.")
+                    footer(Self.summaryFooter(engine.summaryChoice) + " Summarise Automatically covers recordings of 2 minutes or more; others have a Summarise button.")
                 }
 
                 Section {
@@ -93,7 +130,7 @@ struct SettingsView: View {
                 } header: {
                     Text("About")
                 } footer: {
-                    footer("Speak. Continue. HoldFn downloads its speech model once. Your recordings and transcripts stay on this iPhone, and recordings are included in its backups.")
+                    footer("Speak. Continue. HoldFn downloads its speech model once. Your recordings and transcripts stay on this iPhone, unless you choose Claude or ChatGPT for summaries, and recordings are included in its backups.")
                 }
             }
             .navigationTitle("Settings")
@@ -101,6 +138,17 @@ struct SettingsView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
             .navigationDestination(isPresented: $showsDeleted) { RecentlyDeletedView() }
+            .alert("Send transcripts to \(confirming?.company ?? "")?",
+                   isPresented: Binding { confirming != nil } set: { if !$0 { confirming = nil } }, presenting: confirming) { provider in
+                Button("Use \(provider.product)") {
+                    if !engine.isFixture { Prefs.confirm(provider) }
+                    engine.choose(provider == .anthropic ? .claude : .chatGPT)
+                }
+                // Keeps the engine it was.
+                Button("Cancel", role: .cancel) {}
+            } message: { provider in
+                Text("With \(provider.product), each summary sends the recording's transcript to \(provider.company) with your API key. Recordings you already have are sent only when you tap Summarise. Audio stays on this iPhone.")
+            }
             .navigationDestination(isPresented: $showsAcknowledgements) { AcknowledgementsView() }
             #if CALL_LAB
             .navigationDestination(isPresented: $showsLab) { CallLabView() }
@@ -112,6 +160,37 @@ struct SettingsView: View {
         Text(text).foregroundStyle(Studio.textSecondary)
     }
 
+    /// Qwen3 4B (D18): downloads only when Download is tapped, on any network.
+    private var summaryModelRow: some View {
+        SpeechModelRow(title: "Summary Model", status: engine.summaryModel, size: SummaryModel.size, downloadSize: SummaryModel.size,
+                       stopped: engine.summaryModelStopped) { engine.downloadSummaryModel() }
+    }
+
+    /// A cloud engine only after its one-time confirmation (§5.5).
+    private func choose(_ choice: SummaryChoice) {
+        if let provider = choice.provider, Prefs.confirmed(provider) == nil, !engine.isFixture {
+            confirming = provider
+        } else {
+            engine.choose(choice)
+        }
+    }
+
+    /// Where the transcript goes, by engine (§5.5).
+    static func summaryFooter(_ choice: SummaryChoice) -> String {
+        switch choice {
+        case .automatic:
+            SummaryModel.isSupported
+                ? "By Apple Intelligence on this iPhone, or by the summary model once it's downloaded. Transcripts stay on this iPhone."
+                : "By Apple Intelligence on this iPhone. Transcripts stay on this iPhone."
+        case .onDevice:
+            "\(SummaryModel.name) runs on this iPhone while HoldFn is open. It downloads once from Hugging Face when you tap Download, about \(SummaryModel.size), and isn't in backups. Transcripts stay on this iPhone."
+        case .claude:
+            "Each summary sends the transcript to Anthropic with your API key; you pay Anthropic for it. Claude Haiku 5.5's prices are for transcripts up to 100,000 tokens; above that, $0.50 / $2.50. Anthropic deletes API requests within 30 days, keeps any its safety systems flag up to 2 years, and doesn't train on them (its terms). Audio stays on this iPhone."
+        case .chatGPT:
+            "Each summary sends the transcript to OpenAI with your API key; you pay OpenAI for it. HoldFn asks OpenAI not to store the reply; OpenAI keeps abuse-monitoring logs up to 30 days and doesn't train on API data (its terms). Audio stays on this iPhone."
+        }
+    }
+
     /// "1.0 (20261010T1200)".
     static var version: String {
         let info = Bundle.main.infoDictionary
@@ -119,15 +198,20 @@ struct SettingsView: View {
     }
 }
 
-/// A speech model (§5.5), Parakeet's or one language's of Apple's:
-/// Downloaded, Downloading… 40 %, Preparing…, or Not downloaded with Download;
-/// Parakeet's also Waiting for Wi-Fi with Download Now (D17).
+/// A model (§5.5), Parakeet's, the speaker model, one language's of
+/// Apple's, the summary model: Downloaded, Downloading… 40 %, Preparing…, or
+/// Not downloaded with Download; Parakeet's and the speaker model's also
+/// Waiting for Wi-Fi with Download Now (D17); the summary model's Download stopped.
 struct SpeechModelRow: View {
     let title: String
     let status: SpeechModel.Status?
     /// "483 MB", after Downloaded.
     var size: String?
+    /// "2.3 GB", before the tap.
+    var downloadSize: String?
     var waitsForWiFi = false
+    /// The last download failed or was left (D18).
+    var stopped = false
     let download: () -> Void
 
     var body: some View {
@@ -141,7 +225,9 @@ struct SpeechModelRow: View {
                 Text("Preparing…").foregroundStyle(Studio.textSecondary)
             case .notDownloaded?:
                 HStack(spacing: Studio.Space.m) {
-                    Text(waitsForWiFi ? "Waiting for Wi-Fi" : "Not downloaded").foregroundStyle(Studio.textSecondary)
+                    Text(stopped ? "Download stopped" : waitsForWiFi ? "Waiting for Wi-Fi"
+                         : ["Not downloaded", downloadSize].compactMap { $0 }.joined(separator: " · "))
+                        .foregroundStyle(Studio.textSecondary)
                     Button(waitsForWiFi ? "Download Now" : "Download", action: download).buttonStyle(.borderless)
                 }
             case .unavailable?:
@@ -150,6 +236,44 @@ struct SpeechModelRow: View {
                 ProgressView()
             }
         }
+    }
+}
+
+/// Settings › Summaries › API Key (§5.5, §7): the owner's key, into the
+/// Keychain only; never shown again.
+struct APIKeyView: View {
+    @Environment(Engine.self) private var engine
+    @Environment(\.dismiss) private var dismiss
+    let provider: CloudProvider
+    @State private var key = ""
+
+    var body: some View {
+        Form {
+            Section {
+                SecureField(provider.keyPrompt, text: $key)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            } footer: {
+                Text("Create a key at \(provider.console). HoldFn keeps it in this iPhone's keychain. It isn't synced to your other devices.")
+                    .foregroundStyle(Studio.textSecondary)
+            }
+            Section {
+                Button("Save") {
+                    engine.setKey(key, for: provider)
+                    dismiss()
+                }
+                .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                // No confirmation: it can be added again.
+                if engine.cloudKeys.contains(provider) {
+                    Button("Remove Key", role: .destructive) {
+                        engine.setKey(nil, for: provider)
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .navigationTitle("\(provider.company) API Key")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -226,6 +350,31 @@ struct AcknowledgementsView: View {
             } footer: {
                 Text("Compiled into FluidAudio.").foregroundStyle(Studio.textSecondary)
             }
+            // The summary model and what runs it (D18), in builds that carry them.
+            if SummaryModel.isSupported {
+                entry("Qwen3 4B Instruct 2507", "Apache License 2.0. Qwen team, Alibaba Cloud; converted to MLX by mlx-community. Downloaded when you tap Download.",
+                      "https://huggingface.co/mlx-community/Qwen3-4B-Instruct-2507-4bit", licence: Self.apache)
+                entry("MLX Swift, mlx-swift-lm", "MIT License. ml-explore (Apple). The notice below.", "https://github.com/ml-explore/mlx-swift-lm",
+                      licence: "https://opensource.org/license/mit")
+                entry("metal-cpp", "Apache License 2.0. Apple Inc. Compiled into MLX.", "https://developer.apple.com/metal/cpp/", licence: Self.apache)
+                entry("swift-transformers, swift-huggingface, swift-jinja", "Apache License 2.0. Hugging Face.",
+                      "https://github.com/huggingface/swift-transformers", licence: Self.apache)
+                entry("swift-collections, swift-crypto, swift-asn1, swift-numerics", "Apache License 2.0. Apple Inc. and the Swift project authors.",
+                      "https://github.com/apple/swift-crypto", licence: Self.apache)
+                entry("EventSource, yyjson", "MIT License. The notice below.", "https://github.com/ibireme/yyjson", licence: "https://opensource.org/license/mit")
+                Section {
+                    Text(Self.mit).font(.footnote).foregroundStyle(Studio.textPrimary).textSelection(.enabled)
+                } header: {
+                    Text("MIT License")
+                }
+                Section {
+                    Text(Self.pocketFFT).font(.footnote).foregroundStyle(Studio.textPrimary).textSelection(.enabled)
+                } header: {
+                    Text("PocketFFT")
+                } footer: {
+                    Text("Compiled into MLX.").foregroundStyle(Studio.textSecondary)
+                }
+            }
         }
         .navigationTitle("Acknowledgements")
         .navigationBarTitleDisplayMode(.inline)
@@ -247,6 +396,34 @@ struct AcknowledgementsView: View {
             }
         }
     }
+
+    /// MLX Swift's, mlx-swift-lm's, EventSource's and yyjson's notices (their `LICENSE` files).
+    static let mit = """
+        MLX Swift: Copyright (c) 2023 ml-explore
+        mlx-swift-lm: Copyright (c) 2024 ml-explore
+        EventSource: Copyright 2025 Mattt (https://mat.tt)
+        yyjson: Copyright (c) 2020 YaoYuan <ibireme@gmail.com>
+
+        Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+        The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+        THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+        """
+
+    /// From MLX Swift's `ACKNOWLEDGMENTS.md`, as it is.
+    static let pocketFFT = """
+        Copyright (C) 2010-2018 Max-Planck-Society
+        All rights reserved.
+
+        Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+
+        * Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+        * Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+        * Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
+
+        THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+        """
 
     /// FluidAudio's `ThirdPartyLicenses/fastcluster-LICENSE.md`, as it is.
     static let fastcluster = """

@@ -4,8 +4,8 @@ import os
 let summaryLog = Logger(subsystem: "com.holdfn.HoldFn", category: "summary")
 
 /// What can turn a transcript into a summary. Meetfacts' `SummaryEngine`,
-/// reshaped for token budgets (TN3193): Apple's on-device model in v1; the
-/// self-test's fake; with D10, the owner's server.
+/// reshaped for token budgets (TN3193): Apple's on-device model, the
+/// summary model (D18), Claude and ChatGPT (D19), the self-test's fake.
 protocol SummaryEngine: Sendable {
     /// Recorded in the summary and named in its footer.
     var name: String { get }
@@ -20,22 +20,62 @@ protocol SummaryEngine: Sendable {
 /// Why a summary didn't come: the Recording screen's words (§5.7).
 enum SummaryError: LocalizedError, Equatable {
     case unavailable(String)
-    /// A guardrail or a refusal.
-    case declined
+    /// A guardrail or a refusal, by the engine named.
+    case declined(String)
     case language
     case unreadable(String)
-    /// Only in the background: try again in the foreground.
+    /// Apple's, only in the background: try again in the foreground.
     case rateLimited
+    /// The reply hit its token limit.
+    case cutOff
+    /// Too little free memory to load the summary model.
+    case memory
+    /// A launch found an on-device run unfinished (§8.2).
+    case stopped
+    /// Claude's or ChatGPT's answer, in §5.7's words.
+    case provider(String)
 
     var errorDescription: String? {
         switch self {
-        case .unavailable(let why): why
-        case .declined: "Apple Intelligence declined to summarise this transcript."
+        case .unavailable(let why), .provider(let why): why
+        case .declined(let engine): "\(engine) declined to summarise this transcript."
         case .language: "Apple Intelligence can't summarise in this language."
-        case .unreadable: "Apple Intelligence's reply couldn't be read."
+        case .unreadable: "The reply couldn't be read as a summary."
         case .rateLimited: "Apple Intelligence is busy. HoldFn summarises when it's open."
+        case .cutOff: "The summary was cut off."
+        case .memory: "This iPhone doesn't have enough free memory for the summary model right now. Close other apps and try again."
+        case .stopped: "HoldFn stopped while the summary model was running."
         }
     }
+}
+
+/// Settings › Summaries › Engine (§5.5, D18, D19).
+enum SummaryChoice: String, CaseIterable, Identifiable, Sendable {
+    case automatic, onDevice, claude, chatGPT
+
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .automatic: "Automatic"
+        case .onDevice: "On-device Model"
+        case .claude: "Claude"
+        case .chatGPT: "ChatGPT"
+        }
+    }
+
+    var provider: CloudProvider? {
+        switch self {
+        case .claude: .anthropic
+        case .chatGPT: .openAI
+        case .automatic, .onDevice: nil
+        }
+    }
+}
+
+/// The engine a summary job gets.
+enum SummaryRoute: Equatable, Sendable {
+    case apple, onDevice, cloud(CloudProvider)
 }
 
 /// Meetfacts' `Summarizer` (`Summary/Summarizer.swift`), copied with the one
@@ -46,6 +86,29 @@ enum SummaryError: LocalizedError, Equatable {
 enum Summarizer {
     /// Recordings of 2 minutes or more are summarised automatically (§1).
     static let automaticFrom: TimeInterval = 120
+
+    /// Which engine a job gets (§8.2), decided when it starts, or why there
+    /// is none. Automatic is Apple Intelligence, else the summary model, never
+    /// a cloud engine; a chosen engine never falls back to another.
+    /// `model` is the summary model's state, `.unavailable` in a build without it.
+    static func route(_ choice: SummaryChoice, appleReason: String?, model: SpeechModel.Status,
+                      keys: Set<CloudProvider>) -> Result<SummaryRoute, SummaryError> {
+        let download = "download the summary model in Settings › Summaries, about \(SummaryModel.size)."
+        switch choice {
+        case .automatic:
+            guard let appleReason else { return .success(.apple) }
+            if model == .downloaded { return .success(.onDevice) }
+            return .failure(.unavailable(model == .unavailable ? appleReason : "\(appleReason) Or \(download)"))
+        case .onDevice:
+            if model == .downloaded { return .success(.onDevice) }
+            return .failure(.unavailable(model == .unavailable ? "This build of HoldFn doesn't include the summary model."
+                                                               : "D" + download.dropFirst()))
+        case .claude, .chatGPT:
+            let provider = choice.provider ?? .anthropic
+            return keys.contains(provider) ? .success(.cloud(provider))
+                : .failure(.unavailable("Add your \(provider.company) API key in Settings › Summaries."))
+        }
+    }
 
     /// Where a summary has got to: "Summarising — part 2 of 4" (§5.7). Only
     /// the condensing has a known length, because the parts are counted first.

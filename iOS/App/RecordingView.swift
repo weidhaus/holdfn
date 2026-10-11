@@ -63,7 +63,8 @@ struct RecordingView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbar(r, shown: shown, summary: summary) }
-        .task(id: r) {
+        // Separate Speakers rewrites the transcript without changing the folder's meta.json.
+        .task(id: [AnyHashable(r), AnyHashable(status == .separatingSpeakers)]) {
             player.load(r.audio)
             let dir = r.dir
             transcript = await Task.detached { try? Transcript.read(from: dir) }.value
@@ -145,7 +146,7 @@ struct RecordingView: View {
                 Button("Rename…", systemImage: "pencil") { renaming = r }
                 Menu("Transcribe Again…", systemImage: "waveform") { TranscribeAgainChoices(recording: r) }
                     .disabled(r.meta.ended == nil || !TranscribeAgainChoices.any(engine))
-                Button("Summarise Again", systemImage: "apple.intelligence") { Task { await engine.summarise(r) } }
+                Button("Summarise Again", systemImage: "arrow.clockwise") { Task { await engine.summarise(r) } }
                     .disabled(!Self.canSummariseAgain(summary))
                 Divider()
                 Button("Delete", systemImage: "trash", role: .destructive) {
@@ -293,6 +294,7 @@ private struct SummarySection: View {
     @Environment(Engine.self) private var engine
     let recording: Recording
     let status: Engine.SummaryStatus
+    @State private var showsSettings = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: Studio.Space.m) {
@@ -306,11 +308,22 @@ private struct SummarySection: View {
                 }
             case .pending:
                 Text("Waiting to summarise").foregroundStyle(Studio.textSecondary)
-            case .offered:
-                Button { Task { await engine.summarise(recording) } } label: { CommandLabel("Summarise", "apple.intelligence") }
-                footer("By Apple Intelligence on this iPhone.")
+            case .offered(let route):
+                Button { Task { await engine.summarise(recording) } } label: {
+                    CommandLabel("Summarise", route == .apple ? "apple.intelligence" : "text.alignleft")
+                }
+                footer(Engine.by(route))
             case .unavailable(let why):
+                // No summary engine (§5.7): what's missing, and where to fix it.
                 Text(why).foregroundStyle(Studio.textSecondary)
+                Button { showsSettings = true } label: { CommandLabel("Settings…", "gear") }
+            case .downloadingModel(let fraction):
+                ProgressView(value: fraction) {
+                    Text("Downloading the summary model… \(Format.percent(fraction))").monospacedDigit().foregroundStyle(Studio.textSecondary)
+                }
+            case .waiting(let why):
+                Text("Waiting to summarise").foregroundStyle(Studio.textSecondary)
+                footer(why)
             case .failed(let why):
                 Problem(why)
                 Button { Task { await engine.summarise(recording) } } label: { CommandLabel("Try Again", "arrow.clockwise") }
@@ -318,6 +331,7 @@ private struct SummarySection: View {
                 EmptyView()
             }
         }
+        .sheet(isPresented: $showsSettings) { SettingsView() }
     }
 
     /// Overview, Key points, Decisions (omitted when empty), Action items, and
@@ -368,6 +382,7 @@ private struct SummarySection: View {
 /// The Transcript tab: each line with its time, a button that plays from
 /// there; a speaker's label above each turn (§5.4).
 private struct TranscriptSection: View {
+    @Environment(Engine.self) private var engine
     let recording: Recording
     let transcript: Transcript?
     let player: Player
@@ -403,6 +418,11 @@ private struct TranscriptSection: View {
             .font(.subheadline)
             .foregroundStyle(Studio.textSecondary)
             .padding(.top, Studio.Space.s)
+        // A conversation without speakers says why, and can get them (D15).
+        if let why = Speakers.note(kind: recording.kind, transcript: transcript, error: recording.meta.speakersError) {
+            Text(why).font(.subheadline).foregroundStyle(Studio.textSecondary)
+            Button { engine.separateSpeakers(recording) } label: { CommandLabel("Separate Speakers", "person.2.wave.2") }
+        }
     }
 
     /// The real provenance (§5.4): "Transcribed by Parakeet on this iPhone ·

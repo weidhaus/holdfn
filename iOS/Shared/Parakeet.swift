@@ -36,6 +36,9 @@ actor Parakeet {
         return ModelNames.OfflineDiarizer.requiredModels.allSatisfy { FileManager.default.fileExists(atPath: diarizer.appending(path: $0).path) }
     }
 
+    /// After a failed load, before Separate Speakers downloads it again.
+    nonisolated static func deleteSpeakerModel() { try? FileManager.default.removeItem(at: models.appending(path: Repo.diarizer.folderName)) }
+
     /// Parakeet's own folder, for its size in Settings.
     nonisolated static var folder: URL { AsrModels.defaultCacheDirectory(for: .v3) }
     /// FluidAudio's `Models`, where both repos go.
@@ -45,35 +48,46 @@ actor Parakeet {
     /// missing: whatever is missing of both models, then Parakeet's first load.
     func download(progress: @escaping @Sendable (SpeechModel.Status) -> Void) async throws {
         transcriberLog.info("speech model download started")
-        // It can be downloaded again: not in iCloud Backup (§7), from the first
-        // partial file on. Not Caches, which the system may empty, costing another 500 MB.
+        // The files alone: a failed download keeps its partial files to
+        // resume, where `downloadAndLoad` would delete the whole repo.
+        if !Self.isDownloaded {
+            try await online {
+                try await ModelHub.download(.parakeetV3, to: Self.models, variant: ParakeetEncoderPrecision.int8.rawValue,
+                                            progressHandler: { progress(Self.status($0)) })
+            }
+        }
+        // The speaker model's 21 MB reports no progress: it comes under "Preparing…".
+        progress(.preparing)
+        if !Self.hasSpeakerModel {
+            // Best effort: Parakeet works without it (D15); Settings' speaker
+            // model row and the conversation say it's missing.
+            do {
+                try await downloadSpeakers()
+            } catch {
+                transcriberLog.error("speaker model download: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        _ = try await loaded()
+        transcriberLog.info("speech model downloaded")
+    }
+
+    /// The speaker model alone: Separate Speakers and its Settings row.
+    func downloadSpeakers() async throws {
+        try await online { try await ModelHub.download(.diarizer, to: Self.models, variant: "offline") }
+    }
+
+    /// The only place FluidAudio may reach Hugging Face. It can be downloaded
+    /// again: not in iCloud Backup (§7), from the first partial file on. Not
+    /// Caches, which the system may empty, costing another 500 MB.
+    private func online(_ body: () async throws -> Void) async throws {
         var store = Self.models.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try? store.setResourceValues(values)
-        do {
-            ModelHub.offlineMode = false
-            defer { ModelHub.offlineMode = true }
-            // The files alone: a failed download keeps its partial files to
-            // resume, where `downloadAndLoad` would delete the whole repo.
-            if !Self.isDownloaded {
-                try await ModelHub.download(.parakeetV3, to: Self.models, variant: ParakeetEncoderPrecision.int8.rawValue,
-                                            progressHandler: { progress(Self.status($0)) })
-            }
-            // The speaker model's 21 MB reports no progress: it comes under "Preparing…".
-            progress(.preparing)
-            if !Self.hasSpeakerModel {
-                // Best effort: Parakeet works without it (D15).
-                do {
-                    try await ModelHub.download(.diarizer, to: Self.models, variant: "offline")
-                } catch {
-                    transcriberLog.error("speaker model download: \(error.localizedDescription, privacy: .public)")
-                }
-            }
-        }
-        _ = try await loaded()
-        transcriberLog.info("speech model downloaded")
+        ModelHub.offlineMode = false
+        defer { ModelHub.offlineMode = true }
+        try await body()
     }
 
     /// When a take starts in the foreground.
@@ -115,12 +129,22 @@ actor Parakeet {
 
     /// Who spoke when (D15): FluidAudio's offline diarizer, Meetfacts' pipeline.
     func speakers(_ url: URL) async throws -> [Turn] {
-        // Not on the iPhone: the transcript without speakers; the next Stop downloads it.
-        guard Self.hasSpeakerModel else { throw DownloadError.modelMissing(repo: Repo.diarizer.folderName, missing: []) }
+        // Not on the iPhone, or still downloading (FluidAudio writes into the final folder, and
+        // a failed load online would delete it and download again): `Speakers.missing`.
+        guard Self.hasSpeakerModel, ModelHub.offlineMode else { throw Speakers.Missing() }
         busy += 1
         defer { busy -= 1 }
         let started = Date()
-        let segments = try await Self.diarizer().process(url).segments
+        let diarizer: OfflineDiarizerManager
+        do {
+            diarizer = try await Self.diarizer()
+        } catch where !(error is CancellationError) {
+            // Kept: in the background a load can fail for a while (the Neural Engine);
+            // Separate Speakers downloads it again (`Engine.runSeparation`).
+            transcriberLog.error("speaker model didn't load: \(error.localizedDescription, privacy: .public)")
+            throw Speakers.Unloadable()
+        }
+        let segments = try await diarizer.process(url).segments
         transcriberLog.info("speakers: \(segments.count) turns in \(Date().timeIntervalSince(started), format: .fixed(precision: 1)) s")
         return segments.map { Turn(speaker: $0.speakerId, start: TimeInterval($0.startTimeSeconds), end: TimeInterval($0.endTimeSeconds)) }
     }
@@ -155,11 +179,16 @@ actor Parakeet {
         }
     }
 
-    /// Prepared per use: 21 MB, and not Sendable, so it stays in this
-    /// nonisolated call. `.cpuAndNeuralEngine`: its default, `.all`, may pick the GPU.
+    /// Loaded per use: 21 MB, and not Sendable, so it stays in this
+    /// nonisolated call. `.cpuAndNeuralEngine`: its default, `.all`, may pick
+    /// the GPU. Loaded and handed over rather than `prepareModels`, which
+    /// deletes the whole speaker model after any one failed load, even
+    /// offline, and hides that failure behind "required models missing".
     private nonisolated static func diarizer() async throws -> sending OfflineDiarizerManager {
+        let models = try await OfflineDiarizerModels.load(
+            configuration: MLModelConfigurationUtils.defaultConfiguration(computeUnits: .cpuAndNeuralEngine))
         let manager = OfflineDiarizerManager()
-        try await manager.prepareModels(configuration: MLModelConfigurationUtils.defaultConfiguration(computeUnits: .cpuAndNeuralEngine))
+        manager.initialize(models: models)
         return manager
     }
 
@@ -183,7 +212,9 @@ actor Parakeet {
     nonisolated static var isDownloaded: Bool { false }
     nonisolated static var hasSpeakerModel: Bool { false }
     nonisolated static var folder: URL { .applicationSupportDirectory }
+    nonisolated static func deleteSpeakerModel() {}
     func download(progress: @escaping @Sendable (SpeechModel.Status) -> Void) async throws {}
+    func downloadSpeakers() async throws {}
     func load() async throws {}
     func release() async {}
     func transcribe(_ url: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> [Transcript.Segment] { [] }
@@ -259,5 +290,46 @@ extension Parakeet {
             labelled.speaker = cluster.flatMap { order.firstIndex(of: $0) }.map { "Speaker \($0 + 1)" } ?? ""
             return labelled
         }
+    }
+}
+
+/// Why a conversation has no speakers (D15), in the Recording screen's words:
+/// `meta.json`'s `speakers_error`, or read from the transcript.
+enum Speakers {
+    static let missing = "The speaker model isn't on this iPhone."
+    static let one = "HoldFn heard only one speaker."
+    static let apple = "Apple's transcriber can't tell speakers apart."
+    /// Parakeet's, from before HoldFn kept the reason.
+    static let unknown = "HoldFn didn't separate the speakers in this conversation."
+    static let unloadable = "The speaker model didn't load."
+
+    /// The speaker model is on the iPhone but didn't load.
+    struct Unloadable: LocalizedError {
+        var errorDescription: String? { Speakers.unloadable }
+    }
+
+    /// The speaker model isn't on the iPhone, or is downloading.
+    struct Missing: LocalizedError {
+        var errorDescription: String? { Speakers.missing }
+    }
+
+    static func failed(_ error: Error) -> String { "Speaker separation failed: \(error.localizedDescription)" }
+
+    /// After the diarizer: its labels, or the lines as they were, one speaker heard.
+    static func outcome(_ segments: [Transcript.Segment], labelled: [Transcript.Segment]) -> ([Transcript.Segment], String?) {
+        labelled.contains { !$0.speaker.isEmpty } ? (labelled, nil) : (segments, one)
+    }
+
+    /// The diarizer failed: its model missing, or its own error.
+    static func reason(_ error: Error, modelPresent: Bool) -> String {
+        error is Unloadable ? unloadable : error is Missing || !modelPresent ? missing : failed(error)
+    }
+
+    /// The line under a transcript, with Separate Speakers: nil for a note,
+    /// or for a conversation with speakers or without words.
+    static func note(kind: Meta.Kind, transcript: Transcript?, error: String?) -> String? {
+        guard kind == .conversation, let transcript, !transcript.segments.isEmpty,
+              transcript.segments.allSatisfy({ $0.speaker.isEmpty }) else { return nil }
+        return error ?? (transcript.engine == Parakeet.engineName ? unknown : apple)
     }
 }
