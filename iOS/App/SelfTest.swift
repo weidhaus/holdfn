@@ -23,6 +23,10 @@ enum SelfTest {
                 parakeet(checks)
                 summaryParsing(checks)
                 await summarizer(checks)
+                summaryEngines(checks)
+                await cloud(checks)
+                keychain(checks)
+                try speakers(checks, dir: dir.appending(path: "speakers"))
                 try await audio(checks, dir: dir.appending(path: "audio"))
                 fixtures(checks)
                 await search(checks)
@@ -321,6 +325,223 @@ enum SelfTest {
         c.expect(wrapped.allSatisfy { $0.count <= 101 }, true, "a line longer than a part is cut at a space")
     }
 
+    // MARK: Summary engines
+
+    /// §8.2: Automatic never a cloud engine; a chosen engine never falls back.
+    private static func summaryEngines(_ c: Checks) {
+        print("\nSummary engines (D18, D19)")
+        func route(_ choice: SummaryChoice, apple: String? = nil, model: SpeechModel.Status = .notDownloaded,
+                   keys: Set<CloudProvider> = []) -> Result<SummaryRoute, SummaryError> {
+            Summarizer.route(choice, appleReason: apple, model: model, keys: keys)
+        }
+        func engine(_ result: Result<SummaryRoute, SummaryError>) -> SummaryRoute? { try? result.get() }
+        func reason(_ result: Result<SummaryRoute, SummaryError>) -> String? {
+            if case .failure(let error) = result { error.errorDescription } else { nil }
+        }
+        c.expect(engine(route(.automatic, keys: [.anthropic])), .apple, "Automatic: Apple Intelligence when it can")
+        c.expect(engine(route(.automatic, apple: "A.", model: .downloaded)), .onDevice, "else the summary model, once downloaded")
+        c.expect(engine(route(.automatic, apple: "A.", keys: [.anthropic, .openAI])), nil, "never Claude or ChatGPT, keys or not")
+        c.expect(reason(route(.automatic, apple: "A.")), "A. Or download the summary model in Settings › Summaries, about 2.3 GB.",
+                 "no engine: Apple's reason, then the summary model")
+        c.expect(reason(route(.automatic, apple: "A.", model: .unavailable)), "A.", "a build without the summary model doesn't offer it")
+        c.expect(engine(route(.onDevice, model: .downloaded)), .onDevice, "On-device Model: the summary model")
+        c.expect(reason(route(.onDevice)), "Download the summary model in Settings › Summaries, about 2.3 GB.",
+                 "not downloaded: no engine, not Apple Intelligence")
+        c.expect(engine(route(.claude, keys: [.anthropic])), .cloud(.anthropic), "Claude with its key")
+        c.expect(reason(route(.claude, model: .downloaded, keys: [.openAI])), "Add your Anthropic API key in Settings › Summaries.",
+                 "Claude without its key: no engine, not ChatGPT or the summary model")
+        c.expect(engine(route(.chatGPT, keys: [.openAI])), .cloud(.openAI), "ChatGPT with its key")
+        c.expect(reason(route(.chatGPT)), "Add your OpenAI API key in Settings › Summaries.", "ChatGPT without it")
+    }
+
+    /// The request bodies and headers, the replies, the error words and the
+    /// retry rule, through a fake transport: no request leaves, no key is needed.
+    private static func cloud(_ c: Checks) async {
+        print("\nClaude and ChatGPT (D19), a fake transport")
+        func json(_ data: Data?) -> [String: Any] { data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:] }
+        let required = ["title", "overview", "keyPoints", "decisions", "actionItems"]
+
+        let opus = CloudSummaryEngine.request(.anthropic, model: "claude-opus-5-5", key: "test-key", system: "S", prompt: "P")
+        let body = json(opus.httpBody)
+        c.expect([opus.httpMethod, opus.url?.absoluteString], ["POST", "https://api.anthropic.com/v1/messages"], "Claude: POST /v1/messages")
+        c.expect(["x-api-key", "anthropic-version", "anthropic-beta", "content-type", "Authorization"].map { opus.value(forHTTPHeaderField: $0) },
+                 ["test-key", "2023-06-01", "server-side-fallback-2026-07-01", "application/json", nil], "the key, the version, the fallback beta")
+        c.expect([body["model"] as? String, body["fallbacks"] as? String, body["system"] as? String],
+                 ["claude-opus-5-5", "default", "S"], "the model, fallbacks: default, the language instruction as system")
+        c.expect(body["max_tokens"] as? Int, 16_000, "max_tokens 16000")
+        let messages = body["messages"] as? [[String: String]]
+        c.expect(messages, [["role": "user", "content": "P"]], "the transcript as the only message: no prefill")
+        c.expect(["thinking", "temperature", "top_p"].map { body[$0] == nil }, [true, true, true], "no thinking field, no sampling")
+        let output = body["output_config"] as? [String: Any], format = output?["format"] as? [String: Any]
+        c.expect([output?["effort"] as? String, format?["type"] as? String], ["low", "json_schema"], "effort low, a JSON schema")
+        c.expect((format?["schema"] as? [String: Any])?["required"] as? [String], required, "MeetingSummary's keys, all required")
+        c.expect(opus.timeoutInterval, 600, "a 10-minute timeout")
+        for model in ["claude-sonnet-5-5", "claude-haiku-5-5"] {
+            let request = CloudSummaryEngine.request(.anthropic, model: model, key: "k", system: "S", prompt: "P")
+            let fallback = model != "claude-haiku-5-5"
+            c.expect([request.value(forHTTPHeaderField: "anthropic-beta") != nil, json(request.httpBody)["fallbacks"] != nil],
+                     [fallback, fallback], "\(model): fallback header and field \(fallback ? "sent" : "not sent")")
+        }
+
+        let gpt = CloudSummaryEngine.request(.openAI, model: "gpt-6-astra", key: "test-key", system: "S", prompt: "P")
+        let gptBody = json(gpt.httpBody)
+        c.expect(gpt.url?.absoluteString, "https://api.openai.com/v1/responses", "ChatGPT: POST /v1/responses")
+        c.expect([gpt.value(forHTTPHeaderField: "Authorization"), gpt.value(forHTTPHeaderField: "x-api-key")], ["Bearer test-key", nil], "a bearer key")
+        c.expect([gptBody["model"] as? String, gptBody["instructions"] as? String, gptBody["input"] as? String],
+                 ["gpt-6-astra", "S", "P"], "the model, instructions, input")
+        c.expect([gptBody["store"] as? Bool, (gptBody["text"] as? [String: Any]).flatMap { ($0["format"] as? [String: Any])?["strict"] as? Bool }],
+                 [false, true], "store: false; a strict schema")
+        let gptFormat = (gptBody["text"] as? [String: Any])?["format"] as? [String: Any]
+        c.expect([gptFormat?["type"] as? String, gptFormat?["name"] as? String, (gptBody["reasoning"] as? [String: String])?["effort"]],
+                 ["json_schema", "summary", "low"], "json_schema named summary, reasoning effort low")
+        c.expect([gptBody["max_output_tokens"] as? Int, ((gptFormat?["schema"] as? [String: Any])?["required"] as? [String])?.count],
+                 [16_000, required.count], "max_output_tokens 16000, the same schema")
+
+        func reply(_ text: String, _ provider: CloudProvider) -> Result<CloudSummaryEngine.Reply, SummaryError> {
+            Result { try CloudSummaryEngine.reply(Data(text.utf8), provider: provider) }.mapError { $0 as? SummaryError ?? .unreadable("") }
+        }
+        c.expect(try? reply(#"{"model":"claude-opus-5-5","stop_reason":"end_turn","content":[{"type":"thinking","thinking":""},{"type":"text","text":"{\"a\":"},{"type":"text","text":"1}"}]}"#, .anthropic).get(),
+                 .init(text: #"{"a":1}"#, model: "claude-opus-5-5"), "Claude: the text blocks joined, the empty thinking block skipped")
+        c.expect(try? reply(#"{"model":"claude-opus-5","stop_reason":"end_turn","content":[{"type":"fallback","from":{"model":"claude-opus-5-5"},"to":{"model":"claude-opus-5"}},{"type":"text","text":"x"}]}"#, .anthropic).get(),
+                 .init(text: "x", model: "claude-opus-5"), "a server-side fallback: its block skipped, the model that wrote it named")
+        c.expect(reply(#"{"model":"claude-opus-5-5","stop_reason":"refusal","content":[]}"#, .anthropic).error, .declined("Claude"), "refusal: Claude declined")
+        c.expect(reply(#"{"model":"claude-opus-5-5","stop_reason":"max_tokens","content":[{"type":"text","text":"{"}]}"#, .anthropic).error, .cutOff, "max_tokens: cut off")
+        c.expect(try? reply(#"{"model":"gpt-6-astra-2026-10-01","status":"completed","output":[{"type":"reasoning","summary":[]},{"type":"message","content":[{"type":"output_text","text":"{}"}]}]}"#, .openAI).get(),
+                 .init(text: "{}", model: "gpt-6-astra-2026-10-01"), "ChatGPT: the message's output_text")
+        c.expect(CloudProvider.openAI.displayName("gpt-6-astra-2026-10-01"), "GPT-6 Astra", "a dated snapshot named as its model")
+        c.expect(reply(#"{"status":"completed","output":[{"type":"message","content":[{"type":"refusal","refusal":"No."}]}]}"#, .openAI).error,
+                 .declined("ChatGPT"), "a refusal item: ChatGPT declined")
+        c.expect(reply(#"{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[]}"#, .openAI).error, .cutOff, "incomplete, max_output_tokens: cut off")
+        c.expect(reply(#"{"status":"incomplete","incomplete_details":{"reason":"content_filter"},"output":[]}"#, .openAI).error, .declined("ChatGPT"), "content_filter: declined")
+
+        let opusModel = CloudProvider.anthropic.models[0]
+        func words(_ status: Int, _ body: String = "", _ provider: CloudProvider = .anthropic) -> String? {
+            CloudSummaryEngine.failure(status: status, body: Data(body.utf8), provider: provider, model: provider == .anthropic ? opusModel : CloudProvider.openAI.models[0]).errorDescription
+        }
+        c.expect(words(401), "Anthropic didn't accept the API key. Check it in Settings › Summaries.", "401: the key")
+        c.expect(words(404), "Your Anthropic account can't use Claude Opus 5.5. Choose another model in Settings › Summaries.", "404: the model")
+        c.expect(words(400, #"{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low."}}"#),
+                 "Anthropic said: Your credit balance is too low.", "anything else: the provider's own message")
+        c.expect(words(429, #"{"error":{"message":"You exceeded your current quota.","type":"insufficient_quota","code":"insufficient_quota"}}"#, .openAI),
+                 "OpenAI said: You exceeded your current quota.", "OpenAI out of quota: its message")
+        func retries(_ status: Int, _ body: String = "", _ provider: CloudProvider = .anthropic) -> Bool {
+            CloudSummaryEngine.retries(status: status, body: Data(body.utf8), provider: provider)
+        }
+        c.expect([429, 500, 529, 503].map { retries($0) }, [true, true, true, true], "429, 500, 529, 503 are retried")
+        c.expect([400, 401, 403, 404, 413].map { retries($0) }, [false, false, false, false, false], "400, 401, 403, 404, 413 aren't")
+        c.expect([retries(429, #"{"error":{"code":"rate_limit_exceeded"}}"#, .openAI), retries(429, #"{"error":{"code":"insufficient_quota"}}"#, .openAI)],
+                 [true, false], "OpenAI: a rate limit is retried, a quota isn't")
+        c.expect([CloudSummaryEngine.delay(retryAfter: "5", retry: 0), CloudSummaryEngine.delay(retryAfter: nil, retry: 0),
+                  CloudSummaryEngine.delay(retryAfter: nil, retry: 1), CloudSummaryEngine.delay(retryAfter: "120", retry: 0)],
+                 [5, 2, 8, 2], "retry-after up to 60 s, else 2 s then 8 s")
+
+        // Through the engine: the fake answers in turn, the sleeps are recorded, not slept.
+        func fake(_ answers: [(Int, [String: String], String)], calls: Box<[URLRequest]>) -> CloudSummaryEngine.Transport {
+            { request in
+                calls.append(request)
+                let (status, headers, body) = answers[min(calls.value.count, answers.count) - 1]
+                return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: headers)!)
+            }
+        }
+        let summaryJSON = #"{\"title\":\"T\",\"overview\":\"O\",\"keyPoints\":[],\"decisions\":[],\"actionItems\":[{\"task\":\"A\",\"owner\":\"\"}]}"#
+        let ok = (200, [String: String](), #"{"model":"claude-opus-5-5","stop_reason":"end_turn","content":[{"type":"text","text":""# + summaryJSON + #""}]}"#)
+        var calls = Box<[URLRequest]>([])
+        var sleeps = Box<[TimeInterval]>([])
+        let engine = CloudSummaryEngine(provider: .anthropic, model: opusModel, key: "test-key",
+                                        transport: fake([(429, ["retry-after": "1"], "{}"), ok], calls: calls), sleep: { [sleeps] in sleeps.append($0) })
+        let summary = try? await Summarizer.summarize(text: "Kurz.", language: .german, engine: engine)
+        c.expect([calls.value.count, sleeps.value.count], [2, 1], "a 429 is retried once, after retry-after")
+        c.expect(sleeps.value, [1], "which said 1 s")
+        c.expect([summary?.overview, summary?.engine], ["O", "Claude Opus 5.5 at Anthropic"], "the summary, named after the model that wrote it")
+        c.expect(summary?.actionItems, [.init(task: "A", owner: nil)], "an empty owner is none")
+        c.expect(summary?.parts, 1, "the whole transcript in one request")
+
+        calls = Box([])
+        sleeps = Box([])
+        let busy = CloudSummaryEngine(provider: .anthropic, model: opusModel, key: "k",
+                                      transport: fake([(529, [:], #"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#)], calls: calls),
+                                      sleep: { [sleeps] in sleeps.append($0) })
+        let busyError = await failure { try await busy.respond("P", language: .german) }
+        c.expect([calls.value.count, sleeps.value.count], [3, 2], "529: at most two retries")
+        c.expect(sleeps.value, [2, 8], "after 2 s, then 8 s")
+        c.expect(busyError, .provider(CloudSummaryEngine.busy(.anthropic)), "then busy, in §5.7's words")
+
+        calls = Box([])
+        let rejected = CloudSummaryEngine(provider: .openAI, model: CloudProvider.openAI.models[0], key: "k",
+                                          transport: fake([(401, [:], #"{"error":{"message":"Incorrect API key provided"}}"#)], calls: calls), sleep: { _ in })
+        let rejectedError = await failure { try await rejected.respond("P", language: .german) }
+        c.expect([calls.value.count], [1], "401: not retried")
+        c.expect(rejectedError, .provider("OpenAI didn't accept the API key. Check it in Settings › Summaries."), "the key, OpenAI's words")
+        c.expect([CloudSummaryEngine.isOffline(URLError(.notConnectedToInternet)), CloudSummaryEngine.isOffline(URLError(.badServerResponse))],
+                 [true, false], "offline waits, a bad response doesn't")
+    }
+
+    private static func failure(_ body: () async throws -> String) async -> SummaryError? {
+        do {
+            _ = try await body()
+            return nil
+        } catch {
+            return error as? SummaryError ?? .unreadable("\(error)")
+        }
+    }
+
+    /// The Keychain round trip, in a test service, removed after.
+    private static func keychain(_ c: Checks) {
+        print("\nKeychain (§7)")
+        let service = "com.holdfn.HoldFn.selftest", account = "anthropic"
+        try? Keychain.setKey(nil, account: account, service: service)
+        c.expect(Keychain.key(account, service: service), nil, "no key to start")
+        do {
+            try Keychain.setKey("sk-test-1", account: account, service: service)
+            try Keychain.setKey("sk-test-2", account: account, service: service)
+        } catch {
+            c.expect("\(error)", "", "the Keychain accepts a key")
+        }
+        c.expect(Keychain.key(account, service: service), "sk-test-2", "a saved key reads back; saving again replaces it")
+        c.expect(Keychain.key(account), nil, "in its own service: the app's isn't touched")
+        c.expect(UserDefaults.standard.dictionaryRepresentation().values.contains { "\($0)".contains("sk-test") }, false, "never in UserDefaults")
+        try? Keychain.setKey(nil, account: account, service: service)
+        c.expect(Keychain.key(account, service: service), nil, "Remove Key deletes it")
+    }
+
+    // MARK: Speakers
+
+    /// The speaker step's decisions (D15), and where its reason is kept.
+    private static func speakers(_ c: Checks, dir: URL) throws {
+        print("\nSpeakers (D15)")
+        let lines = [Transcript.Segment(speaker: "", start_ms: 0, end_ms: 1_000, text: "Hallo"),
+                     Transcript.Segment(speaker: "", start_ms: 1_500, end_ms: 3_000, text: "Ja")]
+        let labelled = lines.enumerated().map { index, line in
+            var copy = line
+            copy.speaker = "Speaker \(index + 1)"
+            return copy
+        }
+        c.expect(Speakers.outcome(lines, labelled: labelled).1, nil, "two speakers: labelled, no reason")
+        c.expect(Speakers.outcome(lines, labelled: lines).1, Speakers.one, "one speaker heard: kept unlabelled, and said")
+        c.expect(Speakers.reason(CocoaError(.fileReadCorruptFile), modelPresent: false), Speakers.missing, "the model missing: said so")
+        c.expect(Speakers.reason(CocoaError(.fileReadCorruptFile), modelPresent: true).hasPrefix("Speaker separation failed: "), true,
+                 "the diarizer failing: its error")
+        c.expect(Speakers.reason(Speakers.Unloadable(), modelPresent: true), Speakers.unloadable, "the model not loading: said so, for Separate Speakers to fetch it again")
+        let parakeet = Parakeet.transcript(lines), apple = Transcriber.transcript(lines, language: .german)
+        c.expect(Speakers.note(kind: .note, transcript: parakeet, error: nil), nil, "a note: no speakers line")
+        c.expect(Speakers.note(kind: .conversation, transcript: Parakeet.transcript(labelled), error: nil), nil, "a conversation with speakers: none")
+        c.expect(Speakers.note(kind: .conversation, transcript: parakeet, error: Speakers.missing), Speakers.missing, "without: the reason kept")
+        c.expect(Speakers.note(kind: .conversation, transcript: apple, error: nil), Speakers.apple, "Apple's transcript: Apple's can't tell speakers apart")
+        c.expect(Speakers.note(kind: .conversation, transcript: parakeet, error: nil), Speakers.unknown,
+                 "an earlier Parakeet transcript without a reason: Separate Speakers too")
+
+        let root = Store.recordings(in: dir)
+        let folder = try Store.create(in: root, meta: Meta(started: .now, ended: .now, kind: .conversation, speakersError: Speakers.missing,
+                                                            summaryRunning: .now))
+        let keys = try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appending(path: "meta.json"))) as? [String: Any] ?? [:]
+        c.expect([keys["speakers_error"] as? String, keys["summary_running"] is String ? "date" : nil], [Speakers.missing, "date"],
+                 "speakers_error and summary_running in meta.json")
+        try Store.reset(folder, transcript: false)
+        c.expect(Store.readMeta(folder)?.speakersError, Speakers.missing, "Summarise Again keeps it")
+        try Store.reset(folder, transcript: true)
+        c.expect(Store.readMeta(folder)?.speakersError, nil, "Transcribe Again clears it")
+    }
+
     /// Four characters a token, a 100-token budget, canned replies.
     private struct FakeEngine: SummaryEngine {
         var name: String { "Fake" }
@@ -489,7 +710,8 @@ enum SelfTest {
             c.expect(recording.map(engine.status), status, "\(fixture.rawValue)")
         }
         var (engine, recording) = newest(.noAI)
-        c.expect(recording.map(engine.summaryStatus), .unavailable(AppleSummaryEngine.notEnabled), "noAI")
+        let noAI: String? = if case .unavailable(let why)? = recording.map(engine.summaryStatus) { why } else { nil }
+        c.expect(noAI?.hasPrefix(AppleSummaryEngine.notEnabled), true, "noAI")
         c.expect(AppleSummaryEngine.notEnabled.contains("Siri (or Press Side Button for Siri) is on"), true, "naming the Siri checks (D16)")
         (engine, recording) = newest(.summaryFailed)
         c.expect(recording.map(engine.summaryStatus), .failed("Apple Intelligence declined to summarise this transcript."), "summaryFailed")
@@ -502,6 +724,24 @@ enum SelfTest {
         let ready = recording.flatMap { try? Transcript.read(from: $0.dir) }
         c.expect([ready?.engine ?? "", Set(ready?.segments.map(\.speaker) ?? []).sorted().joined(separator: ",")],
                  [Parakeet.engineName, "Speaker 1,Speaker 2"], "ready: Parakeet's, Speaker 1 and Speaker 2")
+        c.expect(engine.recordings.first { $0.id != recording?.id && $0.summary?.engine == "Claude Opus 5.5 at Anthropic" } != nil, true,
+                 "ready: a summary by Claude Opus 5.5 at Anthropic, for the footer")
+        (engine, recording) = newest(.speakersSkipped)
+        let skipped = recording.flatMap { try? Transcript.read(from: $0.dir) }
+        c.expect(recording.flatMap { Speakers.note(kind: $0.kind, transcript: skipped, error: $0.meta.speakersError) }, Speakers.missing,
+                 "speakersSkipped: the reason, with Separate Speakers")
+        let summaries: [(Fixture, Engine.SummaryStatus)] = [
+            (.noKey, .unavailable("Add your Anthropic API key in Settings › Summaries.")),
+            (.summaryModelDownloading, .downloadingModel(0.4)),
+            (.waitingToSummarise, .waiting("Summarises when this iPhone is online. Then the transcript goes to Anthropic.")),
+            (.keyRejected, .failed("Anthropic didn't accept the API key. Check it in Settings › Summaries.")),
+            (.cloudRateLimited, .failed("Anthropic is busy, or your key's rate limit is reached. Try again in a minute.")),
+            (.cloudDeclined, .failed("Claude declined to summarise this transcript.")),
+        ]
+        for (fixture, status) in summaries {
+            let (engine, recording) = newest(fixture)
+            c.expect(recording.map(engine.summaryStatus), status, fixture.rawValue)
+        }
         (engine, _) = newest(.waitingForModel)
         c.expect(engine.parakeet, .downloading(0.4), "waitingForModel: Parakeet downloading")
         (engine, _) = newest(.waitingForWiFi)
@@ -558,6 +798,10 @@ private final class Checks {
         guard let value else { throw CocoaError(.fileNoSuchFile) }
         return value
     }
+}
+
+private extension Result {
+    var error: Failure? { if case .failure(let error) = self { error } else { nil } }
 }
 
 private final class Box<T: Sendable>: @unchecked Sendable {

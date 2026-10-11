@@ -14,6 +14,11 @@ extension Engine {
         var models: [Language: SpeechModel.Status] = [.german: .downloaded, .english: .downloaded]
         var parakeet = SpeechModel.Status.downloaded
         var waitsForWiFi = false
+        // `-summaryEngine claude` picks one for Settings; a summary fixture sets its own.
+        var choice = Prefs.summaryChoice
+        var keys: Set<CloudProvider> = []
+        var summaryModel = Engine.summaryModelStatus
+        var online = true
         guard fixture != .empty, fixture != .onboarding else {
             // Onboarding with its Download button.
             if fixture == .onboarding {
@@ -99,8 +104,35 @@ extension Engine {
                 .summarising(.condensing(part: 2, of: 4))
         // A conversation Parakeet transcribed, with its speakers (D15).
         case .ready:
+            // An older one summarised by Claude, for the footer (§5.4).
+            writer.write(minutesAgo: 20, seconds: 192, transcript: FixtureWriter.note, summary: FixtureWriter.claudeSummary)
             writer.write(minutesAgo: 1, seconds: 1480, kind: .conversation, transcript: FixtureWriter.speakers,
                          summary: FixtureWriter.conversationSummary)
+        // Parakeet's transcript of a conversation, without speakers: the speaker model was missing (D15).
+        case .speakersSkipped:
+            writer.write(minutesAgo: 1, seconds: 312, kind: .conversation, transcript: FixtureWriter.speakers.map {
+                var line = $0
+                line.speaker = ""
+                return line
+            }, parakeet: true) { $0.speakersError = Speakers.missing }
+        case .noKey:
+            writer.write(minutesAgo: 1, seconds: 192, transcript: FixtureWriter.note)
+            choice = .claude
+        case .summaryModelDownloading:
+            writer.write(minutesAgo: 1, seconds: 192, transcript: FixtureWriter.note)
+            choice = .onDevice
+            summaryModel = .downloading(0.4)
+        case .waitingToSummarise:
+            writer.write(minutesAgo: 1, seconds: 192, transcript: FixtureWriter.note)
+            (choice, keys, online) = (.claude, [.anthropic], false)
+        case .keyRejected, .cloudRateLimited, .cloudDeclined:
+            let error: SummaryError = switch fixture {
+            case .keyRejected: CloudSummaryEngine.failure(status: 401, body: Data(), provider: .anthropic, model: CloudProvider.anthropic.models[0])
+            case .cloudRateLimited: .provider(CloudSummaryEngine.busy(.anthropic))
+            default: .declined("Claude")
+            }
+            writer.write(minutesAgo: 1, seconds: 192, transcript: FixtureWriter.note) { $0.summaryError = error.errorDescription }
+            (choice, keys) = (.claude, [.anthropic])
         case .noSpeech:
             writer.write(minutesAgo: 1, seconds: 9, transcript: [])
         case .transcribeFailed:
@@ -111,18 +143,19 @@ extension Engine {
             unavailable = [.german: AppleSummaryEngine.notEnabled, .english: AppleSummaryEngine.notEnabled]
         case .summaryFailed:
             writer.write(minutesAgo: 1, seconds: 192, transcript: FixtureWriter.note) {
-                $0.summaryError = SummaryError.declined.errorDescription
+                $0.summaryError = SummaryError.declined("Apple Intelligence").errorDescription
             }
         case .recovered:
             writer.write(minutesAgo: 1, seconds: 754, transcript: FixtureWriter.note) { $0.recovered = true }
         case .recentlyDeleted:
             writer.write(minutesAgo: 3 * 24 * 60, seconds: 95, transcript: FixtureWriter.note, deleted: true)
 
-        case .empty, .library, .onboarding:
+        case .empty, .library, .onboarding, .cloudConfirm:
             break
         }
         engine.showFixture(capture: capture, phases: phases, models: models, parakeet: parakeet, waitsForWiFi: waitsForWiFi,
-                           summaryUnavailable: unavailable)
+                           summaryUnavailable: unavailable, summaryChoice: choice, cloudKeys: keys, summaryModel: summaryModel,
+                           isOnline: online)
         return engine
     }
 }
@@ -149,7 +182,7 @@ private struct FixtureWriter {
     @discardableResult
     func write(minutesAgo: Int, seconds: Int?, kind: Meta.Kind = .note, language: Language = .german,
                transcript: [Transcript.Segment]? = nil, summary: MeetingSummary? = nil, live: Bool = false,
-               deleted: Bool = false, edit: (inout Meta) -> Void = { _ in }) -> Recording.ID {
+               deleted: Bool = false, parakeet: Bool = false, edit: (inout Meta) -> Void = { _ in }) -> Recording.ID {
         let started = Date(timeIntervalSinceNow: -Double(minutesAgo * 60))
         var meta = Meta(started: started, kind: kind, locale: language.rawValue)
         if let seconds {
@@ -166,7 +199,7 @@ private struct FixtureWriter {
         FileManager.default.createFile(atPath: dir.appending(path: "mic.caf").path, contents: Data(count: 4096))
         // Parakeet's when it has speakers, as only Parakeet's can.
         if let transcript {
-            let written = transcript.contains { !$0.speaker.isEmpty }
+            let written = parakeet || transcript.contains { !$0.speaker.isEmpty }
                 ? Parakeet.transcript(transcript) : Transcriber.transcript(transcript, language: language)
             try? written.write(to: dir, title: dir.lastPathComponent)
         }
@@ -224,6 +257,14 @@ private struct FixtureWriter {
                       .init(task: "Ummeldung erledigen", owner: "Lena"),
                       .init(task: "Nachsendeauftrag stellen", owner: nil)],
         engine: "Apple Intelligence on this iPhone", generatedAt: Date(timeIntervalSinceNow: -2 * 3600), parts: 2)
+
+    static let claudeSummary = MeetingSummary(
+        title: "Angebot und Vortrag",
+        overview: "Das Angebot wird morgen fertig. Für den Vortrag drei Beispiele statt Folien; sie gehen bis Freitag an Lena.",
+        keyPoints: ["Einstieg ohne Beamer", "Mit der Frage aus dem Publikum anfangen"],
+        decisions: ["Drei Beispiele statt Folien"],
+        actionItems: [.init(task: "Angebot fertig machen", owner: nil), .init(task: "Beispiele bis Freitag an Lena schicken", owner: nil)],
+        engine: "Claude Opus 5.5 at Anthropic", generatedAt: Date(timeIntervalSinceNow: -20 * 60), parts: 1)
 
     static let parcel = lines([(0, "Pick up the parcel before seven, and call the bakery about Sunday.")])
 }

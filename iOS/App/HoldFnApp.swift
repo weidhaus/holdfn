@@ -91,7 +91,10 @@ struct RootView: View {
         .onAppear {
             appearance.apply()
             WidgetGallery.renderIfRequested()
-            // -HoldFnScreen recording: the newest recording, in its fixture's state.
+        }
+        // -HoldFnScreen recording: the newest recording, in its fixture's state; real
+        // recordings arrive with the first refresh.
+        .onChange(of: engine.recordings.first?.id, initial: true) {
             if Launch.screen == .recording, path.isEmpty, let newest = engine.recordings.first,
                engine.status(of: newest) != .recording {
                 path = [newest.id]
@@ -185,5 +188,10 @@ enum Fixture: String, CaseIterable {
     case saving, waitingForModel, waitingForWiFi, waitingToTranscribe, transcribing, separatingSpeakers, summarising, ready, noSpeech
     case transcribeFailed, noAI
     case summaryFailed, recovered, recentlyDeleted
+    /// A conversation whose speakers were skipped (D15), with Separate Speakers.
+    case speakersSkipped
+    /// Summary engines (D18, D19): no key for Claude; the summary model downloading (`-HoldFnScreen settings`
+    /// for its row); Claude offline; Couldn't summarise by Claude; the one-time alert (`-HoldFnScreen settings`).
+    case noKey, summaryModelDownloading, waitingToSummarise, keyRejected, cloudRateLimited, cloudDeclined, cloudConfirm
     case empty, library, onboarding
 }

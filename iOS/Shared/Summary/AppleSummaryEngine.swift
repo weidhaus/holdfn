@@ -65,7 +65,7 @@ struct AppleSummaryEngine: SummaryEngine {
     static func explain(_ error: Error) -> Error {
         if #available(iOS 27.0, *), let error = error as? LanguageModelError {
             switch error {
-            case .guardrailViolation, .refusal: return SummaryError.declined
+            case .guardrailViolation, .refusal: return SummaryError.declined("Apple Intelligence")
             case .unsupportedLanguageOrLocale: return SummaryError.language
             case .rateLimited: return SummaryError.rateLimited
             default: return error
@@ -73,7 +73,7 @@ struct AppleSummaryEngine: SummaryEngine {
         }
         if let error = error as? LanguageModelSession.GenerationError {
             switch error {
-            case .guardrailViolation, .refusal: return SummaryError.declined
+            case .guardrailViolation, .refusal: return SummaryError.declined("Apple Intelligence")
             case .unsupportedLanguageOrLocale: return SummaryError.language
             case .rateLimited: return SummaryError.rateLimited
             default: return error
