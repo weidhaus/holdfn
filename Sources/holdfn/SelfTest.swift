@@ -2071,6 +2071,14 @@ struct SelfTest: ParsableCommand {
                 flaggedRunning: false, hardwareRunning: false, formatUsable: true),
             false, "a cold engine is not treated as warm")
 
+        print("\nSoundCheckView.meterFraction")
+        c.expect(SoundCheckView.meterFraction(1), 1, "full scale fills the bar")
+        c.expect(SoundCheckView.meterFraction(0), 0, "silence is an empty bar, not a crash on log(0)")
+        c.expect(SoundCheckView.meterFraction(0.0005), 0, "below -60 dB stays empty")
+        c.expect(
+            SoundCheckView.meterFraction(0.05) > 0.5, true,
+            "speech at the MicLevel 'fine' line already shows past half the bar")
+
         print("\nAudioDevices.defaultToRestore")
         c.expect(
             AudioDevices.defaultToRestore(current: 42, opening: 99), AudioDeviceID(42),

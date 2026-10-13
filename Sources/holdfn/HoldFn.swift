@@ -234,6 +234,16 @@ struct Run: ParsableCommand {
             Self.apply(updated, to: monitor, capture: capture)
         }
 
+        // Mic Check reads the same capture a take records through, so the
+        // meter shows the device and the graph the next take will actually use.
+        menuBar.onSoundCheckStart = { [weak capture] in
+            guard let capture else { return "microphone" }
+            try capture.startMonitoring()
+            return capture.activeDevice?.name ?? AudioDevices.defaultInput()?.name ?? "system default"
+        }
+        menuBar.onSoundCheckStop = { [weak capture] in capture?.stopMonitoring() }
+        menuBar.soundCheckLevel = { [weak capture] in capture?.monitorLevel ?? 0 }
+
         let session = TakeSession(
             capture: capture, transcribers: transcribers, menuBar: menuBar, overlay: overlay,
             options: settings.take)

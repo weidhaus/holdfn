@@ -60,6 +60,15 @@ final class AudioCapture: @unchecked Sendable {
     /// start/stop write it on main.
     private var recording = false
 
+    /// Guarded by `lock`, like `recording`: the menu's sound check is
+    /// showing, so the tap keeps the latest level for it to read.
+    private var monitoring = false
+    private var latestLevel: Float = 0
+
+    /// Main-thread only: the sound check opened the mic itself, so closing
+    /// the meter closes it again rather than leaving it warm.
+    private var monitorOpenedEngine = false
+
     /// Main-thread only: whether the engine is spun up and the tap installed.
     private var engineRunning = false
     private var idleShutdown: DispatchWorkItem?
@@ -134,6 +143,19 @@ final class AudioCapture: @unchecked Sendable {
         guard !isRecording else { return }
         idleShutdown?.cancel()
         idleShutdown = nil
+        // A take now owns the open mic; when it ends the idle timer decides.
+        monitorOpenedEngine = false
+        try reopenIfStale()
+
+        lock.lock()
+        samples.removeAll(keepingCapacity: true)
+        buffers = 0
+        recording = true
+        lock.unlock()
+    }
+
+    /// Open the mic, or reuse it if it is already warm, without a take.
+    private func reopenIfStale() throws {
         // A warm graph can die across sleep while engineRunning stays true:
         // either the format goes 0 Hz (installTap abort) or the engine stops
         // itself and keeps a look-valid format (silent buffers). Plugging a
@@ -152,12 +174,50 @@ final class AudioCapture: @unchecked Sendable {
             stopEngine()
         }
         try startEngine()
+    }
 
+    // MARK: - Sound check
+
+    /// Hold the mic open for the menu's level meter. Nothing is accumulated:
+    /// buffers outside a take are still read and dropped, only their level is
+    /// kept. Opens the same device, through the same graph, a take would use.
+    func startMonitoring() throws {
+        idleShutdown?.cancel()
+        idleShutdown = nil
+        if !engineRunning { monitorOpenedEngine = true }
         lock.lock()
-        samples.removeAll(keepingCapacity: true)
-        buffers = 0
-        recording = true
+        monitoring = true
+        latestLevel = 0
         lock.unlock()
+        do {
+            try reopenIfStale()
+        } catch {
+            stopMonitoring()
+            throw error
+        }
+    }
+
+    /// The meter closed. A mic the meter opened closes with it; one that was
+    /// already warm goes back to its own idle timer.
+    func stopMonitoring() {
+        lock.lock()
+        let was = monitoring
+        monitoring = false
+        lock.unlock()
+        guard was, !isRecording else { return }
+        if monitorOpenedEngine, !alwaysOn {
+            monitorOpenedEngine = false
+            stopEngine()
+        } else {
+            scheduleIdleShutdown()
+        }
+    }
+
+    /// RMS of the most recent buffer while the sound check is showing.
+    var monitorLevel: Float {
+        lock.lock()
+        defer { lock.unlock() }
+        return latestLevel
     }
 
     /// End the take and return its samples (16 kHz mono Float32). The mic stays
@@ -189,6 +249,11 @@ final class AudioCapture: @unchecked Sendable {
 
     private func scheduleIdleShutdown() {
         guard !alwaysOn else { return }
+        // The meter is still reading it; `stopMonitoring` comes back here.
+        lock.lock()
+        let metering = monitoring
+        lock.unlock()
+        guard !metering else { return }
         guard idleSeconds > 0 else {
             stopEngine()
             return
@@ -442,14 +507,21 @@ final class AudioCapture: @unchecked Sendable {
         // The mic stays warm between takes; those buffers are read and dropped
         // here, never accumulated and never seen by anything downstream.
         let wanted = recording
+        let metering = monitoring
         if wanted {
             samples.append(contentsOf: chunk)
             buffers += 1
         }
         lock.unlock()
 
-        guard wanted, let onLevel else { return }
-        onLevel(computeRMS(chunk))
+        guard wanted || metering else { return }
+        let level = computeRMS(chunk)
+        if metering {
+            lock.lock()
+            latestLevel = level
+            lock.unlock()
+        }
+        if wanted { onLevel?(level) }
     }
 }
 
