@@ -615,9 +615,22 @@ struct Install: ParsableCommand {
         // identity has no business contacting it and would just stall; a real
         // Developer ID needs it, because notarization requires a secure
         // timestamp.
+        //
+        // The hardened runtime denies the microphone to a signature without
+        // the audio-input entitlement, and it does so silently: no prompt, no
+        // error, the mic opens and delivers zeros, so every take is empty.
+        let entitlementsURL = fm.temporaryDirectory
+            .appendingPathComponent("holdfn-entitlements-\(UUID().uuidString).plist")
+        defer { try? fm.removeItem(at: entitlementsURL) }
+        let entitlements = try PropertyListSerialization.data(
+            fromPropertyList: ["com.apple.security.device.audio-input": true],
+            format: .xml, options: 0)
+        try entitlements.write(to: entitlementsURL, options: .atomic)
+
         var arguments = [
             "--force",
             "--options", "runtime",
+            "--entitlements", entitlementsURL.path,
             "--sign", identity,
             "--identifier", Self.label,
             "--requirements", "=" + Self.designatedRequirement(identity: identity),
