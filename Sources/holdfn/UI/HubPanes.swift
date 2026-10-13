@@ -536,6 +536,7 @@ struct ModelPane: View {
 
     private func refresh() async {
         typedHost = Config.omlxHost()?.absoluteString ?? ""
+        keySource = OMLXKey.source
         do {
             served = try await OMLX.speechModels()
             omlxTrouble = nil

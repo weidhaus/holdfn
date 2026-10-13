@@ -22,7 +22,11 @@
 	<string>https://updates.holdfn.com/appcast.xml</string>
 	<key>SUPublicEDKey</key>
 	<string>8z301W+isBc+Qgwci195On+WIKdWtYm637nDX7fH0C0=</string>
+	<key>SURequireSignedFeed</key>
+	<true/>
 	<key>SUScheduledCheckInterval</key>
 	<integer>86400</integer>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
 </dict>
 </plist>

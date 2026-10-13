@@ -107,6 +107,9 @@ extension AppIntent {
 struct GetLatestTranscriptIntent: AppIntent {
     static let title: LocalizedStringResource = "Get Latest Transcript"
     static var description: IntentDescription { "Returns the transcript of the newest HoldFn recording as text." }
+    /// A transcript is the user's words, so a locked phone does not hand it
+    /// to whoever is holding it; Siri asks for Face ID or the passcode first.
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
     @MainActor func perform() async throws -> some IntentResult & ReturnsValue<String> {
         let engine = Engine.shared

@@ -178,6 +178,7 @@ struct SelfTest: ParsableCommand {
             ("hotkeyStateMachine", hotkeyStateMachine),
             ("takeGeneration", takeGeneration),
             ("textCleaner", textCleaner),
+            ("textInjector", textInjector),
             ("whisperSanitize", whisperSanitize),
             ("audioFormat", audioFormat),
             ("vocabulary", vocabulary),
@@ -193,6 +194,7 @@ struct SelfTest: ParsableCommand {
             ("keychainVault", keychainVault),
             ("trial", trial),
             ("omlxIdentifiers", omlxIdentifiers),
+            ("omlxKey", omlxKey),
             ("modelWeights", modelWeights),
             ("hotkeyRecording", hotkeyRecording),
         ]
@@ -1899,6 +1901,51 @@ struct SelfTest: ParsableCommand {
             TextCleaner.capitalizeFirst("Already up"), "Already up",
             "leaves already-capitalized text alone")
         c.expect(TextCleaner.capitalizeFirst(""), "", "handles empty text")
+    }
+
+    /// The settings-file key belongs to this Mac's own oMLX server, so it may
+    /// only go to a loopback host. The typed (keychain) key is not exercised
+    /// here; reading it needs a login keychain, see `--keychain`.
+    private func omlxKey(_ c: Checks) throws {
+        print("\nOMLXKey")
+        let sandbox = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("holdfn-selftest-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: sandbox, withIntermediateDirectories: true)
+        let settings = sandbox.appendingPathComponent("settings.json")
+        try Data(#"{"auth":{"api_key":"DUMMY"}}"#.utf8).write(to: settings)
+        setenv("HOLDFN_CONFIG", sandbox.appendingPathComponent("config.json").path, 1)
+        setenv("HOLDFN_OMLX_SETTINGS", settings.path, 1)
+        defer {
+            unsetenv("HOLDFN_CONFIG")
+            unsetenv("HOLDFN_OMLX_SETTINGS")
+            try? FileManager.default.removeItem(at: sandbox)
+        }
+
+        c.expect(OMLXKey.localSettings(), "DUMMY", "the default loopback host gets the settings key")
+        for host in ["localhost:8000", "[::1]:8000", "http://127.0.0.1:8000"] {
+            try Config.set("omlx_host", to: host)
+            c.expect(OMLXKey.localSettings(), "DUMMY", "\(host) gets the settings key")
+        }
+        for host in ["mac-studio.local:8000", "192.168.1.5:8000", "https://box.example"] {
+            try Config.set("omlx_host", to: host)
+            c.expect(OMLXKey.localSettings() == nil, true, "\(host) does not get the settings key")
+        }
+    }
+
+    /// What may reach the keyboard. The transcript can come from an oMLX
+    /// server or a same-user-writable file, so a control character in it
+    /// must never arrive as a keystroke (Return, Escape, Ctrl-C).
+    private func textInjector(_ c: Checks) {
+        print("\nTextInjector")
+        func typed(_ text: String) -> String { TextInjector.typeable(text) }
+        c.expect(typed("Hello, world."), "Hello, world.", "plain dictation is untouched")
+        c.expect(typed("echo pwned\u{0D}"), "echo pwned ", "a carriage return becomes a space")
+        c.expect(typed("one\u{0A}two\ttwo"), "one two two", "newline and tab become spaces")
+        c.expect(typed("a\u{1B}[2Jb\u{03}c\u{7F}d"), "a[2Jbcd", "escape, Ctrl-C and DEL are dropped")
+        c.expect(typed("a\u{85}b\u{2028}c\u{2029}d"), "a b c d", "NEL and Unicode line breaks become spaces")
+        c.expect(typed("x\u{202E}y\u{2066}z\u{FEFF}"), "xyz", "bidi overrides and BOM are dropped")
+        c.expect(typed("👩\u{200D}💻 ab\u{200C}c"), "👩\u{200D}💻 ab\u{200C}c", "ZWJ and ZWNJ survive")
+        c.expect(typed("Grüße, 東京"), "Grüße, 東京", "non-ASCII text survives")
     }
 
     /// What the input node reports after sleep/wake. AVAudioFormat has no
