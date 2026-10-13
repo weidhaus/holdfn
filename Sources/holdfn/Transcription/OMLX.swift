@@ -281,6 +281,10 @@ extension OMLX.Trouble: LocalizedError {
 /// machine, or with a key that is not in that file, needs a way to say so.
 /// That one goes in the keychain rather than the config file — config.json is
 /// plain text people paste into support mails.
+///
+/// The settings-file key is this Mac's own oMLX server's secret, so it is only
+/// offered to a loopback host. A server on another machine gets a typed key or
+/// none: its operator has no business holding the key to this one.
 enum OMLXKey {
     enum Source: Equatable {
         case typed
@@ -304,11 +308,17 @@ enum OMLXKey {
             .appendingPathComponent(".omlx/settings.json")
     }
 
-    static var current: String? { typed() ?? fromSettings() }
+    static var current: String? { typed() ?? localSettings() }
 
     static var source: Source {
         if typed() != nil { return .typed }
-        return fromSettings() != nil ? .omlxSettings : .none
+        return localSettings() != nil ? .omlxSettings : .none
+    }
+
+    /// The settings-file key, but only while holdfn is talking to this Mac.
+    static func localSettings() -> String? {
+        guard let host = OMLX.host.host(), OMLX.isLoopback(host) else { return nil }
+        return fromSettings()
     }
 
     /// The key as oMLX has it, or nil when there is no file, no key in it, or

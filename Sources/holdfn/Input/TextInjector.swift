@@ -10,6 +10,7 @@ enum TextInjector {
     /// Splits long strings into chunks because the underlying API has a
     /// per-event character limit (~20 chars).
     static func inject(_ text: String) {
+        let text = typeable(text)
         guard !text.isEmpty else { return }
 
         let utf16 = Array(text.utf16)
@@ -22,6 +23,35 @@ enum TextInjector {
             postChunk(&chunk)
             index = end
         }
+    }
+
+    /// The text with every character that could act as a key rather than as
+    /// typed text removed. The transcript can come from a server holdfn does
+    /// not control (oMLX) or from files any process of this user can write
+    /// (vocabulary, cached models), and a CR, ESC or Ctrl-C posted into a
+    /// terminal is a command, not dictation. Line, paragraph and tab breaks
+    /// become a space so words stay apart; other controls (Unicode Cc) and
+    /// invisible format characters (Cf, which includes the bidi overrides) are
+    /// dropped. ZWJ and ZWNJ stay: emoji sequences and Persian, Hindi and
+    /// other scripts need them.
+    static func typeable(_ text: String) -> String {
+        var out = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars {
+            switch scalar.properties.generalCategory {
+            case .lineSeparator, .paragraphSeparator:
+                out.append(" ")
+            case .control:
+                if scalar == "\t" || scalar == "\u{0A}" || scalar == "\u{0B}"
+                    || scalar == "\u{0C}" || scalar == "\u{0D}" || scalar == "\u{85}" {
+                    out.append(" ")
+                }
+            case .format:
+                if scalar == "\u{200C}" || scalar == "\u{200D}" { out.append(scalar) }
+            default:
+                out.append(scalar)
+            }
+        }
+        return String(out)
     }
 
     private static func postChunk(_ chunk: inout [UniChar]) {
