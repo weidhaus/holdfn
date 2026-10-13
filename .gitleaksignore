@@ -3,4 +3,4 @@
 # it to signLicence; the flagged literal contains only dummy licence metadata.
 # Suppress exactly this commit/file/rule/line; keep all default rules enabled.
 # Regression: python3 scripts/check-gitleaks-fixture.py (full clone, gitleaks on PATH).
-dfc6d29939d368eb505d52c19965ea64e2a5edc1:Sources/holdfn/SelfTest.swift:generic-api-key:205
+20635af5e97119d1ccec9d69c379332033757528:Sources/holdfn/SelfTest.swift:generic-api-key:205

@@ -10,7 +10,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 FINGERPRINT = (
-    "dfc6d29939d368eb505d52c19965ea64e2a5edc1:"
+    "20635af5e97119d1ccec9d69c379332033757528:"
     "Sources/holdfn/SelfTest.swift:generic-api-key:205"
 )
 GITLEAKS = shutil.which("gitleaks")
