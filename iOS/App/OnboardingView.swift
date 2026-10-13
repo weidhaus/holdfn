@@ -46,7 +46,7 @@ struct OnboardingView: View {
                         .fontWeight(.semibold)
                         .disabled(permission == .undetermined)
                 } footer: {
-                    Text("HoldFn downloads its speech model once. Your recordings and transcripts stay on this iPhone, and recordings are included in its backups.")
+                    Text("HoldFn downloads its speech model once. Your recordings and transcripts stay on this iPhone, unless you choose Claude or ChatGPT for summaries, and recordings are included in its backups.")
                         .foregroundStyle(Studio.textSecondary)
                 }
             }

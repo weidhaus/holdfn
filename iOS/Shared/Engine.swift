@@ -90,10 +90,15 @@ final class Engine {
         case summarising(Summarizer.Stage)
         /// Queued: automatically, or Summarise was tapped.
         case pending
-        /// Under 2 minutes, or Summarise Automatically off: a Summarise button.
-        case offered
-        /// No Apple Intelligence: the reason.
+        /// Under 2 minutes, or Summarise Automatically off: a Summarise button,
+        /// and the engine it would use (`by`).
+        case offered(SummaryRoute)
+        /// No summary engine: the reason, and Settings… (§5.7).
         case unavailable(String)
+        /// The summary model the engine waits for is downloading.
+        case downloadingModel(Double)
+        /// Waiting to summarise: Claude or ChatGPT, offline.
+        case waiting(String)
         case failed(String)
         /// No transcript yet, or no speech.
         case none
@@ -113,11 +118,29 @@ final class Engine {
     private(set) var parakeet: SpeechModel.Status?
     /// Its folder's size, for Settings.
     private(set) var parakeetBytes: Int64 = 0
+    /// The speaker model (D15), apart from Parakeet: Settings' row says whether it's here.
+    private(set) var hasSpeakerModel = false
+    /// Parakeet or the speaker model is downloading.
+    private(set) var fetchingParakeet = false
+    /// Separate Speakers was tapped, or the speaker model arrived for a
+    /// conversation that missed it (§5.4): queued, shown as Separating speakers.
+    private(set) var separating: Set<Recording.ID> = []
     /// An automatic download waits for Wi-Fi (§8.2, D17): Settings and the
     /// Recording screen say so, with Download Now.
     private(set) var waitsForWiFi = false
     /// Why Apple Intelligence can't summarise a language, in §5.7's words.
     private(set) var summaryUnavailable: [Language: String] = [:]
+    /// Settings › Summaries › Engine (§5.5).
+    private(set) var summaryChoice = Prefs.summaryChoice
+    /// The providers whose API key is in the Keychain (§7).
+    private(set) var cloudKeys: Set<CloudProvider> = []
+    /// The summary model (D18): Not downloaded, Downloading… 40 %, Downloaded;
+    /// unavailable in a build without MLX.
+    private(set) var summaryModel = Engine.summaryModelStatus
+    /// Its last download failed or was left: "Download stopped".
+    private(set) var summaryModelStopped = false
+    /// From `NWPathMonitor`: a cloud summary waits for the network (§5.7).
+    private(set) var isOnline = true
     /// Summarise was tapped (this session).
     private(set) var requested: Set<Recording.ID> = []
     /// Settings › Storage: the sum of the folders.
@@ -149,8 +172,13 @@ final class Engine {
     @ObservationIgnored private var attempted: Set<String> = []
     @ObservationIgnored private var downloading: Set<Language> = []
     @ObservationIgnored private var triedDownload: Set<Language> = []
-    @ObservationIgnored private var fetchingParakeet = false
     @ObservationIgnored private var triedParakeet = false
+    /// The running Parakeet or speaker model download, for Separate Speakers to wait on.
+    @ObservationIgnored private var fetch: Task<Void, Never>?
+    /// Of `separating`, the ones Separate Speakers was tapped for: only those may download.
+    @ObservationIgnored private var separateTapped: Set<Recording.ID> = []
+    /// An on-device summary uses the GPU: cancelled when HoldFn leaves the foreground (§8.2).
+    @ObservationIgnored private var onDeviceRunning = false
     /// The network now, from `NWPathMonitor`; nil until its first path.
     @ObservationIgnored private var path: NWPath?
     /// An automatic download: stopped when the network stops being Wi-Fi.
@@ -183,6 +211,13 @@ final class Engine {
         _ = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil,
                                                    queue: .main) { _ in
             Task { await Parakeet.shared.release() }
+        }
+        // Before the background, where GPU work isn't allowed: the summary runs again at the next foreground.
+        _ = NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil,
+                                                   queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                if self?.onDeviceRunning == true { self?.work?.cancel() }
+            }
         }
         // No take exists yet, so a "Recording" Live Activity is one a crash or
         // a kill left ticking (§5.8). Stopped ones keep saying what happened.
@@ -219,6 +254,7 @@ final class Engine {
         }.value
         await Store.importInbox(from: inbox, into: root, language: Prefs.defaultLanguage)
         await reload()
+        markStoppedSummaries()
         triedDownload = []
         triedParakeet = false
         for language in Language.allCases where !downloading.contains(language) {
@@ -231,6 +267,9 @@ final class Engine {
         for language in Language.allCases {
             summaryUnavailable[language] = AppleSummaryEngine.unavailableReason(for: language)
         }
+        summaryChoice = Prefs.summaryChoice
+        cloudKeys = Set(CloudProvider.allCases.filter { Keychain.hasKey($0.account) })
+        if case .downloading = summaryModel {} else { summaryModel = Self.summaryModelStatus }
         drain()
         refreshing = false
         // A file received while it ran: once more, so its import doesn't wait
@@ -510,7 +549,7 @@ final class Engine {
     // MARK: The queue
 
     private enum Job {
-        case transcribe(Recording, Route), summarise(Recording)
+        case transcribe(Recording, Route), summarise(Recording, SummaryRoute), separate(Recording)
     }
 
     /// One at a time, newest first, while HoldFn is open or finishing after a Stop tap.
@@ -521,7 +560,8 @@ final class Engine {
             while !Task.isCancelled, canWork, let job = nextJob() {
                 switch job {
                 case .transcribe(let recording, let route): await runTranscription(recording, route)
-                case .summarise(let recording): await runSummary(recording)
+                case .summarise(let recording, let route): await runSummary(recording, route)
+                case .separate(let recording): await runSeparation(recording)
                 }
             }
             work = nil
@@ -551,10 +591,17 @@ final class Engine {
                 if models[language] == .notDownloaded, !triedDownload.contains(language) { downloadModel(language) }
                 continue
             }
-            if recording.wantsSummary(automatically: automatically, requested: requested.contains(recording.id)),
-               summaryUnavailable[recording.language] == nil, !attempted.contains("s" + recording.id) {
+            if separating.contains(recording.id), recording.hasTranscript {
+                return .separate(recording)
+            }
+            if case .success(let route) = summaryRoute(for: recording), !attempted.contains("s" + recording.id),
+               recording.wantsSummary(automatically: automatically && mayAutoSummarise(recording, route),
+                                      requested: requested.contains(recording.id)) {
+                // The summary model only while HoldFn is open (GPU, §8.2); Claude and ChatGPT only online.
+                if route == .onDevice, appIsInBackground { continue }
+                if case .cloud = route, !isOnline { continue }
                 attempted.insert("s" + recording.id)
-                return .summarise(recording)
+                return .summarise(recording, route)
             }
         }
         return nil
@@ -602,32 +649,98 @@ final class Engine {
 
     /// Parakeet's transcript; its language, recognised from the text, into
     /// meta.json (the Library's, and the summary's, §8.2); a conversation's
-    /// speakers, or none if separating them fails (Meetfacts' rule).
+    /// speakers, or none and why not (`speakers_error`) if separating them
+    /// fails (Meetfacts' rule).
     private func parakeetTranscript(_ recording: Recording, progress: @escaping @Sendable (Double) -> Void) async throws -> Transcript {
-        let id = recording.id
         var segments = try await Parakeet.shared.transcribe(recording.audio, progress: progress)
+        var speakersError: String?
         if recording.kind == .conversation, !segments.isEmpty {
-            self.progress(id, .separatingSpeakers)
-            do {
-                segments = Parakeet.label(segments, turns: try await Parakeet.shared.speakers(recording.audio))
-            } catch where !Task.isCancelled {
-                transcriberLog.error("speakers of \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
-            }
+            (segments, speakersError) = try await speakers(of: segments, recording)
         }
-        if let language = Language.recognised(in: segments.map(\.text).joined(separator: " ")),
-           var meta = Store.readMeta(recording.dir), meta.locale != language.rawValue {
-            meta.locale = language.rawValue
+        let language = Language.recognised(in: segments.map(\.text).joined(separator: " "))
+        if var meta = Store.readMeta(recording.dir), meta.locale != (language?.rawValue ?? meta.locale) || meta.speakersError != speakersError {
+            meta.locale = language?.rawValue ?? meta.locale
+            meta.speakersError = speakersError
             try Store.writeMeta(meta, to: recording.dir)
         }
         return Parakeet.transcript(segments)
     }
 
-    private func runSummary(_ recording: Recording) async {
+    /// A conversation's speakers (D15), or the segments as they were and why.
+    /// Only a cancellation throws: the job then waits for the next foreground.
+    private func speakers(of segments: [Transcript.Segment], _ recording: Recording) async throws -> ([Transcript.Segment], String?) {
+        progress(recording.id, .separatingSpeakers)
+        do {
+            return Speakers.outcome(segments, labelled: Parakeet.label(segments, turns: try await Parakeet.shared.speakers(recording.audio)))
+        } catch where !Task.isCancelled {
+            transcriberLog.error("speakers of \(recording.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            return (segments, Speakers.reason(error, modelPresent: Parakeet.hasSpeakerModel))
+        }
+    }
+
+    /// Separate Speakers (§5.4): the saved transcript's lines, labelled; no
+    /// transcription again. The speaker model first if it's missing, on any
+    /// network: the tap is the owner's choice (D17).
+    private func runSeparation(_ recording: Recording) async {
+        let id = recording.id
+        separating.remove(id)
+        // Only a tap downloads; one the model's arrival queued never does, so a model
+        // that doesn't load can't loop through downloads (`queueMissingSpeakers`).
+        let tapped = separateTapped.remove(id) != nil
+        phases[id] = .separatingSpeakers
+        do {
+            var transcript = try Transcript.read(from: recording.dir)
+            var reason: String?
+            if !Parakeet.hasSpeakerModel {
+                await fetch?.value
+                if !Parakeet.hasSpeakerModel { reason = tapped ? await fetchSpeakerModel() : Speakers.missing }
+            }
+            if reason == nil { (transcript.segments, reason) = try await speakers(of: transcript.segments, recording) }
+            // A model that doesn't load: the tap is the choice to download it again, then once more.
+            if tapped, reason == Speakers.unloadable {
+                Parakeet.deleteSpeakerModel()
+                reason = await fetchSpeakerModel()
+                if reason == nil { (transcript.segments, reason) = try await speakers(of: transcript.segments, recording) }
+            }
+            try transcript.write(to: recording.dir, title: recording.title)
+            if var meta = Store.readMeta(recording.dir) {
+                meta.speakersError = reason
+                try Store.writeMeta(meta, to: recording.dir)
+            }
+            engineLog.info("speakers of \(id, privacy: .public): \(reason ?? "separated", privacy: .public)")
+            // The speaker model's arrival may have queued it again meanwhile.
+            separating.remove(id)
+        } catch {
+            if Task.isCancelled || error is CancellationError {
+                separating.insert(id)
+                if tapped { separateTapped.insert(id) }
+            }
+            engineLog.error("separating \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+        phases[id] = nil
+        await reload(recording)
+    }
+
+    private func runSummary(_ recording: Recording, _ route: SummaryRoute) async {
         let id = recording.id
         phases[id] = .summarising(.starting)
         do {
             let text = try Transcript.read(from: recording.dir).plainText
-            let summary = try await Summarizer.summarize(text: text, language: recording.language, engine: AppleSummaryEngine()) { [weak self] stage in
+            let engine: any SummaryEngine
+            switch route {
+            case .apple:
+                engine = AppleSummaryEngine()
+            case .onDevice:
+                // Parakeet's half gigabyte goes first; a kill from here on is found by the next launch.
+                await Parakeet.shared.release()
+                markRunning(recording, true)
+                onDeviceRunning = true
+                engine = try await LocalSummaryEngine.load()
+            case .cloud(let provider):
+                guard let key = Keychain.key(provider.account) else { throw SummaryError.unavailable("Add your \(provider.company) API key in Settings › Summaries.") }
+                engine = CloudSummaryEngine(provider: provider, model: Prefs.model(provider), key: key)
+            }
+            let summary = try await Summarizer.summarize(text: text, language: recording.language, engine: engine) { [weak self] stage in
                 Task { @MainActor in self?.progress(id, .summarising(stage)) }
             }
             try summary.write(to: recording.dir, title: recording.name ?? summary.title ?? recording.title)
@@ -635,8 +748,65 @@ final class Engine {
         } catch {
             failed(recording, error, transcript: false)
         }
+        if route == .onDevice {
+            onDeviceRunning = false
+            LocalSummaryEngine.released()
+            markRunning(recording, false)
+        }
         phases[id] = nil
         await reload(recording)
+    }
+
+    nonisolated static var summaryModelStatus: SpeechModel.Status {
+        SummaryModel.isSupported ? (SummaryModel.isDownloaded ? .downloaded : .notDownloaded) : .unavailable
+    }
+
+    /// `summary_running`, while the summary model runs (§8.2).
+    private func markRunning(_ recording: Recording, _ running: Bool) {
+        guard var meta = Store.readMeta(recording.dir) else { return }
+        meta.summaryRunning = running ? .now : nil
+        try? Store.writeMeta(meta, to: recording.dir)
+    }
+
+    /// At launch: an on-device summary an earlier process started and never
+    /// ended was killed, likely for memory. Couldn't summarise, not a second
+    /// run that could be killed at every launch; Try Again runs it.
+    private func markStoppedSummaries() {
+        for recording in recordings {
+            guard let started = recording.meta.summaryRunning, started < launched, var meta = Store.readMeta(recording.dir) else { continue }
+            meta.summaryRunning = nil
+            if recording.summary == nil { meta.summaryError = SummaryError.stopped.errorDescription }
+            try? Store.writeMeta(meta, to: recording.dir)
+            engineLog.error("summary of \(recording.id, privacy: .public) stopped by a kill")
+        }
+    }
+
+    /// Which engine a summary of `recording` gets now, or why none (§8.2).
+    private func summaryRoute(for recording: Recording) -> Result<SummaryRoute, SummaryError> {
+        Summarizer.route(summaryChoice, appleReason: summaryUnavailable[recording.language],
+                         model: summaryModel, keys: cloudKeys)
+    }
+
+    /// Summarise Automatically may use `route` for `recording`: Claude and ChatGPT only for
+    /// recordings started after their one-time confirmation, so choosing one never sends the
+    /// recordings already there; those keep a Summarise button (D19). Fixtures count as confirmed.
+    private func mayAutoSummarise(_ recording: Recording, _ route: SummaryRoute) -> Bool {
+        guard case .cloud(let provider) = route else { return true }
+        return Self.sendsAutomatically(started: recording.meta.started,
+                                       confirmed: isFixture ? .distantPast : Prefs.confirmed(provider))
+    }
+
+    nonisolated static func sendsAutomatically(started: Date, confirmed: Date?) -> Bool {
+        confirmed.map { started >= $0 } ?? false
+    }
+
+    /// The Summarise button's footer: who gets the transcript.
+    static func by(_ route: SummaryRoute) -> String {
+        switch route {
+        case .apple: "By Apple Intelligence on this iPhone."
+        case .onDevice: "By \(SummaryModel.name) on this iPhone."
+        case .cloud(let provider): "By \(Prefs.model(provider).name) at \(provider.company). The transcript goes to \(provider.company)."
+        }
     }
 
     private func progress(_ id: Recording.ID, _ phase: Phase) {
@@ -658,7 +828,7 @@ final class Engine {
     /// it short; otherwise it waits for the next foreground. The audio stays, always.
     private func failed(_ recording: Recording, _ error: Error, transcript: Bool) {
         let transient = Task.isCancelled || error is CancellationError || (error as? SummaryError) == .rateLimited
-            || appIsInBackground
+            || appIsInBackground || CloudSummaryEngine.isOffline(error)
             || { if case Transcriber.Failure.modelMissing = error { true } else { false } }()
         engineLog.error("\(transcript ? "transcription" : "summary", privacy: .public) of \(recording.id, privacy: .public)\(transient ? " deferred" : " failed", privacy: .public): \(error.localizedDescription, privacy: .public)")
         guard !transient, var meta = Store.readMeta(recording.dir) else { return }
@@ -689,7 +859,7 @@ final class Engine {
         // Only the speaker model missing: Parakeet stays Downloaded and keeps transcribing.
         let shows = parakeet != .downloaded
         if shows { parakeet = .downloading(0) }
-        let fetch = Task {
+        let task = Task {
             do {
                 try await Parakeet.shared.download { status in
                     Task { @MainActor in if shows, self.fetchingParakeet { self.parakeet = status } }
@@ -700,8 +870,9 @@ final class Engine {
                 transcriberLog.error("speech model download: \(error.localizedDescription, privacy: .public)")
             }
             automaticFetch = nil
+            fetch = nil
             fetchingParakeet = false
-            await refreshParakeet()
+            await refreshParakeet(downloaded: true)
             // Stopped off Wi-Fi, or a tapped one failed off Wi-Fi: the automatic
             // rule again, which waits for Wi-Fi and then resumes from the partial
             // files. Only while it may not start, so it can't loop on Wi-Fi.
@@ -711,7 +882,45 @@ final class Engine {
             }
             drain()
         }
-        if automatically { automaticFetch = fetch }
+        fetch = task
+        if automatically { automaticFetch = task }
+    }
+
+    /// Settings' speaker model row: its 21 MB alone, on any network (D17).
+    func downloadSpeakerModel() {
+        guard !isFixture, !fetchingParakeet else { return }
+        fetchingParakeet = true
+        // `fetch`, so Separate Speakers waits for it instead of starting a second download.
+        fetch = Task {
+            _ = await fetchSpeakerModel()
+            fetch = nil
+            drain()
+        }
+    }
+
+    /// The speaker model alone; why it isn't here after, or nil.
+    private func fetchSpeakerModel() async -> String? {
+        fetchingParakeet = true
+        var reason: String?
+        do {
+            try await Parakeet.shared.downloadSpeakers()
+        } catch {
+            transcriberLog.error("speaker model download: \(error.localizedDescription, privacy: .public)")
+            reason = "The speaker model didn't download: \(error.localizedDescription)"
+        }
+        fetchingParakeet = false
+        await refreshParakeet(downloaded: true)
+        return Parakeet.hasSpeakerModel ? nil : reason ?? Speakers.missing
+    }
+
+    /// The speaker model arrived, or came again (D15): conversations that missed
+    /// it or couldn't load it get their speakers, read from disk, so one
+    /// transcribed meanwhile counts. Queued like this, a separation never downloads.
+    private func queueMissingSpeakers() {
+        for recording in recordings where recording.kind == .conversation
+            && [Speakers.missing, Speakers.unloadable].contains(Store.readMeta(recording.dir)?.speakersError) {
+            separating.insert(recording.id)
+        }
     }
 
     private func fetchParakeetIfMissing() {
@@ -723,6 +932,12 @@ final class Engine {
     /// is open; an automatic one stops when the network stops being Wi-Fi.
     private func networkChanged(_ path: NWPath) {
         self.path = path
+        let online = path.status == .satisfied
+        if online != isOnline {
+            isOnline = online
+            // A cloud summary that waited for the network.
+            if online { drain() }
+        }
         if !mayDownload(automatically: true) {
             automaticFetch?.cancel()
         } else if waitsForWiFi, !appIsInBackground {
@@ -742,8 +957,14 @@ final class Engine {
         !automatically || satisfied && !expensive && !constrained
     }
 
-    private func refreshParakeet() async {
+    /// After a download (`downloaded`), conversations that missed the speaker model
+    /// are queued even if it was there before: fetched again after a failed load, or
+    /// skipped while FluidAudio was online.
+    private func refreshParakeet(downloaded: Bool = false) async {
         parakeet = Parakeet.isDownloaded ? .downloaded : .notDownloaded
+        let had = hasSpeakerModel
+        hasSpeakerModel = Parakeet.hasSpeakerModel
+        if hasSpeakerModel, !had || downloaded { queueMissingSpeakers() }
         parakeetBytes = await Task.detached { Store.size(of: Parakeet.folder) }.value
     }
 
@@ -788,6 +1009,7 @@ final class Engine {
         case .saving? where recording.preview == nil: return .saving
         default: break
         }
+        if separating.contains(recording.id), recording.preview != nil { return .separatingSpeakers }
         if let preview = recording.preview { return preview.isEmpty ? .noSpeech : .ready }
         if let error = recording.meta.transcribeError { return .transcribeFailed(error) }
         if recording.meta.ended == nil { return .saving }
@@ -802,9 +1024,22 @@ final class Engine {
         if case .summarising(let stage)? = phases[recording.id] { return .summarising(stage) }
         guard let preview = recording.preview, !preview.isEmpty else { return .none }
         if let error = recording.meta.summaryError { return .failed(error) }
-        if let reason = summaryUnavailable[recording.language] { return .unavailable(reason) }
-        return recording.wantsSummary(automatically: Prefs.summarisesAutomatically, requested: requested.contains(recording.id))
-            ? .pending : .offered
+        switch summaryRoute(for: recording) {
+        case .failure(let why):
+            if case .downloading(let fraction) = summaryModel, summaryChoice == .automatic || summaryChoice == .onDevice {
+                return .downloadingModel(fraction)
+            }
+            return .unavailable(why.errorDescription ?? "")
+        case .success(let route):
+            guard recording.wantsSummary(automatically: Prefs.summarisesAutomatically && mayAutoSummarise(recording, route),
+                                         requested: requested.contains(recording.id)) else {
+                return .offered(route)
+            }
+            if case .cloud(let provider) = route, !isOnline {
+                return .waiting("Summarises when this iPhone is online. Then the transcript goes to \(provider.company).")
+            }
+            return .pending
+        }
     }
 
     // MARK: Actions on a recording
@@ -849,6 +1084,51 @@ final class Engine {
         drain()
     }
 
+    /// Separate Speakers (§5.4), on a conversation without them.
+    func separateSpeakers(_ recording: Recording) {
+        separating.insert(recording.id)
+        separateTapped.insert(recording.id)
+        drain()
+    }
+
+    /// Settings › Summaries › Engine, after the one-time confirmation for a cloud engine.
+    func choose(_ choice: SummaryChoice) {
+        summaryChoice = choice
+        guard !isFixture else { return }
+        UserDefaults.standard.set(choice.rawValue, forKey: Prefs.summaryEngine)
+        drain()
+    }
+
+    /// Save, or Remove Key (nil), in the Keychain only (§7).
+    func setKey(_ key: String?, for provider: CloudProvider) {
+        guard !isFixture else { return }
+        do { try Keychain.setKey(key?.trimmingCharacters(in: .whitespacesAndNewlines), account: provider.account) } catch {
+            summaryLog.error("keychain: \(error.localizedDescription, privacy: .public)")
+        }
+        cloudKeys = Set(CloudProvider.allCases.filter { Keychain.hasKey($0.account) })
+        drain()
+    }
+
+    /// Settings' Download (D18): on any network, never by itself; left or
+    /// failed, "Download stopped", and the next tap starts the weights again.
+    func downloadSummaryModel() {
+        guard !isFixture, summaryModel == .notDownloaded else { return }
+        summaryModelStopped = false
+        summaryModel = .downloading(0)
+        Task {
+            do {
+                try await SummaryModel.download { fraction in
+                    Task { @MainActor in if case .downloading = self.summaryModel { self.summaryModel = .downloading(fraction) } }
+                }
+            } catch {
+                summaryLog.error("summary model download: \(error.localizedDescription, privacy: .public)")
+            }
+            summaryModel = Self.summaryModelStatus
+            summaryModelStopped = summaryModel != .downloaded
+            drain()
+        }
+    }
+
     /// Share › Audio (§5.4): an `.m4a` named after the recording, exported when shared.
     func audioToShare(_ recording: Recording) async throws -> URL {
         let name = recording.title.replacingOccurrences(of: "/", with: "-")
@@ -865,7 +1145,9 @@ final class Engine {
 
     /// What no file can say, for `-HoldFnFixture` (§8.1).
     func showFixture(capture: Capture?, phases: [Recording.ID: Phase] = [:], models: [Language: SpeechModel.Status],
-                     parakeet: SpeechModel.Status, waitsForWiFi: Bool = false, summaryUnavailable: [Language: String] = [:]) {
+                     parakeet: SpeechModel.Status, waitsForWiFi: Bool = false, summaryUnavailable: [Language: String] = [:],
+                     summaryChoice: SummaryChoice = .automatic, cloudKeys: Set<CloudProvider> = [],
+                     summaryModel: SpeechModel.Status = Engine.summaryModelStatus, isOnline: Bool = true) {
         guard isFixture else { return }
         recordings = Store.list(root)
         deleted = Store.list(Store.deleted(in: base))
@@ -877,6 +1159,11 @@ final class Engine {
         parakeetBytes = parakeet == .downloaded ? 483_000_000 : 0
         self.waitsForWiFi = waitsForWiFi
         self.summaryUnavailable = summaryUnavailable
+        hasSpeakerModel = parakeet == .downloaded
+        self.summaryChoice = summaryChoice
+        self.cloudKeys = cloudKeys
+        self.summaryModel = summaryModel
+        self.isOnline = isOnline
     }
 }
 

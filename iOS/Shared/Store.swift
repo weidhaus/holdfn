@@ -9,6 +9,12 @@ enum Prefs {
     static let summariseAutomatically = "summariseAutomatically"
     /// Settings › Last Shared File (§6.5): the last open and what came of it.
     static let lastOpen = "lastOpen"
+    /// Settings › Summaries (D18, D19): `SummaryChoice`'s raw value; the cloud models; the
+    /// date of each provider's one-time confirmation.
+    static let summaryEngine = "summaryEngine"
+    static let claudeModel = "claudeModel"
+    static let openAIModel = "openAIModel"
+    static let cloudConsent = "cloudConsent"
 
     /// The recording language Settings picked, else the iPhone's.
     static var defaultLanguage: Language {
@@ -18,6 +24,27 @@ enum Prefs {
     /// On unless Settings turned it off.
     static var summarisesAutomatically: Bool {
         UserDefaults.standard.object(forKey: summariseAutomatically) as? Bool ?? true
+    }
+
+    static var summaryChoice: SummaryChoice {
+        UserDefaults.standard.string(forKey: summaryEngine).flatMap(SummaryChoice.init) ?? .automatic
+    }
+
+    /// The model picked for a provider, else its default.
+    static func model(_ provider: CloudProvider) -> CloudModel {
+        let id = UserDefaults.standard.string(forKey: provider == .anthropic ? claudeModel : openAIModel)
+        return provider.models.first { $0.id == id } ?? provider.models[0]
+    }
+
+    /// When the one-time "Send transcripts to Anthropic?" was answered with Use Claude, else nil.
+    static func confirmed(_ provider: CloudProvider) -> Date? {
+        (UserDefaults.standard.dictionary(forKey: cloudConsent) ?? [:])[provider.rawValue] as? Date
+    }
+
+    static func confirm(_ provider: CloudProvider) {
+        var answers = UserDefaults.standard.dictionary(forKey: cloudConsent) ?? [:]
+        answers[provider.rawValue] = Date.now
+        UserDefaults.standard.set(answers, forKey: cloudConsent)
     }
 }
 
@@ -72,6 +99,13 @@ struct Meta: Codable, Hashable, Sendable {
     /// every launch; Try Again clears it.
     var transcribeError: String?
     var summaryError: String?
+    /// Why a conversation Parakeet transcribed has no speakers (D15): the
+    /// model missing, the diarizer's error, one speaker heard. Separate
+    /// Speakers and Transcribe Again clear it.
+    var speakersError: String?
+    /// An on-device summary started then and hasn't ended (§8.2): found by a
+    /// later launch, it is Couldn't summarise instead of a second run.
+    var summaryRunning: Date?
 
     enum CodingKeys: String, CodingKey {
         case started, ended, files, kind, locale, interrupted, consent, recovered
@@ -80,6 +114,8 @@ struct Meta: Codable, Hashable, Sendable {
         case deletedAt = "deleted_at"
         case transcribeError = "transcribe_error"
         case summaryError = "summary_error"
+        case speakersError = "speakers_error"
+        case summaryRunning = "summary_running"
     }
 }
 
@@ -266,7 +302,10 @@ enum Store {
         guard var meta = readMeta(dir) else { return }
         let files = transcript ? ["transcript.json", "transcript.md", "summary.json", "summary.md"] : ["summary.json", "summary.md"]
         for file in files { try? FileManager.default.removeItem(at: dir.appending(path: file)) }
-        if transcript { meta.transcribeError = nil }
+        if transcript {
+            meta.transcribeError = nil
+            meta.speakersError = nil
+        }
         meta.summaryError = nil
         if let locale { meta.locale = locale.rawValue }
         try writeMeta(meta, to: dir)
