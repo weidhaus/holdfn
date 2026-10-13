@@ -59,6 +59,16 @@ final class MenuBarController: NSObject {
 
     private let deviceMenu = NSMenu()
 
+    /// Mic Check: a live level for the microphone holdfn would record from.
+    /// The daemon owns the mic, so it opens and reads it; the menu only asks.
+    /// Start returns the device's name, or throws when the mic cannot open.
+    var onSoundCheckStart: (() throws -> String)?
+    var onSoundCheckStop: (() -> Void)?
+    var soundCheckLevel: (() -> Float)?
+    private let soundCheckMenu = NSMenu()
+    private let soundCheckView = SoundCheckView(rows: 1)
+    private var soundCheckTimer: Timer?
+
     /// Idle presets offered in the menu, in seconds. `nil` means always on.
     private static let micPresets: [(title: String, idle: Double?, always: Bool)] = [
         ("Only during a take", 0, false),
@@ -106,6 +116,17 @@ final class MenuBarController: NSObject {
         let deviceItem = NSMenuItem(title: "Microphone", action: nil, keyEquivalent: "")
         deviceItem.submenu = deviceMenu
         menu.addItem(deviceItem)
+
+        // A submenu, so the mic opens only while someone is pointing at the
+        // meter — not on every glance at the menu, which would light the
+        // recording indicator for nothing.
+        let soundCheckItem = NSMenuItem(title: "Mic Check", action: nil, keyEquivalent: "")
+        soundCheckItem.submenu = soundCheckMenu
+        let meter = NSMenuItem()
+        meter.view = soundCheckView
+        soundCheckMenu.addItem(meter)
+        soundCheckMenu.delegate = self
+        menu.addItem(soundCheckItem)
 
         stickyHint.isEnabled = false
         menu.addItem(stickyHint)
@@ -584,12 +605,54 @@ final class MenuBarController: NSObject {
     @objc private func quitClicked() {
         NSApp.terminate(nil)
     }
+
+    // MARK: - Mic Check
+
+    private func startSoundCheck() {
+        soundCheckView.reset()
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .denied, .restricted:
+            // Opening it anyway would show a flat bar, which reads as a dead mic.
+            soundCheckView.setLabel(Blocked.microphone.label, row: 0)
+            return
+        default:
+            break
+        }
+        do {
+            let name = try onSoundCheckStart?() ?? "microphone"
+            soundCheckView.setLabel("Listening on \(name)", row: 0)
+        } catch {
+            soundCheckView.setLabel("⚠ could not open the microphone", row: 0)
+            return
+        }
+        // Common modes: a menu being tracked runs the loop in event-tracking
+        // mode, where a default-mode timer never fires.
+        let timer = Timer(timeInterval: 1.0 / 20, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.soundCheckView.setLevel(self.soundCheckLevel?(), row: 0)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        soundCheckTimer = timer
+    }
+
+    private func stopSoundCheck() {
+        let wasRunning = soundCheckTimer != nil
+        soundCheckTimer?.invalidate()
+        soundCheckTimer = nil
+        if wasRunning { onSoundCheckStop?() }
+    }
 }
 
 extension MenuBarController: NSMenuDelegate {
     /// Someone opening the menu after granting a permission should see the
     /// warning gone, without waiting for a poll or restarting holdfn.
     func menuWillOpen(_ menu: NSMenu) {
+        if menu === soundCheckMenu {
+            startSoundCheck()
+            return
+        }
         recheckNow()
         // Devices come and go while the menu is closed, so the list and the
         // "not connected" warning are only true at the moment they are built.
@@ -598,5 +661,11 @@ extension MenuBarController: NSMenuDelegate {
         // which is what made the comment above the device list a lie.
         rebuildSubmenus()
         refreshStateLabel()
+    }
+
+    /// The meter stops reading — and a mic it opened closes — the moment the
+    /// submenu does.
+    func menuDidClose(_ menu: NSMenu) {
+        if menu === soundCheckMenu { stopSoundCheck() }
     }
 }
