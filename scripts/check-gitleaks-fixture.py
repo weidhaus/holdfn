@@ -55,7 +55,7 @@ with tempfile.TemporaryDirectory(prefix="wei241-", dir=scratch) as directory:
     source.write_text("\n" * 204 + 'let api_key = "' + synthetic + '"\n')
     for args in (["init", "-q"], ["add", "."],
                  ["-c", "user.name=Security regression", "-c",
-                  "user.email=security-test@example.invalid", "commit", "-qm", "fixture"]):
+                  "user.email=security-test@example.invalid", "commit", "--no-verify", "-qm", "fixture"]):
         subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
     future = scan(repo, tmp / "future.json")
     assert any(f["RuleID"] == "generic-api-key" and
