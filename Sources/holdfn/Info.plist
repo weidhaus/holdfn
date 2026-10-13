@@ -19,7 +19,7 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>HoldFn records your microphone while you hold the push-to-talk key so it can transcribe your dictation. Audio never leaves this Mac.</string>
 	<key>SUFeedURL</key>
-	<string>https://raw.githubusercontent.com/weidhaus/downloads/main/holdfn/appcast.xml</string>
+	<string>https://updates.holdfn.com/appcast.xml</string>
 	<key>SUPublicEDKey</key>
 	<string>8z301W+isBc+Qgwci195On+WIKdWtYm637nDX7fH0C0=</string>
 	<key>SUScheduledCheckInterval</key>
