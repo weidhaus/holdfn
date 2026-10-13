@@ -4,16 +4,16 @@
 # This is a release-time gate, not a merge-time one: the check has to fail
 # closed on the exact ref about to be cut, not on a branch upstream of it.
 #
-# WEI-90 (bc8d593) stops the licence seal covering bytes that were never
+# WEI-90 (118e1b1) stops the licence seal covering bytes that were never
 # actually stored, so a release built without it is unsafe to ship even if
 # everything else about the ref looks fine.
 #
-# WEI-80 (0b40d01) is the gate that refuses to bundle a Release build while
+# WEI-80 (1566b1d) is the gate that refuses to bundle a Release build while
 # the Polar ids are still placeholders. A ref without it still builds green,
 # but the gate is absent from the binary, so "the release gate passes" cannot
 # be checked at all on that build (WEI-207).
 #
-# 937b9a6 signs Developer ID builds with the team-pinned designated
+# 8607449 signs Developer ID builds with the team-pinned designated
 # requirement. A build without it carries an identifier-only requirement, and
 # Sparkle and TCC then trust any code that claims our identifier.
 #
@@ -28,9 +28,9 @@ if [ -z "$RELEASE_REF" ]; then
     exit 1
 fi
 
-REQUIRED="bc8d593 WEI-90 licence-seal fix
-0b40d01 WEI-80 release gate
-937b9a6 team-pinned designated requirement"
+REQUIRED="118e1b1 WEI-90 licence-seal fix
+1566b1d WEI-80 release gate
+8607449 team-pinned designated requirement"
 
 missing=0
 while read -r sha label; do
