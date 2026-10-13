@@ -6,9 +6,11 @@ import Foundation
 /// go instead. It moves, installs and deletes nothing: HoldFn's first launch
 /// moves the settings itself.
 enum HoldFnNotice {
-    /// Every HoldFn release, newest first, so the link never names a version
-    /// that later stops being the current one.
-    static let downloadPage = URL(string: "https://github.com/weidhaus/downloads/releases?q=holdfn")!
+    /// HoldFn's own site rather than a release or a disk image, so the link
+    /// never names a version that later stops being the current one. It was
+    /// the releases page of `weidhaus/downloads`, which is private and so a
+    /// 404 to everyone this notice is for (WEI-303).
+    static let downloadPage = URL(string: "https://holdfn.com/")!
 
     /// Where HoldFn installs itself, and where its disk image puts it.
     static let installedApp = URL(fileURLWithPath: "/Applications/holdfn.app")
