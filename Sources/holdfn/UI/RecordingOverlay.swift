@@ -186,11 +186,17 @@ private struct OverlayPill: View {
         }
     }
 
-    /// The last stretch of the live hypothesis, tail kept visible. Hidden
-    /// entirely until the first pass lands so the idle pill stays tiny.
+    /// The last stretch of the live hypothesis, tail kept visible. Until the
+    /// first pass lands, a grey hint stands in while recording.
     @ViewBuilder
     private func liveWords(dimmed: Bool) -> some View {
-        if !model.liveText.isEmpty {
+        if model.liveText.isEmpty {
+            if model.state == .recording {
+                Text("What's on your mind?")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.4))
+            }
+        } else {
             Text(model.liveText)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.white.opacity(dimmed ? 0.55 : 0.92))
