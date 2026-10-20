@@ -4,16 +4,15 @@ import ApplicationServices
 import IOKit.hid
 import SwiftUI
 
-/// The first launch: one window that takes a new install to its first
+/// The first launch: one screen at a time, from "installed" to a first
 /// dictated sentence.
 ///
 /// Before this, a fresh install raised two system prompts at once, put an
 /// icon in the menu bar and said nothing else. A refused prompt left a ⚠ in a
 /// menu nobody had opened yet, and 1.2.2 — signed without the audio
 /// entitlement — recorded silence with every permission switched on. Both
-/// look like "installed, does nothing". This window asks for each permission
-/// with the reason beside it, lets you see the microphone move, and ends with
-/// a take you watch land in a text box.
+/// look like "installed, does nothing". Here each permission gets its own
+/// screen, saying why, and its Continue button raises that one system prompt.
 @MainActor
 final class OnboardingWindowController: NSObject, NSWindowDelegate {
     static let shared = OnboardingWindowController()
@@ -29,22 +28,27 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
     /// `startHotkey` registers the event tap and is safe to call repeatedly.
     /// `onClose` runs however the window goes away — finished or closed
     /// early — and is where the daemon's ordinary startup checks pick up.
+    /// `preview` opens on one screen and leaves the config file alone.
     func show(
         menuBar: MenuBarController, startHotkey: @escaping () -> Bool,
-        onClose: @escaping () -> Void
+        preview: OnboardingView.Step? = nil, onClose: @escaping () -> Void
     ) {
         self.onClose = onClose
+        self.window?.close()
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 560, height: 480),
-            styleMask: [.titled, .closable],
+            styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false)
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.isMovableByWindowBackground = true
         window.title = "Welcome to HoldFn"
         window.isReleasedWhenClosed = false
-        window.delegate = self
+        window.delegate = preview == nil ? self : nil
         window.contentView = NSHostingView(
             rootView: OnboardingView(
-                menuBar: menuBar, startHotkey: startHotkey,
+                menuBar: menuBar, startHotkey: startHotkey, preview: preview,
                 finish: { [weak window] in window?.performClose(nil) }))
         window.center()
         self.window = window
@@ -53,6 +57,15 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+    }
+
+    /// The window's contents as a PNG, for `onboarding-test`.
+    func snapshot(to path: String) {
+        guard let view = window?.contentView,
+            let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+        else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -67,21 +80,20 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
 struct OnboardingView: View {
     let menuBar: MenuBarController
     let startHotkey: () -> Bool
+    let preview: Step?
     let finish: () -> Void
 
-    enum Step: Int, CaseIterable { case welcome, permissions, micCheck, tryIt }
+    enum Step: String, CaseIterable {
+        case welcome, microphone, accessibility, inputMonitoring, globeKey, micCheck, tryIt
+    }
 
-    @State private var step = Step.welcome
-    @State private var mic = AVCaptureDevice.authorizationStatus(for: .audio)
-    @State private var accessibility = AXIsProcessTrusted()
-    @State private var inputMonitoring = Self.inputMonitoringGranted
-    @State private var hotkeyLive = false
-    @State private var fnClean = true
+    /// Worked out once, when the window opens: a permission already granted
+    /// is not a screen.
+    @State private var steps: [Step] = []
+    @State private var index = 0
     /// Each system prompt shows once; after that the button opens the pane.
-    @State private var askedAccessibility = false
-    @State private var askedInputMonitoring = false
+    @State private var asked: Set<Step> = []
     @State private var micName: String?
-    @State private var micFailed = false
     @State private var level = 0.0
     @State private var modelReady = false
     @State private var tried = ""
@@ -99,29 +111,43 @@ struct OnboardingView: View {
             && AXIsProcessTrusted() && inputMonitoringGranted
     }
 
-    private var keyName: String { menuBar.current.hotkey.name }
+    private var step: Step { steps.indices.contains(index) ? steps[index] : .welcome }
+
+    /// "right-command" reads as "Right Command"; fn is written Fn on the key.
+    private var keyName: String {
+        menuBar.current.hotkey.name.split(separator: "-").map(\.capitalized).joined(separator: " ")
+    }
+
     private var usesFn: Bool { menuBar.current.hotkey == .default }
 
+    private static var fnClean: Bool {
+        if case .ok = DoctorReport.checkFnKeyMapping().status { return true }
+        return false
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Group {
-                switch step {
-                case .welcome: welcome
-                case .permissions: permissions
-                case .micCheck: micCheck
-                case .tryIt: tryIt
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .padding(Studio.Space.xl)
-            Divider().overlay(Studio.lineSubtle)
-            footer
+        VStack(spacing: 0) {
+            Spacer(minLength: Studio.Space.xl)
+            page
+                .id(step)
+                // The same slide as Meetfacts' welcome: the two are siblings.
+                .transition(.push(from: .trailing))
+            Spacer(minLength: Studio.Space.l)
+            dots
+                .padding(.bottom, Studio.Space.l)
+            buttons
+                .padding(.bottom, Studio.Space.l)
         }
+        .padding(.horizontal, 56)
+        .frame(width: 560, height: 480)
         .background(Studio.surface)
+        // The ink, not the fill: the fill is a pastel that put black text
+        // on a pale button.
         .tint(Studio.accentInk)
+        .onAppear(perform: plan)
         .onReceive(tick) { _ in refresh() }
         .onReceive(meterTick) { _ in
-            guard step == .micCheck, micName != nil else { return }
+            guard preview == nil, step == .micCheck, micName != nil else { return }
             // Same scale and fall-off as the menu's Mic Check.
             let target = SoundCheckView.meterFraction(menuBar.soundCheckLevel?() ?? 0)
             level = target >= level ? target : max(target, level * 0.8)
@@ -135,237 +161,259 @@ struct OnboardingView: View {
         .onDisappear { stopMicCheck() }
     }
 
-    // MARK: - Steps
+    // MARK: - Screens
 
-    private var welcome: some View {
-        VStack(alignment: .leading, spacing: Studio.Space.l) {
-            Image(nsImage: BrandMark.iconImage(points: 64))
-                .accessibilityHidden(true)
-            title("Hold \(keyName), speak, let go.")
-            para("HoldFn types what you said wherever your cursor is: a mail, a chat, a document, a terminal.")
-            para("It transcribes on this Mac. There is no account, and your voice never leaves it.")
-            para("Setting up takes a minute: three permissions, a quick mic check, and your first sentence.")
-        }
-    }
-
-    private var permissions: some View {
-        VStack(alignment: .leading, spacing: Studio.Space.l) {
-            title("Three permissions")
-            para("macOS asks for each one separately. They belong to HoldFn, and nothing works until all three are on.")
-            permissionRow(
-                "Microphone", symbol: "mic",
-                why: "To hear you while you hold the key.",
-                granted: mic == .authorized, action: askMicrophone)
-            permissionRow(
-                "Accessibility", symbol: "accessibility",
-                why: "To type the text where your cursor is.",
-                granted: accessibility, action: askAccessibility)
-            permissionRow(
-                "Input Monitoring", symbol: "keyboard",
-                why: "To notice when you hold \(keyName).",
-                granted: inputMonitoring, action: askInputMonitoring)
-            if usesFn && !fnClean {
-                permissionRow(
-                    "Press 🌐 key to: Do Nothing", symbol: "globe",
-                    why: "Recommended, so holding Fn does not also open emoji or switch keyboards.",
-                    granted: false, button: "Open Keyboard Settings…"
-                ) {
-                    open("x-apple.systempreferences:com.apple.Keyboard-Settings.extension")
-                }
+    @ViewBuilder
+    private var page: some View {
+        switch step {
+        case .welcome:
+            screen(
+                hero: AnyView(Image(nsImage: BrandMark.iconImage(points: 96))),
+                title: "Hold \(keyName). Talk. Let go.",
+                text: "Your words appear wherever you are typing. Transcribed on this Mac, so your voice never leaves it.")
+        case .microphone:
+            screen(
+                symbol: "mic.fill", title: "Let HoldFn hear you",
+                text: "It listens only while you hold \(keyName), and nothing is recorded otherwise.")
+        case .accessibility:
+            screen(
+                symbol: "character.cursor.ibeam", title: "Let HoldFn type for you",
+                text: "Accessibility lets it put your words where your cursor is, in any app. Turn on HoldFn in the list that opens.")
+        case .inputMonitoring:
+            screen(
+                symbol: "keyboard.fill", title: "Let HoldFn notice \(keyName)",
+                text: "Input Monitoring tells it when you press and let go. It reads that one key and nothing you type.")
+        case .globeKey:
+            screen(
+                symbol: "globe", title: "Give Fn to HoldFn",
+                text: "Set “Press 🌐 key to” to Do Nothing, so holding Fn does not also open emoji or switch keyboards.")
+        case .micCheck:
+            screen(
+                symbol: "waveform", title: "Say something",
+                text: micName.map { "Listening on \($0). The bar should move as you talk." }
+                    ?? "Could not open the microphone. Pick another one from the HoldFn menu bar icon.") {
+                meter
+            }
+        case .tryIt:
+            screen(
+                symbol: "text.bubble.fill", title: "Your first sentence",
+                text: tried.isEmpty
+                    ? (modelReady
+                        ? "Hold \(keyName), say anything, and let go."
+                        : "The speech model is downloading, once. Hold \(keyName) and talk; it types as soon as it is ready.")
+                    : "That is all there is to it. Hold \(keyName) in any app.") {
+                TextEditor(text: $tried)
+                    .font(.system(size: 15))
+                    .focused($tryFocused)
+                    .scrollContentBackground(.hidden)
+                    .padding(Studio.Space.m)
+                    .frame(height: 72)
+                    .background(Studio.raised, in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Studio.lineSubtle))
             }
         }
     }
 
-    private var micCheck: some View {
-        VStack(alignment: .leading, spacing: Studio.Space.l) {
-            title("Say something")
-            para("The bar should move when you talk. If it stays flat, pick another microphone from the HoldFn menu bar icon, or check that it is not muted.")
-            VStack(alignment: .leading, spacing: Studio.Space.s) {
-                Text(micFailed ? "⚠ Could not open the microphone" : "Listening on \(micName ?? "…")")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Studio.textSecondary)
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Studio.lineSubtle)
-                        Capsule().fill(Studio.accentFill)
-                            .frame(width: geo.size.width * level)
-                    }
-                }
-                .frame(height: 10)
-                .accessibilityLabel("Microphone level")
-                .accessibilityValue("\(Int(level * 100)) percent")
+    private func screen(
+        hero: AnyView? = nil, symbol: String = "", title: String, text: String,
+        @ViewBuilder extra: () -> some View = { EmptyView() }
+    ) -> some View {
+        VStack(spacing: Studio.Space.l) {
+            if let hero {
+                hero.accessibilityHidden(true)
+            } else {
+                Image(systemName: symbol)
+                    .font(.system(size: 40, weight: .medium))
+                    .foregroundStyle(Studio.accentInk)
+                    .frame(width: 96, height: 96)
+                    .background(Studio.accentFill.opacity(0.18), in: Circle())
+                    .accessibilityHidden(true)
             }
-            .padding(Studio.Space.m)
-            .background(Studio.raised, in: RoundedRectangle(cornerRadius: 8))
-        }
-    }
-
-    private var tryIt: some View {
-        VStack(alignment: .leading, spacing: Studio.Space.l) {
-            title("Your first sentence")
-            para("Hold \(keyName), say a sentence, and let go. It appears below.")
-            TextEditor(text: $tried)
+            Text(title)
+                .font(.system(size: 26, weight: .semibold))
+                .foregroundStyle(Studio.textPrimary)
+                .multilineTextAlignment(.center)
+                .padding(.top, Studio.Space.s)
+            Text(text)
                 .font(.system(size: 14))
-                .focused($tryFocused)
-                .frame(height: 110)
-                .scrollContentBackground(.hidden)
-                .padding(Studio.Space.s)
-                .background(Studio.raised, in: RoundedRectangle(cornerRadius: 8))
-            Group {
-                if !tried.isEmpty {
-                    Text("✓ That is all there is to it. Hold \(keyName) in any app and talk.")
-                        .foregroundStyle(Studio.accentInk)
-                } else if !modelReady {
-                    Text("The speech model is still downloading. This happens once, and your first take waits for it.")
-                        .foregroundStyle(Studio.textSecondary)
-                } else {
-                    Text("The menu bar icon shows HoldFn listening while you hold the key.")
-                        .foregroundStyle(Studio.textSecondary)
-                }
-            }
-            .font(.system(size: 12))
+                .foregroundStyle(Studio.textSecondary)
+                .multilineTextAlignment(.center)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 380)
+            extra()
+                .padding(.top, Studio.Space.s)
         }
+        .frame(maxWidth: .infinity)
     }
 
-    private var footer: some View {
-        HStack {
-            Text("Step \(step.rawValue + 1) of \(Step.allCases.count)")
+    private var meter: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Studio.lineSubtle)
+                Capsule().fill(Studio.accentInk)
+                    .frame(width: max(12, geo.size.width * level))
+            }
+        }
+        .frame(width: 280, height: 12)
+        .accessibilityLabel("Microphone level")
+        .accessibilityValue("\(Int(level * 100)) percent")
+    }
+
+    // MARK: - Buttons
+
+    private var buttons: some View {
+        VStack(spacing: Studio.Space.s) {
+            Button(action: primary) {
+                Text(primaryTitle)
+                    .font(.system(size: 14, weight: .semibold))
+                    .frame(width: 240, height: 30)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .keyboardShortcut(.defaultAction)
+            .disabled(step == .tryIt && tried.isEmpty && preview == nil)
+
+            // Room kept even when empty, so the primary button never jumps.
+            Button(secondaryTitle ?? " ") { advance() }
+                .buttonStyle(.plain)
                 .font(.system(size: 12))
                 .foregroundStyle(Studio.textSecondary)
-            Spacer()
-            if step != .welcome {
-                Button("Back") { move(-1) }
-            }
-            switch step {
-            case .welcome, .micCheck:
-                Button("Continue") { move(1) }
-                    .keyboardShortcut(.defaultAction)
-            case .permissions:
-                Button("Continue") { move(1) }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!(mic == .authorized && accessibility && inputMonitoring && hotkeyLive))
-            case .tryIt:
-                Button(tried.isEmpty ? "Skip" : "Start Using HoldFn", action: finish)
-                    .keyboardShortcut(tried.isEmpty ? .cancelAction : .defaultAction)
+                .opacity(secondaryTitle == nil ? 0 : 1)
+                .disabled(secondaryTitle == nil)
+        }
+    }
+
+    private var dots: some View {
+        HStack(spacing: 6) {
+            ForEach(steps.indices, id: \.self) { i in
+                Circle()
+                    .fill(i == index ? Studio.accentInk : Studio.lineSubtle)
+                    .frame(width: 6, height: 6)
             }
         }
-        .padding(Studio.Space.l)
+        .accessibilityElement()
+        .accessibilityLabel("Step \(index + 1) of \(steps.count)")
     }
 
-    // MARK: - Pieces
-
-    private func title(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 22, weight: .semibold))
-            .foregroundStyle(Studio.textPrimary)
-    }
-
-    private func para(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 13))
-            .foregroundStyle(Studio.textSecondary)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func permissionRow(
-        _ name: String, symbol: String, why: String, granted: Bool,
-        button: String = "Allow…", action: @escaping () -> Void
-    ) -> some View {
-        HStack(spacing: Studio.Space.m) {
-            Image(systemName: symbol)
-                .frame(width: 22)
-                .foregroundStyle(Studio.accentInk)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(name)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Studio.textPrimary)
-                Text(why)
-                    .font(.system(size: 12))
-                    .foregroundStyle(Studio.textSecondary)
-            }
-            Spacer()
-            if granted {
-                Label("On", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(Studio.accentInk)
-            } else {
-                Button(button, action: action)
-            }
+    private var primaryTitle: String {
+        switch step {
+        case .welcome: return "Continue"
+        case .microphone:
+            return AVCaptureDevice.authorizationStatus(for: .audio) == .denied
+                ? "Open System Settings" : "Continue"
+        case .accessibility, .inputMonitoring:
+            return asked.contains(step) ? "Open System Settings" : "Continue"
+        case .globeKey: return "Open Keyboard Settings"
+        case .micCheck: return "Continue"
+        case .tryIt: return "Done"
         }
-        .padding(Studio.Space.m)
-        .background(Studio.raised, in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private var secondaryTitle: String? {
+        switch step {
+        case .globeKey: return "Not Now"
+        case .micCheck: return "Not Now"
+        case .tryIt: return tried.isEmpty ? "Not Now" : nil
+        default: return nil
+        }
     }
 
     // MARK: - Actions
 
-    private func move(_ by: Int) {
-        if let next = Step(rawValue: step.rawValue + by) { step = next }
-    }
-
-    /// macOS says nothing when a permission is granted in Settings, so look
-    /// once a second, and bring the hotkey up the moment it can work.
-    private func refresh() {
-        mic = AVCaptureDevice.authorizationStatus(for: .audio)
-        accessibility = AXIsProcessTrusted()
-        inputMonitoring = Self.inputMonitoringGranted
-        modelReady = menuBar.isModelReady
-        if accessibility && inputMonitoring && !hotkeyLive {
-            hotkeyLive = startHotkey()
+    private func plan() {
+        if let preview {
+            steps = Step.allCases
+            index = steps.firstIndex(of: preview) ?? 0
+            modelReady = true
+            if preview == .micCheck { micName = "MacBook Pro Microphone"; level = 0.62 }
+            if preview == .tryIt { tried = "Hello from HoldFn. This sentence was dictated." }
+            return
         }
-        // Spawns `defaults`, so only while the row can be on screen.
-        if step == .permissions && usesFn {
-            if case .ok = DoctorReport.checkFnKeyMapping().status {
-                fnClean = true
-            } else {
-                fnClean = false
+        steps = Step.allCases.filter { step in
+            switch step {
+            case .microphone: return AVCaptureDevice.authorizationStatus(for: .audio) != .authorized
+            case .accessibility: return !AXIsProcessTrusted()
+            case .inputMonitoring: return !Self.inputMonitoringGranted
+            case .globeKey: return usesFn && !Self.fnClean
+            default: return true
             }
         }
     }
 
-    private func askMicrophone() {
-        if mic == .notDetermined {
-            AVCaptureDevice.requestAccess(for: .audio) { _ in }
-        } else {
-            open(MenuBarController.Blocked.microphone.settingsURL.absoluteString)
+    private func advance() {
+        if step == .tryIt || index + 1 >= steps.count { return finish() }
+        withAnimation(.easeInOut(duration: 0.35)) { index += 1 }
+    }
+
+    private func primary() {
+        switch step {
+        case .welcome, .micCheck, .tryIt:
+            advance()
+        case .microphone:
+            switch AVCaptureDevice.authorizationStatus(for: .audio) {
+            case .authorized: advance()
+            case .notDetermined:
+                AVCaptureDevice.requestAccess(for: .audio) { _ in }
+            default:
+                open(MenuBarController.Blocked.microphone.settingsURL)
+            }
+        case .accessibility:
+            if AXIsProcessTrusted() { return advance() }
+            if asked.contains(.accessibility) {
+                open(MenuBarController.Blocked.accessibility.settingsURL)
+            } else {
+                asked.insert(.accessibility)
+                let promptKey = "AXTrustedCheckOptionPrompt"  // see HotkeyMonitor.start
+                _ = AXIsProcessTrustedWithOptions([promptKey: true] as CFDictionary)
+            }
+        case .inputMonitoring:
+            if Self.inputMonitoringGranted { return advance() }
+            if asked.contains(.inputMonitoring)
+                || IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeDenied {
+                open(MenuBarController.Blocked.inputMonitoring.settingsURL)
+            } else {
+                asked.insert(.inputMonitoring)
+                _ = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
+            }
+        case .globeKey:
+            if let url = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension") {
+                open(url)
+            }
         }
     }
 
-    private func askAccessibility() {
-        if askedAccessibility {
-            open(MenuBarController.Blocked.accessibility.settingsURL.absoluteString)
-        } else {
-            askedAccessibility = true
-            let promptKey = "AXTrustedCheckOptionPrompt"  // see HotkeyMonitor.start
-            _ = AXIsProcessTrustedWithOptions([promptKey: true] as CFDictionary)
+    /// macOS says nothing when a permission is granted, in the prompt or in
+    /// Settings, so look once a second and move on the moment it is.
+    private func refresh() {
+        guard preview == nil else { return }
+        modelReady = menuBar.isModelReady
+        if AXIsProcessTrusted() && Self.inputMonitoringGranted { _ = startHotkey() }
+        let done: Bool
+        switch step {
+        case .microphone: done = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        case .accessibility: done = AXIsProcessTrusted()
+        case .inputMonitoring: done = Self.inputMonitoringGranted
+        // Spawns `defaults`, so only while this screen is up.
+        case .globeKey: done = Self.fnClean
+        default: done = false
         }
-    }
-
-    private func askInputMonitoring() {
-        if askedInputMonitoring
-            || IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeDenied {
-            open(MenuBarController.Blocked.inputMonitoring.settingsURL.absoluteString)
-        } else {
-            askedInputMonitoring = true
-            _ = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
-        }
+        if done { advance() }
     }
 
     private func startMicCheck() {
+        guard preview == nil else { return }
         level = 0
-        micFailed = false
-        do {
-            micName = try menuBar.onSoundCheckStart?() ?? "microphone"
-        } catch {
-            micName = nil
-            micFailed = true
-        }
+        micName = (try? menuBar.onSoundCheckStart?()) ?? nil
     }
 
     private func stopMicCheck() {
+        guard preview == nil else { return }
         if micName != nil { menuBar.onSoundCheckStop?() }
         micName = nil
     }
 
-    private func open(_ url: String) {
-        if let url = URL(string: url) { NSWorkspace.shared.open(url) }
+    private func open(_ url: URL) {
+        NSWorkspace.shared.open(url)
     }
 }
