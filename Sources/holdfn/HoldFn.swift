@@ -9,7 +9,7 @@ struct HoldFn: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "holdfn",
         abstract: "Minimal macOS dictation daemon. Hold Fn, speak, release. Fn+Shift locks the mic open; tap Fn to finish.",
-        subcommands: [Run.self, Setup.self, Doctor.self, Models.self, Devices.self, Last.self, ConfigCommand.self, Install.self, BundleCommand.self, Transcribe.self, OverlayTest.self, SelfTest.self],
+        subcommands: [Run.self, Setup.self, Doctor.self, Models.self, Devices.self, Last.self, ConfigCommand.self, Install.self, BundleCommand.self, Transcribe.self, OverlayTest.self, OnboardingTest.self, SelfTest.self],
         defaultSubcommand: Run.self
     )
 
@@ -252,24 +252,45 @@ struct Run: ParsableCommand {
         // exit is a log file nobody reads — the icon simply never appears and
         // holdfn looks broken. Keeping the menu bar alive puts the reason
         // where it can be seen, and lets the retry below actually fix it.
-        if startHotkey(monitor, session) {
-            menuBar.clearBlocked()
-        } else {
-            FileHandle.standardError.write(Data(
-                "run `holdfn setup` to configure permissions.\n".utf8))
-            let missing: MenuBarController.Blocked =
-                IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted
-                ? .accessibility : .inputMonitoring
-            menuBar.setBlocked(missing)
+        //
+        // Guarded, because the welcome window, the menu's recheck and this
+        // startup path can each ask, and a second success would register a
+        // second tap for the same key.
+        var hotkeyLive = false
+        let bringUpHotkey = { [self] () -> Bool in
+            if !hotkeyLive { hotkeyLive = startHotkey(monitor, session) }
+            return hotkeyLive
+        }
+        let checkPermissions = { [self] in
+            if bringUpHotkey() {
+                menuBar.clearBlocked()
+            } else {
+                FileHandle.standardError.write(Data(
+                    "run `holdfn setup` to configure permissions.\n".utf8))
+                let missing: MenuBarController.Blocked =
+                    IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted
+                    ? .accessibility : .inputMonitoring
+                menuBar.setBlocked(missing)
+            }
+            requestMicrophoneAccess(menuBar: menuBar)
         }
 
-        requestMicrophoneAccess(menuBar: menuBar)
-
-        menuBar.onRecheck = { [self] in
-            guard startHotkey(monitor, session) else { return false }
+        menuBar.onRecheck = {
+            guard bringUpHotkey() else { return false }
             FileHandle.standardError.write(Data(
                 "permission granted — hotkey is live\n".utf8))
             return true
+        }
+
+        // A first launch asks from the welcome window, one permission at a
+        // time with the reason beside it, instead of raising every system
+        // prompt at once before anything has said what HoldFn is. Closing it,
+        // finished or not, runs the same checks an ordinary start does.
+        if OnboardingWindowController.isNeeded {
+            OnboardingWindowController.shared.show(
+                menuBar: menuBar, startHotkey: bringUpHotkey, onClose: checkPermissions)
+        } else {
+            checkPermissions()
         }
 
         // Every way out, not just ^C.

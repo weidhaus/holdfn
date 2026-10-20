@@ -482,6 +482,9 @@ final class MenuBarController: NSObject {
         }
     }
 
+    /// For the welcome window, which says so when the first take will wait.
+    var isModelReady: Bool { !isLoadingModel }
+
     private func refreshModelLabel() {
         let name = ModelRegistry.find(settings.modelID)?.displayName ?? settings.modelID
         modelLabel.title = "model: \(name)"
