@@ -472,17 +472,20 @@ struct Install: ParsableCommand {
         let destination = frameworks.appendingPathComponent("Sparkle.framework", isDirectory: true)
         if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
         // Sparkle ships universal; HoldFn is Apple silicon only. `ditto
-        // --arch arm64` keeps the framework's symlinks and drops the Intel
-        // slice from every binary in it, Autoupdate, Updater.app and the XPC
-        // services included. Before signing: thinning breaks the signatures,
-        // and the loop below replaces them.
+        // --arch arm64` keeps the framework's symlinks, and when the source is
+        // a symlink into SwiftPM's artifacts directory (`resolvingSymlinksInPath`
+        // resolves it so ditto copies the framework tree rather than the link
+        // itself), `thinToArm64` strips any remaining x86_64 slice via `lipo`
+        // before signing.
         let copied = run(
-            "/usr/bin/ditto", ["--arch", "arm64", source.path, destination.path])
+            "/usr/bin/ditto",
+            ["--arch", "arm64", source.resolvingSymlinksInPath().path, destination.path])
         if copied.status != 0 {
             FileHandle.standardError.write(Data(
                 "ditto could not copy Sparkle.framework:\n\(copied.stderr)\n".utf8))
             throw ExitCode(1)
         }
+        try thinToArm64(in: destination)
 
         // @executable_path rather than @loader_path: the executable is what
         // moves into Contents/MacOS, and Frameworks is its sibling.
@@ -523,6 +526,20 @@ struct Install: ParsableCommand {
             ]
         for item in nested where fm.fileExists(atPath: item.path) {
             try sign(item, identity: identity, label: item.lastPathComponent)
+        }
+    }
+
+    /// Strip non-arm64 slices from any universal Mach-O inside `directory`.
+    private func thinToArm64(in directory: URL) throws {
+        for entry in Self.nonArm64Binaries(in: directory) {
+            guard let colon = entry.range(of: ": ") else { continue }
+            let path = String(entry[..<colon.lowerBound])
+            let thinned = run("/usr/bin/lipo", [path, "-thin", "arm64", "-output", path])
+            guard thinned.status == 0 else {
+                FileHandle.standardError.write(Data(
+                    "lipo -thin arm64 failed for \(path):\n\(thinned.stderr)\n".utf8))
+                throw ExitCode(1)
+            }
         }
     }
 
