@@ -181,7 +181,8 @@ final class TakeSession {
         }
         // Frames arrived, but of nothing: transcribing a second-plus of pure
         // silence yields an empty injection and no clue why. Name the device
-        // instead. (MicLevel's floor already tolerates idle hiss.)
+        // instead, and close the engine so a wedged warm graph is rebuilt on
+        // the next take rather than reused for another 30s of zeros.
         let peak = samples.reduce(Float(0)) { max($0, abs($1)) }
         if seconds >= 0.75, case .silent = MicLevel.of(peak: peak) {
             FileHandle.standardError.write(Data(
@@ -189,6 +190,7 @@ final class TakeSession {
                     format: "  ⚠ %@ heard only silence (peak %.3f) — nothing to transcribe\n",
                     deviceName, peak
                 ).utf8))
+            capture.shutdown()
             warnSilence(deviceName)
             return false
         }
