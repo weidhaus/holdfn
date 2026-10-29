@@ -71,6 +71,10 @@ final class AudioCapture: @unchecked Sendable {
 
     /// Main-thread only: whether the engine is spun up and the tap installed.
     private var engineRunning = false
+    /// Main-thread only: set when AVAudioEngineConfigurationChange fires while
+    /// the engine is open, so the next take tears it down instead of reusing it.
+    private var configurationChanged = false
+    private var configObserver: NSObjectProtocol?
     private var idleShutdown: DispatchWorkItem?
 
     /// Set to log the input format and buffer flow.
@@ -162,12 +166,15 @@ final class AudioCapture: @unchecked Sendable {
         // headset also retargets the CAD aggregate under a still-"running"
         // graph — reopen rather than tap the new 24 kHz device at 48 kHz.
         let defaultUID = AudioDevices.defaultInput()?.uid
+        let resolvedUID = AudioDevices.captureDevice(preferredUID: preferredDeviceUID)?.uid
         if engineRunning,
             defaultUID != lastDefaultUID
+                || resolvedUID != activeDevice?.uid
                 || !Self.shouldReuseWarmGraph(
                     flaggedRunning: engineRunning,
                     hardwareRunning: engine.isRunning,
-                    formatUsable: isCurrentInputUsable)
+                    formatUsable: isCurrentInputUsable,
+                    configurationChanged: configurationChanged)
         {
             FileHandle.standardError.write(Data(
                 "  input graph went stale — reopening the mic\n".utf8))
@@ -236,7 +243,14 @@ final class AudioCapture: @unchecked Sendable {
         if debug {
             FileHandle.standardError.write(Data("  [audio] \(delivered) buffers\n".utf8))
         }
-        scheduleIdleShutdown()
+        // A take that received zero buffers means the hardware stream never
+        // delivered frames — keeping that graph warm makes the next take hit
+        // the same dead engine until something else tears it down.
+        if delivered == 0 {
+            stopEngine()
+        } else {
+            scheduleIdleShutdown()
+        }
         return captured
     }
 
@@ -299,14 +313,19 @@ final class AudioCapture: @unchecked Sendable {
     /// itself while leaving our flag and the cached format looking fine —
     /// reusing it records zeros for the whole take.
     static func shouldReuseWarmGraph(
-        flaggedRunning: Bool, hardwareRunning: Bool, formatUsable: Bool
+        flaggedRunning: Bool, hardwareRunning: Bool, formatUsable: Bool,
+        configurationChanged: Bool = false
     ) -> Bool {
-        flaggedRunning && hardwareRunning && formatUsable
+        flaggedRunning && hardwareRunning && formatUsable && !configurationChanged
     }
 
     /// Drop the current graph. A reused AVAudioEngine keeps an invalid input
     /// format after sleep; the next installTap then aborts the process.
     private func replaceEngine() {
+        if let observer = configObserver {
+            NotificationCenter.default.removeObserver(observer)
+            configObserver = nil
+        }
         engine.stop()
         if tapInstalled {
             engine.inputNode.removeTap(onBus: 0)
@@ -315,6 +334,7 @@ final class AudioCapture: @unchecked Sendable {
         converter = nil
         engine = AVAudioEngine()
         engineRunning = false
+        configurationChanged = false
     }
 
     private func startEngine() throws {
@@ -353,6 +373,12 @@ final class AudioCapture: @unchecked Sendable {
                 }
             }
         }
+        defer {
+            if !engineRunning, let id = restoreDefaultInput {
+                AudioDevices.setDefaultInput(id)
+                restoreDefaultInput = nil
+            }
+        }
 
         let input = engine.inputNode
 
@@ -362,20 +388,18 @@ final class AudioCapture: @unchecked Sendable {
             try? input.auAudioUnit.setDeviceID(device.id)
         }
 
-        engine.prepare()
-        do {
-            try engine.start()
-        } catch {
-            throw CaptureError.engineStartFailed(error)
-        }
-
-        // Format is only trustworthy once the graph is running. Querying it
-        // before start() is what produced the 0 Hz tap crashes after wake.
+        // Install the tap BEFORE engine.prepare() and engine.start().
+        //
+        // Calling engine.start() on an input-only graph before any tap or
+        // connection exists leaves the input chain without an active pull path:
+        // either the hardware stream never spins up (0 buffers, no orange mic
+        // indicator) or a subsequent installTap on the running engine throws an
+        // uncaught NSException ("Failed to initialize active nodes in input
+        // chain! err = -10868") and crashes the daemon.
         let hardware = input.inputFormat(forBus: 0)
         guard let inputFormat = Self.tapFormat(
             hardware: hardware, nodeOutput: input.outputFormat(forBus: 0))
         else {
-            engine.stop()
             FileHandle.standardError.write(Data(
                 String(
                     format: "  input format unusable (%.0f Hz, %d ch)\n",
@@ -392,7 +416,6 @@ final class AudioCapture: @unchecked Sendable {
         )!
 
         guard let converter = AVAudioConverter(from: inputFormat, to: targetFormat) else {
-            engine.stop()
             throw CaptureError.converterCreationFailed
         }
         self.converter = converter
@@ -410,8 +433,24 @@ final class AudioCapture: @unchecked Sendable {
             self?.process(buffer: buffer, converter: converter, targetFormat: targetFormat)
         }
         tapInstalled = true
+
+        engine.prepare()
+        do {
+            try engine.start()
+        } catch {
+            input.removeTap(onBus: 0)
+            tapInstalled = false
+            self.converter = nil
+            throw CaptureError.engineStartFailed(error)
+        }
+
         engineRunning = true
         lastDefaultUID = AudioDevices.defaultInput()?.uid
+        configObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+        ) { [weak self] _ in
+            self?.configurationChanged = true
+        }
     }
 
     /// Explicit pick, else built-in when the system default is a headset.
@@ -442,6 +481,10 @@ final class AudioCapture: @unchecked Sendable {
 
     private func stopEngine() {
         guard engineRunning || tapInstalled else { return }
+        if let observer = configObserver {
+            NotificationCenter.default.removeObserver(observer)
+            configObserver = nil
+        }
         // Put the system default back before anything else: closing the mic is
         // the moment holdfn stops having a claim on it.
         if let id = restoreDefaultInput {
@@ -455,6 +498,7 @@ final class AudioCapture: @unchecked Sendable {
         }
         converter = nil
         engineRunning = false
+        configurationChanged = false
         if debug {
             FileHandle.standardError.write(Data("  [audio] mic closed\n".utf8))
         }

@@ -2068,8 +2068,34 @@ struct SelfTest: ParsableCommand {
             false, "a 0 Hz warm graph is not reused")
         c.expect(
             AudioCapture.shouldReuseWarmGraph(
+                flaggedRunning: true, hardwareRunning: true, formatUsable: true,
+                configurationChanged: true),
+            false, "a graph whose hardware configuration changed mid-idle is not reused")
+        c.expect(
+            AudioCapture.shouldReuseWarmGraph(
                 flaggedRunning: false, hardwareRunning: false, formatUsable: true),
             false, "a cold engine is not treated as warm")
+
+        print("\nAudioDevices.isPlumbing")
+        c.expect(
+            AudioDevices.isPlumbing(
+                uid: "CADefaultDeviceAggregate-38903-4",
+                name: "CADefaultDeviceAggregate-38903-4"),
+            true, "CoreAudio's own wrapper is not a microphone anyone meant to pick")
+        c.expect(
+            AudioDevices.isPlumbing(uid: "F1B2-...", name: "quill-tap"), true,
+            "and neither is the aggregate the system tap runs on")
+        c.expect(
+            AudioDevices.isPlumbing(uid: "F1B2-...", name: "meetfacts-tap"), true,
+            "including under the Meetfacts name")
+        c.expect(
+            AudioDevices.isPlumbing(
+                uid: "BuiltInMicrophoneDevice", name: "MacBook Pro Microphone"),
+            false, "a real microphone is left alone")
+        c.expect(
+            AudioDevices.isPlumbing(
+                uid: "AppleUSBAudioEngine:Logitech", name: "Logitech StreamCam"),
+            false, "so is a USB one")
 
         print("\nSoundCheckView.meterFraction")
         c.expect(SoundCheckView.meterFraction(1), 1, "full scale fills the bar")
