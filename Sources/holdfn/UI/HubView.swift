@@ -11,8 +11,6 @@ struct HubView: View {
     /// The dictation and model panes then say so instead of offering controls
     /// that would write a setting nothing is listening to.
     let menuBar: MenuBarController?
-    /// Arrived through holdfn://licence (`LicencePane.readClipboard`).
-    var readClipboard = false
 
     enum Pane: String, CaseIterable, Identifiable {
         case general = "General"
@@ -45,9 +43,8 @@ struct HubView: View {
     /// The Dictation pane is waiting for a key: Esc is its Cancel, not Done.
     @State private var recordingKey = false
 
-    init(menuBar: MenuBarController?, initialPane: Pane = .general, readClipboard: Bool = false) {
+    init(menuBar: MenuBarController?, initialPane: Pane = .general) {
         self.menuBar = menuBar
-        self.readClipboard = readClipboard
         _pane = State(initialValue: initialPane)
     }
 
@@ -120,7 +117,7 @@ struct HubView: View {
                 case .dictation: DictationPane(menuBar: menuBar, recording: $recordingKey)
                 case .vocabulary: VocabularyPane()
                 case .model: ModelPane(menuBar: menuBar)
-                case .licence: LicencePane(readClipboard: readClipboard)
+                case .licence: LicencePane()
                 case .about: AboutPane()
                 }
             }

@@ -579,23 +579,26 @@ final class MenuBarController: NSObject {
     }
 
     /// The hub window, on `pane` when given.
-    func openHub(_ pane: HubView.Pane?, readClipboard: Bool = false) {
+    func openHub(_ pane: HubView.Pane?) {
         let hub = HubWindowController.shared
         hub.menuBar = self
         // Same exit as the menu's own Quit, so ⌘Q in the window and Quit
         // HoldFn in the menu cannot come to mean different things.
         hub.onQuit = { NSApp.terminate(nil) }
-        hub.show(pane: pane, readClipboard: readClipboard)
+        hub.show(pane: pane)
     }
 
-    /// holdfn://licence, from the thank-you page after buying: the Licence
-    /// pane, looking for the key the person has just copied. Registered by
-    /// the daemon (`Run.runMain`) once the app has finished launching.
+    /// holdfn://licence, from the thank-you page after buying. Installed by
+    /// `LaunchLink.listen`.
     @objc func handleURLEvent(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor) {
-        guard let text = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue,
-            let url = URL(string: text), LicenceLink.matches(url)
-        else { return }
-        openHub(.licence, readClipboard: true)
+        guard let url = LaunchLink.url(of: event), LicenceLink.matches(url) else { return }
+        openLicenceFromLink()
+    }
+
+    /// The Licence pane, looking once for the key the person has just copied.
+    func openLicenceFromLink() {
+        ClipboardKey.requested = true
+        openHub(.licence)
     }
 
     /// Mic Check, dropped from the menu-bar icon on its own: the action a
@@ -643,7 +646,7 @@ final class MenuBarController: NSObject {
     @objc private func addSelectionClicked() {
         // The pane says what Vocabulary is and how to get it.
         guard LicenceStore.allowsPro else { return openHub(.vocabulary) }
-        notice(VocabularyAddition.addSelection())
+        VocabularyAddition.addSelection { [weak self] said in self?.notice(said) }
     }
 
     /// The last take's row and the copy command follow what is stored.

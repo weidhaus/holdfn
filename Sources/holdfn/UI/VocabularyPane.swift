@@ -176,12 +176,40 @@ enum VocabularyAddition: Equatable {
     }
 
     /// Read the selection, add it, and say what happened, for the pill.
+    /// `say` runs once, now or a moment later (see below).
     @MainActor
-    static func addSelection() -> String {
-        guard AXIsProcessTrusted() else { return "HoldFn needs Accessibility to read the selection" }
-        guard let selection = SelectedText.current(), !selection.isEmpty else {
-            return "Select a word in any app first"
+    static func addSelection(_ say: @escaping @MainActor (String) -> Void) {
+        guard AXIsProcessTrusted() else { return say("HoldFn needs Accessibility to read the selection") }
+        guard let app = NSWorkspace.shared.frontmostApplication else { return say("Select a word in any app first") }
+        let first = SelectedText.read(from: app)
+        guard first == .unavailable else { return say(outcome(first, app: app)) }
+        // A Chromium or Electron app asked for its tree just now builds it in
+        // a moment: look once more then, without holding the main thread.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            say(outcome(SelectedText.read(from: app), app: app))
         }
+    }
+
+    /// What to say when a reading holds no term, by the app's name. Pure.
+    static func noSelection(_ reading: SelectedText.Reading, app: String) -> String? {
+        switch reading {
+        case .text: return nil
+        case .nothingSelected: return "Select a word in \(app) first"
+        case .unavailable:
+            return "\(app) doesn’t share its selection with HoldFn. Copy the word and add it in Settings › Vocabulary."
+        }
+    }
+
+    @MainActor
+    private static func outcome(_ reading: SelectedText.Reading, app: NSRunningApplication) -> String {
+        guard case .text(let selection) = reading else {
+            return noSelection(reading, app: app.localizedName ?? "This app") ?? ""
+        }
+        return add(selection)
+    }
+
+    @MainActor
+    private static func add(_ selection: String) -> String {
         let url = VocabularyCorrector.resolvedURL
         let current = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
         switch adding(selection, to: current) {
