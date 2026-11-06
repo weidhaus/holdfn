@@ -29,3 +29,27 @@ extension Notification.Name {
 enum LastTake {
     static var outcome: TakeOutcome?
 }
+
+// Round-3 contracts. The take engineer implements the TakeSession side (and
+// may move these into TakeSession.swift); the shell engineer implements
+// `downloadedFraction` in Models/.
+extension TakeSession {
+    /// Ends a take nobody meant: a key combination pressed while the hotkey
+    /// was held. Stops capture, discards the audio, hides the pill, and
+    /// reports nothing to Health.
+    func abandon() {}
+
+    /// Ends a take because the Mac is going to sleep, locking the screen or
+    /// switching user. Stops capture now; whatever was said goes to the
+    /// clipboard with a notice, never typed.
+    func interrupt() {}
+
+    /// True from key-down until the take's text has landed or been copied.
+    var isBusy: Bool { false }
+}
+
+extension TranscriptionModel {
+    /// 0...1 while this model's weights are arriving on disk; nil when it is
+    /// not downloading or the size is unknown.
+    var downloadedFraction: Double? { nil }
+}
