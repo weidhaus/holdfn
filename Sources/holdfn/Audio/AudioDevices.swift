@@ -1,11 +1,12 @@
 import CoreAudio
 import Foundation
+import IOKit
 
 /// Enumerate and resolve microphone input devices.
 ///
-/// AVAudioEngine follows the system default input unless told otherwise, which
-/// is wrong for anyone with a headset, an interface, or a virtual device they
-/// do not want holdfn listening through.
+/// The system default input is wrong for anyone with a headset, an interface,
+/// or a virtual device they do not want holdfn listening through — so holdfn
+/// decides which device to open itself, and opens it directly.
 enum AudioDevices {
     struct Device: Equatable {
         let id: AudioDeviceID
@@ -70,6 +71,14 @@ enum AudioDevices {
         return current
     }
 
+    /// Put a borrowed default back only while it is still the one holdfn set.
+    /// Anything else means the user or another app chose since, and undoing
+    /// that is not holdfn's call.
+    static func shouldRestoreDefault(current: AudioDeviceID?, weSet: AudioDeviceID?) -> Bool {
+        guard let weSet else { return false }
+        return current == weSet
+    }
+
     static func defaultInput() -> Device? {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyDefaultInputDevice,
@@ -86,7 +95,7 @@ enum AudioDevices {
 
     /// Bluetooth and headphone jacks that macOS promotes to default *input*
     /// when you plug them in for listening. Dictation through those is silence
-    /// or an `installTap` abort; the built-in mic is the dictation device.
+    /// or a call-quality profile; the built-in mic is the dictation device.
     static func isHeadset(name: String, transport: UInt32) -> Bool {
         if transport == kAudioDeviceTransportTypeBluetooth
             || transport == kAudioDeviceTransportTypeBluetoothLE
@@ -102,18 +111,106 @@ enum AudioDevices {
         isHeadset(name: device.name, transport: transportType(device.id))
     }
 
-    static func builtInInput() -> Device? {
-        inputs().first { transportType($0.id) == kAudioDeviceTransportTypeBuiltIn }
+    static func isBluetooth(_ transport: UInt32) -> Bool {
+        transport == kAudioDeviceTransportTypeBluetooth
+            || transport == kAudioDeviceTransportTypeBluetoothLE
     }
 
-    /// Device to open, or nil to follow the system default.
-    /// An explicit pick always wins. Otherwise a headset default falls back
-    /// to the built-in mic so plugging earphones does not steal dictation.
-    static func captureDevice(preferredUID: String?) -> Device? {
-        if let uid = preferredUID, let found = find(uid) { return found }
-        guard let system = defaultInput(), isHeadset(system) else { return nil }
-        guard let builtIn = builtInInput(), builtIn.uid != system.uid else { return nil }
-        return builtIn
+    /// Background Music and its kind: an input that carries whatever another
+    /// app plays into it, which for dictation is silence.
+    static func isVirtual(_ transport: UInt32) -> Bool {
+        transport == kAudioDeviceTransportTypeVirtual
+    }
+
+    /// What a take opens, and on what grounds.
+    struct Choice: Equatable {
+        enum Mode: Equatable {
+            /// The device the user pinned.
+            case pinned
+            /// The built-in mic, standing in for one take for a pinned device
+            /// that last delivered nothing.
+            case fallback
+            /// The system default — or the built-in mic in its place when the
+            /// default is a headset or virtual. Re-resolved when the default
+            /// changes.
+            case followingDefault
+        }
+        let device: Device
+        let mode: Mode
+    }
+
+    /// The device a take opens. Everything it depends on comes in as an
+    /// argument, so `selftest` can drive it without hardware.
+    ///
+    /// An explicit pick always wins, unless it is the one being `avoiding`-ed
+    /// for a take. Otherwise a headset or virtual default gives way to the
+    /// built-in mic, so plugging earphones does not steal dictation. Neither
+    /// substitution happens with the lid closed: a MacBook cuts its built-in
+    /// microphone in hardware then, so it would only trade one silent take for
+    /// another.
+    static func choose(
+        pinnedUID: String?, avoiding: String?, devices: [Device], defaultID: AudioDeviceID?,
+        lidClosed: Bool, transport: (AudioDeviceID) -> UInt32
+    ) -> Choice? {
+        let builtIn = devices.first { transport($0.id) == kAudioDeviceTransportTypeBuiltIn }
+        if let uid = pinnedUID, let pinned = find(uid, in: devices) {
+            if avoiding == pinned.uid, !lidClosed, let builtIn, builtIn.uid != pinned.uid {
+                return Choice(device: builtIn, mode: .fallback)
+            }
+            return Choice(device: pinned, mode: .pinned)
+        }
+        let system = devices.first { $0.id == defaultID }
+        if let system, !isVirtual(transport(system.id)),
+            !isHeadset(name: system.name, transport: transport(system.id))
+        {
+            return Choice(device: system, mode: .followingDefault)
+        }
+        if let builtIn, !lidClosed { return Choice(device: builtIn, mode: .followingDefault) }
+        if let system, !isVirtual(transport(system.id)) {
+            return Choice(device: system, mode: .followingDefault)
+        }
+        return devices.first { !isVirtual(transport($0.id)) }
+            .map { Choice(device: $0, mode: .followingDefault) }
+    }
+
+    /// `choose` against the hardware as it is right now.
+    static func captureChoice(preferredUID: String?, avoiding: String? = nil) -> Choice? {
+        choose(
+            pinnedUID: preferredUID, avoiding: avoiding, devices: inputs(),
+            defaultID: defaultInputID(), lidClosed: isLidClosed(), transport: transportType)
+    }
+
+    /// The lid, from the power-management root. Absent on a Mac without one,
+    /// which reads as open.
+    static func isLidClosed() -> Bool {
+        let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+        guard root != 0 else { return false }
+        defer { IOObjectRelease(root) }
+        let value = IORegistryEntryCreateCFProperty(
+            root, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
+        return (value as? Bool) ?? false
+    }
+
+    /// Any device by id, including the ones `inputs()` hides — what the input
+    /// unit reports it is bound to is worth naming even when it is plumbing.
+    static func device(_ id: AudioDeviceID) -> Device? {
+        guard let name = stringProperty(id, kAudioObjectPropertyName),
+            let uid = stringProperty(id, kAudioDevicePropertyDeviceUID)
+        else { return nil }
+        return Device(id: id, uid: uid, name: name)
+    }
+
+    static func isAlive(_ id: AudioDeviceID) -> Bool {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDeviceIsAlive,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+        var value: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, &value) == noErr else {
+            return false
+        }
+        return value != 0
     }
 
     static func transportType(_ id: AudioDeviceID) -> UInt32 {
@@ -129,9 +226,10 @@ enum AudioDevices {
         return value
     }
 
-    /// Point HAL's default input at `id` so AVAudioEngine's auto-aggregate
-    /// binds to that device. `setDeviceID` on an already-materialized
-    /// `inputNode` does not retarget a process that started with a headset.
+    /// Change the system default input. Only ever for a Bluetooth headset
+    /// the user pinned (see `AudioCapture.borrowDefaultIfBluetooth`): every
+    /// other app that follows the default — a meeting in progress included —
+    /// moves with it.
     @discardableResult
     static func setDefaultInput(_ id: AudioDeviceID) -> OSStatus {
         var address = AudioObjectPropertyAddress(

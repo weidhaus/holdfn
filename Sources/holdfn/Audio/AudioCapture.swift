@@ -1,4 +1,6 @@
 import AVFoundation
+import AppKit
+import AudioToolbox
 import CoreAudio
 import Foundation
 
@@ -24,65 +26,112 @@ enum MicLevel {
     }
 }
 
+private let stampStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: true, timeZone: .current)
+
+/// One stderr line with the time on it. The agent's log has no other clock,
+/// and without one a silent take cannot be lined up with anything.
+func logStamped(_ line: String) {
+    FileHandle.standardError.write(Data("\(Date.now.formatted(stampStyle)) \(line)\n".utf8))
+}
+
 /// Captures microphone audio while recording is active and returns a 16 kHz
-/// mono Float32 buffer when stopped. Format-converts on the fly so callers
-/// don't have to worry about the input device's native rate.
-/// Thread-safe by construction: the sample buffer is only ever touched under
-/// `lock`, so the tap thread and the main thread can share one instance.
+/// mono Float32 buffer when stopped.
+///
+/// Through Core Audio's input-only HAL unit (`kAudioUnitSubType_HALOutput`,
+/// Apple TN2091), bound straight to the chosen device. AVAudioEngine, which
+/// this replaced, could only be pointed at a device reliably by rewriting the
+/// system default input (b4fa264, 45e4444) — a setting meeting apps follow
+/// mid-call, and whose every change stops every other AVAudioEngine client on
+/// the Mac. The default is now left alone, with one exception: see
+/// `adjustBorrow(for:)`.
+///
+/// Threads: the public API and the unit's lifecycle are main-thread only. The
+/// HAL calls `inputProc` on its I/O thread, which hands each buffer to
+/// `processing`; the sample buffer is only ever touched under `lock`.
 final class AudioCapture: @unchecked Sendable {
-    enum CaptureError: Error {
-        case engineStartFailed(Error)
+    enum CaptureError: LocalizedError, CustomStringConvertible {
+        case noInputDevice
+        case halFailed(String, OSStatus)
+        case invalidInputFormat(sampleRate: Double, channels: UInt32)
         case converterCreationFailed
-        case deviceSelectionFailed(Error)
-        case invalidInputFormat
+
+        var description: String {
+            switch self {
+            case .noInputDevice: return "no input device"
+            case .halFailed(let step, let status): return "\(step) failed (OSStatus \(status))"
+            case .invalidInputFormat(let rate, let channels):
+                return String(format: "input format unusable (%.0f Hz, %d ch)", rate, Int(channels))
+            case .converterCreationFailed: return "no converter to 16 kHz"
+            }
+        }
+
+        var errorDescription: String? { description }
     }
 
     static let targetSampleRate: Double = 16_000
 
-    /// `installTap` raises NSException (uncaught in Swift → abort) when the
-    /// format is 0 Hz / 0 ch — what a reused graph returns after sleep/wake.
+    /// A device reporting 0 Hz or no channels cannot be read — what one in the
+    /// middle of reconfiguring, or just woken, can say for a moment.
     static func isUsableInput(sampleRate: Double, channelCount: AVAudioChannelCount) -> Bool {
         sampleRate > 0 && channelCount > 0
     }
 
-    private var engine = AVAudioEngine()
-    private var converter: AVAudioConverter?
-    private var tapInstalled = false
-    private var samples: [Float] = []
+    /// Hardware changes arrive in bursts — a Bluetooth reconnect publishes
+    /// several within milliseconds — so a rebuild waits this long after the last.
+    static let debounce: TimeInterval = 0.3
+    /// How long the HAL is not trusted after waking (Chromium's
+    /// kStartDelayInSecsForPowerEvents).
+    static let wakeGrace: TimeInterval = 5
+    /// More rebuilds than this inside `rebuildWindow` is a device flapping, not
+    /// one that changed: stop chasing it for the take and say so.
+    static let rebuildLimit = 3
+    static let rebuildWindow: TimeInterval = 60
+
+    // MARK: - State
+
+    private var unit: AudioUnit?
+    /// The I/O callback's refcon. Lives exactly as long as `unit`.
+    private var context: InputContext?
+    private var listeners: [Listener] = []
+    fileprivate let processing = DispatchQueue(label: "com.holdfn.capture.processing")
+    private let listenerQueue = DispatchQueue(label: "com.holdfn.capture.hal")
+
     private let lock = NSLock()
-
-    /// Buffers the tap has delivered during this take. Zero after a take means
-    /// the engine never produced audio at all, which is a different problem
-    /// from capturing silence — worth telling them apart in diagnostics.
-    private var buffers = 0
-
-    /// Guarded by `lock`: the tap callback reads it on the audio thread while
-    /// start/stop write it on main.
+    /// All guarded by `lock`: the processing queue writes them, main reads.
+    private var samples: [Float] = []
+    private var tally = TakeSignal()
+    private var leadingZeroFrames = 0
+    private var dropped = 0
     private var recording = false
-
-    /// Guarded by `lock`, like `recording`: the menu's sound check is
-    /// showing, so the tap keeps the latest level for it to read.
     private var monitoring = false
     private var latestLevel: Float = 0
 
-    /// Main-thread only: the sound check opened the mic itself, so closing
-    /// the meter closes it again rather than leaving it warm.
-    private var monitorOpenedEngine = false
-
-    /// Main-thread only: whether the engine is spun up and the tap installed.
-    private var engineRunning = false
-    /// Main-thread only: set when AVAudioEngineConfigurationChange fires while
-    /// the engine is open, so the next take tears it down instead of reusing it.
-    private var configurationChanged = false
-    private var configObserver: NSObjectProtocol?
+    /// Main-thread only, from here down.
+    private var monitorOpenedMic = false
     private var idleShutdown: DispatchWorkItem?
+    private var pendingChange: DispatchWorkItem?
+    private var pendingReasons: [String] = []
+    private var rebuildTimes: [TimeInterval] = []
+    private var wokeAt: TimeInterval?
+    private var wakeObserver: NSObjectProtocol?
+    private var openMode: AudioDevices.Choice.Mode = .followingDefault
+    /// The pinned uid the next take skips, because it last delivered nothing.
+    private var skipPinnedUID: String?
+    /// The default input holdfn borrowed for a Bluetooth headset: what to put
+    /// back, and what holdfn set — the latter is how a change made since by
+    /// anyone else is recognised and left alone.
+    private var borrowed: (restore: AudioDeviceID?, set: AudioDeviceID)?
+    /// So the "not connected" warning is logged once per disappearance.
+    private var warnedMissingUID: String?
+    /// Same: one line when macOS promotes a headset to default input.
+    private var warnedHeadsetUID: String?
 
-    /// Set to log the input format and buffer flow.
+    /// Set to log buffer counts and every close.
     var debug = false
 
     /// How long to keep the mic open after a take. Keeping it warm removes the
-    /// ~200ms spin-up that otherwise clips the start of every take. Zero closes
-    /// it immediately, which is the most private setting and the least snappy.
+    /// spin-up that otherwise clips the start of every take. Zero closes it
+    /// immediately, which is the most private setting and the least snappy.
     var idleSeconds: TimeInterval = 30
 
     /// Hold the mic open for the whole session. Fastest, but the macOS
@@ -92,38 +141,35 @@ final class AudioCapture: @unchecked Sendable {
 
     /// Preferred input device, by uid, or nil to follow the system default.
     ///
-    /// Held as a uid and resolved at each engine start rather than once at
-    /// launch: a Bluetooth headset that is off at login, or a USB mic unplugged
+    /// Held as a uid and resolved at each open rather than once at launch: a
+    /// Bluetooth headset that is off at login, or a USB mic unplugged
     /// mid-session, must not stop holdfn working — and must be picked up again
     /// when it comes back, without restarting the daemon.
     var preferredDeviceUID: String?
 
-    /// The device actually opened, or nil when following the system default.
+    /// The device the input unit reports it is bound to — read back from the
+    /// unit, not assumed. Kept after the mic closes, so a take can still be
+    /// reported against the device it ran on.
     private(set) var activeDevice: AudioDevices.Device?
 
-    /// So the "not connected" warning is logged once per disappearance rather
-    /// than on every take.
-    private var warnedMissingUID: String?
-
-    /// Same: one line when macOS promotes a headset to default input.
-    private var warnedHeadsetUID: String?
-
-    /// The system default when the current graph was opened. A headset
-    /// plugging in changes this without stopping the engine.
-    private var lastDefaultUID: String?
-
-    /// The system default input from before we pointed HAL at our own
-    /// device, or nil when we have not changed it.
-    ///
-    /// Changing the default is how AVAudioEngine's per-process aggregate gets
-    /// bound to the right microphone — it will not retarget after `inputNode`
-    /// exists. But it is a system-wide setting that every other app reads, so
-    /// it is ours only for as long as the mic is open.
-    private var restoreDefaultInput: AudioDeviceID?
+    /// What went wrong with this take that the samples alone will not show —
+    /// a rebuild that failed or was refused. Reset by `start()`.
+    private(set) var takeProblem: String?
 
     /// Called for every audio buffer with the buffer's RMS level (0…~1).
     /// Invoked on an arbitrary thread; hop to main if you touch UI.
     var onLevel: ((Float) -> Void)?
+
+    init() {
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.didWake() }
+    }
+
+    deinit {
+        if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
+        closeMic()
+    }
 
     var isRecording: Bool {
         lock.lock()
@@ -134,12 +180,55 @@ final class AudioCapture: @unchecked Sendable {
     /// True while the mic is open — recording or merely kept warm. This is what
     /// the macOS recording indicator reflects, so it is what an honest UI
     /// should show.
-    var isMicOpen: Bool { engineRunning }
+    var isMicOpen: Bool { unit != nil }
+
+    /// The device to name to a person: the one actually bound.
+    var deviceName: String {
+        activeDevice?.name ?? AudioDevices.defaultInput()?.name ?? "the system default input"
+    }
+
+    /// The seconds after waking, when silence proves nothing.
+    var inWakeGrace: Bool {
+        guard let wokeAt else { return false }
+        return ProcessInfo.processInfo.systemUptime - wokeAt < Self.wakeGrace
+    }
+
+    // MARK: - What a take received
+
+    struct TakeSignal: Equatable {
+        var buffers = 0
+        var peak: Float = 0
+        /// Exact 0.0 from the start of the take until the first sample that is
+        /// not, or until now if none has been.
+        var leadingZeroSeconds: Double = 0
+        var signalSeen = false
+    }
+
+    enum Liveness: Equatable { case ok, noBuffers, noSignal }
+
+    /// A real microphone's noise floor is never exactly zero for 300 ms. A
+    /// dongle whose headset is off, a muted interface, or a missing permission
+    /// is — so that counts the same as no buffers at all.
+    static func liveness(_ signal: TakeSignal) -> Liveness {
+        if signal.buffers == 0 { return .noBuffers }
+        if !signal.signalSeen, signal.leadingZeroSeconds >= 0.3 { return .noSignal }
+        return .ok
+    }
+
+    var takeSignal: TakeSignal {
+        lock.lock()
+        defer { lock.unlock() }
+        var signal = tally
+        signal.leadingZeroSeconds = Double(leadingZeroFrames) / Self.targetSampleRate
+        return signal
+    }
+
+    // MARK: - Takes
 
     /// Open the mic ahead of any take. Only used for `alwaysOn`.
     func warmUp() throws {
         guard alwaysOn else { return }
-        try startEngine()
+        try open(reason: "always on")
     }
 
     /// Begin a take. Idempotent — calling while already recording is a no-op.
@@ -148,56 +237,122 @@ final class AudioCapture: @unchecked Sendable {
         idleShutdown?.cancel()
         idleShutdown = nil
         // A take now owns the open mic; when it ends the idle timer decides.
-        monitorOpenedEngine = false
-        try reopenIfStale()
+        monitorOpenedMic = false
+        takeProblem = nil
+        rebuildTimes = []
+        try reopenIfStale(reason: "take")
 
         lock.lock()
         samples.removeAll(keepingCapacity: true)
-        buffers = 0
+        tally = TakeSignal()
+        leadingZeroFrames = 0
+        dropped = 0
         recording = true
         lock.unlock()
     }
 
-    /// Open the mic, or reuse it if it is already warm, without a take.
-    private func reopenIfStale() throws {
-        // A warm graph can die across sleep while engineRunning stays true:
-        // either the format goes 0 Hz (installTap abort) or the engine stops
-        // itself and keeps a look-valid format (silent buffers). Plugging a
-        // headset also retargets the CAD aggregate under a still-"running"
-        // graph — reopen rather than tap the new 24 kHz device at 48 kHz.
-        let defaultUID = AudioDevices.defaultInput()?.uid
-        let resolvedUID = AudioDevices.captureDevice(preferredUID: preferredDeviceUID)?.uid
-        if engineRunning,
-            defaultUID != lastDefaultUID
-                || resolvedUID != activeDevice?.uid
-                || !Self.shouldReuseWarmGraph(
-                    flaggedRunning: engineRunning,
-                    hardwareRunning: engine.isRunning,
-                    formatUsable: isCurrentInputUsable,
-                    configurationChanged: configurationChanged)
-        {
-            FileHandle.standardError.write(Data(
-                "  input graph went stale — reopening the mic\n".utf8))
-            stopEngine()
+    /// End the take and return its samples (16 kHz mono Float32). The mic stays
+    /// open for `idleSeconds` so the next take starts instantly.
+    @discardableResult
+    func stop() -> [Float] {
+        guard isRecording else { return [] }
+        // Buffers the I/O thread already handed over belong to this take.
+        processing.sync {}
+
+        lock.lock()
+        recording = false
+        let captured = samples
+        let delivered = tally.buffers
+        let lost = dropped
+        samples.removeAll(keepingCapacity: true)
+        lock.unlock()
+
+        if lost > 0 { logStamped("[audio] \(lost) buffer(s) dropped this take") }
+        if debug { logStamped("[audio] \(delivered) buffers") }
+        // No buffers at all means the unit is dead; keeping it warm would hand
+        // the next take the same nothing.
+        if delivered == 0 {
+            closeMic()
+        } else {
+            scheduleIdleShutdown()
         }
-        try startEngine()
+        return captured
+    }
+
+    /// Close the mic now, cancelling any pending idle shutdown.
+    func shutdown() {
+        idleShutdown?.cancel()
+        idleShutdown = nil
+        closeMic()
+    }
+
+    /// A copy of everything captured so far (16 kHz mono Float32), without
+    /// stopping. Safe to call from any thread while recording — the live
+    /// transcript preview polls this.
+    func snapshot() -> [Float] {
+        lock.lock()
+        defer { lock.unlock() }
+        return samples
+    }
+
+    /// The take has had no buffers for a while: rebuild once, keeping it.
+    func reopenForLiveness() {
+        rebuild(reason: "no buffers 0.6s into the take")
+    }
+
+    // MARK: - Falling back from a dead pinned device
+
+    enum TakeVerdict: Equatable { case worked, dead, inconclusive }
+
+    /// The pinned uid the next take should skip, or nil to use the pinned
+    /// device. A skip lasts one take: a noise-gating headset sends exact zeros
+    /// too, so it is never a permanent judgement.
+    static func skipAfterTake(
+        current: String?, pinnedUID: String?, ranOn: String?, verdict: TakeVerdict
+    ) -> String? {
+        guard let pinnedUID else { return nil }
+        switch verdict {
+        case .inconclusive: return current
+        case .dead: return ranOn == pinnedUID ? pinnedUID : nil
+        case .worked: return nil
+        }
+    }
+
+    /// Record how the take that just ended went. Returns the stand-in the next
+    /// take will use when the pinned device has just been set aside, so the
+    /// caller can say so; nil otherwise — including when there is nothing to
+    /// fall back to (no built-in mic, or the lid is closed).
+    func noteTake(_ verdict: TakeVerdict) -> AudioDevices.Device? {
+        let pinned = preferredDeviceUID.flatMap { AudioDevices.find($0)?.uid }
+        let before = skipPinnedUID
+        skipPinnedUID = Self.skipAfterTake(
+            current: before, pinnedUID: pinned, ranOn: activeDevice?.uid, verdict: verdict)
+        guard let skip = skipPinnedUID, before == nil else { return nil }
+        guard let next = AudioDevices.captureChoice(preferredUID: preferredDeviceUID, avoiding: skip),
+            next.mode == .fallback
+        else {
+            skipPinnedUID = nil
+            return nil
+        }
+        logStamped("[audio] \(activeDevice?.name ?? skip) sent nothing — the next take uses \(next.device.name)")
+        return next.device
     }
 
     // MARK: - Sound check
 
     /// Hold the mic open for the menu's level meter. Nothing is accumulated:
     /// buffers outside a take are still read and dropped, only their level is
-    /// kept. Opens the same device, through the same graph, a take would use.
+    /// kept. Opens the same device, through the same unit, a take would use.
     func startMonitoring() throws {
         idleShutdown?.cancel()
         idleShutdown = nil
-        if !engineRunning { monitorOpenedEngine = true }
+        if unit == nil { monitorOpenedMic = true }
         lock.lock()
         monitoring = true
         latestLevel = 0
         lock.unlock()
         do {
-            try reopenIfStale()
+            try reopenIfStale(reason: "mic check")
         } catch {
             stopMonitoring()
             throw error
@@ -212,9 +367,9 @@ final class AudioCapture: @unchecked Sendable {
         monitoring = false
         lock.unlock()
         guard was, !isRecording else { return }
-        if monitorOpenedEngine, !alwaysOn {
-            monitorOpenedEngine = false
-            stopEngine()
+        if monitorOpenedMic, !alwaysOn {
+            monitorOpenedMic = false
+            closeMic()
         } else {
             scheduleIdleShutdown()
         }
@@ -227,305 +382,383 @@ final class AudioCapture: @unchecked Sendable {
         return latestLevel
     }
 
-    /// End the take and return its samples (16 kHz mono Float32). The mic stays
-    /// open for `idleSeconds` so the next take starts instantly.
-    @discardableResult
-    func stop() -> [Float] {
-        guard isRecording else { return [] }
-
+    private var isMonitoring: Bool {
         lock.lock()
-        recording = false
-        let captured = samples
-        let delivered = buffers
-        samples.removeAll(keepingCapacity: true)
-        lock.unlock()
-
-        if debug {
-            FileHandle.standardError.write(Data("  [audio] \(delivered) buffers\n".utf8))
-        }
-        // A take that received zero buffers means the hardware stream never
-        // delivered frames — keeping that graph warm makes the next take hit
-        // the same dead engine until something else tears it down.
-        if delivered == 0 {
-            stopEngine()
-        } else {
-            scheduleIdleShutdown()
-        }
-        return captured
-    }
-
-    /// Close the mic now, cancelling any pending idle shutdown.
-    func shutdown() {
-        idleShutdown?.cancel()
-        idleShutdown = nil
-        stopEngine()
+        defer { lock.unlock() }
+        return monitoring
     }
 
     private func scheduleIdleShutdown() {
-        guard !alwaysOn else { return }
-        // The meter is still reading it; `stopMonitoring` comes back here.
-        lock.lock()
-        let metering = monitoring
-        lock.unlock()
-        guard !metering else { return }
+        guard !alwaysOn, !isMonitoring else { return }
         guard idleSeconds > 0 else {
-            stopEngine()
+            closeMic()
             return
         }
-        let work = DispatchWorkItem { [weak self] in self?.stopEngine() }
+        let work = DispatchWorkItem { [weak self] in self?.closeMic() }
         idleShutdown = work
         DispatchQueue.main.asyncAfter(deadline: .now() + idleSeconds, execute: work)
     }
 
-    private var isCurrentInputUsable: Bool {
-        Self.isUsableInputFormat(engine.inputNode.outputFormat(forBus: 0))
-    }
+    // MARK: - Opening and closing
 
-    static func isUsableInputFormat(_ format: AVAudioFormat) -> Bool {
-        isUsableInput(sampleRate: format.sampleRate, channelCount: format.channelCount)
-    }
-
-    /// Which of the input node's two formats to tap with, or nil if neither
-    /// can be used.
-    ///
-    /// The hardware format wins. Reading `engine.inputNode` materializes the
-    /// node against whatever the system default input was, and `setDeviceID`
-    /// does not restate the node's *output* format — so after switching
-    /// devices, `outputFormat` still describes the previous one. `installTap`
-    /// asserts `format.sampleRate == inputHWFormat.sampleRate`, and an
-    /// NSException is an abort in Swift rather than a catchable error, so
-    /// selecting a 16 kHz headset while the built-in mic ran at 48 kHz killed
-    /// the daemon on the very next keypress. Where the rates happen to agree
-    /// but the channel counts do not — a 48 kHz stereo webcam against a 48 kHz
-    /// mono built-in — it does not crash, it just delivers no buffers: the same
-    /// bug wearing a quieter hat.
-    ///
-    /// `outputFormat` is still the fallback, for the post-wake case where the
-    /// hardware format reads back as 0 Hz.
-    static func tapFormat(hardware: AVAudioFormat, nodeOutput: AVAudioFormat) -> AVAudioFormat? {
-        if isUsableInputFormat(hardware) { return hardware }
-        if isUsableInputFormat(nodeOutput) { return nodeOutput }
+    /// Why a warm unit cannot serve the next take, or nil to reuse it.
+    static func staleReason(
+        changePending: Bool, running: Bool, alive: Bool,
+        wantedID: AudioDeviceID?, boundID: AudioDeviceID?
+    ) -> String? {
+        if changePending { return "a hardware change is pending" }
+        if !running { return "the input unit stopped" }
+        if !alive { return "the device went away" }
+        if let wantedID, wantedID != boundID { return "a different device is wanted now" }
         return nil
     }
 
-    /// A warm graph is only reusable if the hardware engine is still running
-    /// *and* the format is still valid. After sleep, AVAudioEngine can stop
-    /// itself while leaving our flag and the cached format looking fine —
-    /// reusing it records zeros for the whole take.
-    static func shouldReuseWarmGraph(
-        flaggedRunning: Bool, hardwareRunning: Bool, formatUsable: Bool,
-        configurationChanged: Bool = false
-    ) -> Bool {
-        flaggedRunning && hardwareRunning && formatUsable && !configurationChanged
-    }
-
-    /// Drop the current graph. A reused AVAudioEngine keeps an invalid input
-    /// format after sleep; the next installTap then aborts the process.
-    private func replaceEngine() {
-        if let observer = configObserver {
-            NotificationCenter.default.removeObserver(observer)
-            configObserver = nil
-        }
-        engine.stop()
-        if tapInstalled {
-            engine.inputNode.removeTap(onBus: 0)
-            tapInstalled = false
-        }
-        converter = nil
-        engine = AVAudioEngine()
-        engineRunning = false
-        configurationChanged = false
-    }
-
-    private func startEngine() throws {
-        guard !engineRunning else { return }
-
-        replaceEngine()
-
-        // Snap HAL *before* inputNode. Restoring the headset after a take
-        // re-wedges this process's CAD aggregate, so take 2 records silence.
-        let resolved = resolveDevice()
-        activeDevice = resolved
-        if let device = resolved {
-            // Only when it is not already ours.
-            //
-            // Writing this property with the value it already holds still
-            // fires a system-wide change notification, and an app watching the
-            // default input re-reads it — a meeting app can drop the
-            // microphone the user picked in its own settings. holdfn snapped
-            // it on every take, and "every take" includes the accidental ones
-            // a modifier keystroke produces when the push-to-talk key is also
-            // a typing key. That is the report: the meeting software loses its
-            // microphone while holdfn is idle in the background.
-            let previous = AudioDevices.defaultInputID()
-            if let restore = AudioDevices.defaultToRestore(
-                current: previous, opening: device.id)
+    private func reopenIfStale(reason: String) throws {
+        if let unit {
+            let wanted = AudioDevices.captureChoice(
+                preferredUID: preferredDeviceUID, avoiding: skipPinnedUID)
+            // Inside the wake grace a pending change is the wake itself, and
+            // the warm unit serves until it is due.
+            if let stale = Self.staleReason(
+                changePending: pendingChange != nil && !inWakeGrace,
+                running: HAL.isRunning(unit),
+                alive: activeDevice.map { AudioDevices.isAlive($0.id) } ?? false,
+                wantedID: wanted?.device.id, boundID: activeDevice?.id)
             {
-                let status = AudioDevices.setDefaultInput(device.id)
-                if status == noErr {
-                    restoreDefaultInput = restore
-                } else {
-                    // Discarding this status is why a failure here looked like
-                    // a success: the aggregate quietly stays on the old device.
-                    FileHandle.standardError.write(Data(
-                        "  could not point the system input at \(device.name) (OSStatus \(status))\n"
-                            .utf8))
-                }
+                logStamped("[audio] reopening the mic: \(stale)")
+                close()
             }
         }
-        defer {
-            if !engineRunning, let id = restoreDefaultInput {
-                AudioDevices.setDefaultInput(id)
-                restoreDefaultInput = nil
-            }
-        }
+        try open(reason: reason)
+    }
 
-        let input = engine.inputNode
-
-        if let device = resolved {
-            // ponytail: HAL already retargeted via default input; setDeviceID
-            // returns 'nope' when the device is already current.
-            try? input.auAudioUnit.setDeviceID(device.id)
-        }
-
-        // Install the tap BEFORE engine.prepare() and engine.start().
-        //
-        // Calling engine.start() on an input-only graph before any tap or
-        // connection exists leaves the input chain without an active pull path:
-        // either the hardware stream never spins up (0 buffers, no orange mic
-        // indicator) or a subsequent installTap on the running engine throws an
-        // uncaught NSException ("Failed to initialize active nodes in input
-        // chain! err = -10868") and crashes the daemon.
-        let hardware = input.inputFormat(forBus: 0)
-        guard let inputFormat = Self.tapFormat(
-            hardware: hardware, nodeOutput: input.outputFormat(forBus: 0))
-        else {
-            FileHandle.standardError.write(Data(
-                String(
-                    format: "  input format unusable (%.0f Hz, %d ch)\n",
-                    hardware.sampleRate, Int(hardware.channelCount)
-                ).utf8))
-            throw CaptureError.invalidInputFormat
-        }
-
-        let targetFormat = AVAudioFormat(
-            commonFormat: .pcmFormatFloat32,
-            sampleRate: AudioCapture.targetSampleRate,
-            channels: 1,
-            interleaved: false
-        )!
-
-        guard let converter = AVAudioConverter(from: inputFormat, to: targetFormat) else {
-            throw CaptureError.converterCreationFailed
-        }
-        self.converter = converter
-
-        if debug {
-            let name = activeDevice?.name ?? "system default"
-            FileHandle.standardError.write(Data(
-                "  [audio] opening \(name) — \(inputFormat.sampleRate)Hz \(inputFormat.channelCount)ch\n"
-                    .utf8))
-        }
-
-        // format: nil uses the hardware format. Passing a stale 48 kHz
-        // node format after a 24 kHz headset attaches aborts the process.
-        input.installTap(onBus: 0, bufferSize: 4096, format: nil) { [weak self] buffer, _ in
-            self?.process(buffer: buffer, converter: converter, targetFormat: targetFormat)
-        }
-        tapInstalled = true
-
-        engine.prepare()
+    private func open(reason: String) throws {
+        guard unit == nil else { return }
+        guard let choice = AudioDevices.captureChoice(
+            preferredUID: preferredDeviceUID, avoiding: skipPinnedUID)
+        else { throw CaptureError.noInputDevice }
+        noteChoice(choice)
+        adjustBorrow(for: choice.device)
         do {
-            try engine.start()
+            try openUnit(on: choice.device, mode: choice.mode, reason: reason)
         } catch {
-            input.removeTap(onBus: 0)
-            tapInstalled = false
-            self.converter = nil
-            throw CaptureError.engineStartFailed(error)
-        }
-
-        engineRunning = true
-        lastDefaultUID = AudioDevices.defaultInput()?.uid
-        configObserver = NotificationCenter.default.addObserver(
-            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
-        ) { [weak self] _ in
-            self?.configurationChanged = true
+            // A device that will not bind: the default for this take, and say so.
+            guard choice.mode != .followingDefault,
+                let standIn = AudioDevices.captureChoice(preferredUID: nil),
+                standIn.device.id != choice.device.id
+            else {
+                releaseBorrowedDefault()
+                throw error
+            }
+            logStamped(
+                "[audio] could not open \(choice.device.name) (\(error)) — using \(standIn.device.name) for this take")
+            adjustBorrow(for: standIn.device)
+            do {
+                try openUnit(on: standIn.device, mode: standIn.mode, reason: reason)
+            } catch {
+                releaseBorrowedDefault()
+                throw error
+            }
         }
     }
 
-    /// Explicit pick, else built-in when the system default is a headset.
-    private func resolveDevice() -> AudioDevices.Device? {
-        let resolved = AudioDevices.captureDevice(preferredUID: preferredDeviceUID)
-        if let uid = preferredDeviceUID {
-            if AudioDevices.find(uid) == nil {
-                if warnedMissingUID != uid {
-                    warnedMissingUID = uid
-                    FileHandle.standardError.write(Data(
-                        "configured microphone is not connected (\(uid)) — using the system default until it returns\n"
-                            .utf8))
-                }
-            } else {
-                warnedMissingUID = nil
+    private func openUnit(
+        on device: AudioDevices.Device, mode: AudioDevices.Choice.Mode, reason: String
+    ) throws {
+        let unit = try HAL.newInputUnit()
+        do {
+            try HAL.bind(unit, to: device.id)
+            let hardware = try HAL.streamFormat(unit, scope: kAudioUnitScope_Input, bus: 1)
+            guard Self.isUsableInput(
+                sampleRate: hardware.mSampleRate, channelCount: hardware.mChannelsPerFrame)
+            else {
+                throw CaptureError.invalidInputFormat(
+                    sampleRate: hardware.mSampleRate, channels: hardware.mChannelsPerFrame)
             }
-        } else if let resolved,
-            let system = AudioDevices.defaultInput(),
-            resolved.uid != system.uid,
-            warnedHeadsetUID != system.uid
+            let client = try HAL.setClientFormat(unit, sampleRate: hardware.mSampleRate)
+            guard let converter = TapConverter(from: client) else {
+                throw CaptureError.converterCreationFailed
+            }
+            let context = InputContext(unit: unit, format: client, converter: converter, owner: self)
+            try HAL.start(unit, context: context)
+            self.unit = unit
+            self.context = context
+            let boundID = HAL.currentDevice(unit) ?? device.id
+            activeDevice = AudioDevices.device(boundID) ?? device
+            openMode = mode
+            registerListeners(device: boundID, followingDefault: mode == .followingDefault)
+            let asked = boundID == device.id ? "" : " — asked for \(device.name)"
+            logStamped(String(
+                format: "[audio] opened %@ (%@)%@ · %.0f Hz, %d ch · %@",
+                activeDevice?.name ?? "?", "\(mode)", asked, hardware.mSampleRate,
+                Int(hardware.mChannelsPerFrame), reason))
+        } catch {
+            HAL.dispose(unit)
+            throw error
+        }
+    }
+
+    /// Tear the unit down. A borrowed default is the caller's business: a
+    /// rebuild keeps it, closing the mic gives it back.
+    private func close() {
+        removeListeners()
+        guard let unit else { return }
+        HAL.dispose(unit)
+        self.unit = nil
+        context = nil
+        if debug { logStamped("[audio] mic closed") }
+    }
+
+    private func closeMic() {
+        pendingChange?.cancel()
+        pendingChange = nil
+        pendingReasons = []
+        close()
+        releaseBorrowedDefault()
+    }
+
+    private func noteChoice(_ choice: AudioDevices.Choice) {
+        if let uid = preferredDeviceUID, choice.mode == .followingDefault {
+            if warnedMissingUID != uid {
+                warnedMissingUID = uid
+                logStamped(
+                    "configured microphone is not connected (\(uid)) — using \(choice.device.name) until it returns")
+            }
+        } else {
+            warnedMissingUID = nil
+        }
+        if choice.mode == .followingDefault, let system = AudioDevices.defaultInput(),
+            system.id != choice.device.id, warnedHeadsetUID != system.uid
         {
             warnedHeadsetUID = system.uid
-            FileHandle.standardError.write(Data(
-                "system default '\(system.name)' is a headset — using \(resolved.name)\n".utf8))
-        }
-        return resolved
-    }
-
-    private func stopEngine() {
-        guard engineRunning || tapInstalled else { return }
-        if let observer = configObserver {
-            NotificationCenter.default.removeObserver(observer)
-            configObserver = nil
-        }
-        // Put the system default back before anything else: closing the mic is
-        // the moment holdfn stops having a claim on it.
-        if let id = restoreDefaultInput {
-            AudioDevices.setDefaultInput(id)
-            restoreDefaultInput = nil
-        }
-        engine.stop()
-        if tapInstalled {
-            engine.inputNode.removeTap(onBus: 0)
-            tapInstalled = false
-        }
-        converter = nil
-        engineRunning = false
-        configurationChanged = false
-        if debug {
-            FileHandle.standardError.write(Data("  [audio] mic closed\n".utf8))
+            logStamped("system default '\(system.name)' is a headset or virtual — using \(choice.device.name)")
         }
     }
 
-    /// A copy of everything captured so far (16 kHz mono Float32), without
-    /// stopping the tap. Safe to call from any thread while recording — the
-    /// live transcript preview polls this.
-    func snapshot() -> [Float] {
+    /// The one device that has to be the system default to be heard.
+    ///
+    /// Opening a Bluetooth headset through the HAL leaves it in its listening
+    /// profile (A2DP), which has no microphone; only becoming the default input
+    /// moves it to the call profile (HFP) — anarlog's finding. So for a pinned
+    /// Bluetooth input alone the default is borrowed, and given back when the
+    /// mic closes only if it is still what holdfn set. Every other device is
+    /// opened directly, and the default is never touched.
+    private func adjustBorrow(for device: AudioDevices.Device) {
+        guard AudioDevices.isBluetooth(AudioDevices.transportType(device.id)) else {
+            releaseBorrowedDefault()
+            return
+        }
+        let current = AudioDevices.defaultInputID()
+        guard current != device.id else { return }
+        let status = AudioDevices.setDefaultInput(device.id)
+        guard status == noErr else {
+            logStamped(
+                "[audio] could not make \(device.name) the default input (OSStatus \(status)) — it may stay silent")
+            return
+        }
+        // The earliest default is the one to give back: the person's own, not
+        // one holdfn set for an earlier headset.
+        borrowed = (restore: borrowed?.restore ?? current, set: device.id)
+        logStamped("[audio] borrowed the default input for \(device.name)")
+    }
+
+    private func releaseBorrowedDefault() {
+        guard let borrowed else { return }
+        self.borrowed = nil
+        guard let restore = borrowed.restore else { return }
+        guard AudioDevices.shouldRestoreDefault(
+            current: AudioDevices.defaultInputID(), weSet: borrowed.set)
+        else {
+            logStamped("[audio] the default input changed while borrowed — leaving it as it is")
+            return
+        }
+        AudioDevices.setDefaultInput(restore)
+    }
+
+    // MARK: - Hardware changes
+
+    private struct Listener {
+        let object: AudioObjectID
+        var address: AudioObjectPropertyAddress
+        let block: AudioObjectPropertyListenerBlock
+    }
+
+    private func registerListeners(device: AudioDeviceID, followingDefault: Bool) {
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        let global = kAudioObjectPropertyScopeGlobal
+        var wanted: [(AudioObjectID, AudioObjectPropertySelector, AudioObjectPropertyScope, String)] = [
+            // The HAL forgets every listener when it restarts; the rebuild this
+            // triggers registers them all again.
+            (system, kAudioHardwarePropertyServiceRestarted, global, "the audio service restarted"),
+            (device, kAudioDevicePropertyDeviceIsAlive, global, "the device went away"),
+            (device, kAudioDevicePropertyNominalSampleRate, global, "the sample rate changed"),
+            (device, kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeInput,
+             "the input channels changed"),
+        ]
+        if followingDefault {
+            wanted.append(
+                (system, kAudioHardwarePropertyDefaultInputDevice, global, "the default input changed"))
+        }
+        for (object, selector, scope, reason) in wanted {
+            var address = AudioObjectPropertyAddress(
+                mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+            // Never act inside the callback: hop to main, where the debounce
+            // turns a burst into one rebuild.
+            let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+                guard let self else { return }
+                DispatchQueue.main.async { self.hardwareChanged(reason) }
+            }
+            guard AudioObjectAddPropertyListenerBlock(object, &address, listenerQueue, block) == noErr
+            else { continue }
+            listeners.append(Listener(object: object, address: address, block: block))
+        }
+    }
+
+    private func removeListeners() {
+        for var listener in listeners {
+            _ = AudioObjectRemovePropertyListenerBlock(
+                listener.object, &listener.address, listenerQueue, listener.block)
+        }
+        listeners.removeAll()
+    }
+
+    private func hardwareChanged(_ reason: String) {
+        guard unit != nil else { return }
+        if !pendingReasons.contains(reason) { pendingReasons.append(reason) }
+        pendingChange?.cancel()
+        let graceLeft = wokeAt.map {
+            Self.wakeGrace - (ProcessInfo.processInfo.systemUptime - $0)
+        } ?? 0
+        let work = DispatchWorkItem { [weak self] in self?.applyHardwareChange() }
+        pendingChange = work
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + max(Self.debounce, graceLeft), execute: work)
+    }
+
+    private func applyHardwareChange() {
+        let reason = pendingReasons.joined(separator: ", ")
+        pendingReasons = []
+        pendingChange = nil
+        guard unit != nil else { return }
+        // The hardware changed under a pinned device that was set aside: it
+        // gets another chance — from the next take, not in the middle of this one.
+        if !isRecording { skipPinnedUID = nil }
+        rebuild(reason: reason)
+    }
+
+    private func didWake() {
+        wokeAt = ProcessInfo.processInfo.systemUptime
+        guard unit != nil else { return }
+        logStamped("[audio] woke from sleep — reopening the mic in \(Int(Self.wakeGrace))s")
+        hardwareChanged("woke from sleep")
+    }
+
+    /// Whether another rebuild is allowed, given when the earlier ones were.
+    static func allowRebuild(history: [TimeInterval], now: TimeInterval) -> Bool {
+        history.filter { now - $0 < rebuildWindow }.count < rebuildLimit
+    }
+
+    /// Swap the unit under a running take, meter or warm mic. Samples so far
+    /// stay; the new unit gets a converter for its own rate, so the take keeps
+    /// one 16 kHz timebase even when the device's rate changed.
+    private func rebuild(reason: String) {
+        guard unit != nil else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard Self.allowRebuild(history: rebuildTimes, now: now) else {
+            logStamped("[audio] ✗ \(reason) — \(Self.rebuildLimit) rebuilds in a minute already; not again this take")
+            if isRecording { takeProblem = "\(deviceName) kept reconfiguring" }
+            return
+        }
+        rebuildTimes = rebuildTimes.filter { now - $0 < Self.rebuildWindow } + [now]
+        close()
+        do {
+            try open(reason: "rebuild: \(reason)")
+        } catch {
+            logStamped("[audio] ✗ could not reopen the mic after \(reason): \(error)")
+            if isRecording { takeProblem = "could not reopen \(deviceName) after \(reason)" }
+        }
+    }
+
+    // MARK: - Buffers
+
+    /// The processing queue: one buffer from one unit's I/O cycle.
+    fileprivate func process(_ buffer: AVAudioPCMBuffer?, status: OSStatus, converter: TapConverter) {
+        guard let buffer, let chunk = converter.convert(buffer) else {
+            noteDropped(status == noErr ? "conversion to 16 kHz failed" : "render failed, OSStatus \(status)")
+            return
+        }
+        var chunkPeak: Float = 0
+        for sample in chunk { chunkPeak = max(chunkPeak, abs(sample)) }
+
         lock.lock()
-        defer { lock.unlock() }
-        return samples
+        // The mic stays warm between takes; those buffers are read and dropped
+        // here, never accumulated and never seen by anything downstream.
+        let wanted = recording
+        let metering = monitoring
+        if wanted {
+            samples.append(contentsOf: chunk)
+            tally.buffers += 1
+            tally.peak = max(tally.peak, chunkPeak)
+            if !tally.signalSeen {
+                if chunkPeak > 0 { tally.signalSeen = true } else { leadingZeroFrames += chunk.count }
+            }
+        }
+        lock.unlock()
+
+        guard wanted || metering else { return }
+        let level = computeRMS(chunk)
+        if metering {
+            lock.lock()
+            latestLevel = level
+            lock.unlock()
+        }
+        if wanted { onLevel?(level) }
     }
 
-    private func process(
-        buffer: AVAudioPCMBuffer,
-        converter: AVAudioConverter,
-        targetFormat: AVAudioFormat
-    ) {
-        // Output buffer capacity scales with sample-rate ratio.
-        let ratio = targetFormat.sampleRate / buffer.format.sampleRate
-        let outCapacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 64
+    private func noteDropped(_ why: String) {
+        lock.lock()
+        let wanted = recording
+        if wanted { dropped += 1 }
+        let first = dropped == 1
+        lock.unlock()
+        if wanted, first { logStamped("[audio] dropped a buffer: \(why)") }
+    }
+}
 
-        guard let outBuffer = AVAudioPCMBuffer(
-            pcmFormat: targetFormat,
-            frameCapacity: outCapacity
-        ) else { return }
+/// Takes one unit's buffers to 16 kHz mono. One per open unit: a rebuild onto
+/// a device at another rate gets a converter of its own, so a take that moves
+/// from a 48 kHz mic to a 24 kHz headset keeps one timebase instead of playing
+/// its second half at the wrong speed.
+final class TapConverter: @unchecked Sendable {
+    let input: AVAudioFormat
+    private let output: AVAudioFormat
+    private let converter: AVAudioConverter
+
+    init?(from input: AVAudioFormat) {
+        guard let output = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32, sampleRate: AudioCapture.targetSampleRate,
+            channels: 1, interleaved: false),
+            let converter = AVAudioConverter(from: input, to: output)
+        else { return nil }
+        self.input = input
+        self.output = output
+        self.converter = converter
+    }
+
+    static func outputCapacity(frames: AVAudioFrameCount, sampleRate: Double) -> AVAudioFrameCount {
+        AVAudioFrameCount(Double(frames) * AudioCapture.targetSampleRate / sampleRate) + 64
+    }
+
+    /// The buffer at 16 kHz, or nil when it could not be converted — including
+    /// a buffer in any format but the one this converter was made for, which
+    /// is dropped rather than misread.
+    func convert(_ buffer: AVAudioPCMBuffer) -> [Float]? {
+        guard buffer.format == input,
+            let out = AVAudioPCMBuffer(
+                pcmFormat: output,
+                frameCapacity: Self.outputCapacity(
+                    frames: buffer.frameLength, sampleRate: input.sampleRate))
+        else { return nil }
 
         nonisolated(unsafe) var consumed = false
         nonisolated(unsafe) let source = buffer
@@ -538,34 +771,156 @@ final class AudioCapture: @unchecked Sendable {
             status.pointee = .haveData
             return source
         }
-
         var error: NSError?
-        let status = converter.convert(to: outBuffer, error: &error, withInputFrom: inputBlock)
-        guard status != .error, let channelData = outBuffer.floatChannelData else { return }
+        let status = converter.convert(to: out, error: &error, withInputFrom: inputBlock)
+        guard status != .error, let data = out.floatChannelData else { return nil }
+        return Array(UnsafeBufferPointer(start: data[0], count: Int(out.frameLength)))
+    }
+}
 
-        let count = Int(outBuffer.frameLength)
-        let ptr = channelData[0]
-        let chunk = Array(UnsafeBufferPointer(start: ptr, count: count))
+/// What the I/O callback needs, reachable from a C function pointer.
+private final class InputContext: @unchecked Sendable {
+    let unit: AudioUnit
+    let format: AVAudioFormat
+    let converter: TapConverter
+    weak var owner: AudioCapture?
 
-        lock.lock()
-        // The mic stays warm between takes; those buffers are read and dropped
-        // here, never accumulated and never seen by anything downstream.
-        let wanted = recording
-        let metering = monitoring
-        if wanted {
-            samples.append(contentsOf: chunk)
-            buffers += 1
+    init(unit: AudioUnit, format: AVAudioFormat, converter: TapConverter, owner: AudioCapture) {
+        self.unit = unit
+        self.format = format
+        self.converter = converter
+        self.owner = owner
+    }
+}
+
+/// The HAL's I/O thread. Renders the input into a fresh buffer and hands it
+/// over; conversion and bookkeeping happen on the processing queue, not here.
+///
+/// ponytail: one allocation and one dispatch per I/O cycle on the real-time
+/// thread. A preallocated ring buffer if that ever shows up as dropouts.
+private func inputProc(
+    refCon: UnsafeMutableRawPointer,
+    flags: UnsafeMutablePointer<AudioUnitRenderActionFlags>,
+    timeStamp: UnsafePointer<AudioTimeStamp>,
+    bus: UInt32,
+    frames: UInt32,
+    data: UnsafeMutablePointer<AudioBufferList>?
+) -> OSStatus {
+    let context = Unmanaged<InputContext>.fromOpaque(refCon).takeUnretainedValue()
+    guard let owner = context.owner,
+        let buffer = AVAudioPCMBuffer(pcmFormat: context.format, frameCapacity: frames)
+    else { return noErr }
+    buffer.frameLength = frames
+    let status = AudioUnitRender(context.unit, flags, timeStamp, bus, frames, buffer.mutableAudioBufferList)
+    nonisolated(unsafe) let rendered = status == noErr ? buffer : nil
+    let converter = context.converter
+    owner.processing.async { owner.process(rendered, status: status, converter: converter) }
+    return status
+}
+
+/// The few HAL calls the input unit needs, each turning an OSStatus into a
+/// thrown error that says which step failed.
+private enum HAL {
+    static func check(_ status: OSStatus, _ step: String) throws {
+        guard status == noErr else { throw AudioCapture.CaptureError.halFailed(step, status) }
+    }
+
+    static func set<T: BitwiseCopyable>(
+        _ unit: AudioUnit, _ property: AudioUnitPropertyID, _ scope: AudioUnitScope,
+        _ element: AudioUnitElement, _ value: T, _ step: String
+    ) throws {
+        var value = value
+        try check(
+            AudioUnitSetProperty(unit, property, scope, element, &value, UInt32(MemoryLayout<T>.size)),
+            step)
+    }
+
+    /// TN2091: input on element 1, output off on element 0 — both before a
+    /// device is bound.
+    static func newInputUnit() throws -> AudioUnit {
+        var description = AudioComponentDescription(
+            componentType: kAudioUnitType_Output, componentSubType: kAudioUnitSubType_HALOutput,
+            componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0,
+            componentFlagsMask: 0)
+        guard let component = AudioComponentFindNext(nil, &description) else {
+            throw AudioCapture.CaptureError.halFailed("find the HAL input unit", -1)
         }
-        lock.unlock()
-
-        guard wanted || metering else { return }
-        let level = computeRMS(chunk)
-        if metering {
-            lock.lock()
-            latestLevel = level
-            lock.unlock()
+        var created: AudioUnit?
+        try check(AudioComponentInstanceNew(component, &created), "create the HAL input unit")
+        guard let unit = created else {
+            throw AudioCapture.CaptureError.halFailed("create the HAL input unit", -1)
         }
-        if wanted { onLevel?(level) }
+        do {
+            try set(unit, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Input, 1, UInt32(1), "enable input")
+            try set(unit, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Output, 0, UInt32(0), "disable output")
+        } catch {
+            AudioComponentInstanceDispose(unit)
+            throw error
+        }
+        return unit
+    }
+
+    static func bind(_ unit: AudioUnit, to id: AudioDeviceID) throws {
+        try set(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, id, "bind the device")
+    }
+
+    static func currentDevice(_ unit: AudioUnit) -> AudioDeviceID? {
+        var id = AudioDeviceID(0)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        guard AudioUnitGetProperty(
+            unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &id, &size) == noErr,
+            id != AudioDeviceID(kAudioObjectUnknown)
+        else { return nil }
+        return id
+    }
+
+    static func streamFormat(
+        _ unit: AudioUnit, scope: AudioUnitScope, bus: AudioUnitElement
+    ) throws -> AudioStreamBasicDescription {
+        var asbd = AudioStreamBasicDescription()
+        var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+        try check(
+            AudioUnitGetProperty(unit, kAudioUnitProperty_StreamFormat, scope, bus, &asbd, &size),
+            "read the device format")
+        return asbd
+    }
+
+    /// Float32, one channel, at the device's own rate. On input the HAL unit
+    /// converts sample format and maps channels, but does not resample — so the
+    /// rate stays the device's, and `TapConverter` takes it to 16 kHz.
+    static func setClientFormat(_ unit: AudioUnit, sampleRate: Double) throws -> AVAudioFormat {
+        guard let format = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false)
+        else { throw AudioCapture.CaptureError.converterCreationFailed }
+        try set(
+            unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1,
+            format.streamDescription.pointee, "set the client format")
+        return format
+    }
+
+    static func start(_ unit: AudioUnit, context: InputContext) throws {
+        let callback = AURenderCallbackStruct(
+            inputProc: inputProc, inputProcRefCon: Unmanaged.passUnretained(context).toOpaque())
+        try set(
+            unit, kAudioOutputUnitProperty_SetInputCallback, kAudioUnitScope_Global, 0, callback,
+            "install the input callback")
+        try check(AudioUnitInitialize(unit), "initialize the input unit")
+        try check(AudioOutputUnitStart(unit), "start the input unit")
+    }
+
+    static func isRunning(_ unit: AudioUnit) -> Bool {
+        var running: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        guard AudioUnitGetProperty(
+            unit, kAudioOutputUnitProperty_IsRunning, kAudioUnitScope_Global, 0, &running, &size) == noErr
+        else { return false }
+        return running != 0
+    }
+
+    static func dispose(_ unit: AudioUnit) {
+        AudioOutputUnitStop(unit)
+        AudioUnitUninitialize(unit)
+        AudioComponentInstanceDispose(unit)
     }
 }
 
