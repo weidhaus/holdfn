@@ -753,11 +753,13 @@ extension SelfTest {
         }
         let allowed = PasteAccess.row(.alwaysAllow, clipboard: false)
         c.expect([allowed.pastes, allowed.notListed], [true, false], "Always Allow: it pastes")
-        c.expect(allowed.title, "Pastes into Chrome, Slack, VS Code and Notion", "and says where")
+        c.expect(allowed.title, "Pastes instead of typing in Chrome, Slack, VS Code and Notion", "and says where")
         c.expect(allowed.steps, nil, "with nothing to do about it")
         for behavior in [NSPasteboard.AccessBehavior.ask, .alwaysDeny, .default] {
             let row = PasteAccess.row(behavior, clipboard: false)
             c.expect(row.pastes, false, "\(named(behavior)): it types")
+            c.expect(row.title.hasPrefix("Paste instead"), true,
+                     "\(named(behavior)): findable from the pill's \u{201C}to paste instead, see Settings › Dictation\u{201D}")
             c.expect(row.steps?.contains("Privacy & Security › Paste from Other Apps, turn on HoldFn"), true,
                      "\(named(behavior)): the way to allow it, by the System Settings path")
             c.expect(row.steps?.contains("Also copy each transcript to the clipboard"), true,

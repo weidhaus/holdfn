@@ -271,7 +271,7 @@ struct DictationPane: View {
             if LicenceStore.allowsPro {
                 Toggle("Remove filler words", isOn: $removeFillers)
                     .onChange(of: removeFillers) { save("keep_fillers", !removeFillers) }
-                hubNote("Drops um, uh and äh before the text is typed.")
+                hubNote("Removes um, uh, äh and ähm before the text is typed.")
             } else {
                 ProLocked(feature: .fillerRemoval, showsBuy: false)
             }
@@ -356,8 +356,9 @@ struct DictationPane: View {
     }
 }
 
-/// Pasting into Chrome, Slack, VS Code and Notion — what macOS lets HoldFn
-/// do, read live, and how to change it.
+/// Pasting instead of typing in Chrome, Slack, VS Code and Notion — what
+/// macOS lets HoldFn do, read live, and how to change it. The pill's tip for
+/// an app that drops typed letters sends people here to "paste instead".
 private struct PasteAccessRow: View {
     let clipboard: Bool
     @State private var behavior = NSPasteboard.general.accessBehavior
@@ -429,20 +430,20 @@ enum PasteAccess {
     static func row(_ behavior: NSPasteboard.AccessBehavior, clipboard: Bool) -> Row {
         if clipboard {
             return Row(
-                title: "Pastes into Chrome, Slack, VS Code and Notion",
+                title: "Pastes instead of typing in Chrome, Slack, VS Code and Notion",
                 detail: "Each transcript is on the clipboard anyway, so in those apps HoldFn pastes it, which they take more reliably than fast typing.",
                 pastes: true, notListed: false)
         }
         if behavior == .alwaysAllow {
             return Row(
-                title: "Pastes into Chrome, Slack, VS Code and Notion",
+                title: "Pastes instead of typing in Chrome, Slack, VS Code and Notion",
                 detail: "HoldFn may read the clipboard without asking, so in those apps it pastes each take — more reliable than fast typing — and then puts back what you had copied.",
                 pastes: true, notListed: false)
         }
         let listed = behavior == .default ? " HoldFn is listed there once macOS has asked you about it." : ""
         return Row(
-            title: "Types into Chrome, Slack, VS Code and Notion",
-            detail: "Those apps can drop letters typed this fast; pasting is more reliable. But then HoldFn has to put back what you had copied, and macOS lets it read the clipboard only if you allow it.",
+            title: "Paste instead of typing in Chrome, Slack, VS Code and Notion",
+            detail: "HoldFn types there now, and those apps can drop letters typed this fast. Pasting is more reliable, but then HoldFn has to put back what you had copied, and macOS lets it read the clipboard only if you allow it.",
             steps: how + listed + " " + alternative,
             pastes: false, notListed: behavior == .default)
     }
