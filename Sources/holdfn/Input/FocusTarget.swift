@@ -73,23 +73,45 @@ struct FocusTarget {
 
     /// Up to two characters before the caret in the element that has the
     /// keyboard: "" at the very start of the text, nil when Accessibility
-    /// cannot tell. Same 100 ms timeout as every other query.
+    /// cannot tell. Its three questions share one 100 ms: a hung app costs a
+    /// delivery that, not 100 ms a question.
     @MainActor
     static func textBeforeCaret() -> String? {
+        let budget = Budget(now: ProcessInfo.processInfo.systemUptime)
+        func timed(_ element: AXUIElement) -> AXUIElement? {
+            guard let left = budget.left(now: ProcessInfo.processInfo.systemUptime) else { return nil }
+            AXUIElementSetMessagingTimeout(element, left)
+            return element
+        }
         var range = CFRange()
-        guard let focused = focusedElement(), let value = copy(focused, kAXSelectedTextRangeAttribute),
+        guard let focused = focusedElement().flatMap(timed), let value = copy(focused, kAXSelectedTextRangeAttribute),
             CFGetTypeID(value) == AXValueGetTypeID(), AXValueGetValue(value as! AXValue, .cfRange, &range),
             range.location >= 0
         else { return nil }
         guard range.location > 0 else { return "" }
         var before = CFRange(location: max(0, range.location - 2), length: min(2, range.location))
         var out: CFTypeRef?
-        guard let parameter = AXValueCreate(.cfRange, &before),
+        guard timed(focused) != nil, let parameter = AXValueCreate(.cfRange, &before),
             AXUIElementCopyParameterizedAttributeValue(
                 focused, kAXStringForRangeParameterizedAttribute as CFString, parameter, &out) == .success,
             let text = out as? String, !text.isEmpty
         else { return nil }
         return text
+    }
+
+    /// One allowance of Accessibility time, spent across several questions.
+    /// Pure, so `selftest` can drive it.
+    struct Budget {
+        static let total: Double = 0.1
+        private let deadline: Double
+        init(now: Double) { deadline = now + Self.total }
+
+        /// The timeout for the next question, or nil when there is no time
+        /// left worth asking with.
+        func left(now: Double) -> Float? {
+            let left = deadline - now
+            return left > 0.005 ? Float(left) : nil
+        }
     }
 
     // MARK: - Whether typing there makes text

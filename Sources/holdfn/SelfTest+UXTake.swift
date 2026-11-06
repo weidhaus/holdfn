@@ -531,6 +531,31 @@ extension SelfTest {
         c.expect(spaced("Next", ".\""), " Next", "while one that closes gets the space")
         c.expect(spaced(", and so", "t."), ", and so", "a take that starts with punctuation follows on as it is")
         c.expect(spaced("", "t."), "", "nothing is nothing")
+        for joiner in ["/", "-", "@", "_", "#", "~"] {
+            c.expect(spaced("name", "a" + joiner), "name", "none after \(joiner)")
+        }
+        for mark in ["。", "、", "，"] {
+            c.expect(spaced("次に", "す" + mark), "次に", "none after the CJK \(mark)")
+        }
+        c.expect(spaced("Next", "t!"), " Next", "after sentence punctuation still one")
+
+        print("\nTakeSession.writesCode")
+        for id in [
+            "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "dev.warp.Warp-Stable",
+            "com.microsoft.VSCode", "com.todesktop.230313mzl4w4u92", "dev.zed.Zed", "com.apple.dt.Xcode",
+            "com.jetbrains.intellij", "com.jetbrains.pycharm",
+        ] {
+            c.expect(TakeSession.writesCode(bundleID: id), true, "\(id): no space put in front")
+        }
+        for id in ["com.apple.TextEdit", "com.apple.mail", "com.tinyspeck.slackmacgap", nil] {
+            c.expect(TakeSession.writesCode(bundleID: id), false, "\(id ?? "no app"): prose, spaced")
+        }
+
+        print("\nFocusTarget.Budget")
+        let budget = FocusTarget.Budget(now: 10)
+        c.expect(budget.left(now: 10).map { abs($0 - 0.1) < 0.0001 }, true, "the first question gets the whole 100 ms")
+        c.expect(budget.left(now: 10.06).map { abs($0 - 0.04) < 0.0001 }, true, "a later one what the earlier left")
+        c.expect(budget.left(now: 10.1), nil, "none once it is spent: the delivery goes on without asking")
     }
 
     private func fillersInTwoLanguages(_ c: Checks) {

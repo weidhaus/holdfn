@@ -963,6 +963,25 @@ final class TakeSession {
 
     /// Brackets and quotes that open: the take follows them without a space.
     nonisolated static let opening: Set<Character> = ["(", "[", "{", "<", "“", "‘", "«", "‹", "„", "‚", "¿", "¡"]
+    /// What a take runs straight on from: a path, a handle, a tag, a word
+    /// with a hyphen, and the CJK marks, which take no space after them.
+    nonisolated static let joining: Set<Character> = ["/", "-", "@", "_", "#", "~", "。", "、", "，", "！", "？", "：", "；"]
+
+    /// Terminals and code editors, lowercased — bundle ids compare without
+    /// case — and every JetBrains IDE by its prefix. There the take goes in
+    /// as spoken, with no space put in front: a prompt, a path or an
+    /// identifier is not prose. Pure, so `selftest` can drive it.
+    nonisolated static let codeApps: Set<String> = [
+        "com.apple.terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "dev.warp.warp-stable",
+        "net.kovidgoyal.kitty", "org.alacritty", "com.github.wez.wezterm",
+        "com.microsoft.vscode", "com.microsoft.vscodeinsiders", "com.todesktop.230313mzl4w4u92",
+        "dev.zed.zed", "dev.zed.zed-preview", "com.apple.dt.xcode", "com.google.android.studio",
+    ]
+
+    nonisolated static func writesCode(bundleID: String?) -> Bool {
+        guard let id = bundleID?.lowercased() else { return false }
+        return codeApps.contains(id) || id.hasPrefix("com.jetbrains.")
+    }
 
     /// The take, with a space in front where it would otherwise run into the
     /// text before the caret: "…Thursday." and "Let’s" make "…Thursday. Let’s".
@@ -972,7 +991,7 @@ final class TakeSession {
     /// `selftest` can drive it.
     nonisolated static func spaced(_ text: String, after before: String?) -> String {
         guard let first = text.first, first.isLetter || first.isNumber,
-            let before, let last = before.last, !last.isWhitespace, !opening.contains(last)
+            let before, let last = before.last, !last.isWhitespace, !opening.contains(last), !joining.contains(last)
         else { return text }
         // A straight quote opens where it starts a word.
         if last == "\"" || last == "'", before.dropLast().last.map({ $0.isWhitespace || opening.contains($0) }) ?? true {
@@ -1011,9 +1030,13 @@ final class TakeSession {
             }
             return obstacle.delivery(copied: copied)
         }
-        let typing = Self.spaced(text, after: FocusTarget.textBeforeCaret())
+        let code = Self.writesCode(bundleID: now.flatMap { NSRunningApplication(processIdentifier: $0.pid) }?.bundleIdentifier)
+        let typing = code ? text : Self.spaced(text, after: FocusTarget.textBeforeCaret())
         if pastes {
-            guard TextInjector.paste(typing, keepCopy: keepCopy) else {
+            // The space is typed and only the words pasted: no copy of the
+            // transcript, kept or put back, ever starts with it.
+            if typing != text { TextInjector.inject(" ") }
+            guard TextInjector.paste(text, keepCopy: keepCopy) else {
                 let copied = TranscriptRecall.copy(text, recovery: true)
                 logStamped("  pasting failed — " + (copied ? "the transcript is on the clipboard" : "copying it failed too"))
                 return .failed(copied: copied)
