@@ -50,7 +50,7 @@ struct VocabularyPane: View {
                 .scrollContentBackground(.hidden)
                 .padding(6)
                 .background(Studio.surface, in: RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Studio.lineSubtle, lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Studio.controlBorder, lineWidth: 1))
                 .onChange(of: text) { saved = false }
 
             HStack(spacing: Studio.Space.s) {

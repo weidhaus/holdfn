@@ -27,7 +27,7 @@ struct GeneralPane: View {
 
             HubSection(
                 title: "Theme",
-                note: "Only the accent changes. The greys are the material the app is made of; swapping those would make five apps rather than one in five moods."
+                note: "The colour of selections, switches and buttons in HoldFn's windows. The menu bar icon and the recording overlay stay as they are."
             ) {
                 Picker("Theme", selection: $theme) {
                     ForEach(Studio.Theme.all) { option in
@@ -77,7 +77,7 @@ struct GeneralPane: View {
 
             HubSection(
                 title: "Settings file",
-                note: "Everything here, plus a few options that have no control yet. Editing it by hand takes effect on the next restart."
+                note: "Everything here, plus a few options that have no control yet. A hand edit to one of the switches under Dictation applies from the next take; anything else from the next restart."
             ) {
                 HStack(spacing: Studio.Space.s) {
                     Text(Config.path.path)
@@ -125,16 +125,23 @@ struct DictationPane: View {
     @State private var micPreset: Int = -1
     @State private var sticky = Config.bool("sticky_hold") ?? true
     @State private var latch: String = ""
+    // Read by each take, so these apply from the next one without a restart.
+    @State private var overlay = Config.bool("overlay") ?? true
+    @State private var preview = Config.bool("preview") ?? true
+    @State private var removeFillers = !(Config.bool("keep_fillers") ?? false)
+    @State private var clipboard = Config.bool("clipboard") ?? true
+    @State private var phraseOn = Config.stopPhrase() != nil
+    @State private var phrase = Config.stopPhrase() ?? "over and out"
 
     var body: some View {
         VStack(alignment: .leading, spacing: Studio.Space.xl) {
             if let menuBar {
                 HubSection(
                     title: "Push-to-talk key",
-                    note: "Held down to dictate. A modifier you do not otherwise use is the point — holdfn only listens while it is down."
+                    note: "Held down to dictate. A modifier you do not otherwise use is the point — HoldFn only listens while it is down."
                 ) {
                     HStack(spacing: Studio.Space.m) {
-                        Text(recording ? "Press and hold a key…" : key.name)
+                        Text(recording ? "Press and hold a key…" : key.label)
                             .font(.system(size: 15, weight: .medium).monospaced())
                             .foregroundStyle(recording ? Studio.accentInk : Studio.textPrimary)
                             .frame(minWidth: 150, alignment: .leading)
@@ -144,7 +151,7 @@ struct DictationPane: View {
                                 RoundedRectangle(cornerRadius: 8).fill(Studio.surface))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 8).stroke(
-                                    recording ? Studio.accentInk : Studio.lineSubtle,
+                                    recording ? Studio.accentInk : Studio.controlBorder,
                                     lineWidth: recording ? 2 : 1))
                         if menuBar.canRecordHotkey {
                             Button(recording ? "Cancel" : "Record a Key") { toggleRecording(menuBar) }
@@ -152,8 +159,8 @@ struct DictationPane: View {
                         Spacer(minLength: 0)
                     }
                     hubNote(recording
-                        ? "Hold any modifier key on the keyboard you actually type on. Whatever holdfn hears is what it will listen for — it does not have to be one it has a name for."
-                        : "Record whichever key suits your keyboard. fn is worth knowing about: macOS only creates it for Apple keyboards, so on a third-party one it is pressed and nothing is sent at all.")
+                        ? "Hold any modifier key on the keyboard you actually type on. Whatever HoldFn hears is what it will listen for — it does not have to be one it has a name for."
+                        : "Record whichever key suits your keyboard. Fn is worth knowing about: macOS only creates it for Apple keyboards, so on a third-party one it is pressed and nothing is sent at all.")
                 }
 
                 HubSection(title: "Sticky hold") {
@@ -162,7 +169,7 @@ struct DictationPane: View {
                             .onChange(of: sticky) { applyLatch(menuBar) }
                         Picker("Latch key", selection: $latch) {
                             ForEach(latchOptions, id: \.name) { key in
-                                Text(key.name).tag(key.name)
+                                Text(key.label).tag(key.name)
                             }
                         }
                         .pickerStyle(.inline)
@@ -170,6 +177,7 @@ struct DictationPane: View {
                         .disabled(!sticky)
                         .onChange(of: latch) { applyLatch(menuBar) }
                         hubNote("Hold the push-to-talk key and tap this one: the microphone stays open after you let go. Tap the push-to-talk key again to finish, or say the stop phrase.")
+                        stopPhrase
                     } else {
                         ProLocked(
                             feature: .stickyHold,
@@ -195,6 +203,9 @@ struct DictationPane: View {
                     }
                     hubNote("Opening a microphone takes a moment. Holding it open makes the first word of a take land reliably; letting it close turns the indicator light off between takes.")
                 }
+
+                whileSpeaking
+                afterTake
             } else {
                 notRunning
             }
@@ -209,6 +220,77 @@ struct DictationPane: View {
             // The hotkey decides which latches are legal, so a change here can
             // invalidate the chosen one.
             latch = resolvedLatch?.name ?? ""
+        }
+    }
+
+    /// The overlay and what it shows.
+    private var whileSpeaking: some View {
+        HubSection(title: "While you speak", note: "Changes apply from the next take.") {
+            Toggle("Show the recording overlay", isOn: $overlay)
+                .onChange(of: overlay) { save("overlay", overlay) }
+            hubNote("The level meter at the bottom of the screen while the key is down. It never takes the keyboard from the app you are typing in.")
+            if LicenceStore.allowsPro {
+                Toggle("Live preview", isOn: $preview)
+                    .onChange(of: preview) { save("preview", preview) }
+                    .disabled(!overlay)
+                hubNote(overlay
+                    ? "The words appear in the overlay while you are still speaking. The text you get is transcribed again when you let go."
+                    : "Shown in the overlay, so it needs the overlay on.")
+            } else {
+                ProLocked(feature: .livePreview, showsBuy: false)
+            }
+        }
+    }
+
+    /// What happens to the words once they are typed.
+    private var afterTake: some View {
+        HubSection(title: "After a take", note: "Changes apply from the next take.") {
+            Toggle("Keep a safety copy on the clipboard while typing", isOn: $clipboard)
+                .onChange(of: clipboard) { save("clipboard", clipboard) }
+            hubNote("Your clipboard is given back afterwards. If typing fails, the transcript stays on the clipboard. Copy Last Transcript in the menu works either way.")
+            if LicenceStore.allowsPro {
+                Toggle("Remove filler words", isOn: $removeFillers)
+                    .onChange(of: removeFillers) { save("keep_fillers", !removeFillers) }
+                hubNote("Drops the ums and uhs before the text is typed.")
+            } else {
+                ProLocked(feature: .fillerRemoval, showsBuy: false)
+            }
+        }
+    }
+
+    /// Finishing a hands-free take out loud. Off is stored as an empty phrase
+    /// (`Config.stopPhrase`).
+    @ViewBuilder
+    private var stopPhrase: some View {
+        Divider().overlay(Studio.lineSubtle).padding(.vertical, Studio.Space.xs)
+        Toggle("Finish a hands-free take by saying a phrase", isOn: $phraseOn)
+            .onChange(of: phraseOn) { savePhrase() }
+        HStack(spacing: Studio.Space.s) {
+            TextField("over and out", text: $phrase)
+                .textFieldStyle(.roundedBorder)
+                .frame(maxWidth: 220)
+                .disabled(!phraseOn)
+                .onSubmit(savePhrase)
+            Button("Save", action: savePhrase)
+                .disabled(!phraseOn || phrase.trimmingCharacters(in: .whitespaces) == (Config.stopPhrase() ?? ""))
+        }
+        .padding(.leading, 20)
+        hubNote(phraseOn && !preview
+            ? "The phrase is heard through the live preview, so it needs Live preview on."
+            : "Said at the end of a take, it finishes it and is left out of the text.")
+    }
+
+    private func savePhrase() {
+        let typed = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        save("stop_phrase", phraseOn ? (typed.isEmpty ? "over and out" : typed) : "")
+        if phraseOn && typed.isEmpty { phrase = "over and out" }
+    }
+
+    private func save(_ key: String, _ value: Any) {
+        do {
+            try Config.set(key, to: value)
+        } catch {
+            FileHandle.standardError.write(Data("could not save \(key): \(error)\n".utf8))
         }
     }
 
@@ -240,7 +322,7 @@ struct DictationPane: View {
     @ViewBuilder
     private var notRunning: some View {
         HubSection(title: "Push-to-talk key") {
-            Text("These apply to the running holdfn, which is not this process. Open the settings from the menu bar icon.")
+            Text("These apply to the running HoldFn, which is not this process. Open the settings from the menu bar icon.")
                 .font(.system(size: 12))
                 .foregroundStyle(Studio.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -253,7 +335,6 @@ struct DictationPane: View {
 struct ModelPane: View {
     let menuBar: MenuBarController?
 
-    @State private var chosen: String = ""
     /// Speech models the oMLX server is serving, by the name it answers to.
     @State private var served: [String] = []
     @State private var omlxTrouble: String?
@@ -270,12 +351,18 @@ struct ModelPane: View {
         VStack(alignment: .leading, spacing: Studio.Space.xl) {
             if menuBar == nil {
                 HubSection(title: "Transcription model") {
-                    Text("The model belongs to the running holdfn, which is not this process. Open the settings from the menu bar icon.")
+                    Text("The model belongs to the running HoldFn, which is not this process. Open the settings from the menu bar icon.")
                         .font(.system(size: 12))
                         .foregroundStyle(Studio.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             } else {
+                if let trouble = menuBar?.model.failure {
+                    Label(trouble, systemImage: "exclamationmark.triangle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Studio.errorInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 builtIn
                 custom
             }
@@ -286,7 +373,6 @@ struct ModelPane: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .onAppear { chosen = menuBar?.current.modelID ?? "" }
         .task { await refresh() }
     }
 
@@ -298,7 +384,7 @@ struct ModelPane: View {
     private var builtIn: some View {
         HubSection(
             title: "Transcription model",
-            note: "Parakeet is chosen for you and downloads the first time you dictate. Everything here runs on this Mac: nothing is sent anywhere, and none of it needs an account or an internet connection once the weights are down."
+            note: "Parakeet is chosen for you and downloads the first time HoldFn starts. These models run on this Mac: your audio is transcribed here and not uploaded. The network is used to download the weights, once per model."
         ) {
             family("Parakeet", "Fast, and the default. Built for Apple Silicon.", .parakeet)
             Divider().overlay(Studio.lineSubtle).padding(.vertical, Studio.Space.xs)
@@ -323,15 +409,21 @@ struct ModelPane: View {
 
     private func row(_ model: TranscriptionModel) -> some View {
         let downloaded = model.isDownloaded
+        let state = state(of: model.id)
         return HStack(alignment: .firstTextBaseline, spacing: Studio.Space.m) {
             VStack(alignment: .leading, spacing: 3) {
-                label(model.displayName, chosen: model.id == chosen)
-                Text(downloaded ? "\(size(model)) · on this Mac" : "\(size(model)) · not downloaded")
+                label(model.displayName, state)
+                Text(downloaded ? "\(ModelStatus.size(model)) · on this Mac" : "\(ModelStatus.size(model)) · not downloaded")
                     .font(.system(size: 12))
                     .foregroundStyle(Studio.textSecondary)
             }
             Spacer(minLength: 0)
-            if model.id != chosen {
+            switch state {
+            case .inUse, .loading:
+                EmptyView()
+            case .failed:
+                Button("Try Again") { choose(model) }
+            case .idle:
                 // Named for what it actually does. A multi-gigabyte download
                 // should never start behind a button labelled "Use".
                 Button(downloaded ? "Use" : "Download & Use") { choose(model) }
@@ -342,6 +434,18 @@ struct ModelPane: View {
             }
         }
         .padding(.vertical, Studio.Space.xs)
+    }
+
+    /// Where a model stands, from what the daemon reported — not from what was
+    /// last clicked. "In use" only once it has loaded, and never after it failed.
+    enum RowState: Equatable { case inUse, loading(downloading: Bool), failed, idle }
+
+    private func state(of id: String) -> RowState {
+        guard let status = menuBar?.model else { return .idle }
+        if status.loading == id { return .loading(downloading: status.downloading) }
+        if status.active == id { return .inUse }
+        if status.failed == id { return .failed }
+        return .idle
     }
 
     // MARK: - Somebody else's models
@@ -385,14 +489,14 @@ struct ModelPane: View {
         let id = OMLX.id(for: name)
         return HStack(alignment: .firstTextBaseline, spacing: Studio.Space.m) {
             VStack(alignment: .leading, spacing: 3) {
-                label(name, chosen: id == chosen)
+                label(name, state(of: id))
                 Text("served by oMLX")
                     .font(.system(size: 12))
                     .foregroundStyle(Studio.textSecondary)
             }
             Spacer(minLength: 0)
-            if id != chosen {
-                Button("Use") {
+            if state(of: id) == .idle || state(of: id) == .failed {
+                Button(state(of: id) == .failed ? "Try Again" : "Use") {
                     choose(
                         TranscriptionModel(
                             id: id, displayName: name, engine: .omlx, whisperKitID: nil,
@@ -475,33 +579,42 @@ struct ModelPane: View {
         OMLX.host.host().map(OMLX.isLoopback) ?? false
     }
 
-    private func label(_ text: String, chosen isChosen: Bool) -> some View {
+    private func label(_ text: String, _ state: RowState) -> some View {
         HStack(spacing: Studio.Space.s) {
             Text(text)
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(Studio.textPrimary)
                 .lineLimit(1)
                 .truncationMode(.middle)
-            if isChosen {
-                Text("In use")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(Studio.accentInk)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Studio.accentInk.opacity(0.12), in: Capsule())
+            switch state {
+            case .inUse:
+                badge("In use", Studio.accentInk)
+            case .loading(let downloading):
+                // Indeterminate: the loaders report no progress, and a
+                // made-up percentage is worse than none.
+                ProgressView().controlSize(.mini)
+                Text(downloading ? "Downloading…" : "Loading…")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Studio.textSecondary)
+            case .failed:
+                badge("Did not load", Studio.errorInk)
+            case .idle:
+                EmptyView()
             }
         }
     }
 
-    private func size(_ model: TranscriptionModel) -> String {
-        model.sizeMB >= 1000
-            ? String(format: "%.1f GB", Double(model.sizeMB) / 1000)
-            : "\(model.sizeMB) MB"
+    private func badge(_ text: String, _ ink: Color) -> some View {
+        Text(text)
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(ink)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(ink.opacity(0.12), in: Capsule())
     }
 
     private func choose(_ model: TranscriptionModel) {
         menuBar?.choose(modelID: model.id)
-        chosen = model.id
         failure = nil
     }
 
@@ -595,7 +708,7 @@ struct AboutPane: View {
                 }
             }
 
-            Text("HoldFn transcribes on this Mac. There is no account, no server, and nothing to switch off. It keeps the last transcript so a lost take can be recovered, and no history beyond that.")
+            Text("Dictation and audio stay on this Mac, unless you point HoldFn at a transcription server on another machine. It uses the network for: activating a licence and checking it with Polar about once a week; checking for updates; downloading speech models; and sending alerts to your phone, if you set up ntfy. It keeps the last transcript so a lost take can be recovered, and no history beyond that.")
                 .font(.system(size: 12))
                 .foregroundStyle(Studio.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
