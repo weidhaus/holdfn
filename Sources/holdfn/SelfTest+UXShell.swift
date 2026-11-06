@@ -17,6 +17,8 @@ extension SelfTest {
         hotkeyFit(c)
         trialReminder(c)
         privacyLine(c)
+        lastTakeRow(c)
+        vocabularyAddition(c)
     }
 
     /// Health's alert policy, on a clock the steps move by hand.
@@ -362,5 +364,37 @@ extension SelfTest {
         let remote = PrivacyLine.text(omlxHost: OMLX.address("mac-studio.local:8000"))
         c.expect(remote.hasPrefix("Dictation and audio stay"), false, "another machine: the promise is not made")
         c.expect(remote.contains("mac-studio.local"), true, "and the footer names where the audio goes")
+    }
+
+    /// The menu's last-take row: the opening words, and how the take ended.
+    private func lastTakeRow(_ c: Checks) {
+        print("\nLastTakeRow")
+        c.expect(LastTakeRow.outcome(.typed), "Typed", "typed")
+        c.expect(LastTakeRow.outcome(.copiedFocusMoved), "Copied because focus moved", "focus moved")
+        c.expect(LastTakeRow.outcome(.copiedBlocked(app: "1Password")), "Copied, 1Password was blocking typing",
+                 "secure input, by the app holding it")
+        c.expect(LastTakeRow.outcome(.copiedFailed), "Copied, typing failed", "typing failed")
+        c.expect(LastTakeRow.outcome(nil), "Last transcript", "a transcript from an earlier run claims no outcome")
+        c.expect(LastTakeRow.subtitle(.typed), "Typed · Click to copy", "and says what a click does")
+        c.expect(LastTakeRow.title("Let’s move the review."), "“Let’s move the review.”", "short: whole, quoted")
+        c.expect(LastTakeRow.title("Let’s move the review to Thursday afternoon, after the deck is done."),
+                 "“Let’s move the review to Thursday…”", "long: cut at a word, with an ellipsis")
+        c.expect(LastTakeRow.title("one\ntwo  three"), "“one two three”", "on one line")
+    }
+
+    /// Add Selection to Vocabulary: one term, once.
+    private func vocabularyAddition(_ c: Checks) {
+        print("\nVocabularyAddition")
+        c.expect(VocabularyAddition.adding(" Weidhaus. ", to: ""), .added("Weidhaus", text: "Weidhaus\n"),
+                 "a word, trimmed of spaces and punctuation, into an empty file")
+        c.expect(VocabularyAddition.adding("Meetfacts", to: "# names\nCanton: kanton"),
+                 .added("Meetfacts", text: "# names\nCanton: kanton\nMeetfacts\n"), "appended on a line of its own")
+        c.expect(VocabularyAddition.adding("canton", to: "Canton: kanton\n"), .alreadyThere("canton"),
+                 "already there, whatever the case, aliases or not")
+        c.expect(VocabularyAddition.adding("Canton", to: "# Canton\n"), .added("Canton", text: "# Canton\nCanton\n"),
+                 "a comment does not count")
+        c.expect(VocabularyAddition.adding("one two three four five", to: ""), .notATerm, "a passage is refused")
+        c.expect(VocabularyAddition.adding("line\nbreak", to: ""), .notATerm, "and so is more than one line")
+        c.expect(VocabularyAddition.adding("  ", to: ""), .notATerm, "and nothing")
     }
 }

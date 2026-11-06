@@ -237,6 +237,11 @@ struct Run: ParsableCommand {
             }
         }
         menuBar.onCancelRecordHotkey = { [weak monitor] in monitor?.cancelCapture() }
+        // Copy Last Transcript and Add Selection confirm in the pill: the menu
+        // that was clicked has closed by the time either is done.
+        if let overlay {
+            menuBar.onNotice = { [weak overlay] text in overlay?.showNotice(text) }
+        }
         menuBar.onModelChange = { [weak menuBar] model in
             Task.detached {
                 let replacement = TranscriberFactory.make(for: model)

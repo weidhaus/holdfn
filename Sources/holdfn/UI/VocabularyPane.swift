@@ -41,6 +41,11 @@ struct VocabularyPane: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onAppear(perform: load)
+        // Added from the menu while the pane is open: shown, unless there
+        // are edits here the reload would throw away.
+        .onReceive(NotificationCenter.default.publisher(for: .vocabularyFileChanged)) { _ in
+            if saved { loaded = false; load() }
+        }
     }
 
     private var editor: some View {
@@ -102,6 +107,70 @@ struct VocabularyPane: View {
             failure = nil
         } catch {
             failure = "\(error.localizedDescription)"
+        }
+    }
+}
+
+extension Notification.Name {
+    /// The vocabulary file was written from outside the pane: the menu's
+    /// Add Selection to Vocabulary.
+    static let vocabularyFileChanged = Notification.Name("holdfn.vocabularyFileChanged")
+}
+
+/// Add Selection to Vocabulary: one term from what is selected in the app in
+/// front, appended to the file the pane edits.
+enum VocabularyAddition: Equatable {
+    case added(String, text: String)
+    case alreadyThere(String)
+    case notATerm
+
+    /// A term is a name or a few words, not a passage.
+    static let maxWords = 4
+    static let maxLength = 48
+
+    /// What adding `selection` to the file's `text` comes to. Pure.
+    static func adding(_ selection: String, to text: String) -> VocabularyAddition {
+        let term = selection.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        guard !term.isEmpty, !term.contains(where: \.isNewline), !term.contains(":"),
+            term.count <= maxLength, term.split(separator: " ").count <= maxWords
+        else { return .notATerm }
+        // A line's term is what comes before its aliases; matching ignores case,
+        // as the corrector does.
+        let present = text.split(whereSeparator: \.isNewline).contains { line in
+            let entry = line.trimmingCharacters(in: .whitespaces)
+            guard !entry.hasPrefix("#") else { return false }
+            let word = entry.split(separator: ":", maxSplits: 1).first.map(String.init) ?? entry
+            return word.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(term) == .orderedSame
+        }
+        if present { return .alreadyThere(term) }
+        let base = text.isEmpty || text.hasSuffix("\n") ? text : text + "\n"
+        return .added(term, text: base + term + "\n")
+    }
+
+    /// Read the selection, add it, and say what happened, for the pill.
+    @MainActor
+    static func addSelection() -> String {
+        guard AXIsProcessTrusted() else { return "HoldFn needs Accessibility to read the selection" }
+        guard let selection = SelectedText.current(), !selection.isEmpty else {
+            return "Select a word in any app first"
+        }
+        let url = VocabularyCorrector.resolvedURL
+        let current = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        switch adding(selection, to: current) {
+        case .notATerm:
+            return "Select a name or a few words, not a passage"
+        case .alreadyThere(let term):
+            return "“\(term)” is already in Vocabulary"
+        case .added(let term, let text):
+            do {
+                try FileManager.default.createDirectory(
+                    at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data(text.utf8).write(to: url, options: .atomic)
+            } catch {
+                return "Could not add it: \(error.localizedDescription)"
+            }
+            NotificationCenter.default.post(name: .vocabularyFileChanged, object: nil)
+            return "Added “\(term)” to Vocabulary"
         }
     }
 }
