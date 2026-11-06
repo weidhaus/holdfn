@@ -16,6 +16,8 @@ struct LicencePane: View {
     /// copied their key, so looking at the clipboard is what they expect,
     /// even where macOS asks before letting an app read it.
     var readClipboard = false
+    /// The general pasteboard; another in `selftest`.
+    var pasteboard: NSPasteboard = .general
 
     @State private var entitlement: Entitlement = LicenceStore.entitlement()
     @State private var record: LicenceRecord? = LicenceStore.record()
@@ -44,7 +46,7 @@ struct LicencePane: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .task {
-            if record == nil { clipboardKey = ClipboardKey.peek(asked: readClipboard) }
+            if record == nil { clipboardKey = ClipboardKey.peek(asked: readClipboard, from: pasteboard) }
             // Fire-and-forget on open, so somebody who has just been told
             // their licence lapsed can fix it by looking at this screen
             // rather than by relaunching.
@@ -203,11 +205,11 @@ struct LicencePane: View {
     }
 
     private func clipboardOffer(_ key: String) -> some View {
-        HStack(alignment: .center, spacing: Studio.Space.s) {
+        HStack(alignment: .firstTextBaseline, spacing: Studio.Space.s) {
             Image(systemName: "doc.on.clipboard")
                 .foregroundStyle(Studio.accentInk)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Studio.Space.xs) {
                 Text("There is a licence key on your clipboard")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Studio.textPrimary)
@@ -217,14 +219,15 @@ struct LicencePane: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .textSelection(.enabled)
+                Button("Use the Key on Your Clipboard") {
+                    typed = key
+                    activate()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(busy)
+                .padding(.top, Studio.Space.xs)
             }
-            Spacer(minLength: Studio.Space.s)
-            Button("Use the Key on Your Clipboard") {
-                typed = key
-                activate()
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(busy)
+            Spacer(minLength: 0)
         }
         .padding(Studio.Space.m)
         .background(Studio.accentInk.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
@@ -406,8 +409,7 @@ enum ClipboardKey {
     /// holdfn://licence. Opening the pane must not make the Mac ask whether
     /// HoldFn may read the clipboard.
     @MainActor
-    static func peek(asked: Bool) -> String? {
-        let board = NSPasteboard.general
+    static func peek(asked: Bool, from board: NSPasteboard = .general) -> String? {
         guard board.accessBehavior != .alwaysDeny, asked || board.accessBehavior == .alwaysAllow,
             let text = board.string(forType: .string)
         else { return nil }

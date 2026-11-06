@@ -516,9 +516,6 @@ final class MenuBarController: NSObject {
         refresh()
     }
 
-    /// For the welcome window, which says so when the first take will wait.
-    var isModelReady: Bool { model.loading == nil }
-
     private func refreshModelLabel() {
         func name(_ id: String) -> String { ModelRegistry.find(id)?.displayName ?? id }
         header.model = name(model.loading ?? model.active ?? model.failed ?? settings.modelID)
@@ -734,7 +731,7 @@ final class MenuBarController: NSObject {
         } else if blocked != nil {
             title = "Dictation is blocked"
         } else if model.active == nil, model.loading == nil, model.failure != nil {
-            title = "Not ready · the speech model did not load"
+            title = "Not ready · the model did not load"
         } else if model.active == nil, model.loading != nil {
             title = "Getting ready · hold \(key) to dictate"
         } else {

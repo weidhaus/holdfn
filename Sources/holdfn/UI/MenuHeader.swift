@@ -22,7 +22,7 @@ final class MenuHeaderModel {
 struct MenuHeaderView: View {
     let header: MenuHeaderModel
 
-    static let width: CGFloat = 328
+    static let width: CGFloat = 344
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -37,6 +37,7 @@ struct MenuHeaderView: View {
                         .font(.system(size: 13))
                         .foregroundStyle(header.attention ? AnyShapeStyle(Studio.errorInk) : AnyShapeStyle(.secondary))
                         .lineLimit(1)
+                        .minimumScaleFactor(0.9)
                         .truncationMode(.tail)
                 }
                 Spacer(minLength: 0)
@@ -44,7 +45,7 @@ struct MenuHeaderView: View {
             .padding(.bottom, 8)
             row("Shortcut", header.key)
             row("Microphone", header.microphone)
-            row("Speech model", header.model, note: header.modelNote)
+            row("Model", header.model, note: header.modelNote)
         }
         .padding(.horizontal, 14)
         .padding(.top, 8)

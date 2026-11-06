@@ -20,6 +20,7 @@ extension SelfTest {
         lastTakeRow(c)
         vocabularyAddition(c)
         licenceLink(c)
+        onboardingCopy(c)
     }
 
     /// Health's alert policy, on a clock the steps move by hand.
@@ -418,8 +419,37 @@ extension SelfTest {
         c.expect(LicenceKey.find(in: "Your key: HOLDFN-\(uuid)"), nil, "a sentence is not a key")
         c.expect(LicenceKey.find(in: "HOLDFN-1A2B3C4D-5E6F"), nil, "nor half of one")
         c.expect(LicenceKey.find(in: ""), nil, "nor nothing")
+        // A private pasteboard, always readable, so the real clipboard is
+        // never read or written by a check.
+        let peeked: [String?] = MainActor.assumeIsolated {
+            let board = NSPasteboard.withUniqueName()
+            defer { board.releaseGlobally() }
+            board.clearContents()
+            board.setString("  HOLDFN-\(uuid)\n", forType: .string)
+            let key = ClipboardKey.peek(asked: false, from: board)
+            board.clearContents()
+            board.setString("an ordinary sentence", forType: .string)
+            return [key, ClipboardKey.peek(asked: true, from: board)]
+        }
+        c.expect(peeked, ["HOLDFN-\(uuid)", nil],
+                 "a key on a pasteboard that may be read is offered, and nothing else is")
         let types = Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]]
         c.expect(types?.first?["CFBundleURLSchemes"] as? [String], ["holdfn"],
                  "the embedded Info.plist registers the holdfn scheme")
+    }
+
+    /// The welcome window's last screens: the take as it happens, and hands-free.
+    private func onboardingCopy(_ c: Checks) {
+        print("\nTryItStage, HandsFreeTip")
+        c.expect(TryItStage.line(.listening, key: "Fn").text, "Listening — let go of Fn when you are done",
+                 "listening names the key to let go of")
+        c.expect(TryItStage.line(.copied, key: "Fn").text.contains("⌘V"), true, "a copied take says how to paste it")
+        c.expect(HandsFreeTip.text(key: .default, latch: .default, phrase: "over and out"),
+                 "Hold Fn, tap Shift, then let go: HoldFn keeps listening. Tap Fn again, or say “over and out”, to finish.",
+                 "hands-free, with the stop phrase")
+        c.expect(HandsFreeTip.text(key: .default, latch: .default, phrase: nil)?.hasSuffix("Tap Fn again to finish."),
+                 true, "without a stop phrase, the tap alone")
+        c.expect(HandsFreeTip.text(key: .default, latch: nil, phrase: "over and out"), nil,
+                 "and nothing when this run cannot go hands-free")
     }
 }
