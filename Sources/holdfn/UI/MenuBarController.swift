@@ -218,12 +218,19 @@ final class MenuBarController: NSObject {
 
     var canRecordHotkey: Bool { onRecordHotkey != nil }
 
+    /// Disarms what `onRecordHotkey` armed.
+    var onCancelRecordHotkey: (() -> Void)?
+
+    /// `done` gets every key pressed, a refused one too, so the window can say
+    /// why it was not taken; only a key that can work becomes the hotkey.
     func recordHotkey(_ done: @escaping (Hotkey) -> Void) {
         onRecordHotkey? { [weak self] key in
-            self?.choose(hotkey: key)
+            if case .refused = key.fit {} else { self?.choose(hotkey: key) }
             done(key)
         }
     }
+
+    func cancelRecordHotkey() { onCancelRecordHotkey?() }
 
     /// Sticky hold: on or off, and which key latches.
     ///
@@ -929,13 +936,6 @@ final class ModelStatus {
         model.sizeMB >= 1000
             ? String(format: "%.1f GB", Double(model.sizeMB) / 1000)
             : "\(model.sizeMB) MB"
-    }
-}
-
-extension Hotkey {
-    /// How the key is written on the keyboard: "Fn", "Right Option", "Key 105".
-    var label: String {
-        name.split(separator: "-").map(\.capitalized).joined(separator: " ")
     }
 }
 

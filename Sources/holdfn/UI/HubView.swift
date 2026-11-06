@@ -40,6 +40,8 @@ struct HubView: View {
     /// rather than observable state, so nothing else would tell SwiftUI that
     /// every accent in the window is now a different colour.
     @State private var themeGeneration = 0
+    /// The Dictation pane is waiting for a key: Esc is its Cancel, not Done.
+    @State private var recordingKey = false
 
     init(menuBar: MenuBarController?, initialPane: Pane = .general) {
         self.menuBar = menuBar
@@ -112,7 +114,7 @@ struct HubView: View {
                 switch pane {
                 case .general:
                     GeneralPane(appearance: $appearance) { themeGeneration += 1 }
-                case .dictation: DictationPane(menuBar: menuBar)
+                case .dictation: DictationPane(menuBar: menuBar, recording: $recordingKey)
                 case .vocabulary: VocabularyPane()
                 case .model: ModelPane(menuBar: menuBar)
                 case .licence: LicencePane()
@@ -137,7 +139,7 @@ struct HubView: View {
                 .foregroundStyle(Studio.textSecondary)
             Spacer()
             Button("Done") { NSApp.keyWindow?.performClose(nil) }
-                .keyboardShortcut(.cancelAction)
+                .keyboardShortcut(recordingKey ? nil : .cancelAction)
         }
         .padding(Studio.Space.l)
     }

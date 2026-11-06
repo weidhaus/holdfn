@@ -229,6 +229,7 @@ struct Run: ParsableCommand {
                 MainActor.assumeIsolated { done(key) }
             }
         }
+        menuBar.onCancelRecordHotkey = { [weak monitor] in monitor?.cancelCapture() }
         menuBar.onModelChange = { [weak menuBar] model in
             Task.detached {
                 let replacement = TranscriberFactory.make(for: model)
@@ -621,6 +622,9 @@ struct Run: ParsableCommand {
             case .clear:
                 secureHolder = nil
                 health.clear("doctor.secure input", resolved: "secure input is off again")
+                // A take that hit it raised its own row, which otherwise
+                // waited for the next take to clear it.
+                health.clear("take.secureInput")
             case .held(let holder):
                 if holder == secureHolder {
                     let wording = DoctorReport.secureInputWording(holder: holder)

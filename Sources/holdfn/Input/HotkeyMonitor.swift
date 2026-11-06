@@ -49,6 +49,14 @@ final class HotkeyMonitor {
     /// choice is a settings window nobody gets through.
     var onCapture: ((Hotkey) -> Void)?
 
+    /// Waiting for the key to record.
+    var isCapturing: Bool { onCapture != nil }
+
+    /// Stop waiting. Every way out of recording calls this — Cancel, Esc,
+    /// Done, the window closing — because a capture left armed takes the next
+    /// modifier pressed anywhere, the ⌘ of a ⌘W included, as the new key.
+    func cancelCapture() { onCapture = nil }
+
     /// Called when the latch locks a take open. Not an `Event`: callers still
     /// see only start and stop, and this is for the menu bar to show it.
     var onLock: (() -> Void)?

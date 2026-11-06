@@ -14,6 +14,7 @@ extension SelfTest {
         buyLinks(c)
         appWording(c)
         try stopPhraseSetting(c)
+        hotkeyFit(c)
     }
 
     /// Health's alert policy, on a clock the steps move by hand.
@@ -265,5 +266,43 @@ extension SelfTest {
         c.expect(Config.stopPhrase(), nil, "an empty phrase is off")
         try Config.set("stop_phrase", to: "  that is all ")
         c.expect(Config.stopPhrase(), "that is all", "a phrase is trimmed")
+    }
+
+    /// Recording a key: what is refused, what is warned about, what it is called.
+    private func hotkeyFit(_ c: Checks) {
+        print("\nHotkey.fit, names, cancelCapture")
+        func kind(_ fit: Hotkey.Fit) -> String {
+            switch fit {
+            case .fine: return "fine"
+            case .warning: return "warning"
+            case .refused: return "refused"
+            }
+        }
+        let caps = Hotkey.recorded(keyCode: 57, flags: .maskAlphaShift)
+        c.expect(caps.map { kind($0.fit) }, "refused", "Caps Lock is refused: it toggles, it is not held")
+        let leftCommand = Hotkey.recorded(keyCode: 55, flags: .maskCommand)
+        c.expect(leftCommand.map { kind($0.fit) }, "warning", "left ⌘ is taken, with a warning")
+        if case .warning(let why)? = leftCommand?.fit {
+            c.expect(why.contains("every ⌘ shortcut would open the mic"), true, "which says what it costs")
+        }
+        c.expect(Hotkey.recorded(keyCode: 56, flags: .maskShift).map { kind($0.fit) }, "warning",
+                 "left Shift is warned about too")
+        c.expect(["fn", "right-command", "right-shift", "left-option"].compactMap(Hotkey.named).map { kind($0.fit) },
+                 ["fine", "fine", "fine", "fine"], "Fn, right ⌘, right Shift and left Option are fine")
+
+        let f13 = Hotkey.recorded(keyCode: 105, flags: .maskCommand)
+        c.expect(f13?.name, "f13", "F13 remapped to a modifier is recorded by its name")
+        c.expect(f13?.label, "F13", "and written as on the key")
+        c.expect(Hotkey.recorded(keyCode: 80, flags: .maskControl)?.label, "F19", "F19 too")
+        c.expect(Hotkey.recorded(keyCode: 179, flags: .maskSecondaryFn)?.label, "the key you chose",
+                 "a key with no name is \u{201C}the key you chose\u{201D}, never \u{201C}Key 179\u{201D}")
+        c.expect([Hotkey.default.label, Hotkey.named("right-option")?.label], ["Fn", "Right Option"],
+                 "named keys keep their names")
+
+        let monitor = HotkeyMonitor()
+        monitor.onCapture = { _ in }
+        c.expect(monitor.isCapturing, true, "Record a Key arms the capture")
+        monitor.cancelCapture()
+        c.expect(monitor.isCapturing, false, "and cancelling disarms it, so the next ⌘ is not taken as the key")
     }
 }

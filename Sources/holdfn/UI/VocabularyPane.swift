@@ -11,8 +11,12 @@ import SwiftUI
 struct VocabularyPane: View {
     @State private var text = ""
     @State private var loaded = false
-    @State private var saved = true
+    /// The file as last read or written. Unsaved is a difference from it, not
+    /// an edit event — `onChange` fired for the load itself.
+    @State private var savedText = ""
     @State private var failure: String?
+
+    private var saved: Bool { text == savedText }
 
     private var url: URL { VocabularyCorrector.resolvedURL }
 
@@ -51,7 +55,6 @@ struct VocabularyPane: View {
                 .padding(6)
                 .background(Studio.surface, in: RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Studio.controlBorder, lineWidth: 1))
-                .onChange(of: text) { saved = false }
 
             HStack(spacing: Studio.Space.s) {
                 Button("Save") { save() }
@@ -86,8 +89,8 @@ struct VocabularyPane: View {
     private func load() {
         guard !loaded else { return }
         text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        savedText = text
         loaded = true
-        saved = true
     }
 
     private func save() {
@@ -95,7 +98,7 @@ struct VocabularyPane: View {
             try FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data(text.utf8).write(to: url, options: .atomic)
-            saved = true
+            savedText = text
             failure = nil
         } catch {
             failure = "\(error.localizedDescription)"

@@ -59,6 +59,9 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         // A regular app while the window is open, as the hub does: an
         // accessory app's window does not come forward or take the keyboard.
         NSApp.setActivationPolicy(.regular)
+        // ⌘W, ⌘A, ⌘Z and ⌘V, the hub's menu: without a main menu none of
+        // them reached the first-sentence editor.
+        HubWindowController.shared.installMainMenu()
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
     }
