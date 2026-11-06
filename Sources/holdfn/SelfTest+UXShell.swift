@@ -931,6 +931,8 @@ extension SelfTest {
                  "🌐's own keyDown while Fn is held is no chord")
         c.expect(run(ready: true, [(57, .maskAlphaShift)]).first??.refusal?.hasPrefix("Caps Lock"), true,
                  "Caps Lock is answered at once, and refused")
+        c.expect(run(ready: true, [(57, []), (54, cmd), (54, [])]), [nil, nil, .key(rightCommand)],
+                 "Caps Lock let go (VoiceOver's key after VO-Space) answers nothing; the next key is taken")
         c.expect(M.held([.maskAlphaShift, cmd]), [cmd], "Caps Lock on is not a key held")
         c.expect(M.Captured.chord.refusal, Hotkey.chordRefusal, "a chord says why it was not taken")
         c.expect(M.Captured.key(rightCommand).refusal, nil, "a key that can work is taken")

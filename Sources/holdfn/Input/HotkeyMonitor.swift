@@ -426,6 +426,10 @@ extension HotkeyMonitor {
             return nil
         }
         if keyCode == capsLockKeyCode {
+            // Only Caps Lock switching on is a press of it. VoiceOver can
+            // use Caps Lock as its own modifier, and letting go of it after
+            // VO-Space pressed Record a Key must not answer for the user.
+            guard flags.contains(.maskAlphaShift) else { return nil }
             guard c.candidate == nil else {
                 c.chord = true
                 return nil
