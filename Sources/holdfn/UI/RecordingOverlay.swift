@@ -57,6 +57,11 @@ final class RecordingOverlay {
     /// What the pill shows, or last showed.
     var state: State { model.state }
 
+    /// A take's microphone is open, pill or no pill — set by `TakeSession`.
+    /// A last word waits until it closes: VoiceOver reading it out, or the
+    /// person reading it aloud, would land in the take.
+    var micOpen: () -> Bool = { false }
+
     func show(_ state: State) {
         appearing?.cancel()
         leaving?.cancel()
@@ -138,12 +143,13 @@ final class RecordingOverlay {
     }
 
     /// A last word — a notice, or an earlier take's outcome — now, or, while
-    /// the pill holds a take that is still going, as soon as that take is
-    /// done: never over it, and never lost. `make` runs when it is shown, so
+    /// the pill holds a take that is still going or a take's mic is open,
+    /// as soon as that take is done: never over it, never into the mic, and
+    /// never lost. `make` runs when it is shown, so
     /// it can say what is true then; nil shows nothing. With the pill
     /// switched off it is shown all the same, briefly.
     func showWhenFree(_ make: @escaping @MainActor () -> State?) {
-        if let window, window.isVisible, model.shown, model.state.isTake {
+        if micOpen() || (window?.isVisible == true && model.shown && model.state.isTake) {
             waiting.append(make)
             return
         }
@@ -158,6 +164,7 @@ final class RecordingOverlay {
     /// The pill is free: the oldest waiting word that still has something to
     /// say. The rest follow as each one goes.
     private func showWaiting() {
+        guard !micOpen() else { return }
         while !waiting.isEmpty {
             if let state = waiting.removeFirst()() {
                 say(state)
@@ -378,21 +385,31 @@ extension RecordingOverlay.State {
         }
     }
 
-    /// For VoiceOver: the state, not the live words. While the mic is open
-    /// only the state's name — reading out the stop phrase would be heard
-    /// by the microphone, and could end the take or land in the text.
-    var spoken: String? {
-        switch self {
-        case .recording: return "Listening"
-        case .handsFree: return "Hands-free"
-        default: break
-        }
+    /// The pill's accessibility label: the state, not the live words.
+    /// While the mic is open only the state's name — the stop phrase, read
+    /// out when VoiceOver comes to the pill, would be heard by the
+    /// microphone, and could end the take or land in the text.
+    func label() -> String? {
         let (main, helper) = lines(preview: "")
         guard let main else { return nil }
-        return ([main] + (helper.map { [$0] } ?? []))
+        return ([main] + (isListening ? [] : helper.map { [$0] } ?? []))
             .joined(separator: ". ")
             .replacingOccurrences(of: " · ", with: ". ")
             .replacingOccurrences(of: "⌘V", with: "Command V")
+    }
+
+    /// What VoiceOver announces as the pill changes: nothing while the mic
+    /// is open. Capture is already running and has no echo cancellation, so
+    /// "Listening" spoken 120 ms in talked over the first words and landed
+    /// in the take. What happened is said once the mic has closed.
+    var spoken: String? { isListening ? nil : label() }
+
+    /// The mic is open: listening, held or locked hands-free.
+    var isListening: Bool {
+        switch self {
+        case .recording, .handsFree: return true
+        default: return false
+        }
     }
 
     /// How long a last word stays before the pill goes on its own; nil for
@@ -558,15 +575,10 @@ struct OverlayPill: View {
         .animation(reduceMotion ? nil : RecordingOverlay.spring, value: model.state)
         .animation(reduceMotion ? nil : RecordingOverlay.spring, value: model.previewTextWidth)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(model.state.spoken ?? "")
+        .accessibilityLabel(model.state.label() ?? "")
     }
 
-    private var isListening: Bool {
-        switch model.state {
-        case .recording, .handsFree: return true
-        default: return false
-        }
-    }
+    private var isListening: Bool { model.state.isListening }
 
     private var isHandsFree: Bool {
         if case .handsFree = model.state { return true }

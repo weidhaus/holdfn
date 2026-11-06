@@ -129,6 +129,7 @@ final class TakeSession {
             clipboard: options.useClipboard, overlay: fileAtLaunch.overlay)
         live = launchLive
         if options.pro { refreshVocabulary() }
+        overlay?.micOpen = { [capture] in capture.isRecording }
         // Off means no transcript on disk — including the one an earlier run
         // left, which Copy Last Transcript would otherwise still hand out.
         if !options.useRecall { try? TranscriptRecall.clear() }
@@ -791,6 +792,9 @@ final class TakeSession {
             // Words heard, but none left to type — only the stop phrase, or
             // only fillers: Try It must not say "Typed".
             post(text.isEmpty ? .failed : .typed)
+            // A failure or a copy is read out by its pill; a typed take has
+            // none. The mic is closed: no newer take has begun.
+            if !text.isEmpty { RecordingOverlay.announce("Typed") }
         }
     }
 
