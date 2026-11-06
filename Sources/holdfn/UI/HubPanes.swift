@@ -364,6 +364,10 @@ struct ModelPane: View {
     @State private var served: [String] = []
     @State private var omlxTrouble: String?
     @State private var omlxLoaded = false
+    /// Something answered at the address, even if only to refuse: its
+    /// dashboard is worth opening, and with a missing key it is the way out.
+    @State private var omlxAnswered = false
+    @State private var omlxNeedsKey = false
     @State private var typedHost = Config.omlxHost()?.absoluteString ?? ""
     @State private var typedKey = ""
     @State private var keySource = OMLXKey.source
@@ -505,7 +509,7 @@ struct ModelPane: View {
                 Button("Open oMLX Dashboard") {
                     NSWorkspace.shared.open(OMLX.host.appending(path: "/admin"))
                 }
-                .disabled(served.isEmpty && omlxTrouble != nil)
+                .disabled(!omlxAnswered)
                 Spacer(minLength: 0)
             }
         }
@@ -575,7 +579,7 @@ struct ModelPane: View {
     /// this row never appears.
     @ViewBuilder
     private var keyRow: some View {
-        if keySource != .omlxSettings || !typedKey.isEmpty {
+        if keySource != .omlxSettings || !typedKey.isEmpty || omlxNeedsKey {
             HStack(spacing: Studio.Space.s) {
                 SecureField("oMLX API key", text: $typedKey)
                     .textFieldStyle(.roundedBorder)
@@ -679,9 +683,18 @@ struct ModelPane: View {
         do {
             served = try await OMLX.speechModels()
             omlxTrouble = nil
+            omlxAnswered = true
+            omlxNeedsKey = false
         } catch {
             served = []
-            omlxTrouble = error.localizedDescription
+            let trouble = error as? OMLX.Trouble
+            omlxAnswered = trouble != .unreachable
+            omlxNeedsKey = trouble == .needsKey
+            // Said here, beside the field, rather than the error's own
+            // wording, which points at this very pane from elsewhere.
+            omlxTrouble = omlxNeedsKey
+                ? "oMLX wants an API key. Paste the one from its dashboard below, or switch off its key check there."
+                : error.localizedDescription
         }
         omlxLoaded = true
     }

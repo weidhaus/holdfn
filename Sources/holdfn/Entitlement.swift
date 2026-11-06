@@ -316,6 +316,43 @@ extension Entitlement {
     }
 }
 
+// MARK: - The trial's end
+
+/// The trial's end, said before it comes and after it has. Until now it ended
+/// silently: the next launch simply had no Pro, and the pane said "Free".
+enum TrialReminder {
+    /// The menu starts counting down with this many days left.
+    static let warnDays = 3
+    /// And says it ended for this long afterwards, then lets it go.
+    static let endedFor: TimeInterval = 7 * 86_400
+
+    static func end(started: Date, trialDays: Int = Trial.days) -> Date {
+        started.addingTimeInterval(Double(trialDays) * 86_400)
+    }
+
+    /// When the trial ended, if what this Mac has now is the free tier
+    /// because of it. A licence that stopped granting Pro is its own story.
+    static func ended(_ entitlement: Entitlement, trialStarted: Date?, hasLicence: Bool) -> Date? {
+        guard entitlement == .free, !hasLicence, let trialStarted else { return nil }
+        return end(started: trialStarted)
+    }
+
+    /// The menu's row: in the last `warnDays`, and for `endedFor` after.
+    static func menuRow(
+        _ entitlement: Entitlement, trialStarted: Date?, hasLicence: Bool, now: Date
+    ) -> (title: String, detail: String)? {
+        if case .trial(let left) = entitlement, left <= warnDays, let trialStarted {
+            return (left == 1 ? "Pro trial: 1 day left" : "Pro trial: \(left) days left",
+                    "Ends \(LicenceMessage.day(end(started: trialStarted))). Dictation keeps working after it.")
+        }
+        guard let ended = ended(entitlement, trialStarted: trialStarted, hasLicence: hasLicence),
+            now < ended.addingTimeInterval(endedFor)
+        else { return nil }
+        return ("Pro trial ended on \(LicenceMessage.day(ended))",
+                "Dictation still works. Buy Pro to turn hands-free, vocabulary and the rest back on.")
+    }
+}
+
 // MARK: - What to tell the user
 
 /// Every sentence the licence gate can put in front of somebody.

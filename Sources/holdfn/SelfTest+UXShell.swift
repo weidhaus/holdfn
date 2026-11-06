@@ -15,6 +15,8 @@ extension SelfTest {
         appWording(c)
         try stopPhraseSetting(c)
         hotkeyFit(c)
+        trialReminder(c)
+        privacyLine(c)
     }
 
     /// Health's alert policy, on a clock the steps move by hand.
@@ -304,5 +306,45 @@ extension SelfTest {
         c.expect(monitor.isCapturing, true, "Record a Key arms the capture")
         monitor.cancelCapture()
         c.expect(monitor.isCapturing, false, "and cancelling disarms it, so the next ⌘ is not taken as the key")
+    }
+
+    /// The trial's end is said in the menu, in its last three days and for a
+    /// week after; the Licence pane says when it ended.
+    private func trialReminder(_ c: Checks) {
+        print("\nTrialReminder")
+        let start = Date(timeIntervalSince1970: 1_793_900_000)
+        let end = start.addingTimeInterval(30 * 86_400)
+        func row(_ daysIn: Double, licence: Bool = false) -> String? {
+            let now = start.addingTimeInterval(daysIn * 86_400)
+            let entitlement = Entitlement.resolve(record: nil, trialStarted: start, now: now)
+            return TrialReminder.menuRow(entitlement, trialStarted: start, hasLicence: licence, now: now)?.title
+        }
+        c.expect(row(1), nil, "nothing early in the trial")
+        c.expect(row(26.5), nil, "nor with four days left")
+        c.expect(row(27.5), "Pro trial: 3 days left", "three days left: the menu says so")
+        c.expect(row(29.5), "Pro trial: 1 day left", "and counts down to the last")
+        c.expect(row(30.5), "Pro trial ended on \(LicenceMessage.day(end))", "then names the day it ended")
+        c.expect(row(36.9), "Pro trial ended on \(LicenceMessage.day(end))", "for a week")
+        c.expect(row(37.5), nil, "and then lets it go")
+        c.expect(row(30.5, licence: true), nil, "a licence that stopped working is not a trial that ended")
+        c.expect(TrialReminder.ended(.free, trialStarted: start, hasLicence: false), end,
+                 "the pane's headline date is the trial's thirtieth day")
+        c.expect(TrialReminder.ended(.free, trialStarted: nil, hasLicence: false), nil,
+                 "no trial record, no \u{201C}trial ended\u{201D}")
+        c.expect(TrialReminder.ended(.trial(daysLeft: 3), trialStarted: start, hasLicence: false), nil,
+                 "and not while it runs")
+    }
+
+    /// "Dictation and audio stay on this Mac" only when they do.
+    private func privacyLine(_ c: Checks) {
+        print("\nPrivacyLine")
+        c.expect(PrivacyLine.text(omlxHost: nil), "Dictation and audio stay on this Mac", "no oMLX host: on this Mac")
+        c.expect(PrivacyLine.text(omlxHost: OMLX.address("127.0.0.1:8000")), "Dictation and audio stay on this Mac",
+                 "loopback: on this Mac")
+        c.expect(PrivacyLine.text(omlxHost: OMLX.address("localhost:9000")), "Dictation and audio stay on this Mac",
+                 "localhost too")
+        let remote = PrivacyLine.text(omlxHost: OMLX.address("mac-studio.local:8000"))
+        c.expect(remote.hasPrefix("Dictation and audio stay"), false, "another machine: the promise is not made")
+        c.expect(remote.contains("mac-studio.local"), true, "and the footer names where the audio goes")
     }
 }

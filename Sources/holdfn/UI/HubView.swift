@@ -134,7 +134,7 @@ struct HubView: View {
         HStack {
             // Not "nothing leaves this Mac": licences, updates and model
             // downloads use the network, and About says exactly when.
-            Text("Dictation and audio stay on this Mac")
+            Text(PrivacyLine.text(omlxHost: Config.omlxHost()))
                 .font(.system(size: 12))
                 .foregroundStyle(Studio.textSecondary)
             Spacer()
@@ -142,6 +142,17 @@ struct HubView: View {
                 .keyboardShortcut(recordingKey ? nil : .cancelAction)
         }
         .padding(Studio.Space.l)
+    }
+}
+
+/// The footer's promise, kept only where it is true: an oMLX server on
+/// another machine is sent the audio of every take its models transcribe.
+enum PrivacyLine {
+    static func text(omlxHost: URL?) -> String {
+        guard let host = omlxHost?.host(), !OMLX.isLoopback(host) else {
+            return "Dictation and audio stay on this Mac"
+        }
+        return "Audio stays on this Mac, except with oMLX models, which send it to \(host)"
     }
 }
 

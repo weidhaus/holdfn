@@ -99,8 +99,13 @@ struct LicencePane: View {
         case .pro: return "Pro"
         case .lapsed: return "Pro — update year ended"
         case .trial(let days): return days == 1 ? "Trial — 1 day left" : "Trial — \(days) days left"
-        case .free: return "Free"
+        case .free:
+            return trialEnded.map { "Trial ended on \(LicenceMessage.day($0))" } ?? "Free"
         }
+    }
+
+    private var trialEnded: Date? {
+        TrialReminder.ended(entitlement, trialStarted: Trial.started(), hasLicence: record != nil)
     }
 
     private var detail: String {
@@ -117,7 +122,9 @@ struct LicencePane: View {
         case .trial:
             return "Every Pro feature, with nothing to sign up for. When it ends, dictation keeps working and the features below switch off."
         case .free:
-            return "Dictation works without Pro. Pro adds the features below."
+            return trialEnded == nil
+                ? "Dictation works without Pro. Pro adds the features below."
+                : "Dictation keeps working. Buy Pro to turn the features below back on."
         }
     }
 

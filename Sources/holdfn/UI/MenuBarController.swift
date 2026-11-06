@@ -43,6 +43,8 @@ final class MenuBarController: NSObject {
     private let modelLabel = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let restartItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let updateItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    /// The trial's last days, and its end (`TrialReminder`).
+    private let trialItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     /// Names the hands-free combination. Not a control — the place it is set
     /// is the window — but the shortcut is unguessable without being told,
     /// which is how this feature shipped for months with nobody using it.
@@ -113,6 +115,12 @@ final class MenuBarController: NSObject {
         restartItem.target = self
         restartItem.isHidden = true
         menu.addItem(restartItem)
+
+        trialItem.action = #selector(trialClicked)
+        trialItem.target = self
+        trialItem.image = NSImage(systemSymbolName: "clock", accessibilityDescription: nil)
+        trialItem.isHidden = true
+        menu.addItem(trialItem)
 
         updateItem.action = #selector(checkForUpdatesClicked)
         updateItem.target = self
@@ -531,6 +539,10 @@ final class MenuBarController: NSObject {
         openHub(.model)
     }
 
+    @objc private func trialClicked() {
+        openHub(.licence)
+    }
+
     @objc private func restartClicked() {
         if !Relaunch.restart() { flash(Relaunch.restartFailed, for: 30) }
     }
@@ -609,10 +621,20 @@ final class MenuBarController: NSObject {
         refreshProblems()
         refreshModelLabel()
         refreshGlyph()
+        refreshTrialItem()
         restartItem.isHidden = !(Relaunch.proChanged && LicenceStore.allowsPro)
         if !restartItem.isHidden {
             restartItem.title = Relaunch.canRestart ? "Restart HoldFn to Turn On Pro" : "Quit HoldFn to Turn On Pro"
         }
+    }
+
+    private func refreshTrialItem() {
+        let row = TrialReminder.menuRow(
+            LicenceStore.entitlement(), trialStarted: Trial.started(),
+            hasLicence: LicenceStore.record() != nil, now: Date())
+        trialItem.isHidden = row == nil
+        trialItem.title = row?.title ?? ""
+        trialItem.subtitle = row?.detail
     }
 
     /// Put `text` on the state line until `seconds` have passed. Reopening the

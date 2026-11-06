@@ -259,7 +259,7 @@ extension OMLX.Trouble: LocalizedError {
         case .untrusted:
             return "\(OMLX.host.host() ?? OMLX.host.absoluteString) answered, but holdfn could not open a verified HTTPS connection to it — either that server does not speak HTTPS, or its certificate could not be verified. holdfn does not send a recording to a server it cannot identify. Give that server a certificate this Mac trusts, or type the address with an explicit http:// to send the recording in the clear on purpose."
         case .needsKey:
-            return "oMLX needs an API key — paste one in holdfn's Models settings, or turn off the key check in its dashboard"
+            return "oMLX needs an API key — add it in HoldFn's Model settings under Custom models, or switch off the key check in the oMLX dashboard"
         case .noStatus:
             return "this oMLX is too old to say which of its models transcribe speech — update it"
         case .missing(let model):
