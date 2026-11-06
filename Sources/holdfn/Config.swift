@@ -13,7 +13,7 @@ import Foundation
 ///       "stop_phrase": "over and out",
 ///       "keep_fillers": false,
 ///       "log_transcripts": false,
-///       "clipboard": true,
+///       "clipboard": false,
 ///       "transcript_recall": true,
 ///       "omlx_host": "http://127.0.0.1:8000"
 ///     }

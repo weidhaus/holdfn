@@ -69,7 +69,7 @@ struct Run: ParsableCommand {
     @Flag(name: .long, help: "Keep the mic open the whole session — snappiest, but the macOS recording indicator stays lit while holdfn runs.")
     var micAlwaysOn: Bool = false
 
-    @Flag(name: .long, help: "Don't copy transcripts to the clipboard.")
+    @Flag(name: .long, help: "Don't leave transcripts on the clipboard, even when the settings file asks for it. A take that could not be typed is still copied.")
     var noClipboard: Bool = false
 
     @Flag(name: .long, help: "Don't keep the last transcript on disk for `holdfn last`.")
@@ -415,7 +415,9 @@ struct Run: ParsableCommand {
         // has to force it true rather than leave it at its default.
         let keepFillers = !pro || self.keepFillers || (Config.bool("keep_fillers") ?? false)
         let logTranscripts = self.logTranscripts || (Config.bool("log_transcripts") ?? false)
-        let useClipboard = !noClipboard && (Config.bool("clipboard") ?? true)
+        // Off unless asked for: a take that could not be typed is copied
+        // whatever this says, so ⌘V still works.
+        let useClipboard = !noClipboard && (Config.bool("clipboard") ?? false)
         let useRecall = !noRecall && (Config.bool("transcript_recall") ?? true)
         // "" in the file is the hub's switch turned off (`Config.stopPhrase`).
         let phraseText = stopPhrase ?? Config.stopPhrase() ?? ""
@@ -690,7 +692,7 @@ struct ConfigCommand: ParsableCommand {
         row("stop_phrase", Config.string("stop_phrase") ?? "over and out", Config.string("stop_phrase") != nil)
         row("keep_fillers", "\(Config.bool("keep_fillers") ?? false)", Config.bool("keep_fillers") != nil)
         row("log_transcripts", "\(Config.bool("log_transcripts") ?? false)", Config.bool("log_transcripts") != nil)
-        row("clipboard", "\(Config.bool("clipboard") ?? true)", Config.bool("clipboard") != nil)
+        row("clipboard", "\(Config.bool("clipboard") ?? false)", Config.bool("clipboard") != nil)
         row("transcript_recall", "\(Config.bool("transcript_recall") ?? true)", Config.bool("transcript_recall") != nil)
         row("alerts_ntfy_url", Config.alertsNtfyURL()?.absoluteString ?? "Mac only", Config.alertsNtfyURL() != nil)
         row("alerts_ntfy_token", Config.alertsNtfyToken() == nil ? "none" : "set", Config.alertsNtfyToken() != nil)
