@@ -23,6 +23,7 @@ extension SelfTest {
         onboardingCopy(c)
         reviewFixes(c)
         try roundThree(c)
+        roundFour(c)
     }
 
     /// Health's alert policy, on a clock the steps move by hand.
@@ -872,5 +873,22 @@ extension SelfTest {
         c.expect(Updater.instancesRespond(
                     to: NSSelectorFromString("updater:shouldPostponeRelaunchForUpdate:untilInvokingBlock:")), true,
                  "Sparkle asks Updater before it relaunches")
+    }
+}
+
+// MARK: - Round 4: accessibility and keyboard
+
+extension SelfTest {
+    func roundFour(_ c: Checks) {
+        print("\nUX · shell, round 4")
+        onboardingArrival(c)
+    }
+
+    /// A screen the welcome window moves to on its own is said out loud.
+    private func onboardingArrival(_ c: Checks) {
+        print("\nOnboardingView.arrival")
+        c.expect(OnboardingView.arrival("Accessibility is on.", step: 4, of: 7, title: "Let HoldFn notice Fn"),
+                 "Accessibility is on. Step 4 of 7: Let HoldFn notice Fn",
+                 "a permission granted elsewhere moves the welcome window on, out loud")
     }
 }

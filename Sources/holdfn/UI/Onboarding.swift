@@ -116,6 +116,9 @@ struct OnboardingView: View {
     /// Where the take in Try It is (`TakeStage`), live.
     @State private var stage: TakeStage?
     @FocusState private var tryFocused: Bool
+    /// VoiceOver's cursor, put on each screen's title as it arrives: the
+    /// button it was on may be gone with the screen.
+    @AccessibilityFocusState private var titleFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -183,6 +186,8 @@ struct OnboardingView: View {
             stage = (note.userInfo?["stage"] as? String).flatMap(TakeStage.init(rawValue:))
         }
         .onChange(of: step) { old, new in
+            titleFocused = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { titleFocused = true }
             if old == .micCheck { stopMicCheck() }
             if new == .micCheck { startMicCheck() }
             if new == .tryIt {
@@ -208,35 +213,35 @@ struct OnboardingView: View {
         case .welcome:
             screen(
                 hero: AnyView(Image(nsImage: BrandMark.iconImage(points: 96))),
-                title: "Hold \(keyName). Talk. Let go.",
+                title: title(.welcome),
                 text: "Your words appear wherever you are typing. Your speech is transcribed on this Mac.")
         case .microphone:
             screen(
-                symbol: "mic.fill", title: "Let HoldFn hear you",
+                symbol: "mic.fill", title: title(.microphone),
                 text: "It transcribes only while you hold \(keyName). Between takes, nothing it hears is kept.")
         case .accessibility:
             screen(
-                symbol: "character.cursor.ibeam", title: "Let HoldFn type for you",
+                symbol: "character.cursor.ibeam", title: title(.accessibility),
                 text: "Accessibility lets it put your words where your cursor is, in any app. Turn on HoldFn in the list that opens.")
         case .inputMonitoring:
             screen(
-                symbol: "keyboard.fill", title: "Let HoldFn notice \(keyName)",
+                symbol: "keyboard.fill", title: title(.inputMonitoring),
                 text: "Input Monitoring tells it when you press and let go. It reads that one key and nothing you type.")
         case .globeKey:
             screen(
-                symbol: "globe", title: "Give Fn to HoldFn",
+                symbol: "globe", title: title(.globeKey),
                 text: "Set “Press 🌐 key to” to Do Nothing, so holding Fn does not also open emoji or switch keyboards.") {
                 keyChooser
             }
         case .micCheck:
             screen(
-                symbol: "waveform", title: "Say something",
+                symbol: "waveform", title: title(.micCheck),
                 text: micName.map { "Listening on \($0). The bar should move as you talk." }
                     ?? "Could not open the microphone. Pick another one from the HoldFn menu bar icon.") {
                 meter
             }
         case .tryIt:
-            screen(symbol: "text.bubble.fill", title: "Your first sentence", text: tryItText) {
+            screen(symbol: "text.bubble.fill", title: title(.tryIt), text: tryItText) {
                 VStack(spacing: Studio.Space.s) {
                     if let modelFailure {
                         modelTrouble(modelFailure)
@@ -244,6 +249,7 @@ struct OnboardingView: View {
                         TextEditor(text: $tried)
                             .font(.system(size: 15))
                             .focused($tryFocused)
+                            .accessibilityLabel("Your first sentence")
                             .scrollContentBackground(.hidden)
                             .padding(Studio.Space.m)
                             .frame(height: 72)
@@ -256,10 +262,23 @@ struct OnboardingView: View {
             }
         case .done:
             screen(
-                symbol: "menubar.arrow.up.rectangle", title: "HoldFn is in your menu bar",
+                symbol: "menubar.arrow.up.rectangle", title: title(.done),
                 text: "Its icon, at the top right of your screen, has your last transcript, the microphone and the settings.") {
                 handsFreeTip
             }
+        }
+    }
+
+    private func title(_ step: Step) -> String {
+        switch step {
+        case .welcome: return "Hold \(keyName). Talk. Let go."
+        case .microphone: return "Let HoldFn hear you"
+        case .accessibility: return "Let HoldFn type for you"
+        case .inputMonitoring: return "Let HoldFn notice \(keyName)"
+        case .globeKey: return "Give Fn to HoldFn"
+        case .micCheck: return "Say something"
+        case .tryIt: return "Your first sentence"
+        case .done: return "HoldFn is in your menu bar"
         }
     }
 
@@ -317,8 +336,14 @@ struct OnboardingView: View {
                     HStack(spacing: Studio.Space.xs) {
                         Text(usesFn ? "No Fn key on your keyboard?" : "Dictating with \(keyName).")
                             .foregroundStyle(Studio.textSecondary)
-                        Button("Use a Different Key…", action: recordKey)
-                            .buttonStyle(.link)
+                        // Plain, not .link: a link button is out of Full
+                        // Keyboard Access's reach, and this is the only way
+                        // off Fn here. Drawn as the link it was.
+                        Button(action: recordKey) {
+                            Text("Use a Different Key…").underline()
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Studio.accentInk)
                     }
                 }
                 if let problem = keyProblem ?? keyWarning {
@@ -385,6 +410,8 @@ struct OnboardingView: View {
                 .foregroundStyle(Studio.textPrimary)
                 .multilineTextAlignment(.center)
                 .padding(.top, Studio.Space.s)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityFocused($titleFocused)
             Text(text)
                 .font(.system(size: 14))
                 .foregroundStyle(Studio.textSecondary)
@@ -499,9 +526,22 @@ struct OnboardingView: View {
         }
     }
 
-    private func advance() {
+    /// `said`: the move happened on its own — a permission granted in
+    /// System Settings, a key recorded — and VoiceOver hears where it went,
+    /// wherever its cursor is.
+    private func advance(said: String? = nil) {
         if index + 1 >= steps.count { return finish() }
-        withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .easeInOut(duration: 0.35)) { index += 1 }
+        let next = index + 1
+        withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .easeInOut(duration: 0.35)) { index = next }
+        if let said {
+            AccessibilityNotification.Announcement(
+                Self.arrival(said, step: next + 1, of: steps.count, title: title(steps[next]))).post()
+        }
+    }
+
+    /// "Accessibility is on. Step 4 of 7: Let HoldFn notice Fn". Pure.
+    nonisolated static func arrival(_ said: String, step: Int, of count: Int, title: String) -> String {
+        "\(said) Step \(step) of \(count): \(title)"
     }
 
     private func primary() {
@@ -554,7 +594,18 @@ struct OnboardingView: View {
         case .globeKey: done = Self.fnClean
         default: done = false
         }
-        if done { advance() }
+        if done { advance(said: granted(step)) }
+    }
+
+    /// What a step that moves on by itself has just seen.
+    private func granted(_ step: Step) -> String {
+        switch step {
+        case .microphone: return "Microphone allowed."
+        case .accessibility: return "Accessibility is on."
+        case .inputMonitoring: return "Input Monitoring is on."
+        case .globeKey: return "Fn is set."
+        default: return ""
+        }
     }
 
     private func startMicCheck() {

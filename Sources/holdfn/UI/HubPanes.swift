@@ -291,6 +291,9 @@ struct DictationPane: View {
                 .frame(maxWidth: 220)
                 .disabled(!phraseOn)
                 .onSubmit(savePhrase)
+                // Named as the notes around it name it; the placeholder was all it had.
+                .accessibilityLabel("Stop phrase")
+                .accessibilityInputLabels(["Stop phrase", "Phrase"])
             Button("Save", action: savePhrase)
                 .disabled(!phraseOn || phrase.trimmingCharacters(in: .whitespaces) == (Config.stopPhrase() ?? ""))
         }
@@ -554,13 +557,16 @@ struct ModelPane: View {
                 EmptyView()
             case .failed:
                 Button("Try Again") { choose(model) }
+                    .modelAction("Try Again", model.displayName)
             case .idle:
                 // Named for what it actually does. A multi-gigabyte download
                 // should never start behind a button labelled "Use".
                 Button(downloaded ? "Use" : "Download & Use") { choose(model) }
+                    .modelAction(downloaded ? "Use" : "Download & Use", model.displayName)
                 if downloaded {
                     Button("Remove") { remove(model) }
                         .help("Deletes the weights from this Mac. Choosing it again downloads it again.")
+                        .modelAction("Remove", model.displayName)
                 }
             }
         }
@@ -633,6 +639,7 @@ struct ModelPane: View {
                             id: id, displayName: name, engine: .omlx, whisperKitID: nil,
                             sizeMB: 0, languages: ["multi"], recommended: false))
                 }
+                .modelAction(state(of: id) == .failed ? "Try Again" : "Use", name)
             }
         }
         .padding(.vertical, Studio.Space.xs)
@@ -645,6 +652,8 @@ struct ModelPane: View {
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 240)
                     .onSubmit(saveHost)
+                    .accessibilityLabel("oMLX server address")
+                    .accessibilityInputLabels(["oMLX server", "Server address", "Address"])
                 Button("Connect", action: saveHost)
                     .disabled(typedHost == (Config.omlxHost()?.absoluteString ?? ""))
                 if Config.omlxHost() != nil {
@@ -685,6 +694,7 @@ struct ModelPane: View {
                 SecureField("oMLX API key", text: $typedKey)
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 240)
+                    .accessibilityLabel("oMLX API key")
                 Button("Save") {
                     OMLXKey.store(typedKey)
                     keySource = OMLXKey.source
@@ -799,6 +809,16 @@ struct ModelPane: View {
                 : error.localizedDescription
         }
         omlxLoaded = true
+    }
+}
+
+private extension View {
+    /// Five rows each with a "Download & Use" were five buttons VoiceOver
+    /// and Voice Control could not tell apart: each is named for its model.
+    func modelAction(_ action: String, _ model: String) -> some View {
+        accessibilityLabel("\(action) \(model)")
+            // "&" is no word to say: "Download Parakeet v3" does too.
+            .accessibilityInputLabels(["\(action) \(model)"] + (action.contains("&") ? ["Download \(model)"] : []))
     }
 }
 

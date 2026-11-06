@@ -71,8 +71,10 @@ struct LicencePane: View {
     private var status: some View {
         HubSection(title: "Status") {
             HStack(spacing: Studio.Space.s) {
+                // The headline beside it says it: VoiceOver read "circle".
                 Image(systemName: symbol)
                     .foregroundStyle(entitlement.allowsPro ? Studio.accentInk : Studio.textSecondary)
+                    .accessibilityHidden(true)
                 Text(headline)
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(Studio.textPrimary)
@@ -146,10 +148,16 @@ struct LicencePane: View {
                 + "Activating it tells Polar that this Mac is one of yours."
         ) {
             if let clipboardKey, typed.isEmpty { clipboardOffer(clipboardKey) }
-            TextField("HOLDFN-XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX", text: $typed)
+            // The placeholder shows the key's shape; read out, it was
+            // "HOLDFN X X X X X X X X…", and the field had no name at all.
+            TextField(
+                "Licence key", text: $typed,
+                prompt: Text(verbatim: "HOLDFN-XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX")
+                    .accessibilityLabel("Starts with HOLDFN, from your confirmation email"))
                 .textFieldStyle(.roundedBorder)
                 .font(.system(size: 12).monospaced())
                 .disabled(busy)
+                .accessibilityLabel("Licence key")
 
             // Always visible, never behind the toggle below. This is the one
             // field in the request that is personal data, and a disclosure a
@@ -163,12 +171,31 @@ struct LicencePane: View {
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12))
                     .disabled(busy)
+                    .accessibilityLabel("This Mac")
             }
             hubNote(
                 "Sent to Polar so you can recognise this Mac in your customer portal, and "
                     + "deactivate it there. Change it to anything you like.")
 
-            DisclosureGroup(isExpanded: $showingDisclosure) {
+            // A button rather than a DisclosureGroup, whose triangle Full
+            // Keyboard Access could not reach.
+            Button {
+                showingDisclosure.toggle()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .rotationEffect(.degrees(showingDisclosure ? 90 : 0))
+                        .accessibilityHidden(true)
+                    Text("What gets sent to Polar")
+                        .font(.system(size: 12))
+                }
+                .foregroundStyle(Studio.textSecondary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(showingDisclosure ? "Expanded" : "Collapsed")
+            if showingDisclosure {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(disclosureRows, id: \.0) { field in
                         row(field.0, field.1)
@@ -183,10 +210,7 @@ struct LicencePane: View {
                         .padding(.top, Studio.Space.xs)
                 }
                 .padding(.top, Studio.Space.xs)
-            } label: {
-                Text("What gets sent to Polar")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Studio.textSecondary)
+                .padding(.leading, 13)
             }
 
             HStack(spacing: Studio.Space.s) {
