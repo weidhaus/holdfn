@@ -827,11 +827,11 @@ final class TakeSession {
     /// with the key's modifier held. A key down with no take running gives
     /// up after `stuckKey`, so a stuck modifier cannot hold text back.
     private func keyReleased() async {
-        let since = ProcessInfo.processInfo.systemUptime
+        var wait = KeyWait(now: ProcessInfo.processInfo.systemUptime)
         while let flag = monitor?.hotkey.flag,
-            Self.holdsBack(
+            wait.holdsBack(
                 keyDown: CGEventSource.flagsState(.hidSystemState).contains(flag), recording: capture.isRecording,
-                waited: ProcessInfo.processInfo.systemUptime - since)
+                now: ProcessInfo.processInfo.systemUptime)
         {
             try? await Task.sleep(for: .milliseconds(50))
         }
@@ -839,9 +839,18 @@ final class TakeSession {
 
     nonisolated static let stuckKey: Double = 5
 
-    /// Pure, so `selftest` can drive it.
-    nonisolated static func holdsBack(keyDown: Bool, recording: Bool, waited: Double) -> Bool {
-        keyDown && (recording || waited < stuckKey)
+    /// One take's wait for the key to come up. The give-up clock runs only
+    /// while no take is recording: a newer take held for a minute and then
+    /// dropped as a key combination must not leave this one typing into
+    /// the middle of it. Pure, so `selftest` can drive it.
+    struct KeyWait {
+        private var since: Double
+        init(now: Double) { since = now }
+
+        mutating func holdsBack(keyDown: Bool, recording: Bool, now: Double) -> Bool {
+            if recording { since = now }
+            return keyDown && (recording || now - since < TakeSession.stuckKey)
+        }
     }
 
     /// Where a transcript went. Never "inserted": a posted key event has no

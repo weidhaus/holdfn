@@ -690,13 +690,24 @@ extension SelfTest {
         c.expect(landed, [1, 2, 3], "takes land in the order they were spoken, whichever finished first")
         c.expect(took < 0.38, true, "while their transcriptions ran side by side (\(String(format: "%.2f", took)) s, not 0.4)")
 
-        print("\nTakeSession.holdsBack")
-        let holds = TakeSession.holdsBack
-        c.expect(holds(true, true, 30), true, "the key held for a newer take: wait, however long")
-        c.expect(holds(false, true, 0), false, "a newer take gone hands-free, key up: land")
-        c.expect(holds(true, false, 1), true, "the key down after a key combination: wait")
-        c.expect(holds(true, false, TakeSession.stuckKey), false, "but not for good, in case the modifier is stuck")
-        c.expect(holds(false, false, 0), false, "nothing held: land at once")
+        print("\nTakeSession.KeyWait")
+        var wait = TakeSession.KeyWait(now: 0)
+        c.expect(wait.holdsBack(keyDown: true, recording: true, now: 30), true, "the key held for a newer take: wait, however long")
+        c.expect(wait.holdsBack(keyDown: false, recording: true, now: 31), false, "a newer take gone hands-free, key up: land")
+        wait = TakeSession.KeyWait(now: 0)
+        c.expect(wait.holdsBack(keyDown: true, recording: false, now: 1), true, "the key down after a key combination: wait")
+        c.expect(
+            wait.holdsBack(keyDown: true, recording: false, now: TakeSession.stuckKey), false,
+            "but not for good, in case the modifier is stuck")
+        c.expect(wait.holdsBack(keyDown: false, recording: false, now: 0), false, "nothing held: land at once")
+        wait = TakeSession.KeyWait(now: 0)
+        _ = wait.holdsBack(keyDown: true, recording: true, now: 60)
+        c.expect(
+            wait.holdsBack(keyDown: true, recording: false, now: 60.1), true,
+            "a newer take held a minute, then dropped as a key combination: still wait for the key")
+        c.expect(
+            wait.holdsBack(keyDown: true, recording: false, now: 60 + TakeSession.stuckKey), false,
+            "and give up only once it has been down that long with no take running")
     }
 
     private func graphemeChunks(_ c: Checks) {
