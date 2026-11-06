@@ -8,6 +8,11 @@ import Foundation
 /// every text field on macOS; some Electron apps and secure password fields
 /// can drop characters (platform constraint).
 enum TextInjector {
+    /// Key-downs HoldFn has posted so far, wrapping: its own share of the
+    /// session's count (`TakeSession.othersInputs`). Every post is made on
+    /// the main thread, from a take's landing.
+    nonisolated(unsafe) static var posted: UInt32 = 0
+
     /// Inject the given text at the current cursor location.
     /// Splits long strings into chunks because the underlying API has a
     /// per-event character limit (~20 chars).
@@ -199,6 +204,7 @@ enum TextInjector {
         down.flags = .maskCommand
         up.flags = .maskCommand
         down.post(tap: .cgSessionEventTap)
+        posted &+= 1
         up.post(tap: .cgSessionEventTap)
         return true
     }
@@ -243,6 +249,7 @@ enum TextInjector {
         up.flags = []
         down.keyboardSetUnicodeString(stringLength: length, unicodeString: &chunk)
         down.post(tap: .cgSessionEventTap)
+        posted &+= 1
         up.keyboardSetUnicodeString(stringLength: length, unicodeString: &chunk)
         up.post(tap: .cgSessionEventTap)
         return true

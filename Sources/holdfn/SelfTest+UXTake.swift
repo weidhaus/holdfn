@@ -962,6 +962,20 @@ extension SelfTest {
         c.expect(before(FocusTarget(pid: 300, window: nil, title: nil), 1_030, 7), nil, "nor where the window is not known")
         c.expect(before(nil, 1_030, 7), nil, "nor with no app in front")
         c.expect(TakeSession.typedBefore(nil, now: slack, at: 1_030, inputs: 7), nil, "and nothing before the first take")
+
+        print("\nTakeSession.othersInputs")
+        let typed = TakeSession.Typed(
+            target: slack, tail: "y.", at: 1_000, inputs: TakeSession.othersInputs(session: 5_000, own: 40))
+        func next(session: UInt32, own: UInt32) -> String? {
+            TakeSession.typedBefore(typed, now: slack, at: 1_030, inputs: TakeSession.othersInputs(session: session, own: own))
+        }
+        c.expect(next(session: 5_003, own: 43), "y.",
+                 "HoldFn's own typing since — three key-downs, in the session's count and its own — moves nothing")
+        c.expect(next(session: 5_004, own: 43), nil,
+                 "one more there is someone else's: Return said to Voice Control, Switch Control or the Accessibility Keyboard")
+        c.expect(next(session: 5_001, own: 40), nil, "and a click with no typing between")
+        c.expect(TakeSession.othersInputs(session: 2, own: 14), TakeSession.othersInputs(session: UInt32.max - 1, own: 10),
+                 "four of HoldFn's own across the counter's wrap still move nothing")
     }
 
     private func headsetConnecting(_ c: Checks) {

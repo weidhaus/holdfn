@@ -1085,8 +1085,11 @@ final class TakeSession {
             return obstacle.delivery(copied: copied)
         }
         let code = Self.writesCode(bundleID: now.flatMap { NSRunningApplication(processIdentifier: $0.pid) }?.bundleIdentifier)
+        // Read before this take's own typing, never after it: the session
+        // may count a posted key a moment late, HoldFn counts its own at once.
+        let inputs = Self.othersInputs()
         let before = code ? nil : FocusTarget.textBeforeCaret() ?? Self.typedBefore(
-            lastTyped, now: now, at: ProcessInfo.processInfo.systemUptime, inputs: Self.physicalInputs())
+            lastTyped, now: now, at: ProcessInfo.processInfo.systemUptime, inputs: inputs)
         let typing = code ? text : Self.spaced(text, after: before)
         if pastes {
             // The space is typed and only the words pasted: no copy of the
@@ -1097,11 +1100,11 @@ final class TakeSession {
                 logStamped("  pasting failed — " + (copied ? "the transcript is on the clipboard" : "copying it failed too"))
                 return .failed(copied: copied)
             }
-            remember(typing, in: now)
+            remember(typing, in: now, inputs: inputs)
             return .typed
         }
         let typed = TextInjector.inject(typing) && !SecureInput.isActive
-        if typed { remember(typing, in: now) }
+        if typed { remember(typing, in: now, inputs: inputs) }
         if typed, let now { offerPasteTip(pid: now.pid) }
         switch TranscriptRecall.clipboardUse(typed: typed, keepCopy: keepCopy) {
         case .none:
@@ -1119,7 +1122,8 @@ final class TakeSession {
     // MARK: - The space after a take Accessibility cannot see
 
     /// A typed take: where it went, its last two characters, and when — on
-    /// the uptime clock — with the keys and clicks counted by then.
+    /// the uptime clock — with the keys and clicks not HoldFn's counted
+    /// just before it was typed (`othersInputs`).
     struct Typed {
         let target: FocusTarget
         let tail: String
@@ -1144,24 +1148,33 @@ final class TakeSession {
         return last.tail
     }
 
-    private func remember(_ typing: String, in target: FocusTarget?) {
+    private func remember(_ typing: String, in target: FocusTarget?, inputs: UInt32) {
         lastTyped = target.map {
-            Typed(
-                target: $0, tail: String(typing.suffix(2)), at: ProcessInfo.processInfo.systemUptime,
-                inputs: Self.physicalInputs())
+            Typed(target: $0, tail: String(typing.suffix(2)), at: ProcessInfo.processInfo.systemUptime, inputs: inputs)
         }
     }
 
-    /// Keys pressed and clicks made on the hardware so far. HoldFn's own
-    /// typing is posted to the session, and the push-to-talk and latch keys
-    /// are modifiers: neither counts.
+    /// Keys pressed and clicks made so far by anyone but HoldFn: counted
+    /// in the session, where Voice Control, Switch Control and the
+    /// Accessibility Keyboard post theirs — "press return" said to Voice
+    /// Control never touches the hardware — less the key-downs HoldFn
+    /// posted typing. The push-to-talk and latch keys are modifiers, and
+    /// do not count.
     /// ponytail: a 🌐 set to do something posts a keyDown with each Fn
     /// take, and there no take is spaced this way — as before. A keyDown
     /// tap that skips the hotkey's keycodes if that is ever seen.
-    private static func physicalInputs() -> UInt32 {
-        [CGEventType.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown].reduce(0) {
-            $0 &+ CGEventSource.counterForEventType(.hidSystemState, eventType: $1)
+    private static func othersInputs() -> UInt32 {
+        let session = [CGEventType.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown].reduce(0) {
+            $0 &+ CGEventSource.counterForEventType(.combinedSessionState, eventType: $1)
         }
+        return othersInputs(session: session, own: TextInjector.posted)
+    }
+
+    /// The session's count less HoldFn's own, wrapping as both counters
+    /// do: what is left moves only for someone else's key or click. Pure,
+    /// so `selftest` can drive it.
+    nonisolated static func othersInputs(session: UInt32, own: UInt32) -> UInt32 {
+        session &- own
     }
 
     // MARK: - The paste tip
