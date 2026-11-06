@@ -557,7 +557,9 @@ final class TakeSession {
                     present(pill)
                 } else {
                     overlay?.hide()
-                    post(.typed)
+                    // Words heard, but none left to type — only the stop
+                    // phrase, or only fillers: Try It must not say "Typed".
+                    post(text.isEmpty ? .failed : .typed)
                 }
             } catch {
                 FileHandle.standardError.write(Data("transcription failed: \(error)\n".utf8))
