@@ -1020,7 +1020,8 @@ final class MenuBarController: NSObject {
 
     /// Start the take once `app` is in front, or after half a second anyway.
     private func startDictation(once app: NSRunningApplication?, tries: Int = 10) {
-        guard let app, tries > 0, NSWorkspace.shared.frontmostApplication != app else {
+        guard let app, tries > 0, NSWorkspace.shared.frontmostApplication?.processIdentifier != app.processIdentifier
+        else {
             onDictation?(true)
             return
         }

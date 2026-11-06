@@ -1247,6 +1247,9 @@ extension SelfTest {
                  "with Sticky Keys on as well")
         monitor.endLock()
         c.expect(monitor.isLocked, false, "Stop Dictation unlocks it")
+        monitor.lockFromMenu()
+        monitor.reset()
+        c.expect(monitor.isLocked, false, "and an update's relaunch cutting the take short forgets the lock (`reset`)")
         c.expect(DictationItem.state(recording: false, blocker: nil).title, "Start Dictation", "the item starts")
         c.expect(DictationItem.state(recording: true, blocker: "Microphone access is off").title, "Stop Dictation",
                  "and stops, blocked or not")

@@ -298,7 +298,12 @@ struct Run: ParsableCommand {
         let readStickyKeys = Self.wireLockedTakes(monitor, session, capture, menuBar)
         // An update's relaunch waits for the take in flight.
         Updater.shared.isBusy = { [weak session] in session?.isBusy ?? false }
-        Updater.shared.interruptTake = { [weak session] in session?.interrupt(startedBefore: .infinity) }
+        // A take locked open is ended as the Mac going away ends one: the
+        // key forgotten too, so its next press starts a take, not ends one.
+        Updater.shared.interruptTake = { [weak session, weak monitor] in
+            session?.interrupt(startedBefore: .infinity)
+            monitor?.reset()
+        }
         // Fn+Delete, Option+L for @: a chord, not a take.
         monitor.onChord = { [weak session] in
             MainActor.assumeIsolated { session?.abandon() }
