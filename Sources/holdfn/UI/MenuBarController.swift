@@ -523,6 +523,7 @@ final class MenuBarController: NSObject {
         model.downloading = loading.weightsURL != nil && !loading.isDownloaded
         watchDownload(loading)
         refreshModelLabel()
+        refreshStateLabel()
         refreshGlyph()
     }
 
