@@ -36,15 +36,51 @@ actor ParakeetTranscriber: Transcriber {
         try await load.value
     }
 
+    /// Weights already on disk load with FluidAudio offline: online, any
+    /// failed load — memory pressure, a busy Neural Engine — deletes the
+    /// 460 MB cache and downloads it again. They are fetched again only when
+    /// they are verifiably corrupt: CoreML cannot open them even on the CPU.
+    /// Any other failure fails this load and leaves them for the next retry.
     private func load() async throws {
         FileHandle.standardError.write(Data("loading \(model.id)...\n".utf8))
-        let loaded = try await AsrModels.downloadAndLoad(version: version)
+        let version = self.version
+        let id = model.id
+        let onDisk = AsrModels.modelsExist(at: AsrModels.defaultCacheDirectory(for: version), version: version)
+        let loaded = try await Self.oneAtATime {
+            do {
+                return try await Self.fetch(version, offline: onDisk)
+            } catch where onDisk && !(error is CancellationError) {
+                guard try await !AsrModels.isModelValid(version: version) else { throw error }
+                logStamped("\(id): the weights on disk do not open — downloading them again")
+                return try await Self.fetch(version, offline: false)
+            }
+        }
         let asrManager = AsrManager(config: .default)
         try await asrManager.loadModels(loaded)
         models = loaded
         manager = asrManager
         ready.store(true, ordering: .releasing)
         FileHandle.standardError.write(Data("✓ \(model.id) ready\n".utf8))
+    }
+
+    private static func fetch(_ version: AsrModelVersion, offline: Bool) async throws -> AsrModels {
+        ModelHub.offlineMode = offline
+        defer { ModelHub.offlineMode = false }
+        return try await AsrModels.downloadAndLoad(version: version)
+    }
+
+    /// FluidAudio's offline switch is process-wide, so Parakeet loads take
+    /// turns: a model being downloaded never runs with another's switch on.
+    private static let loads = Mutex<Task<Void, Never>?>(nil)
+
+    private static func oneAtATime<T: Sendable>(_ body: @escaping @Sendable () async throws -> T) async throws -> T {
+        let turn = loads.withLock { tail -> Task<T, Error> in
+            let earlier = tail
+            let turn = Task { await earlier?.value; return try await body() }
+            tail = Task { _ = try? await turn.value }
+            return turn
+        }
+        return try await turn.value
     }
 
     nonisolated static func validateSampleCount(_ count: Int) throws {
