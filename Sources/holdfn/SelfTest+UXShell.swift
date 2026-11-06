@@ -615,6 +615,15 @@ extension SelfTest {
         c.expect(st.mode, .locked, "and it goes on")
         var idle = HotkeyMonitor.State()
         c.expect(HotkeyMonitor.chord(state: &idle), false, "nor is a key pressed with nothing held")
+
+        print("\nHotkeyMonitor.isChordKey")
+        c.expect(HotkeyMonitor.isChordKey(179, hotkey: fn), false, "the keyDown 🌐 posts while held is no chord: the Fn take goes on")
+        c.expect(HotkeyMonitor.isChordKey(63, hotkey: fn), false, "nor Fn's own keycode")
+        c.expect(HotkeyMonitor.isChordKey(51, hotkey: fn), true, "Fn+Delete is")
+        let option = Hotkey.named("right-option")!
+        c.expect(HotkeyMonitor.isChordKey(61, hotkey: option), false, "a keyDown the hotkey itself posts is no chord")
+        c.expect(HotkeyMonitor.isChordKey(37, hotkey: option), true, "Option+L is")
+        c.expect(HotkeyMonitor.isChordKey(179, hotkey: option), false, "and 🌐 is never one")
     }
 
     /// Skipping "Give Fn to HoldFn" is said in the menu while it matters.
