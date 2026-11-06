@@ -850,6 +850,9 @@ final class MenuBarController: NSObject {
             blocker: shownProblems.first(where: \.blocksDictation)?.title, model: headerModel)
         header.state = line.text
         header.attention = line.attention
+        // Not drawn — the view is — but what VoiceOver and type-select find
+        // for the item, which was otherwise "NSMenuItem".
+        headerItem.title = "HoldFn, " + HeaderLine.spoken(line.text)
         sizeHeader()
     }
 
@@ -973,14 +976,20 @@ final class MenuBarController: NSObject {
             : model.loading != nil ? .loading
             : .idle
         let image = BrandMark.glyphImage(state)
-        var description = image.accessibilityDescription ?? "HoldFn"
-        if let first = current.first {
-            description = "HoldFn, needs attention: \(first.title)"
-                + (current.count > 1 ? " (+\(current.count - 1) more)" : "")
-        }
+        let description = Self.glyphDescription(state, problems: current.map(\.title))
         image.accessibilityDescription = description
         statusItem.button?.image = image
         statusItem.button?.toolTip = description
+    }
+
+    /// The glyph's tooltip and VoiceOver name: what it shows. During a take
+    /// that is the take — it used to say "needs attention" over a glyph
+    /// that was listening. Pure.
+    nonisolated static func glyphDescription(_ state: BrandMark.State, problems: [String]) -> String {
+        guard state == .attention, let first = problems.first else {
+            return state == .idle ? "HoldFn" : "HoldFn, \(state.name)"
+        }
+        return "HoldFn, needs attention: \(first)" + (problems.count > 1 ? " (+\(problems.count - 1) more)" : "")
     }
 
     @objc private func quitClicked() {

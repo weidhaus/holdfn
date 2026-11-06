@@ -74,10 +74,13 @@ enum BrandMark {
         }
 
         /// A 7 pt SF Symbol 2 pt right of the glyph, as Chronato's pause badge.
+        /// Attention has one too: its "!" alone changed 9 pixels of the idle
+        /// glyph at 1x, and a problem that cannot be seen is not reported.
         var badge: String? {
             switch self {
             case .handsFree: return "lock.fill"
             case .loading: return "arrow.down"
+            case .attention: return "exclamationmark.triangle.fill"
             default: return nil
             }
         }
@@ -132,7 +135,9 @@ enum BrandMark {
     /// The handler is `@Sendable` because AppKit calls it on whatever thread
     /// draws the image; otherwise Swift 6 pins it to the main actor and traps.
     static func glyphImage(_ state: State) -> NSImage {
-        let width = 18 + (badgeImage(state).map { 2 + $0.size.width } ?? 0)
+        // A whole even width, so the image centred in the status item stays
+        // on whole pixels at 1x: the attention badge is 9 pt wide, the others 8.
+        let width = ((18 + (badgeImage(state).map { 2 + $0.size.width } ?? 0)) / 2).rounded(.up) * 2
         let image = NSImage(size: NSSize(width: width, height: 18), flipped: false) { @Sendable _ in
             guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
             ctx.addPath(glyph(state, scale: abs(ctx.convertToDeviceSpace(CGSize(width: 1, height: 1)).width)))

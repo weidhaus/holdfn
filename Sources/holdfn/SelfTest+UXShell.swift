@@ -884,6 +884,8 @@ extension SelfTest {
         onboardingArrival(c)
         keyRecording(c)
         voiceOverKeys(c)
+        spokenWords(c)
+        glyphBadge(c)
     }
 
     /// Recording takes a key from the event that put it down, once it is let
@@ -956,5 +958,50 @@ extension SelfTest {
         c.expect(OnboardingView.arrival("Accessibility is on.", step: 4, of: 7, title: "Let HoldFn notice Fn"),
                  "Accessibility is on. Step 4 of 7: Let HoldFn notice Fn",
                  "a permission granted elsewhere moves the welcome window on, out loud")
+    }
+
+    /// What VoiceOver says where the menu shows a "·" or a glyph.
+    private func spokenWords(_ c: Checks) {
+        print("\nHeaderLine.spoken, menu glyph description")
+        c.expect(HeaderLine.spoken("Ready · hold Fn to dictate"), "Ready, hold Fn to dictate",
+                 "the state line's · is a pause, not \u{201C}middle dot\u{201D}")
+        c.expect(HeaderLine.spoken("Not ready · Input Monitoring is off"), "Not ready, Input Monitoring is off",
+                 "a problem too")
+        c.expect(MenuBarController.glyphDescription(.listening, problems: ["Input Monitoring is off"]),
+                 "HoldFn, listening", "during a take the icon says the take, not the problem")
+        c.expect(MenuBarController.glyphDescription(.attention, problems: ["Input Monitoring is off", "Mic"]),
+                 "HoldFn, needs attention: Input Monitoring is off (+1 more)", "and the problem when it shows one")
+        c.expect(MenuBarController.glyphDescription(.idle, problems: []), "HoldFn", "idle is just HoldFn")
+    }
+
+    /// The attention glyph changed 9 pixels of idle's at 1x: it has a badge now.
+    private func glyphBadge(_ c: Checks) {
+        print("\nBrandMark attention badge")
+        func alpha(_ state: BrandMark.State, scale: Int) -> [UInt8] {
+            let width = Int(BrandMark.widestGlyph), w = width * scale, h = 18 * scale
+            guard let rep = NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8, samplesPerPixel: 4,
+                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: w * 4, bitsPerPixel: 32)
+            else { return [] }
+            // Points before the context, so it draws at `scale` pixels a point.
+            rep.size = NSSize(width: width, height: 18)
+            guard let context = NSGraphicsContext(bitmapImageRep: rep) else { return [] }
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = context
+            let image = BrandMark.glyphImage(state)
+            image.draw(in: NSRect(origin: .zero, size: image.size))
+            NSGraphicsContext.restoreGraphicsState()
+            guard let data = rep.bitmapData else { return [] }
+            return (0..<(w * h)).map { data[$0 * 4 + 3] }
+        }
+        for scale in [1, 2] {
+            let differing = zip(alpha(.idle, scale: scale), alpha(.attention, scale: scale))
+                .filter { abs(Int($0) - Int($1)) > 64 }.count
+            c.expect(differing >= 25 * scale * scale, true,
+                     "@\(scale)x needs attention differs from idle by \(differing) px (was 9 at 1x, 26 at 2x)")
+        }
+        c.expect(BrandMark.State.attention.badge, "exclamationmark.triangle.fill", "a warning sign, as the lock and the arrow")
+        c.expect(BrandMark.State.allCases.map { BrandMark.glyphImage($0).size.width.truncatingRemainder(dividingBy: 2) },
+                 BrandMark.State.allCases.map { _ in 0 }, "every glyph an even width: centred, it stays on whole pixels")
     }
 }
