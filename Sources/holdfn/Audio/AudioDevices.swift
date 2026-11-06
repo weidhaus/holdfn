@@ -111,6 +111,45 @@ enum AudioDevices {
         isHeadset(name: device.name, transport: transportType(device.id))
     }
 
+    /// The built-in output's data source with headphones in the jack
+    /// (`kIOAudioOutputPortSubTypeHeadphones`).
+    static let headphonesSource: UInt32 = 0x6864_706E  // 'hdpn'
+
+    /// Whether the system output goes into someone's ears rather than the
+    /// room: the headphone jack, or a headset by the rules for inputs —
+    /// Bluetooth, or a name that says so ("External Headphones" is the
+    /// built-in output with something plugged in). Pure, so `selftest` can
+    /// drive it.
+    /// ponytail: a Bluetooth speaker counts as headphones, and a USB headset
+    /// whose name does not say so as a speaker. The Bluetooth device class
+    /// if either is ever seen.
+    static func isHeadphones(name: String, transport: UInt32, dataSource: UInt32?) -> Bool {
+        dataSource == headphonesSource || isHeadset(name: name, transport: transport)
+    }
+
+    /// The system output — where `NSSound` plays — is headphones.
+    static func outputIsHeadphones() -> Bool {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+        var id = AudioDeviceID(0)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        guard
+            AudioObjectGetPropertyData(
+                AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &id) == noErr,
+            id != AudioDeviceID(kAudioObjectUnknown), let name = stringProperty(id, kAudioObjectPropertyName)
+        else { return false }
+        address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDataSource,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain)
+        var source: UInt32 = 0
+        size = UInt32(MemoryLayout<UInt32>.size)
+        let known = AudioObjectGetPropertyData(id, &address, 0, nil, &size, &source) == noErr
+        return isHeadphones(name: name, transport: transportType(id), dataSource: known ? source : nil)
+    }
+
     static func isBluetooth(_ transport: UInt32) -> Bool {
         transport == kAudioDeviceTransportTypeBluetooth
             || transport == kAudioDeviceTransportTypeBluetoothLE
