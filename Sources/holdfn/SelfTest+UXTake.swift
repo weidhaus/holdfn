@@ -89,54 +89,19 @@ extension SelfTest {
     }
 
     private func clipboardPlan(_ c: Checks) {
-        print("\nTranscriptRecall clipboard plan")
-        typealias Entry = TranscriptRecall.Entry
-        struct Board {
-            var items: [TranscriptRecall.Item]
-            var changes = 0
-            mutating func apply(_ step: TranscriptRecall.Step) {
-                guard case .write(let new) = step else { return }
-                items = new
-                changes += 1
-            }
-        }
-        let text = "Let’s move the review"
-        let rich: [TranscriptRecall.Item] = [
-            [Entry(type: .rtf, data: Data("{\\rtf1 hi}".utf8)), Entry(type: .string, data: Data("hi".utf8))],
-            [Entry(type: .png, data: Data([0x89, 0x50, 0x4E, 0x47]))],
-        ]
-        let password: [TranscriptRecall.Item] = [
-            [Entry(type: .string, data: Data("hunter2".utf8)),
-             Entry(type: TranscriptRecall.concealedType, data: Data())],
-        ]
-        let other: [TranscriptRecall.Item] = [[Entry(type: .string, data: Data("copied meanwhile".utf8))]]
-        func take(_ previous: [TranscriptRecall.Item], enabled: Bool = true, typed: Bool, meanwhile: Bool = false) -> Board {
-            var board = Board(items: previous)
-            let before = TranscriptRecall.beforeTyping(previous: previous, text: text, enabled: enabled)
-            board.apply(before)
-            let copiedAt = before == .leave ? nil : board.changes
-            if meanwhile { board.apply(.write(other)) }
-            board.apply(TranscriptRecall.afterTyping(
-                typed: typed, previous: previous, text: text, copied: copiedAt != nil,
-                untouched: copiedAt == board.changes))
-            return board
-        }
-        let transcript = [TranscriptRecall.transcriptItem(text)]
-        c.expect(take(rich, typed: true).items, rich, "typed: every item and type the person had comes back")
-        c.expect(take(rich, typed: false).items, transcript, "not typed: the transcript stays for ⌘V")
+        print("\nTranscriptRecall clipboard")
+        typealias Use = TranscriptRecall.ClipboardUse
+        c.expect(TranscriptRecall.clipboardUse(typed: true, keepCopy: false), Use.none, "typed, preference off: untouched")
+        c.expect(TranscriptRecall.clipboardUse(typed: true, keepCopy: true), Use.keep, "preference on: a copy of each one")
         c.expect(
-            take(rich, typed: true, meanwhile: true).items, other,
-            "something copied in between is newer than both, and is left alone")
-        let guarded = take(password, typed: true)
-        c.expect(guarded.changes, 0, "a password manager's concealed entry is never touched")
-        c.expect(take(password, typed: false).items, transcript, "unless the text would otherwise be lost")
-        c.expect(take(rich, enabled: false, typed: true).changes, 0, "clipboard off: a typed take never touches it")
-        c.expect(take(rich, enabled: false, typed: false).items, transcript, "a failed one still leaves the text")
-        c.expect(take([], typed: true).items, [], "an empty clipboard is given back empty")
-        let markers = transcript[0].map(\.type)
-        c.expect(
-            markers.contains(TranscriptRecall.transientType) && markers.contains(TranscriptRecall.concealedType), true,
-            "holdfn's copy is marked transient and concealed for clipboard managers")
+            TranscriptRecall.clipboardUse(typed: false, keepCopy: false), Use.recover,
+            "not typed: copied whatever the preference says")
+        let marks: Set<NSPasteboard.PasteboardType> = [TranscriptRecall.transientType, TranscriptRecall.concealedType]
+        let recovery = Set(TranscriptRecall.item("hi", recovery: true).types)
+        let ordinary = Set(TranscriptRecall.item("hi", recovery: false).types)
+        c.expect(recovery.isSuperset(of: marks), true, "a recovery copy is transient and concealed")
+        c.expect(ordinary.isDisjoint(with: marks), true, "Copy Last Transcript is an ordinary copy")
+        c.expect(TranscriptRecall.item("hi", recovery: false).string(forType: .string), "hi", "and carries the text")
     }
 
     private func pillPlacement(_ c: Checks) {
