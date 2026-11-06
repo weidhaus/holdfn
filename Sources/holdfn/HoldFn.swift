@@ -174,6 +174,8 @@ struct Run: ParsableCommand {
             latch: settings.take.pro ? Config.latch(for: settings.key) : nil,
             debug: debugHotkey)
         let capture = AudioCapture()
+        // Banners wait while a take listens (`BannerHold`).
+        Banners.micOpen = { capture.isRecording }
         capture.debug = debugHotkey
         capture.preferredDeviceUID = settings.deviceUID
         capture.idleSeconds = settings.idleSeconds

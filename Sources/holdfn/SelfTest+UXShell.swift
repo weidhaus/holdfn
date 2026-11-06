@@ -890,6 +890,7 @@ extension SelfTest {
         tapTeardown(c)
         stickyKeys(c)
         menuDictation(c)
+        bannerHold(c)
     }
 
     /// Recording takes a key from the event that put it down, once it is let
@@ -1181,6 +1182,35 @@ extension SelfTest {
         c.expect(ready(.ready, sticky: false), "Ready · hold Fn to dictate", "and hold with it off")
         c.expect(TryItStage.line(.listening, key: "Fn", sticky: true)?.text, "Listening — tap Fn again when you are done",
                  "Try It says to tap again, not to let go")
+    }
+
+    /// VoiceOver reads banners aloud: none while a take's microphone is open.
+    private func bannerHold(_ c: Checks) {
+        print("\nBannerHold, Health.saysDuringTake")
+        typealias Banner = BannerHold.Banner
+        let update = Banner(title: "HoldFn 1.3 is available", body: "Choose Update", category: nil)
+        let access = Banner(title: "Accessibility is off", body: "Turn it on", category: nil)
+        var hold = BannerHold()
+        c.expect(hold.hold(update, micOpen: false, now: 0), false, "no take listening: a banner goes at once")
+        c.expect(hold.hold(update, micOpen: true, now: 10), true, "a take listening: it waits")
+        c.expect(hold.release(micOpen: true, now: 100), [], "while the take goes on")
+        c.expect(hold.hold(access, micOpen: false, now: 101), true, "one arriving as the take ends goes after it, in order")
+        c.expect(hold.release(micOpen: false, now: 102), [update, access], "the microphone closed: both go, oldest first")
+        c.expect(hold.held, [], "and none is left")
+        _ = hold.hold(update, micOpen: true, now: 200)
+        c.expect(hold.release(micOpen: true, now: 200 + BannerHold.longest - 1), [], "a take of almost five minutes holds it")
+        c.expect(hold.release(micOpen: true, now: 200 + BannerHold.longest), [update], "but nothing is held for good")
+
+        let sent: [Health.Alert] = MainActor.assumeIsolated {
+            var sent: [Health.Alert] = []
+            let health = Health(alert: { sent.append($0) })
+            health.report("doctor.microphone", "Microphone access is off")
+            health.report("doctor.accessibility", "Accessibility is off")
+            health.report("take.failed", "HoldFn heard nothing")
+            return sent
+        }
+        c.expect(sent.map(\.duringTake), [true, false, false],
+                 "microphone access gone is said during a take — the take hears nothing, banner included — the rest wait")
     }
 
     /// Start Dictation from the menu: the key ends the take, never starts a second.

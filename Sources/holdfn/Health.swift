@@ -47,6 +47,8 @@ final class Health {
         let urgent: Bool
         /// The notification category, which carries the action buttons.
         var category: String?
+        /// Posted even while a take's microphone is open (`Banners`).
+        var duringTake = false
     }
 
     static let resolvedAfter: TimeInterval = 60
@@ -159,7 +161,17 @@ final class Health {
         problem.announced = true
         alert(Alert(
             title: problem.title, body: problem.detail ?? problem.text, urgent: true,
-            category: Self.category(for: problem.id)))
+            category: Self.category(for: problem.id), duringTake: Self.saysDuringTake(problem.id)))
+    }
+
+    /// The one alert that does not wait for a take's microphone to close:
+    /// microphone access gone. The take open is recording silence, so the
+    /// person is talking to nothing and needs telling now — and that same
+    /// microphone cannot hear the banner read out. Everything else can
+    /// wait for the take: Accessibility gone still leaves its words on the
+    /// clipboard, and an earlier take's failure is the pill's to tell.
+    nonisolated static func saysDuringTake(_ id: String) -> Bool {
+        id == "doctor.microphone"
     }
 
     /// What the menu bar's tooltip says: the oldest problem, and how many more.
@@ -169,7 +181,9 @@ final class Health {
     }
 
     static func deliver(_ alert: Alert) {
-        alertUser(title: alert.title, body: alert.body, urgent: alert.urgent, category: alert.category)
+        alertUser(
+            title: alert.title, body: alert.body, urgent: alert.urgent, category: alert.category,
+            duringTake: alert.duringTake)
     }
 }
 
@@ -177,8 +191,8 @@ final class Health {
 /// push to the phone — for the moments the person is not looking at the Mac.
 /// The push goes out whether or not notifications are allowed: refusing
 /// banners on the Mac is not refusing the phone, which was set up on purpose.
-func alertUser(title: String, body: String, urgent: Bool = true, category: String? = nil) {
-    notifyUser(title: title, body: body, category: category)
+func alertUser(title: String, body: String, urgent: Bool = true, category: String? = nil, duringTake: Bool = false) {
+    notifyUser(title: title, body: body, category: category, duringTake: duringTake)
     Push.send(title: title, body: body, urgent: urgent)
 }
 
