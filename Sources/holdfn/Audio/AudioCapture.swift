@@ -410,13 +410,22 @@ final class AudioCapture: @unchecked Sendable {
         return monitoring
     }
 
+    /// How long a borrowed default input stays borrowed after a take, so a
+    /// burst of takes switches it once.
+    static let borrowHold: TimeInterval = 10
+
     private func scheduleIdleShutdown() {
         guard !isMonitoring else { return }
-        // A borrowed default goes back the moment the take is over, not
-        // after the idle wait: meeting apps follow the default input, and a
-        // headset left as the default holds them on its call-quality mic.
+        // A borrowed default goes back soon after the take, not after the
+        // idle wait: meeting apps follow the default input, and a headset
+        // left as the default holds them on its call-quality mic. Not at
+        // once either: then every take of a burst switches the default
+        // twice (each one restarts Meetfacts' mic and pauses its system
+        // track) and waits for the headset to come up again.
         if borrowed != nil {
-            closeMic()
+            let work = DispatchWorkItem { [weak self] in self?.closeMic() }
+            idleShutdown = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.borrowHold, execute: work)
             return
         }
         guard !alwaysOn else { return }
