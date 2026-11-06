@@ -56,6 +56,8 @@ final class MenuBarController: NSObject {
     /// is the window — but the shortcut is unguessable without being told,
     /// which is how this feature shipped for months with nobody using it.
     private let stickyHint = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    /// While a model loads, a look at how much of it has arrived.
+    private var downloadTimer: Timer?
     /// The problem rows currently in the menu, and the separator under them.
     private var problemItems: [NSMenuItem] = []
     /// What `problems` last found. Kept, because finding it reads the
@@ -493,8 +495,36 @@ final class MenuBarController: NSObject {
     func setModelLoading(_ loading: TranscriptionModel) {
         model.loading = loading.id
         model.downloading = loading.weightsURL != nil && !loading.isDownloaded
+        watchDownload(loading)
         refreshModelLabel()
         refreshGlyph()
+    }
+
+    /// How much of the weights has arrived, once a second while `loading`
+    /// loads — in common modes, so it moves while the menu is open. A load
+    /// that finds weights arriving is a download, whatever it began as.
+    private func watchDownload(_ loading: TranscriptionModel?) {
+        downloadTimer?.invalidate()
+        downloadTimer = nil
+        model.downloadFraction = nil
+        guard let loading, loading.weightsURL != nil else { return }
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.downloadTicked(loading) }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        downloadTimer = timer
+        downloadTicked(loading)
+    }
+
+    private func downloadTicked(_ loading: TranscriptionModel) {
+        let fraction = loading.downloadedFraction
+        let was = model.downloadFraction
+        guard fraction != was else { return }
+        model.downloadFraction = fraction
+        // Arrived, and now being loaded: "Loading…" from here.
+        if fraction != nil { model.downloading = true } else if was != nil { model.downloading = false }
+        refreshModelLabel()
+        refreshStateLabel()
     }
 
     /// Called by the daemon once a model load finished. `modelID` is the model
@@ -505,6 +535,7 @@ final class MenuBarController: NSObject {
         settings.modelID = modelID
         model.loading = nil
         model.downloading = false
+        watchDownload(nil)
         if let failure {
             let name = ModelRegistry.find(attempted)?.displayName ?? attempted
             model.failed = attempted
@@ -1033,6 +1064,14 @@ final class ModelStatus {
     var failed: String?
     /// What went wrong with it, for the Model pane.
     var failure: String?
+    /// How much of the loading model's weights has arrived, while they do
+    /// (`TranscriptionModel.downloadedFraction`).
+    var downloadFraction: Double?
+
+    /// "42 %". Never 100 % before the load says it is done.
+    nonisolated static func percent(_ fraction: Double) -> String {
+        "\(Int(min(fraction, 0.99) * 100)) %"
+    }
 
     static func size(_ model: TranscriptionModel) -> String {
         model.sizeMB >= 1000

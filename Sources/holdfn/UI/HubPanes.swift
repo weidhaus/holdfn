@@ -620,10 +620,11 @@ struct ModelPane: View {
             case .inUse:
                 badge("In use", Studio.accentInk)
             case .loading(let downloading):
-                // Indeterminate: the loaders report no progress, and a
-                // made-up percentage is worse than none.
+                // The percentage is the bytes on disk (`downloadedFraction`);
+                // the loaders report none, and a made-up one is worse.
                 ProgressView().controlSize(.mini)
-                Text(downloading ? "Downloading…" : "Loading…")
+                Text(!downloading ? "Loading…"
+                    : menuBar?.model.downloadFraction.map { "Downloading · \(ModelStatus.percent($0))" } ?? "Downloading…")
                     .font(.system(size: 11))
                     .foregroundStyle(Studio.textSecondary)
             case .failed:

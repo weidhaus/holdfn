@@ -47,9 +47,3 @@ extension TakeSession {
     /// True from key-down until the take's text has landed or been copied.
     var isBusy: Bool { false }
 }
-
-extension TranscriptionModel {
-    /// 0...1 while this model's weights are arriving on disk; nil when it is
-    /// not downloading or the size is unknown.
-    var downloadedFraction: Double? { nil }
-}

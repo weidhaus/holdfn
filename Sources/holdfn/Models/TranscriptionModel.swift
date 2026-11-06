@@ -65,3 +65,55 @@ extension TranscriptionModel {
         try FileManager.default.removeItem(at: weightsURL)
     }
 }
+
+extension TranscriptionModel {
+    /// 0...1 while this model's weights are arriving on disk; nil when it is
+    /// not downloading or the size is unknown.
+    ///
+    /// The bytes under `weightsURL` against the registry's size, which is
+    /// the size on disk. A file in transit counts too: FluidAudio streams it
+    /// into a `.partial` beside where it lands, the Hub into an `.incomplete`
+    /// under the repository's `.cache`, and either one means a download is
+    /// under way. The loaders report no progress of their own.
+    var downloadedFraction: Double? {
+        guard let weightsURL, sizeMB > 0 else { return nil }
+        var folders = [weightsURL]
+        if engine == .whisperKit {
+            folders.append(weightsURL.deletingLastPathComponent()
+                .appendingPathComponent(".cache/huggingface/download")
+                .appendingPathComponent(weightsURL.lastPathComponent))
+        }
+        let arriving = Self.arriving(in: folders)
+        return Self.downloadedFraction(bytes: arriving.bytes, expectedMB: sizeMB, inFlight: arriving.inFlight)
+    }
+
+    /// Weights at this share of the registry's size, with no file in
+    /// transit, are a model on disk; below it, a download between files.
+    static let downloadedAt = 0.9
+
+    /// Pure. Never 100 % while it is still a download: the last file landing
+    /// is the loader's to say.
+    static func downloadedFraction(bytes: Int64, expectedMB: Int, inFlight: Bool) -> Double? {
+        guard bytes > 0, expectedMB > 0 else { return nil }
+        let fraction = Double(bytes) / (Double(expectedMB) * 1_000_000)
+        guard inFlight || fraction < downloadedAt else { return nil }
+        return min(fraction, 0.99)
+    }
+
+    /// Every file's bytes under `folders`, and whether one is still arriving.
+    static func arriving(in folders: [URL]) -> (bytes: Int64, inFlight: Bool) {
+        let keys: [URLResourceKey] = [.fileSizeKey, .isRegularFileKey]
+        var bytes: Int64 = 0
+        var inFlight = false
+        for folder in folders {
+            guard let walk = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys) else { continue }
+            for case let url as URL in walk {
+                guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true
+                else { continue }
+                bytes += Int64(values.fileSize ?? 0)
+                if ["partial", "incomplete"].contains(url.pathExtension) { inFlight = true }
+            }
+        }
+        return (bytes, inFlight)
+    }
+}

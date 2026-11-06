@@ -450,9 +450,9 @@ extension SelfTest {
     /// The welcome window's last screens: the take as it happens, and hands-free.
     private func onboardingCopy(_ c: Checks) {
         print("\nTryItStage, HandsFreeTip")
-        c.expect(TryItStage.line(.listening, key: "Fn").text, "Listening — let go of Fn when you are done",
+        c.expect(TryItStage.line(.listening, key: "Fn")?.text, "Listening — let go of Fn when you are done",
                  "listening names the key to let go of")
-        c.expect(TryItStage.line(.copied, key: "Fn").text.contains("⌘V"), true, "a copied take says how to paste it")
+        c.expect(TryItStage.line(.copied, key: "Fn")?.text.contains("⌘V"), true, "a copied take says how to paste it")
         c.expect(HandsFreeTip.text(key: .default, latch: .default, phrase: "over and out"),
                  "Hold Fn, tap Shift, then let go: HoldFn keeps listening. Tap Fn again, or say “over and out”, to finish.",
                  "hands-free, with the stop phrase")

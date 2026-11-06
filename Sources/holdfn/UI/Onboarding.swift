@@ -275,7 +275,8 @@ struct OnboardingView: View {
     /// The take as it happens: listening, transcribing, typed or copied.
     /// Room kept when there is none, so the buttons below never jump.
     private var stageLine: some View {
-        let line = stage.map { TryItStage.line($0, key: keyName) }
+        let downloaded = menuBar.model.loading != nil ? menuBar.model.downloadFraction : nil
+        let line = TryItStage.line(stage, key: keyName, downloaded: downloaded)
         return Label(line?.text ?? " ", systemImage: line?.symbol ?? "circle")
             .labelStyle(.titleAndIcon)
             .font(.system(size: 12))
@@ -594,7 +595,14 @@ struct OnboardingView: View {
 
 /// What Try It says while the take happens.
 enum TryItStage {
-    static func line(_ stage: TakeStage, key: String) -> (text: String, symbol: String) {
+    /// `downloaded` is how much of the first model has arrived, while it
+    /// does: said before a take and while one waits for it, rather than
+    /// minutes of "Waiting…". Nothing, before a take, otherwise.
+    static func line(_ stage: TakeStage?, key: String, downloaded: Double? = nil) -> (text: String, symbol: String)? {
+        if stage == nil || stage == .waitingForModel, let downloaded {
+            return ("Downloading the speech model · \(ModelStatus.percent(downloaded))", "arrow.down.circle")
+        }
+        guard let stage else { return nil }
         switch stage {
         case .listening: return ("Listening — let go of \(key) when you are done", "waveform")
         case .transcribing: return ("Transcribing…", "ellipsis")
