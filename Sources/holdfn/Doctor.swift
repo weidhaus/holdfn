@@ -47,7 +47,7 @@ enum DoctorReport {
                 status: .fail("could not open the input: \(error.localizedDescription)"),
                 remediation: "Run `holdfn devices` and pick a device that exists.")
         }
-        // ~200ms of that is engine spin-up; the rest is enough to hear a room.
+        // ~200ms of that is mic spin-up; the rest is enough to hear a room.
         Thread.sleep(forTimeInterval: 1.2)
         let samples = capture.stop()
         let name = capture.activeDevice?.name ?? "system default input"

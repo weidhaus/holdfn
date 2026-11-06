@@ -254,9 +254,13 @@ struct Run: ParsableCommand {
         menuBar.onSoundCheckStop = { [weak capture] in capture?.stopMonitoring() }
         menuBar.soundCheckLevel = { [weak capture] in capture?.monitorLevel ?? 0 }
 
+        let health = Health()
+        health.onChange = { [weak menuBar] in menuBar?.setHealthProblem(health.summary) }
+        startHealthChecks(health, hotkey: settings.key)
+
         let session = TakeSession(
             capture: capture, transcribers: transcribers, menuBar: menuBar, overlay: overlay,
-            options: settings.take)
+            options: settings.take, health: health)
 
         // Stay up rather than exiting. As a LaunchAgent the only evidence of an
         // exit is a log file nobody reads — the icon simply never appears and
@@ -538,6 +542,47 @@ struct Run: ParsableCommand {
         }
     }
 
+    /// The self-check and heartbeat: at launch, once a minute and on wake.
+    ///
+    /// A permission can vanish while holdfn runs — an update that changes the
+    /// signature resets Accessibility — and the hotkey then simply stops
+    /// working. Checked from inside the agent, so it is the agent's own grant;
+    /// the microphone level probe is left out, it opens the mic.
+    @MainActor
+    private func startHealthChecks(_ health: Health, hotkey: Hotkey) {
+        if let gone = Heartbeat.uncleanExit(Heartbeat.read()) {
+            logStamped("previous run ended unexpectedly")
+            // After Notifications.prepare has put its delegate in place, or
+            // the banner is never shown.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                alertUser(title: "holdfn stopped unexpectedly", body: gone)
+            }
+        }
+        let check: @MainActor @Sendable () -> Void = {
+            for result in [
+                DoctorReport.checkMicrophone(hotkey: hotkey), DoctorReport.checkAccessibility(),
+                DoctorReport.checkInputMonitoring(),
+            ] {
+                if case .fail(let detail) = result.status {
+                    health.report("doctor.\(result.name)", "\(result.name): \(detail)", detail: result.remediation)
+                } else {
+                    health.clear("doctor.\(result.name)", resolved: "\(result.name) is OK again")
+                }
+            }
+            Heartbeat.write(.init(at: Date(), clean: false))
+        }
+        check()
+        Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in MainActor.assumeIsolated { check() } }
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { _ in MainActor.assumeIsolated { check() } }
+        // Every orderly quit — the menu, Sparkle, logout, SIGTERM above — goes
+        // through terminate; a crash does not, which is what the next launch reads.
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { _ in Heartbeat.write(.init(at: Date(), clean: true)) }
+    }
+
     /// The one line that says what this run will actually do.
     @MainActor
     private func startupSummary(_ settings: Settings, model: TranscriptionModel) -> String {
@@ -581,6 +626,8 @@ struct ConfigCommand: ParsableCommand {
         row("log_transcripts", "\(Config.bool("log_transcripts") ?? false)", Config.bool("log_transcripts") != nil)
         row("clipboard", "\(Config.bool("clipboard") ?? true)", Config.bool("clipboard") != nil)
         row("transcript_recall", "\(Config.bool("transcript_recall") ?? true)", Config.bool("transcript_recall") != nil)
+        row("alerts_ntfy_url", Config.alertsNtfyURL()?.absoluteString ?? "Mac only", Config.alertsNtfyURL() != nil)
+        row("alerts_ntfy_token", Config.alertsNtfyToken() == nil ? "none" : "set", Config.alertsNtfyToken() != nil)
         print()
         print("Command-line flags override both. Edit the file, then restart the daemon.")
     }

@@ -181,6 +181,8 @@ struct SelfTest: ParsableCommand {
             ("textInjector", textInjector),
             ("whisperSanitize", whisperSanitize),
             ("audioFormat", audioFormat),
+            ("captureLogic", captureLogic),
+            ("health", health),
             ("vocabulary", vocabulary),
             ("parakeetInput", parakeetInput),
             ("installerOutput", installerOutput),
@@ -2018,18 +2020,6 @@ struct SelfTest: ParsableCommand {
         c.expect(typed("Grüße, 東京"), "Grüße, 東京", "non-ASCII text survives")
     }
 
-    /// What the input node reports after sleep/wake. AVAudioFormat has no
-    /// initializer that accepts 0 Hz, so it has to be built from an ASBD.
-    private func zeroHzFormat() -> AVAudioFormat? {
-        var asbd = AudioStreamBasicDescription(
-            mSampleRate: 0,
-            mFormatID: kAudioFormatLinearPCM,
-            mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
-            mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4,
-            mChannelsPerFrame: 1, mBitsPerChannel: 32, mReserved: 0)
-        return AVAudioFormat(streamDescription: &asbd)
-    }
-
     private func audioFormat(_ c: Checks) {
         print("\nAudioCapture.isUsableInput")
         c.expect(
@@ -2037,7 +2027,7 @@ struct SelfTest: ParsableCommand {
             "a real device format is usable")
         c.expect(
             AudioCapture.isUsableInput(sampleRate: 0, channelCount: 1), false,
-            "0 Hz is what installTap aborts on after sleep")
+            "0 Hz is what a device mid-reconfiguration reports, and cannot be read")
         c.expect(
             AudioCapture.isUsableInput(sampleRate: 48_000, channelCount: 0), false,
             "0 channels is equally invalid")
@@ -2061,49 +2051,6 @@ struct SelfTest: ParsableCommand {
         c.expect(
             Responsible.appName(fromExecutablePath: "/Users/me/My.app.backup/bin/tool"), nil,
             "a directory that merely ends in .app is not a bundle")
-
-        print("\nAudioCapture.tapFormat")
-        let hz16 = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
-        let hz48 = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
-        let dead = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)!
-        c.expect(
-            AudioCapture.tapFormat(hardware: hz16, nodeOutput: hz48)?.sampleRate, 16_000,
-            "the hardware format wins — tapping the node's stale 48k aborts on a 16k headset")
-        c.expect(
-            AudioCapture.tapFormat(hardware: dead, nodeOutput: hz48)?.channelCount, 2,
-            "channel count comes from the hardware too — a 1ch tap on a 2ch device gets no buffers")
-        if let zero = zeroHzFormat() {
-            c.expect(
-                AudioCapture.tapFormat(hardware: zero, nodeOutput: hz48)?.sampleRate, 48_000,
-                "a 0 Hz hardware format after wake falls back to the node's format")
-            c.expect(
-                AudioCapture.tapFormat(hardware: zero, nodeOutput: zero) == nil, true,
-                "neither usable means don't tap at all")
-        }
-
-        print("\nAudioCapture.shouldReuseWarmGraph")
-        c.expect(
-            AudioCapture.shouldReuseWarmGraph(
-                flaggedRunning: true, hardwareRunning: true, formatUsable: true),
-            true, "a live warm graph is reused")
-        c.expect(
-            AudioCapture.shouldReuseWarmGraph(
-                flaggedRunning: true, hardwareRunning: false, formatUsable: true),
-            false,
-            "a self-stopped engine is not reused even if the format still looks valid")
-        c.expect(
-            AudioCapture.shouldReuseWarmGraph(
-                flaggedRunning: true, hardwareRunning: true, formatUsable: false),
-            false, "a 0 Hz warm graph is not reused")
-        c.expect(
-            AudioCapture.shouldReuseWarmGraph(
-                flaggedRunning: true, hardwareRunning: true, formatUsable: true,
-                configurationChanged: true),
-            false, "a graph whose hardware configuration changed mid-idle is not reused")
-        c.expect(
-            AudioCapture.shouldReuseWarmGraph(
-                flaggedRunning: false, hardwareRunning: false, formatUsable: true),
-            false, "a cold engine is not treated as warm")
 
         print("\nAudioDevices.isPlumbing")
         c.expect(
@@ -2184,6 +2131,238 @@ struct SelfTest: ParsableCommand {
             AudioDevices.isHeadset(
                 name: "Shure MV7", transport: kAudioDeviceTransportTypeUSB),
             false, "a USB mic is not a headset")
+    }
+
+    /// The decisions the HAL capture makes without hardware: which device to
+    /// open, when to give a borrowed default back, when a take is dead, when a
+    /// rebuild is a storm, and how a take keeps one timebase across rates.
+    /// The monitor that says dictation is failing while it still matters,
+    /// once per problem rather than once per take.
+    private func health(_ c: Checks) throws {
+        print("\nHealth")
+        // Steps run on the main actor; the checks are made outside it.
+        let steps: [(String, String, String)] = MainActor.assumeIsolated {
+            nonisolated(unsafe) var alerts: [String] = []
+            var out: [(String, String, String)] = []
+            func note(_ actual: Any?, _ expected: Any?, _ label: String) {
+                out.append(("\(actual.map { "\($0)" } ?? "nil")", "\(expected.map { "\($0)" } ?? "nil")", label))
+            }
+            let health = Health { title, _, urgent in alerts.append((urgent ? "!" : "✓") + title) }
+            health.report("take.failed", "holdfn heard nothing", title: "holdfn heard nothing")
+            note(alerts, ["!holdfn heard nothing"], "the first failed take alerts, under its own title")
+            health.report("take.failed", "holdfn heard nothing", title: "holdfn heard nothing")
+            health.report("take.failed", "holdfn caught no words", title: "holdfn caught no words")
+            note(alerts.count, 1, "a streak of failed takes alerts once")
+            note(health.summary, "holdfn caught no words", "and the menu shows the latest")
+            health.report("doctor.accessibility", "accessibility: not granted")
+            note(health.summary, "holdfn caught no words (+1 more)", "the menu counts the rest")
+            health.clear("take.failed", resolved: "dictation is working again")
+            note(alerts.last, "✓holdfn — dictation is working again", "a working take says it is over")
+            health.clear("take.failed", resolved: "again")
+            note(alerts.count, 3, "and only once")
+            return out
+        }
+        for (actual, expected, label) in steps { c.expect(actual, expected, label) }
+
+        print("\nPush.request")
+        let topic = URL(string: "https://ntfy.example.org/monitoring")!
+        let request = Push.request(title: "holdfn — x", body: "läuft nicht", urgent: true, url: topic, token: "tk_1")!
+        c.expect(request.url?.absoluteString, "https://ntfy.example.org/", "published as JSON to the server root")
+        c.expect(request.value(forHTTPHeaderField: "Authorization"), "Bearer tk_1", "with the token as a bearer token")
+        let json = try JSONSerialization.jsonObject(with: request.httpBody!) as? [String: Any]
+        c.expect(json?["topic"] as? String, "monitoring", "the topic is the URL's last path component")
+        c.expect(Push.request(title: "", body: "", urgent: true, url: URL(string: "https://ntfy.example.org/")!, token: nil) == nil, true, "a URL without a topic is refused")
+
+        print("\nHeartbeat")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("holdfn-beat-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        Heartbeat.write(.init(at: Date(timeIntervalSince1970: 1_793_900_000), clean: false), to: url)
+        c.expect(Heartbeat.uncleanExit(Heartbeat.read(from: url)) != nil, true, "a crash is reported at the next launch")
+        c.expect(Heartbeat.uncleanExit(.init(at: Date(), clean: true)), nil, "an orderly quit is not")
+        c.expect(Heartbeat.uncleanExit(nil), nil, "nor is a first launch")
+    }
+
+    private func captureLogic(_ c: Checks) {
+        print("\nAudioDevices.choose")
+        let builtIn = AudioDevices.Device(id: 1, uid: "BuiltInMicrophoneDevice", name: "MacBook Pro Microphone")
+        let cam = AudioDevices.Device(id: 2, uid: "AppleUSBAudioEngine:StreamCam", name: "Logitech StreamCam")
+        let pods = AudioDevices.Device(id: 3, uid: "74-77-86:input", name: "JCW’s AirPods Pro")
+        let bgm = AudioDevices.Device(id: 4, uid: "BGMDevice", name: "Background Music")
+        let jabra = AudioDevices.Device(id: 5, uid: "AppleUSBAudioEngine:Jabra", name: "Jabra Link 390")
+        let all = [builtIn, cam, pods, bgm, jabra]
+        let transports: [AudioDeviceID: UInt32] = [
+            1: kAudioDeviceTransportTypeBuiltIn, 2: kAudioDeviceTransportTypeUSB,
+            3: kAudioDeviceTransportTypeBluetooth, 4: kAudioDeviceTransportTypeVirtual,
+            5: kAudioDeviceTransportTypeUSB,
+        ]
+        func choose(
+            pinned: String? = nil, avoiding: String? = nil, defaultID: AudioDeviceID?,
+            lidClosed: Bool = false, devices: [AudioDevices.Device]? = nil
+        ) -> String {
+            guard let choice = AudioDevices.choose(
+                pinnedUID: pinned, avoiding: avoiding, devices: devices ?? all, defaultID: defaultID,
+                lidClosed: lidClosed, transport: { transports[$0] ?? kAudioDeviceTransportTypeUnknown })
+            else { return "nil" }
+            return "\(choice.device.name) \(choice.mode)"
+        }
+        c.expect(choose(pinned: cam.uid, defaultID: 1), "Logitech StreamCam pinned", "a pinned device wins")
+        c.expect(
+            choose(pinned: cam.uid, defaultID: 3), "Logitech StreamCam pinned",
+            "and keeps winning while a headset is the default — the b4fa264 case")
+        c.expect(
+            choose(defaultID: 3), "MacBook Pro Microphone followingDefault",
+            "a headset default gives way to the built-in mic")
+        c.expect(
+            choose(defaultID: 4), "MacBook Pro Microphone followingDefault",
+            "so does a virtual default like Background Music")
+        c.expect(choose(defaultID: 2), "Logitech StreamCam followingDefault", "a real default is followed")
+        c.expect(
+            choose(pinned: "gone-uid", defaultID: 2), "Logitech StreamCam followingDefault",
+            "a pinned device that is not connected falls back to the default")
+        c.expect(
+            choose(pinned: jabra.uid, avoiding: jabra.uid, defaultID: 1), "MacBook Pro Microphone fallback",
+            "a pinned device set aside for a take stands down for the built-in mic")
+        c.expect(
+            choose(pinned: jabra.uid, avoiding: jabra.uid, defaultID: 1, lidClosed: true),
+            "Jabra Link 390 pinned",
+            "but not with the lid closed, when the built-in mic is cut in hardware")
+        c.expect(
+            choose(defaultID: 3, lidClosed: true), "JCW’s AirPods Pro followingDefault",
+            "nor for a headset default with the lid closed")
+        c.expect(
+            choose(defaultID: 4, devices: [bgm, cam]), "Logitech StreamCam followingDefault",
+            "a virtual default with no built-in mic picks a real input, never the virtual one")
+
+        print("\nAudioDevices.shouldRestoreDefault")
+        c.expect(
+            AudioDevices.shouldRestoreDefault(current: 3, weSet: 3), true,
+            "a borrowed default still on holdfn's pick is given back")
+        c.expect(
+            AudioDevices.shouldRestoreDefault(current: 2, weSet: 3), false,
+            "one the person or another app changed since is left alone")
+        c.expect(
+            AudioDevices.shouldRestoreDefault(current: 3, weSet: nil), false,
+            "nothing borrowed, nothing restored")
+
+        print("\nAudioCapture.skipAfterTake")
+        func skip(_ current: String?, ranOn: String?, _ verdict: AudioCapture.TakeVerdict) -> String? {
+            AudioCapture.skipAfterTake(current: current, pinnedUID: "jabra", ranOn: ranOn, verdict: verdict)
+        }
+        c.expect(skip(nil, ranOn: "jabra", .dead), "jabra", "a dead take on the pinned device sets it aside")
+        c.expect(skip("jabra", ranOn: "builtin", .worked), nil, "a good stand-in take sends the next back to it")
+        c.expect(skip("jabra", ranOn: "builtin", .dead), nil, "so does a stand-in that did not help")
+        c.expect(skip("jabra", ranOn: "builtin", .inconclusive), "jabra", "a quick tap decides nothing")
+        c.expect(skip(nil, ranOn: "jabra", .worked), nil, "a working pinned device stays")
+        c.expect(
+            AudioCapture.skipAfterTake(current: nil, pinnedUID: nil, ranOn: "x", verdict: .dead), nil,
+            "with nothing pinned there is nothing to set aside")
+
+        print("\nAudioCapture.liveness")
+        typealias Signal = AudioCapture.TakeSignal
+        c.expect(AudioCapture.liveness(Signal()), .noBuffers, "no buffers is no buffers")
+        c.expect(
+            AudioCapture.liveness(Signal(buffers: 40, peak: 0, leadingZeroSeconds: 0.31, signalSeen: false)),
+            .noSignal, "300 ms of exact zeros counts the same as no buffers")
+        c.expect(
+            AudioCapture.liveness(Signal(buffers: 10, peak: 0, leadingZeroSeconds: 0.2, signalSeen: false)),
+            .ok, "a shorter run of zeros at spin-up is not judged yet")
+        c.expect(
+            AudioCapture.liveness(Signal(buffers: 90, peak: 0.002, leadingZeroSeconds: 0.4, signalSeen: true)),
+            .ok, "zeros that gave way to any signal are a slow start, not a dead mic")
+
+        print("\nTakeSession.classify")
+        func classify(_ signal: Signal, seconds: Double = 2, held: Double = 2) -> TakeSession.Outcome {
+            TakeSession.classify(signal: signal, seconds: seconds, held: held)
+        }
+        c.expect(classify(Signal(), seconds: 0, held: 0.4), .tap, "an empty quick tap is a tap")
+        c.expect(classify(Signal(), seconds: 0, held: 3), .failed(.noBuffers), "an empty held take failed")
+        c.expect(
+            classify(Signal(buffers: 200, peak: 0, leadingZeroSeconds: 2, signalSeen: false)),
+            .failed(.noSignal), "two seconds of exact zeros is a dead device")
+        c.expect(
+            classify(Signal(buffers: 200, peak: 0.004, leadingZeroSeconds: 0, signalSeen: true)),
+            .failed(.silence(peak: 0.004)), "signal under the noise floor is silence")
+        c.expect(
+            classify(Signal(buffers: 20, peak: 0.004, leadingZeroSeconds: 0, signalSeen: true), seconds: 0.4),
+            .transcribe(realAudio: false), "a short quiet take is still transcribed, but not as real audio")
+        c.expect(
+            classify(Signal(buffers: 200, peak: 0.2, leadingZeroSeconds: 0, signalSeen: true)),
+            .transcribe(realAudio: true), "speech is transcribed")
+        c.expect(TakeSession.Outcome.failed(.noSignal).verdict, .dead, "exact zeros mark the device dead")
+        c.expect(TakeSession.Outcome.failed(.silence(peak: 0.004)).verdict, .inconclusive, "quiet does not")
+
+        print("\nTakeSession.message")
+        let zeros = TakeSession.message(for: .noSignal, device: "Jabra Link 390", micGranted: true, standIn: "MacBook Pro Microphone")
+        c.expect(zeros.body.hasPrefix("Jabra Link 390 is sending no signal"), true, "exact zeros blame the device by name")
+        c.expect(zeros.body.hasSuffix("The next take uses MacBook Pro Microphone."), true, "and say where the next take goes")
+        c.expect(zeros.body.localizedCaseInsensitiveContains("you were"), false, "never that the person was silent")
+        let denied = TakeSession.message(for: .noSignal, device: "Jabra Link 390", micGranted: false)
+        c.expect(denied.body.contains("Privacy & Security → Microphone"), true, "without the grant, permission is named")
+
+        print("\nAudioCapture.staleReason")
+        func stale(pending: Bool = false, running: Bool = true, alive: Bool = true, wanted: AudioDeviceID? = 2) -> String? {
+            AudioCapture.staleReason(changePending: pending, running: running, alive: alive, wantedID: wanted, boundID: 2)
+        }
+        c.expect(stale(), nil, "a running unit on the wanted, living device is reused")
+        c.expect(stale(pending: true) != nil, true, "not with a hardware change pending")
+        c.expect(stale(running: false) != nil, true, "not once the unit has stopped")
+        c.expect(stale(alive: false) != nil, true, "not once the device is gone")
+        c.expect(stale(wanted: 1) != nil, true, "not when a different device is wanted")
+        c.expect(stale(wanted: nil), nil, "no input at all is no reason to drop the one that works")
+
+        print("\nAudioCapture.allowRebuild")
+        c.expect(AudioCapture.allowRebuild(history: [], now: 100), true, "a first rebuild is allowed")
+        c.expect(AudioCapture.allowRebuild(history: [90, 95], now: 100), true, "so is a third")
+        c.expect(AudioCapture.allowRebuild(history: [90, 95, 99], now: 100), false, "a fourth inside a minute is a storm")
+        c.expect(AudioCapture.allowRebuild(history: [30, 35, 39], now: 100), true, "old ones age out")
+
+        tapConverter(c)
+    }
+
+    /// The resampler a take runs through. Synthetic buffers, no hardware.
+    private func tapConverter(_ c: Checks) {
+        print("\nTapConverter")
+        c.expect(TapConverter.outputCapacity(frames: 4800, sampleRate: 48_000), 1664, "48 kHz → 16 kHz is a third, plus slack")
+        c.expect(TapConverter.outputCapacity(frames: 2400, sampleRate: 24_000), 1664, "24 kHz → 16 kHz is two thirds")
+        c.expect(TapConverter.outputCapacity(frames: 1600, sampleRate: 16_000), 1664, "16 kHz is one to one")
+
+        /// One second at `rate`, in `rate / 100` frame buffers, through its own converter.
+        func oneSecond(at rate: Double) -> Int {
+            guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false),
+                let converter = TapConverter(from: format)
+            else { return -1 }
+            let frames = AVAudioFrameCount(rate / 100)
+            var out = 0
+            var phase = 0.0
+            for _ in 0..<100 {
+                guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
+                    let data = buffer.floatChannelData
+                else { return -1 }
+                buffer.frameLength = frames
+                for i in 0..<Int(frames) {
+                    data[0][i] = Float(sin(phase)) * 0.3
+                    phase += 2 * .pi * 440 / rate
+                }
+                out += converter.convert(buffer)?.count ?? 0
+            }
+            return out
+        }
+        func near16k(_ n: Int) -> Bool { abs(n - 16_000) <= 160 }
+        let at48 = oneSecond(at: 48_000)
+        let at24 = oneSecond(at: 24_000)
+        c.expect(near16k(at48), true, "a second at 48 kHz comes out a second at 16 kHz (\(at48) frames)")
+        c.expect(near16k(at24), true, "and so does a second at 24 kHz (\(at24) frames)")
+        c.expect(
+            abs(at48 + at24 - 32_000) <= 320, true,
+            "a take that moves from 48 kHz to 24 kHz mid-way keeps two seconds, not one and a half")
+
+        guard let mono48 = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false),
+            let mono24 = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 24_000, channels: 1, interleaved: false),
+            let converter = TapConverter(from: mono48),
+            let wrong = AVAudioPCMBuffer(pcmFormat: mono24, frameCapacity: 240)
+        else { return }
+        wrong.frameLength = 240
+        c.expect(converter.convert(wrong) == nil, true, "a 24 kHz buffer is never read as 48 kHz: it is dropped")
     }
 
     private func vocabulary(_ c: Checks) throws {

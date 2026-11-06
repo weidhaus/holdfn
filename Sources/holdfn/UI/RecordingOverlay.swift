@@ -19,6 +19,7 @@ final class RecordingOverlay {
         if state == .recording {
             model.resetLevels()
             model.liveText = ""
+            model.warning = nil
         }
         guard let window else { return }
         let needsAppear = !window.isVisible
@@ -43,6 +44,12 @@ final class RecordingOverlay {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
             window?.orderOut(nil)
         }
+    }
+
+    /// Say, in the pill and while the key is still held, that the mic is not
+    /// delivering. Cleared by the first buffer that carries any signal.
+    func showWarning(_ text: String) {
+        model.warning = text
     }
 
     /// Push a new audio level (0…~1). Safe to call from any thread.
@@ -130,8 +137,10 @@ final class OverlayModel: ObservableObject {
     @Published var state: RecordingOverlay.State = .hidden
     @Published var levels: [Float] = Array(repeating: 0, count: barCount)
     @Published var liveText: String = ""
+    @Published var warning: String?
 
     func pushLevel(_ level: Float) {
+        if level > 0, warning != nil { warning = nil }
         let shaped = min(1.0, sqrt(max(0, level)) * 3.4)
         var next = [Float]()
         next.reserveCapacity(Self.barCount)
@@ -191,7 +200,11 @@ private struct OverlayPill: View {
     @ViewBuilder
     private func liveWords(dimmed: Bool) -> some View {
         if model.liveText.isEmpty {
-            if model.state == .recording {
+            if model.state == .recording, let warning = model.warning {
+                Text(warning)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.orange)
+            } else if model.state == .recording {
                 Text("What's on your mind?")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.white.opacity(0.4))

@@ -91,6 +91,15 @@ enum Config {
     /// with it.
     static func commandQQuits() -> Bool { bool("cmd_q_quits") ?? false }
 
+    /// An ntfy topic URL (https://host/topic) that every alert is also pushed
+    /// to, for the phone; nil keeps alerts on the Mac.
+    static func alertsNtfyURL() -> URL? {
+        string("alerts_ntfy_url").flatMap { $0.isEmpty ? nil : URL(string: $0) }
+    }
+
+    /// ntfy access token for that topic, sent as a bearer token.
+    static func alertsNtfyToken() -> String? { string("alerts_ntfy_token") }
+
     /// Write a single key, preserving everything else in the file.
     static func set(_ key: String, to value: Any) throws {
         var object = load() ?? [:]
@@ -100,6 +109,7 @@ enum Config {
         let data = try JSONSerialization.data(
             withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
         try data.write(to: path, options: .atomic)
+        try ownerOnly()
     }
 
     /// Remove a key entirely, so it falls back to the built-in default.
@@ -109,6 +119,13 @@ enum Config {
         let data = try JSONSerialization.data(
             withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
         try data.write(to: path, options: .atomic)
+        try ownerOnly()
+    }
+
+    /// The file can hold an ntfy token, and an atomic write lands with the
+    /// default umask — readable by every account on the Mac.
+    private static func ownerOnly() throws {
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path.path)
     }
 
     /// Re-read per lookup. Settings are resolved once at startup, so caching

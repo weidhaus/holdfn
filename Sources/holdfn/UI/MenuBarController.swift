@@ -49,6 +49,7 @@ final class MenuBarController: NSObject {
     private var isHandsFree = false
     private var isLoadingModel = false
     private var blocked: Blocked?
+    private var healthProblem: String?
     private var fixItem: NSMenuItem?
     private var recheckTimer: Timer?
 
@@ -557,6 +558,8 @@ final class MenuBarController: NSObject {
             stateLabel.title = "● recording"
         } else if deviceMissing {
             stateLabel.title = "⚠ chosen mic not connected · using system default"
+        } else if let healthProblem {
+            stateLabel.title = "⚠ \(healthProblem)"
         } else {
             stateLabel.title = "idle · hold \(settings.hotkey.name) to dictate"
         }
@@ -585,6 +588,14 @@ final class MenuBarController: NSObject {
     /// A present-but-silent input passes every permission check; the menu is
     /// where people look first when takes come back empty, so name the device
     /// there. Reverts to the ordinary state line after a few seconds.
+    /// What Health says is wrong, kept in the state line and the glyph until
+    /// it clears — a notification is a moment, this is a state.
+    func setHealthProblem(_ text: String?) {
+        healthProblem = text
+        refreshStateLabel()
+        refreshGlyph()
+    }
+
     func setMicSilence(_ deviceName: String) {
         stateLabel.title = "⚠ no audio from \(deviceName) · check mic and mute"
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
@@ -599,7 +610,7 @@ final class MenuBarController: NSObject {
         let state: BrandMark.State =
             isTranscribing ? .transcribing
             : isRecording ? (isHandsFree ? .handsFree : .listening)
-            : blocked != nil ? .attention
+            : blocked != nil || healthProblem != nil ? .attention
             : isLoadingModel ? .loading
             : .idle
         statusItem.button?.image = BrandMark.glyphImage(state)
