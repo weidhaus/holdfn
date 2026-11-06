@@ -15,6 +15,13 @@ extension SelfTest {
         try vocabularyReload(c)
         liveSettings(c)
         takeCopy(c)
+        failureStreak(c)
+        pillTiming(c)
+        pillWrap(c)
+        takeStages(c)
+        handsFreeHint(c)
+        editableTarget(c)
+        pasteInsertion(c)
     }
 
     private func previewTrimming(_ c: Checks) {
@@ -263,5 +270,160 @@ extension SelfTest {
         c.expect(lines(.transcribing), "Transcribing", "transcribing says so")
         c.expect(State.ready("Copied · ⌘V").spoken, "Copied. Command V", "VoiceOver hears words, not symbols")
         c.expect(TakeSession.keyName(Hotkey.named("right-option")!), "Right Option", "keys are named as on the keyboard")
+    }
+
+    // MARK: - Round 2
+
+    private func failureStreak(_ c: Checks) {
+        print("\nTakeSession.reportsToHealth")
+        let report = TakeSession.reportsToHealth
+        c.expect(report(.silence(peak: 0.002), 1), false, "one silent take — a “never mind” held too long — alerts nobody")
+        c.expect(report(.nothingRecognised(seconds: 1.4), 1), false, "nor one with sound but no words")
+        c.expect(report(.silence(peak: 0.002), 2), true, "the second in a row does")
+        c.expect(report(.nothingRecognised(seconds: 1.4), 2), true, "whichever of the two it is")
+        for dead in [TakeSession.TakeFailure.noBuffers, .noSignal, .captureFailed("AUHAL")] {
+            c.expect(report(dead, 1), true, "a dead device (\(dead)) is news at once")
+        }
+        c.expect(report(.transcriptionFailed("x"), 1), true, "and so is the model failing")
+    }
+
+    private func pillTiming(_ c: Checks) {
+        print("\nRecordingOverlay.State.lingers")
+        typealias State = RecordingOverlay.State
+        c.expect(State.ready("Transcript ready · ⌘V").lingers, 4, "“Transcript ready · ⌘V” stays four seconds")
+        c.expect(State.ready("Copied · ⌘V").lingers, 4, "as does every copy")
+        c.expect(State.failed("No words recognised · nothing typed").lingers, 3, "a failure three")
+        c.expect(State.notice("Copied 42 characters").lingers, 2.5, "a notice outside a take two and a half")
+        for live in [State.recording(key: "Fn"), .handsFree(key: "Fn", stopPhrase: nil), .transcribing, .waitingForModel] {
+            c.expect(live.lingers, nil, "\(live) lasts until the take moves on")
+        }
+
+        print("\nRecordingOverlay.State.spoken")
+        c.expect(State.recording(key: "Fn").spoken, "Listening", "VoiceOver hears only “Listening” while the mic is open")
+        let handsFree = State.handsFree(key: "Right Option", stopPhrase: "over and out").spoken ?? ""
+        c.expect(handsFree, "Hands-free", "and only “Hands-free” once it locks")
+        c.expect(handsFree.contains("over and out"), false, "never the stop phrase, which the mic would hear")
+        c.expect(State.waitingForModel.spoken, "Waiting for the speech model…", "waiting for the model says so")
+        c.expect(State.failed("Only silence from Jabra · nothing typed").spoken, "Only silence from Jabra. nothing typed",
+            "a failure is read out once the mic is closed")
+    }
+
+    private func pillWrap(_ c: Checks) {
+        print("\nOverlayModel.wrapWidth")
+        let measure: (String) -> CGFloat = { CGFloat($0.count * 7) }
+        let limit = OverlayModel.previewWidth
+        c.expect(OverlayModel.wrapWidth("Listening", measure: measure), 65, "a short line is set at its own width")
+        let long = "Couldn’t open External Microphone (USB Audio CODEC Device) · nothing typed"
+        c.expect(OverlayModel.wrapWidth(long, measure: measure), limit, "a long failure stops at the preview’s measure")
+        let real: CGFloat = MainActor.assumeIsolated {
+            OverlayModel.wrapWidth(long) { OverlayModel.measure($0) }
+        }
+        let lines: Int = MainActor.assumeIsolated {
+            RecordingOverlay.lineCount(long.split(separator: " ").map(String.init), width: real - 4) {
+                OverlayModel.measure($0)
+            }
+        }
+        c.expect(real <= limit, true, "set in the pill’s font it fits the panel (\(real) pt)")
+        c.expect(lines, 2, "and wraps to two lines rather than running off both ends")
+        c.expect(
+            RecordingOverlay.stage.width >= 14 + 44 + 12 + 1 + 12 + 16 + limit + 18, true,
+            "the widest pill — glyph, rule, lock and a full line — fits inside the stage")
+    }
+
+    private func takeStages(_ c: Checks) {
+        print("\nTakeStage sequence")
+        typealias State = RecordingOverlay.State
+        typealias Delivery = TakeSession.Delivery
+        func ending(_ delivery: Delivery) -> TakeStage { delivery.pill?.stage ?? .typed }
+        let typed = [State.recording(key: "Fn").stage, State.transcribing.stage, ending(.typed)]
+        c.expect(typed, [.listening, .transcribing, .typed], "a typed take: listening, transcribing, typed")
+        let firstRun = [State.recording(key: "Fn").stage, State.waitingForModel.stage, ending(.focusMoved(copied: true))]
+        c.expect(firstRun, [.listening, .waitingForModel, .copied], "a first-run take waits for the model, then lands")
+        c.expect(
+            State.handsFree(key: "Fn", stopPhrase: nil).stage, .listening, "hands-free is still listening")
+        c.expect(ending(.blocked(holder: "Terminal", copied: true)), .copied, "secure input with a copy: copied")
+        c.expect(ending(.failed(copied: false)), .failed, "nothing copied either: failed")
+        c.expect(ending(.notEditable(copied: true)), .copied, "no text field: copied")
+        c.expect(State.failed("x").stage, .failed, "a failed take ends failed")
+        c.expect(State.notice("Copied").stage, nil, "a notice is not a take")
+        c.expect(State.hidden.stage, nil, "nor is hiding")
+
+        print("\nTakeSession.Delivery")
+        c.expect(Delivery.typed.outcome, .typed, "the menu’s last take: typed")
+        c.expect(Delivery.blocked(holder: "1Password", copied: true).outcome, .copiedBlocked(app: "1Password"), "blocked, by whom")
+        c.expect(Delivery.focusMoved(copied: true).outcome, .copiedFocusMoved, "focus moved")
+        c.expect(Delivery.failed(copied: true).outcome, .copiedFailed, "typing failed")
+        c.expect(Delivery.notEditable(copied: true).outcome, .copiedNotEditable, "no text field had focus")
+        c.expect(
+            Delivery.notEditable(copied: true).pill, .ready("Transcript ready · ⌘V"),
+            "a target that takes no text gets the transcript on the clipboard instead")
+        c.expect(
+            Delivery.notEditable(copied: false).pill, .failed("No text field · nothing typed"), "and no ⌘V without a copy")
+
+        print("\nRecordingOverlay.State.lines, round 2")
+        func lines(_ state: State, _ preview: String = "", hint: String? = nil) -> String {
+            let (main, helper) = state.lines(preview: preview, hint: hint)
+            return [main, helper].compactMap { $0 }.joined(separator: " | ")
+        }
+        c.expect(lines(.waitingForModel), "Waiting for the speech model…", "the model still loading is named")
+        c.expect(lines(.waitingForModel, "Hi"), "Hi | Waiting for the speech model…", "under the words too")
+        c.expect(lines(.notice("Copied 42 characters")), "Copied 42 characters", "a notice is its one line")
+    }
+
+    private func handsFreeHint(_ c: Checks) {
+        print("\nTakeSession.handsFreeHint")
+        typealias State = RecordingOverlay.State
+        let shift = LatchKey.named("shift")
+        c.expect(
+            TakeSession.handsFreeHint(latch: shift, locked: false, taught: false), "tap Shift to go hands-free",
+            "a long hold learns the latch key")
+        c.expect(TakeSession.handsFreeHint(latch: nil, locked: false, taught: false), nil, "not without one: free, or sticky hold off")
+        c.expect(TakeSession.handsFreeHint(latch: shift, locked: true, taught: false), nil, "not once it is locked")
+        c.expect(TakeSession.handsFreeHint(latch: shift, locked: false, taught: true), nil, "and once a run")
+        c.expect(TakeSession.teachAfter, 6, "after six seconds of holding")
+        let hint = TakeSession.handsFreeHint(latch: LatchKey.named("control"), locked: false, taught: false)
+        let (main, helper) = State.recording(key: "Fn").lines(preview: "", hint: hint)
+        c.expect([main, helper].compactMap { $0 }, ["Listening", "Tap Control to go hands-free"], "in place of how to finish")
+        c.expect(
+            State.recording(key: "Fn").lines(preview: "Hi", hint: hint).helper, "Listening · tap Control to go hands-free",
+            "and under the words")
+        c.expect(
+            State.handsFree(key: "Fn", stopPhrase: nil).lines(preview: "", hint: hint).helper, "Tap Fn to finish",
+            "a locked take is past the lesson")
+    }
+
+    private func editableTarget(_ c: Checks) {
+        print("\nFocusTarget.editability")
+        let decide = FocusTarget.editability
+        c.expect(decide("AXTextArea", false, false), .editable, "a text area takes text")
+        c.expect(decide("AXTextField", false, false), .editable, "so does a field")
+        c.expect(decide("AXGroup", true, false), .editable, "and anything whose value can be set")
+        c.expect(decide("AXGroup", false, true), .editable, "or that says AXEditable")
+        c.expect(decide("AXButton", false, false), .notEditable, "a button does not: a space would press it")
+        c.expect(decide("AXOutline", false, false), .notEditable, "nor a list, where letters jump and fire shortcuts")
+        c.expect(decide("AXTable", false, false), .notEditable, "nor a table")
+        c.expect(decide("AXWebArea", false, false), .unknown, "a web area cannot be judged: typed as before")
+        c.expect(decide("AXGroup", false, false), .unknown, "nor a group — terminals that draw their own text answer so")
+        c.expect(decide("AXWindow", false, false), .unknown, "nor a bare window")
+        c.expect(decide(nil, false, false), .unknown, "no answer is no judgement")
+    }
+
+    private func pasteInsertion(_ c: Checks) {
+        print("\nTextInjector.insertion")
+        c.expect(TextInjector.insertion(bundleID: "com.tinyspeck.slackmacgap", electron: true), .paste, "Electron pastes")
+        c.expect(TextInjector.insertion(bundleID: "com.google.Chrome", electron: false), .paste, "so does Chrome")
+        c.expect(TextInjector.insertion(bundleID: "com.apple.Safari", electron: false), .type, "Safari types")
+        c.expect(TextInjector.insertion(bundleID: "com.apple.TextEdit", electron: false), .type, "as does every native app")
+        c.expect(TextInjector.insertion(bundleID: nil, electron: false), .type, "and an app with no bundle")
+
+        print("\nTextInjector.shouldRestore")
+        c.expect(TextInjector.shouldRestore(changeCount: 7, written: 7, concealed: false), true, "untouched since: put it back")
+        c.expect(
+            TextInjector.shouldRestore(changeCount: 8, written: 7, concealed: false), false,
+            "a copy made meanwhile is the person’s: leave it")
+        c.expect(
+            TextInjector.shouldRestore(changeCount: 7, written: 7, concealed: true), false,
+            "a concealed one — a password — is never put back")
+        c.expect(TextInjector.restoreAfter >= 0.5, true, "and not before the app has read the paste")
     }
 }

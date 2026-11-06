@@ -14,10 +14,15 @@ final class RecordingOverlay {
         case recording(key: String)
         case handsFree(key: String, stopPhrase: String?)
         case transcribing
+        /// The take is over but the speech model is still downloading or
+        /// loading, so the transcript waits for it.
+        case waitingForModel
         /// Nothing was typed, and why. Shown briefly, then the pill goes.
         case failed(String)
         /// Where the transcript went instead of the cursor ("Copied · ⌘V").
         case ready(String)
+        /// A word outside a take: what Copy Last Transcript did.
+        case notice(String)
     }
 
     /// The panel: wider and taller than the pill ever gets, so the pill can
@@ -49,6 +54,7 @@ final class RecordingOverlay {
         ensureWindow()
         guard let window else { return }
         if case .recording = state { model.reset() }
+        model.increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         place(window)
         guard !window.isVisible else {
             // Already up, or fading out: retarget from wherever it is.
@@ -103,9 +109,22 @@ final class RecordingOverlay {
         model.warning = text
     }
 
+    /// Say, under the live words, what else the held key can do. Cleared by
+    /// the next take.
+    func showHint(_ text: String) {
+        model.hint = text
+    }
+
     /// A short notice in the pill outside a take, e.g. after Copy Last
-    /// Transcript from the menu.
-    func showNotice(_ text: String) {}
+    /// Transcript from the menu. Never over a take that is still going — a
+    /// hands-free one leaves the menu free to click — and not at all when
+    /// the pill is switched off.
+    func showNotice(_ text: String) {
+        if let window, window.isVisible, model.shown, model.state.isTake { return }
+        let state = State.notice(text)
+        if Config.bool("overlay") ?? true, let seconds = state.lingers { flash(state, for: seconds) }
+        if let spoken = state.spoken { Self.announce(spoken) }
+    }
 
     /// Push a new audio level (0…~1). Safe to call from any thread.
     nonisolated func pushLevel(_ level: Float) {
@@ -285,34 +304,79 @@ final class RecordingOverlay {
 
 extension RecordingOverlay.State {
     /// What the pill says: a main line — the live words once there are any —
-    /// and a helper under it.
-    func lines(preview: String) -> (main: String?, helper: String?) {
+    /// and a helper under it. `hint`, while listening, takes the place of
+    /// how to finish.
+    func lines(preview: String, hint: String? = nil) -> (main: String?, helper: String?) {
         let words = preview.isEmpty ? nil : preview
         switch self {
         case .hidden:
             return (nil, nil)
         case .recording(let key):
-            return words.map { ($0, "Listening · release \(key) to finish") }
-                ?? ("Listening", "Release \(key) to finish")
+            let next = hint ?? "release \(key) to finish"
+            return words.map { ($0, "Listening · \(next)") } ?? ("Listening", next.prefix(1).uppercased() + next.dropFirst())
         case .handsFree(let key, let phrase):
             let finish = "tap \(key) to finish" + (phrase.map { " or say “\($0)”" } ?? "")
             return words.map { ($0, "Hands-free · \(finish)") }
                 ?? ("Hands-free", finish.prefix(1).uppercased() + finish.dropFirst())
         case .transcribing:
             return words.map { ($0, "Transcribing") } ?? ("Transcribing", nil)
-        case .failed(let text), .ready(let text):
+        case .waitingForModel:
+            let waiting = "Waiting for the speech model…"
+            return words.map { ($0, waiting) } ?? (waiting, nil)
+        case .failed(let text), .ready(let text), .notice(let text):
             return (text, nil)
         }
     }
 
-    /// For VoiceOver: the state, not the live words.
+    /// For VoiceOver: the state, not the live words. While the mic is open
+    /// only the state's name — reading out the stop phrase would be heard
+    /// by the microphone, and could end the take or land in the text.
     var spoken: String? {
+        switch self {
+        case .recording: return "Listening"
+        case .handsFree: return "Hands-free"
+        default: break
+        }
         let (main, helper) = lines(preview: "")
         guard let main else { return nil }
         return ([main] + (helper.map { [$0] } ?? []))
             .joined(separator: ". ")
             .replacingOccurrences(of: " · ", with: ". ")
             .replacingOccurrences(of: "⌘V", with: "Command V")
+    }
+
+    /// How long a last word stays before the pill goes on its own; nil for
+    /// a state that lasts until the take moves on. "Transcript ready · ⌘V"
+    /// is the only sign the text was not typed, so it stays long enough to
+    /// be read after looking back from the keyboard.
+    var lingers: Double? {
+        switch self {
+        case .ready: return 4
+        case .failed: return 3
+        case .notice: return 2.5
+        default: return nil
+        }
+    }
+
+    /// The take is still going: listening, or waiting for its text.
+    var isTake: Bool {
+        switch self {
+        case .recording, .handsFree, .transcribing, .waitingForModel: return true
+        default: return false
+        }
+    }
+
+    /// Where the take is, for `takeStageChanged`; nil for what is not a
+    /// take. A typed take has no pill state: `TakeSession` posts that one.
+    var stage: TakeStage? {
+        switch self {
+        case .recording, .handsFree: return .listening
+        case .transcribing: return .transcribing
+        case .waitingForModel: return .waitingForModel
+        case .ready: return .copied
+        case .failed: return .failed
+        case .hidden, .notice: return nil
+        }
     }
 }
 
@@ -333,6 +397,10 @@ final class OverlayModel: ObservableObject {
     /// A flexible frame used to take the full width on the first word.
     @Published private(set) var previewTextWidth: CGFloat = 0
     @Published var warning: String?
+    @Published var hint: String?
+    /// The system's Increase Contrast, read at each show: the environment's
+    /// value follows the appearance, and this panel pins its own.
+    @Published var increaseContrast = false
     @Published var shown = false
     @Published var rise: CGFloat = 0
     @Published var hangsFromTop = false
@@ -365,16 +433,38 @@ final class OverlayModel: ObservableObject {
         preview = ""
         previewTextWidth = 0
         warning = nil
+        hint = nil
     }
 
     static func measure(_ text: String) -> CGFloat {
-        NSAttributedString(string: text, attributes: [.font: previewFont]).size().width
+        measure(text, font: previewFont)
+    }
+
+    static func measure(_ text: String, font: NSFont) -> CGFloat {
+        NSAttributedString(string: text, attributes: [.font: font]).size().width
+    }
+
+    /// The width a line of the pill is set in: its own, up to the preview's
+    /// measure, past which it wraps. Without it a long failure line set the
+    /// pill wider than its panel and was cut off at both ends.
+    nonisolated static func wrapWidth(_ text: String, measure: (String) -> CGFloat) -> CGFloat {
+        min(previewWidth, ceil(measure(text)) + 2)
     }
 }
 
 struct OverlayPill: View {
     @ObservedObject var model: OverlayModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    /// The pill's own blue, Ocean's ink on graphite, whatever the theme: the
+    /// hub says the overlay is unaffected by it, and a state that changes
+    /// colour with a preference is not a state.
+    static let ink = Color(hex: Studio.Theme.ocean.inkDark)
+    static let helperFont = NSFont.systemFont(ofSize: 12)
+    static let warningFont = NSFont.systemFont(ofSize: 12, weight: .medium)
+
+    private var strongEdge: Bool { contrast == .increased || model.increaseContrast }
 
     var body: some View {
         capsule
@@ -388,22 +478,18 @@ struct OverlayPill: View {
     }
 
     private var capsule: some View {
-        let (main, helper) = model.state.lines(preview: model.preview)
+        let (main, helper) = model.state.lines(preview: model.preview, hint: model.hint)
         return HStack(spacing: 12) {
             glyph.frame(width: 44, height: 22)
             Rectangle()
-                .fill(Color.white.opacity(0.14))
-                .frame(width: 0.5, height: 22)
+                .fill(Color.white.opacity(strongEdge ? 0.4 : 0.14))
+                .frame(width: strongEdge ? 1 : 0.5, height: 22)
             VStack(alignment: .leading, spacing: 2) {
                 if let main { mainLine(main) }
                 if let warning = model.warning, isListening {
-                    Text(warning)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Studio.errorInk)
+                    helperLine(warning, font: Self.warningFont, colour: Studio.errorInk)
                 } else if let helper {
-                    Text(helper)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Studio.textSecondary)
+                    helperLine(helper, font: Self.helperFont, colour: Studio.textSecondary)
                 }
             }
             .lineLimit(2)
@@ -412,7 +498,7 @@ struct OverlayPill: View {
         .padding(.trailing, 18)
         .padding(.vertical, 11)
         .frame(minHeight: 44)
-        .background(Machined())
+        .background(Machined(strong: strongEdge))
         .fixedSize()
         .animation(reduceMotion ? nil : RecordingOverlay.spring, value: model.state)
         .animation(reduceMotion ? nil : RecordingOverlay.spring, value: model.previewTextWidth)
@@ -427,20 +513,54 @@ struct OverlayPill: View {
         }
     }
 
+    private var isHandsFree: Bool {
+        if case .handsFree = model.state { return true }
+        return false
+    }
+
+    /// The lock, beside whichever line says "Hands-free": the main line
+    /// until words arrive, then the helper under them.
+    private func lock(_ size: CGFloat) -> some View {
+        Image(systemName: "lock.fill").font(.system(size: size, weight: .semibold))
+    }
+
     @ViewBuilder
     private func mainLine(_ text: String) -> some View {
         let isWords = !model.preview.isEmpty && text == model.preview
+        let working = model.state == .transcribing || model.state == .waitingForModel
         HStack(spacing: 5) {
-            if case .handsFree = model.state, !isWords {
-                Image(systemName: "lock.fill").font(.system(size: 11, weight: .semibold))
-            }
-            Text(text)
+            if isHandsFree, !isWords { lock(11) }
+            // The live words are measured as they arrive; anything else —
+            // a failure naming a long device — wraps at the same measure,
+            // with each "·" kept at the end of its line, not starting one.
+            Text(isWords ? text : text.replacingOccurrences(of: " · ", with: "\u{00A0}· "))
                 .font(Font(OverlayModel.previewFont))
                 .lineSpacing(3)
-                .frame(width: isWords ? model.previewTextWidth : nil, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(
+                    width: isWords
+                        ? model.previewTextWidth : OverlayModel.wrapWidth(text) { OverlayModel.measure($0) },
+                    alignment: .leading)
         }
-        .foregroundStyle(model.state == .transcribing && isWords ? Studio.textSecondary : Studio.textPrimary)
+        .foregroundStyle(working && isWords ? Studio.textSecondary : Studio.textPrimary)
         .frame(minHeight: 20)
+    }
+
+    /// One line, middle-truncated at the preview's measure: the pill has no
+    /// room for a second helper line under two lines of words, and a device
+    /// name keeps both its ends.
+    private func helperLine(_ text: String, font: NSFont, colour: Color) -> some View {
+        HStack(spacing: 4) {
+            if isHandsFree, !model.preview.isEmpty { lock(9) }
+            Text(text)
+                .font(Font(font))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(
+                    width: OverlayModel.wrapWidth(text) { OverlayModel.measure($0, font: font) },
+                    alignment: .leading)
+        }
+        .foregroundStyle(colour)
     }
 
     @ViewBuilder
@@ -448,16 +568,16 @@ struct OverlayPill: View {
         switch model.state {
         case .hidden, .recording, .handsFree:
             Waveform(levels: model.levels)
-        case .transcribing:
+        case .transcribing, .waitingForModel:
             Spinner()
         case .failed:
             Image(systemName: "exclamationmark.circle")
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(Studio.errorInk)
-        case .ready:
+        case .ready, .notice:
             Image(systemName: "doc.on.clipboard")
                 .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(Studio.accentInk)
+                .foregroundStyle(Self.ink)
         }
     }
 }
@@ -467,7 +587,12 @@ struct OverlayPill: View {
 /// white ring just inside it that holds it on a dark one, and one soft
 /// shadow. Circular corners: a continuous corner at half the height strokes
 /// a stray straight sliver at each end of the capsule.
+///
+/// `strong` is Increase Contrast: a full-point edge and a ring bright enough
+/// to draw the pill's outline on a dark page by itself.
 private struct Machined: View {
+    let strong: Bool
+
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 22, style: .circular)
         shape.fill(Studio.surface)
@@ -476,8 +601,10 @@ private struct Machined: View {
                 shape.fill(
                     LinearGradient(
                         colors: [.white.opacity(0.06), .white.opacity(0)], startPoint: .top, endPoint: .center)))
-            .overlay(shape.strokeBorder(Color.black.opacity(0.5), lineWidth: 0.5))
-            .overlay(shape.inset(by: 0.5).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5))
+            .overlay(shape.strokeBorder(Color.black.opacity(strong ? 0.9 : 0.5), lineWidth: strong ? 1 : 0.5))
+            .overlay(
+                shape.inset(by: strong ? 1 : 0.5)
+                    .strokeBorder(Color.white.opacity(strong ? 0.55 : 0.12), lineWidth: strong ? 1 : 0.5))
     }
 }
 
@@ -488,7 +615,7 @@ private struct Waveform: View {
         HStack(alignment: .center, spacing: 4) {
             ForEach(Array(levels.enumerated()), id: \.offset) { _, level in
                 Capsule()
-                    .fill(Studio.accentInk)
+                    .fill(OverlayPill.ink)
                     .frame(width: 2.5)
                     .frame(maxHeight: .infinity)
                     .scaleEffect(y: max(0.10, CGFloat(level)), anchor: .center)

@@ -1,12 +1,20 @@
 import ArgumentParser
 import FluidAudio
 import Foundation
+import Synchronization
 
 actor ParakeetTranscriber: Transcriber {
     let modelID: String
     private let model: TranscriptionModel
     private var manager: AsrManager?
     private var models: AsrModels?
+    private let ready = Atomic<Bool>(false)
+    /// The load in progress. Startup warms the model while a take that
+    /// arrives meanwhile asks for it too; both wait on this one, rather than
+    /// the take starting a second download of the same weights.
+    private var loading: Task<Void, Error>?
+
+    nonisolated var isReady: Bool { ready.load(ordering: .acquiring) }
 
     init(model: TranscriptionModel) {
         self.modelID = model.id
@@ -21,12 +29,21 @@ actor ParakeetTranscriber: Transcriber {
 
     func warmUp() async throws {
         if manager != nil { return }
+        if let loading { return try await loading.value }
+        let load = Task { try await self.load() }
+        loading = load
+        defer { loading = nil }
+        try await load.value
+    }
+
+    private func load() async throws {
         FileHandle.standardError.write(Data("loading \(model.id)...\n".utf8))
         let loaded = try await AsrModels.downloadAndLoad(version: version)
         let asrManager = AsrManager(config: .default)
         try await asrManager.loadModels(loaded)
         models = loaded
         manager = asrManager
+        ready.store(true, ordering: .releasing)
         FileHandle.standardError.write(Data("✓ \(model.id) ready\n".utf8))
     }
 

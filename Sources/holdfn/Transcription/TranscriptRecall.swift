@@ -94,6 +94,10 @@ enum TranscriptRecall {
         return text
     }
 
+    /// Whether Copy Last Transcript has anything to copy, for the menu to
+    /// enable it by.
+    static var hasStored: Bool { load() != nil }
+
     static func clear() throws {
         let url = fileURL
         if FileManager.default.fileExists(atPath: url.path) {

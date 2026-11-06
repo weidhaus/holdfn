@@ -5,8 +5,13 @@ import Foundation
 /// so the hypothesis refines as you speak instead of accumulating
 /// chunk-boundary errors — and hands the text to the UI. Passes are
 /// serialized by the transcriber actor, so the cadence adapts to model speed
-/// on long takes, and the clean final decode on hotkey release simply queues
-/// behind any in-flight pass.
+/// on long takes.
+///
+/// The final transcription must not wait behind a pass: on release `stop()`
+/// cancels the one in flight — FluidAudio checks for cancellation between
+/// its model stages and at every decoder step — passes run at utility
+/// priority, below the final's, and none runs over silence, so the pause
+/// before letting go leaves the engine idle for the final.
 final class StreamingPreview {
     private var task: Task<Void, Never>?
 
@@ -18,7 +23,7 @@ final class StreamingPreview {
         onText: @escaping @MainActor (String) -> Void
     ) {
         stop()
-        task = Task.detached {
+        task = Task.detached(priority: .utility) {
             let minTake = 16_000  // wait for >=1s of audio before the first pass
             let minNew = 8_000    // >=0.5s of new audio between passes
             var lastCount = 0
@@ -26,10 +31,18 @@ final class StreamingPreview {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 600_000_000)
                 if Task.isCancelled { break }
+                // A pass would start the model loading — or join a first-run
+                // download — and the take's own transcription waits for that.
+                guard transcriber.isReady else { continue }
                 let samples = snapshot()
                 guard samples.count >= minTake, samples.count - lastCount >= minNew else {
                     continue
                 }
+                // Nothing said since the last pass — the pause before letting
+                // go — would only redo the same words, and a pass still
+                // running at release holds up the final transcription.
+                let fresh = samples[min(lastCount, samples.count)...]
+                guard MicLevel.of(peak: fresh.lazy.map(abs).max() ?? 0) != .silent else { continue }
                 lastCount = samples.count
                 do {
                     let text = try await transcriber.transcribe(samples)

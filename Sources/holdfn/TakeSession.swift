@@ -69,6 +69,10 @@ final class TakeSession {
     /// person be told once, loudly, instead of watching nothing appear.
     private var failureStreak = 0
 
+    /// The hands-free hint has been shown this run. Once is a lesson; every
+    /// long take would be nagging.
+    private var taughtHandsFree = false
+
     /// Shorter than this is an accidental tap — the push-to-talk key is also a
     /// typing modifier — and no reason to post anything.
     nonisolated static let shortestReportable: Double = 0.75
@@ -109,6 +113,9 @@ final class TakeSession {
             clipboard: options.useClipboard, overlay: fileAtLaunch.overlay)
         live = launchLive
         if options.pro { refreshVocabulary() }
+        // Off means no transcript on disk — including the one an earlier run
+        // left, which Copy Last Transcript would otherwise still hand out.
+        if !options.useRecall { try? TranscriptRecall.clear() }
     }
 
     /// The settings that may change between takes, re-read from the config
@@ -164,6 +171,7 @@ final class TakeSession {
             present(.recording(key: key))
             menuBar.setRecording(true)
             watchLiveness(take: generation.current)
+            teachHandsFree(take: generation.current)
             if options.pro { refreshVocabulary() }
             if live.preview { startPreview() }
         } catch {
@@ -214,17 +222,57 @@ final class TakeSession {
             "vocabulary: \(count) term(s) from \(VocabularyCorrector.resolvedURL.path)\n".utf8))
     }
 
-    /// The pill, when it is switched on, and VoiceOver either way.
-    private func present(_ state: RecordingOverlay.State, briefly seconds: Double? = nil) {
+    /// The pill, when it is switched on; VoiceOver and the take's stage
+    /// either way. A last word goes on its own after `lingers`.
+    private func present(_ state: RecordingOverlay.State) {
         if live.overlay, let overlay {
-            if let seconds { overlay.flash(state, for: seconds) } else { overlay.show(state) }
+            if let seconds = state.lingers { overlay.flash(state, for: seconds) } else { overlay.show(state) }
         }
         if let spoken = state.spoken { RecordingOverlay.announce(spoken) }
+        if let stage = state.stage { post(stage) }
     }
 
-    /// "fn" → "Fn", "right-option" → "Right Option".
+    /// For the welcome window's Try It step. Every take that reaches
+    /// listening ends in exactly one of typed, copied or failed — a take
+    /// that ends quietly, with no pill to say so, ends in failed.
+    private func post(_ stage: TakeStage) {
+        NotificationCenter.default.post(name: .takeStageChanged, object: nil, userInfo: ["stage": stage.rawValue])
+    }
+
+    /// A take that ends with nothing to say: the pill goes quietly.
+    private func endQuietly() {
+        overlay?.hide()
+        post(.failed)
+    }
+
+    /// After this long holding the key, the pill says the take can be
+    /// locked open, once a run.
+    nonisolated static let teachAfter: Double = 6
+
+    /// The hint, or nil when there is nothing to teach: no latch (sticky
+    /// hold off, or not Pro or trial), already locked, or already taught.
+    nonisolated static func handsFreeHint(latch: LatchKey?, locked: Bool, taught: Bool) -> String? {
+        guard let latch, !locked, !taught else { return nil }
+        return "tap \(latch.label) to go hands-free"
+    }
+
+    private func teachHandsFree(take: Int) {
+        guard !taughtHandsFree, monitor?.latch != nil else { return }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.teachAfter), clock: .suspending)
+            guard let self, generation.isCurrent(take), capture.isRecording, live.overlay, let overlay,
+                let hint = Self.handsFreeHint(
+                    latch: monitor?.latch, locked: monitor?.isLocked ?? true, taught: taughtHandsFree)
+            else { return }
+            taughtHandsFree = true
+            overlay.showHint(hint)
+        }
+    }
+
+    /// "fn" → "Fn", "right-option" → "Right Option": the key as the menu
+    /// names it, so the pill and the menu never disagree.
     nonisolated static func keyName(_ hotkey: Hotkey) -> String {
-        hotkey.name.split(separator: "-").map(\.capitalized).joined(separator: " ")
+        hotkey.label
     }
 
     /// Two looks at the take while the key is still held. At 0.6 s a mic that
@@ -278,7 +326,7 @@ final class TakeSession {
             FileHandle.standardError.write(Data("  a short hold with nothing said — not a take, nothing to report\n".utf8))
             // Zeros are no reason to keep the unit warm for the next take.
             if AudioCapture.liveness(signal) != .ok { capture.shutdown() }
-            overlay?.hide()
+            endQuietly()
             menuBar.setRecording(false)
         case .failed(let failure):
             menuBar.setRecording(false)
@@ -287,7 +335,9 @@ final class TakeSession {
             capture.shutdown()
             takeFailed(failure, device: device, standIn: standIn)
         case .transcribe(let realAudio):
-            present(.transcribing)
+            // First run downloads the model, which can take minutes: say so,
+            // rather than "Transcribing" for all of them.
+            present(transcribers.current.isReady ? .transcribing : .waitingForModel)
             menuBar.setTranscribing()
             // Audio arrived, but the input fell over part-way and could not be
             // brought back: transcribe what there is, and say what happened.
@@ -423,12 +473,27 @@ final class TakeSession {
         case .noBuffers, .noSignal, .silence: menuBar.setMicSilence(device)
         default: break
         }
-        if inPill { present(.failed(Self.pillLine(for: failure, device: device, micGranted: granted)), briefly: 1.5) }
+        if inPill { present(.failed(Self.pillLine(for: failure, device: device, micGranted: granted))) }
         // Health alerts once per streak and keeps it in the menu until a take
         // works. A stand-in device is news even mid-streak, so it has its own.
-        health.report("take.failed", message.title, title: message.title, detail: message.body)
+        if Self.reportsToHealth(failure, streak: failureStreak) {
+            health.report("take.failed", message.title, title: message.title, detail: message.body)
+        }
         if failureStreak > 1, let standIn {
             health.report("take.standIn", "Next take uses \(standIn.name)", title: message.title, detail: message.body)
+        }
+    }
+
+    /// Whether a failed take goes to Health — the menu, a notification, the
+    /// phone — now. `streak` counts the failed takes in a row, this one
+    /// included. A silent or wordless take is most often a "never mind" held
+    /// a moment too long, so alone it is only the pill's news; a second in a
+    /// row is not chance. A device that delivered nothing, or would not open,
+    /// is news at once. Pure, so `selftest` can drive it.
+    nonisolated static func reportsToHealth(_ failure: TakeFailure, streak: Int) -> Bool {
+        switch failure {
+        case .silence, .nothingRecognised: return streak >= 2
+        case .noBuffers, .noSignal, .captureFailed, .unstable, .transcriptionFailed: return true
         }
     }
 
@@ -475,7 +540,7 @@ final class TakeSession {
                     if reportable {
                         takeFailed(.nothingRecognised(seconds: seconds), device: device, inPill: current)
                     } else if current {
-                        overlay?.hide()
+                        endQuietly()
                     }
                     if current { menuBar.setRecording(false) }
                     return
@@ -485,16 +550,22 @@ final class TakeSession {
                 health.clear("take.failed", resolved: "dictation is working again")
                 health.clear("take.standIn")
                 let delivery = text.isEmpty ? .typed : deliver(text, focus: focus, keepCopy: live.clipboard)
+                if !text.isEmpty { LastTake.outcome = delivery.outcome }
                 guard generation.isCurrent(take) else { return }
                 menuBar.setRecording(false)
-                if let pill = delivery.pill { present(pill, briefly: 2.5) } else { overlay?.hide() }
+                if let pill = delivery.pill {
+                    present(pill)
+                } else {
+                    overlay?.hide()
+                    post(.typed)
+                }
             } catch {
                 FileHandle.standardError.write(Data("transcription failed: \(error)\n".utf8))
                 let current = generation.isCurrent(take)
                 if reportable {
                     takeFailed(.transcriptionFailed("\(error)"), device: device, inPill: current)
                 } else if current {
-                    overlay?.hide()
+                    endQuietly()
                 }
                 if current { menuBar.setRecording(false) }
             }
@@ -511,11 +582,16 @@ final class TakeSession {
         case focusMoved(copied: Bool)
         /// The key events could not be posted.
         case failed(copied: Bool)
+        /// Accessibility says no text field has focus: keystrokes there
+        /// could fire single-key shortcuts instead of becoming text.
+        case notEditable(copied: Bool)
 
         /// What the pill says, if anything. "⌘V" only when the copy landed.
         var pill: RecordingOverlay.State? {
             switch self {
             case .typed: return nil
+            case .notEditable(let copied):
+                return copied ? .ready("Transcript ready · ⌘V") : .failed("No text field · nothing typed")
             case .blocked(let holder, let copied):
                 return copied
                     ? .ready("\(holder) is blocking typing · copied, ⌘V")
@@ -524,6 +600,18 @@ final class TakeSession {
                 return copied ? .ready("Transcript ready · ⌘V") : .failed("Focus moved · nothing typed")
             case .failed(let copied):
                 return copied ? .ready("Copied · ⌘V") : .failed("Couldn’t type · nothing typed")
+            }
+        }
+
+        /// For the menu's last-take row. A failed copy still says where the
+        /// take went: the transcript is in Copy Last Transcript either way.
+        var outcome: TakeOutcome {
+            switch self {
+            case .typed: return .typed
+            case .blocked(let holder, _): return .copiedBlocked(app: holder)
+            case .focusMoved: return .copiedFocusMoved
+            case .failed: return .copiedFailed
+            case .notEditable: return .copiedNotEditable
             }
         }
     }
@@ -552,11 +640,29 @@ final class TakeSession {
             return .blocked(holder: holder, copied: copied)
         }
         health.clear("take.secureInput")
-        guard Self.shouldType(from: focus, to: FocusTarget.current()) else {
+        let now = FocusTarget.current()
+        guard Self.shouldType(from: focus, to: now) else {
             let copied = TranscriptRecall.copy(text, recovery: true)
             logStamped("  focus moved since the key went down — not typed; "
                 + (copied ? "the transcript is on the clipboard" : "copying it failed too"))
             return .focusMoved(copied: copied)
+        }
+        // Chromium drops characters typed this fast, and ⌘V cannot fire a
+        // shortcut, so there it pastes — without asking Accessibility, whose
+        // tree Chromium only builds once a screen reader asks for it.
+        if let now, TextInjector.insertion(for: now.pid) == .paste {
+            guard TextInjector.paste(text, keepCopy: keepCopy) else {
+                let copied = TranscriptRecall.copy(text, recovery: true)
+                logStamped("  pasting failed — " + (copied ? "the transcript is on the clipboard" : "copying it failed too"))
+                return .failed(copied: copied)
+            }
+            return .typed
+        }
+        if FocusTarget.focusedEditability() == .notEditable {
+            let copied = TranscriptRecall.copy(text, recovery: true)
+            logStamped("  no text field has focus — not typed; "
+                + (copied ? "the transcript is on the clipboard" : "copying it failed too"))
+            return .notEditable(copied: copied)
         }
         let typed = TextInjector.inject(text) && !SecureInput.isActive
         switch TranscriptRecall.clipboardUse(typed: typed, keepCopy: keepCopy) {

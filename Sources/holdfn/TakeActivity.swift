@@ -9,6 +9,8 @@ enum TakeOutcome: Equatable, Sendable {
     case copiedBlocked(app: String)
     /// Typing failed for another reason.
     case copiedFailed
+    /// No text field had focus, so typing could have fired shortcuts.
+    case copiedNotEditable
 }
 
 /// Where a take is, for the welcome window's Try It step.

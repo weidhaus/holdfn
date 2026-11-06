@@ -1,10 +1,17 @@
 import Foundation
+import Synchronization
 import WhisperKit
 
 actor WhisperKitTranscriber: Transcriber {
     let modelID: String
     private let model: TranscriptionModel
     private var pipeline: WhisperKit?
+    private let ready = Atomic<Bool>(false)
+    /// The load in progress, shared by startup and a take that arrives
+    /// meanwhile (see ParakeetTranscriber).
+    private var loading: Task<Void, Error>?
+
+    nonisolated var isReady: Bool { ready.load(ordering: .acquiring) }
 
     init(model: TranscriptionModel) {
         self.modelID = model.id
@@ -16,12 +23,21 @@ actor WhisperKitTranscriber: Transcriber {
     /// download/load.
     func warmUp() async throws {
         if pipeline != nil { return }
+        if let loading { return try await loading.value }
+        let load = Task { try await self.load() }
+        loading = load
+        defer { loading = nil }
+        try await load.value
+    }
+
+    private func load() async throws {
         guard let whisperKitID = model.whisperKitID else {
             throw TranscriberError.missingEngineID
         }
         FileHandle.standardError.write(Data("loading \(model.id)...\n".utf8))
         let config = WhisperKitConfig(model: whisperKitID, verbose: false, prewarm: true, load: true)
         pipeline = try await WhisperKit(config)
+        ready.store(true, ordering: .releasing)
         FileHandle.standardError.write(Data("✓ \(model.id) ready\n".utf8))
     }
 
