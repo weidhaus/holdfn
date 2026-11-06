@@ -43,7 +43,7 @@ final class MenuBarController: NSObject {
     private let modelLabel = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let restartItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let updateItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    /// Names the sticky-hold combination. Not a control — the place it is set
+    /// Names the hands-free combination. Not a control — the place it is set
     /// is the window — but the shortcut is unguessable without being told,
     /// which is how this feature shipped for months with nobody using it.
     private let stickyHint = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -250,7 +250,7 @@ final class MenuBarController: NSObject {
             return
         }
         stickyHint.isHidden = false
-        stickyHint.title = "Hold \(settings.hotkey.label) + \(latch.label) to keep talking"
+        stickyHint.title = "Hands-free: hold \(settings.hotkey.label), tap \(latch.label)"
     }
 
     func choose(micPreset index: Int) {

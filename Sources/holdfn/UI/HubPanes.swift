@@ -185,11 +185,11 @@ struct DictationPane: View {
                         : "Record whichever key suits your keyboard. Fn is worth knowing about: macOS only creates it for Apple keyboards, so on a third-party one it is pressed and nothing is sent at all.")
                 }
 
-                HubSection(title: "Sticky hold") {
+                HubSection(title: "Hands-free") {
                     if LicenceStore.allowsPro {
-                        Toggle("Latch a take with a second key", isOn: $sticky)
+                        Toggle("Go hands-free with a second key", isOn: $sticky)
                             .onChange(of: sticky) { applyLatch(menuBar) }
-                        Picker("Latch key", selection: $latch) {
+                        Picker("Second key", selection: $latch) {
                             ForEach(latchOptions, id: \.name) { key in
                                 Text(key.label).tag(key.name)
                             }
@@ -247,7 +247,7 @@ struct DictationPane: View {
         HubSection(title: "While you speak", note: "Changes apply from the next take.") {
             Toggle("Show the recording overlay", isOn: $overlay)
                 .onChange(of: overlay) { save("overlay", overlay) }
-            hubNote("The level meter at the bottom of the screen while the key is down. It never takes the keyboard from the app you are typing in.")
+            hubNote("The pill under your text cursor while you dictate — or at the bottom of the screen, when the app does not say where its cursor is. It never takes the keyboard from the app you are typing in.")
             if LicenceStore.allowsPro {
                 Toggle("Live preview", isOn: $preview)
                     .onChange(of: preview) { save("preview", preview) }
@@ -438,7 +438,8 @@ struct ModelPane: View {
         return HStack(alignment: .firstTextBaseline, spacing: Studio.Space.m) {
             VStack(alignment: .leading, spacing: 3) {
                 label(model.displayName, state)
-                Text(downloaded ? "\(ModelStatus.size(model)) · on this Mac" : "\(ModelStatus.size(model)) · not downloaded")
+                Text(([model.technicalName, ModelStatus.size(model), downloaded ? "on this Mac" : "not downloaded"])
+                    .compactMap { $0 }.joined(separator: " · "))
                     .font(.system(size: 12))
                     .foregroundStyle(Studio.textSecondary)
             }
