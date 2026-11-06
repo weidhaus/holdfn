@@ -501,6 +501,7 @@ extension SelfTest {
         print("\nUX · shell, round 3")
         absence(c)
         chords(c)
+        tapRebuild(c)
         fnUsageRow(c)
         licenceGate(c)
         try multiWordVocabulary(c)
@@ -566,6 +567,31 @@ extension SelfTest {
         c.expect(HotkeyMonitor.resync(state: &st, hotkey: fn, flags: noncoalesced), nil,
                  "a hands-free take is not ended by letting go")
         c.expect(st.mode, .locked, "and stays latched")
+    }
+
+    /// A permission taken away and given back: the tap is made again, and a
+    /// failed attempt is tried again at the next check.
+    private func tapRebuild(_ c: Checks) {
+        print("\nTapLife")
+        var tap = TapLife()
+        var starts = 0
+        var stops = 0
+        func bringUp(permitted: Bool, works: Bool) -> Bool {
+            tap.bringUp(permitted: permitted, stop: { stops += 1 }) {
+                starts += 1
+                return works
+            }
+        }
+        c.expect(bringUp(permitted: true, works: true), true, "made at launch")
+        c.expect(bringUp(permitted: true, works: true), true, "and not made twice")
+        c.expect(starts, 1, "one tap for one key")
+        tap.checked(permitted: false)
+        c.expect(tap.deaf, true, "a permission taken away leaves it deaf")
+        c.expect(bringUp(permitted: false, works: true), false, "and not listening until it is back")
+        c.expect(bringUp(permitted: true, works: false), false, "back, but the tap will not make: not listening")
+        c.expect(tap.deaf, true, "still deaf, so the menu stays blocked and the next check tries again")
+        c.expect(bringUp(permitted: true, works: true), true, "the next check makes it")
+        c.expect([starts, stops, tap.deaf ? 1 : 0], [3, 2, 0], "taken down before each attempt, and deaf no more")
     }
 
     /// Fn+Delete, Option+L: a chord while held drops the take; hands-free, it does not.

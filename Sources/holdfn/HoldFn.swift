@@ -320,16 +320,9 @@ struct Run: ParsableCommand {
         //
         // A permission taken away leaves the tap registered and deaf, and
         // giving it back does not wake it: it has to be made again.
-        var hotkeyLive = false
-        var tapDeaf = false
+        var tap = TapLife()
         let bringUpHotkey = { [self] () -> Bool in
-            if tapDeaf, Self.tapPermitted {
-                monitor.stop()
-                hotkeyLive = false
-                tapDeaf = false
-            }
-            if !hotkeyLive { hotkeyLive = startHotkey(monitor, session) }
-            return hotkeyLive
+            tap.bringUp(permitted: Self.tapPermitted, stop: monitor.stop) { startHotkey(monitor, session) }
         }
         let checkPermissions = { [self] in
             if bringUpHotkey() {
@@ -337,10 +330,7 @@ struct Run: ParsableCommand {
             } else {
                 FileHandle.standardError.write(Data(
                     "run `holdfn setup` to configure permissions.\n".utf8))
-                let missing: MenuBarController.Blocked =
-                    IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted
-                    ? .accessibility : .inputMonitoring
-                menuBar.setBlocked(missing)
+                menuBar.setBlocked(Self.tapBlocked)
             }
             requestMicrophoneAccess(menuBar: menuBar)
         }
@@ -373,10 +363,15 @@ struct Run: ParsableCommand {
         startHealthChecks(health, hotkey: settings.key) { [weak menuBar] in
             modelRetry.tick(transcribers, menuBar: menuBar)
             menuBar?.refreshFnUsage()
-            if hotkeyLive, !Self.tapPermitted { tapDeaf = true }
-            if tapDeaf, Self.tapPermitted, bringUpHotkey() {
+            tap.checked(permitted: Self.tapPermitted)
+            guard tap.deaf, Self.tapPermitted else { return }
+            if bringUpHotkey() {
                 logStamped("permission back — the hotkey tap is made again")
                 menuBar?.clearBlocked()
+            } else {
+                // The menu says so, and the next check tries again.
+                logStamped("permission back, but the hotkey tap could not be made — trying again at the next check")
+                menuBar?.setBlocked(Self.tapBlocked)
             }
         }
 
@@ -575,6 +570,11 @@ struct Run: ParsableCommand {
     /// Accessibility and Input Monitoring, the two the tap needs.
     private static var tapPermitted: Bool {
         AXIsProcessTrusted() && IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted
+    }
+
+    /// What the menu names when the tap is not listening.
+    private static var tapBlocked: MenuBarController.Blocked {
+        IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted ? .accessibility : .inputMonitoring
     }
 
     /// Sleep, a locked screen and a switch to another user end the take in
@@ -1069,5 +1069,32 @@ struct RetryBackoff: Equatable {
     mutating func failed(at now: Date) {
         next = now.addingTimeInterval(delay)
         delay = min(delay * 2, Self.longest)
+    }
+}
+
+/// The hotkey's event tap between permission checks: made or not, and deaf
+/// when a permission it needs was taken away after it was made. Pure, so
+/// `selftest` can drive it.
+struct TapLife {
+    private(set) var live = false
+    private(set) var deaf = false
+
+    /// A check found the permissions: a tap made without them hears nothing.
+    mutating func checked(permitted: Bool) {
+        if live, !permitted { deaf = true }
+    }
+
+    /// Make the tap if it is not listening: true once it is. A deaf one is
+    /// taken down and made again once permitted, and stays deaf until that
+    /// works — so a failed attempt is tried again, not forgotten.
+    mutating func bringUp(permitted: Bool, stop: () -> Void, start: () -> Bool) -> Bool {
+        if deaf {
+            guard permitted else { return false }
+            stop()
+            live = false
+        }
+        if !live { live = start() }
+        if live { deaf = false }
+        return live
     }
 }
