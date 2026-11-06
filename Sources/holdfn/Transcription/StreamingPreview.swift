@@ -1,11 +1,14 @@
 import Foundation
 
 /// Live transcript preview for the overlay. While recording, periodically
-/// re-transcribes the entire capture buffer so far — full context each pass,
-/// so the hypothesis refines as you speak instead of accumulating
+/// re-transcribes the last `window` of the capture — enough context each
+/// pass for the hypothesis to refine as you speak, instead of accumulating
 /// chunk-boundary errors — and hands the text to the UI. Passes are
-/// serialized by the transcriber actor, so the cadence adapts to model speed
-/// on long takes.
+/// serialized by the transcriber actor. The pill shows two lines, a few
+/// seconds of speech, so a pass over the whole take bought nothing for its
+/// cost: at five minutes each one re-ran the model over all of it, and to an
+/// oMLX server re-uploaded ~10 MB. The final transcription still gets the
+/// whole take.
 ///
 /// The final transcription must not wait behind a pass: on release `stop()`
 /// cancels the one in flight — FluidAudio checks for cancellation between
@@ -14,6 +17,14 @@ import Foundation
 /// before letting go leaves the engine idle for the final.
 final class StreamingPreview {
     private var task: Task<Void, Never>?
+
+    /// How much of the take each pass hears, in 16 kHz samples.
+    static let window = 20 * 16_000
+
+    /// What a pass transcribes: the newest `window` of the take.
+    static func previewed(_ samples: [Float]) -> ArraySlice<Float> {
+        samples.suffix(window)
+    }
 
     /// `snapshot` returns everything captured so far; it is polled from a
     /// background task, so it must be thread-safe.
@@ -45,7 +56,7 @@ final class StreamingPreview {
                 guard MicLevel.of(peak: fresh.lazy.map(abs).max() ?? 0) != .silent else { continue }
                 lastCount = samples.count
                 do {
-                    let text = try await transcriber.transcribe(samples)
+                    let text = try await transcriber.transcribe(Array(Self.previewed(samples)))
                     if !text.isEmpty, !Task.isCancelled {
                         if !announced {
                             announced = true
