@@ -1411,8 +1411,8 @@ struct SelfTest: ParsableCommand {
                  "every state is an 18 pt template image")
         c.expect(Set(images.compactMap(\.accessibilityDescription)).count, states.count,
                  "and each says its own state to VoiceOver")
-        c.expect(images.map { $0.size.width > 18 }, states.map { $0.badge != nil },
-                 "hands-free and loading carry their badge, the others none")
+        c.expect(Set(images.map(\.size.width)), [BrandMark.widestGlyph],
+                 "every state as wide as the widest, so the mark never moves (its badge: SelfTest+UXShell)")
         // Branding/brand.md: inside the 18 pt box, and nothing within 2 pt under
         // the upper line (its lower edge is at 13 pt in every state) in the caret's column.
         let box = CGRect(x: 0.5, y: 0.5, width: 17, height: 17)

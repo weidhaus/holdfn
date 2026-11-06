@@ -993,8 +993,9 @@ extension SelfTest {
             guard let context = NSGraphicsContext(bitmapImageRep: rep) else { return [] }
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = context
+            // Centred, as the status item draws it.
             let image = BrandMark.glyphImage(state)
-            image.draw(in: NSRect(origin: .zero, size: image.size))
+            image.draw(in: NSRect(origin: NSPoint(x: (CGFloat(width) - image.size.width) / 2, y: 0), size: image.size))
             NSGraphicsContext.restoreGraphicsState()
             guard let data = rep.bitmapData else { return [] }
             return (0..<(w * h)).map { data[$0 * 4 + 3] }
@@ -1006,6 +1007,15 @@ extension SelfTest {
                      "@\(scale)x needs attention differs from idle by \(differing) px (was 9 at 1x, 26 at 2x)")
         }
         c.expect(BrandMark.State.attention.badge, "exclamationmark.triangle.fill", "a warning sign, as the lock and the arrow")
+        let width = Int(BrandMark.widestGlyph)
+        let inked = BrandMark.State.allCases.map { state in
+            alpha(state, scale: 1).enumerated().filter { $0.element > 64 }.map { $0.offset % width }
+        }
+        let starts = zip(BrandMark.State.allCases, inked).filter { $0.0 != .transcribing }.map { $0.1.min() ?? -1 }
+        c.expect(Set(starts).count, 1,
+                 "the mark starts at the same x in every state, transcribing's bolder lines aside: it no longer jumps as a take starts over a problem")
+        c.expect(inked.map { ($0.max() ?? 0) >= 19 }, BrandMark.State.allCases.map { $0.badge != nil },
+                 "hands-free, loading and needs attention carry their badge, the others none")
         c.expect(BrandMark.State.allCases.map { BrandMark.glyphImage($0).size.width.truncatingRemainder(dividingBy: 2) },
                  BrandMark.State.allCases.map { _ in 0 }, "every glyph an even width: centred, it stays on whole pixels")
     }
