@@ -249,8 +249,8 @@ extension SelfTest {
             TakeSession.Delivery.blocked(holder: "Terminal", copied: true).pill,
             .ready("Terminal is blocking typing · copied, ⌘V"), "secure input names the app and the way out")
         c.expect(
-            TakeSession.Delivery.focusMoved(copied: true).pill, .ready("Transcript ready · ⌘V"),
-            "focus moved: the transcript waits on the clipboard")
+            TakeSession.Delivery.focusMoved(copied: true).pill, .ready("Focus moved · copied, ⌘V"),
+            "focus moved: the pill says so, and that the transcript waits on the clipboard")
         c.expect(
             TakeSession.Delivery.failed(copied: false).pill, .failed("Couldn’t type · nothing typed"),
             "no ⌘V when nothing was copied")
@@ -290,7 +290,7 @@ extension SelfTest {
     private func pillTiming(_ c: Checks) {
         print("\nRecordingOverlay.State.lingers")
         typealias State = RecordingOverlay.State
-        c.expect(State.ready("Transcript ready · ⌘V").lingers, 4, "“Transcript ready · ⌘V” stays four seconds")
+        c.expect(State.ready("Focus moved · copied, ⌘V").lingers, 4, "“Focus moved · copied, ⌘V” stays four seconds")
         c.expect(State.ready("Copied · ⌘V").lingers, 4, "as does every copy")
         c.expect(State.failed("No words recognised · nothing typed").lingers, 3, "a failure three")
         c.expect(State.notice("Copied 42 characters").lingers, 2.5, "a notice outside a take two and a half")
@@ -355,8 +355,8 @@ extension SelfTest {
         c.expect(Delivery.failed(copied: true).outcome, .copiedFailed, "typing failed")
         c.expect(Delivery.notEditable(copied: true).outcome, .copiedNotEditable, "no text field had focus")
         c.expect(
-            Delivery.notEditable(copied: true).pill, .ready("Transcript ready · ⌘V"),
-            "a target that takes no text gets the transcript on the clipboard instead")
+            Delivery.notEditable(copied: true).pill, .ready("No text field · copied, ⌘V"),
+            "a target that takes no text gets the transcript on the clipboard instead, and says why")
         c.expect(
             Delivery.notEditable(copied: false).pill, .failed("No text field · nothing typed"), "and no ⌘V without a copy")
 
