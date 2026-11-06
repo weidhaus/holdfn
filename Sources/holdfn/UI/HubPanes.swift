@@ -270,7 +270,7 @@ struct DictationPane: View {
             if LicenceStore.allowsPro {
                 Toggle("Remove filler words", isOn: $removeFillers)
                     .onChange(of: removeFillers) { save("keep_fillers", !removeFillers) }
-                hubNote("Drops the ums and uhs before the text is typed.")
+                hubNote("Drops um, uh and äh before the text is typed.")
             } else {
                 ProLocked(feature: .fillerRemoval, showsBuy: false)
             }

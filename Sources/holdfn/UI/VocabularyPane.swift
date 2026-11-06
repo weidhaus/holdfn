@@ -51,7 +51,7 @@ struct VocabularyPane: View {
     private var editor: some View {
         HubSection(
             title: "Terms",
-            note: "One per line. \"Canton\" fixes canton and Kanton. \"Canton: cantone, kantons\" adds spellings the model reaches for instead. Lines starting with # are notes to yourself."
+            note: "One per line, a word or a few. \"Weidhaus\" fixes weidhaus and Weithaus. \"Weidhaus: Wide House, Vidhaus\" adds spellings the model reaches for instead. Lines starting with # are notes to yourself."
         ) {
             if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { starter }
             TextEditor(text: $text)
@@ -152,7 +152,8 @@ enum VocabularyAddition: Equatable {
     case alreadyThere(String)
     case notATerm
 
-    /// A term is a name or a few words, not a passage.
+    /// A term is a name or a few words, not a passage. Counted as the
+    /// corrector reads them, which matches a term of this many words.
     static let maxWords = 4
     static let maxLength = 48
 
@@ -160,7 +161,7 @@ enum VocabularyAddition: Equatable {
     static func adding(_ selection: String, to text: String) -> VocabularyAddition {
         let term = selection.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
         guard !term.isEmpty, !term.contains(where: \.isNewline), !term.contains(":"),
-            term.count <= maxLength, term.split(separator: " ").count <= maxWords
+            term.count <= maxLength, VocabularyCorrector.wordCount(term) <= maxWords
         else { return .notATerm }
         // A line's term is what comes before its aliases; matching ignores case,
         // as the corrector does.
