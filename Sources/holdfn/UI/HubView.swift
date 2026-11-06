@@ -196,6 +196,7 @@ struct HubSection<Content: View>: View {
     var note: String?
     @ViewBuilder var content: Content
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         VStack(alignment: .leading, spacing: Studio.Space.s) {
@@ -218,6 +219,12 @@ struct HubSection<Content: View>: View {
             // and a soft lift reads as a surface where a hairline reads as a
             // form. On graphite the raised tone already separates it.
             .shadow(color: .black.opacity(colorScheme == .dark ? 0 : 0.07), radius: 6, y: 1)
+            // Increase Contrast: a card is an outline, not a tone step.
+            .overlay {
+                if contrast == .increased {
+                    RoundedRectangle(cornerRadius: 10).stroke(Studio.controlBorder, lineWidth: 1)
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

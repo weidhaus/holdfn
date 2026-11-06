@@ -139,6 +139,22 @@ extension SelfTest {
             fresh.onboardingVisible = { true }
             fresh.report("doctor.microphone", "Microphone access is off")
             note(sent.count, 2, "the welcome window still holds them, with no cap")
+
+            // A first run asks after the welcome window: the cap runs from then.
+            sent.removeAll()
+            clock += 5 * 60
+            let late = Health(now: { clock }) { sent.append($0) }
+            late.notificationsUndecided = { true }
+            clock += 5 * 60
+            late.notificationPromptShown()
+            late.report("take.failed", "HoldFn heard nothing")
+            note(sent.count, 0, "asked five minutes after launch, the prompt still holds alerts")
+            clock += Health.undecidedCap - 1
+            late.releaseDeferred()
+            note(sent.count, 0, "for two minutes from the asking")
+            clock += 1
+            late.releaseDeferred()
+            note(sent.count, 1, "and no longer")
             return out
         }
         for step in steps { c.expect(step.actual, step.expected, step.label) }

@@ -147,12 +147,19 @@ struct Run: ParsableCommand {
         let health = Health()
         health.onboardingVisible = { OnboardingWindowController.shared.isShowing }
         health.notificationsUndecided = { Notifications.isUndecided }
-        // The unanswered prompt holds alerts for two minutes at most; then
-        // what is held goes out, to the push and the menu if not the banner.
-        DispatchQueue.main.asyncAfter(deadline: .now() + Health.undecidedCap + 1) { health.releaseDeferred() }
         // Needed before anything can post: without a delegate in place a banner
-        // is accepted and silently never shown.
-        Notifications.prepare(onDecided: { health.releaseDeferred() })
+        // is accepted and silently never shown. A first run asks once the
+        // welcome window has closed, rather than over it; an ordinary start
+        // asks now. The unanswered prompt holds alerts for two minutes at most
+        // from the asking; then what is held goes out, to the push and the
+        // menu if not the banner.
+        let askNotifications = {
+            health.notificationPromptShown()
+            DispatchQueue.main.asyncAfter(deadline: .now() + Health.undecidedCap + 1) { health.releaseDeferred() }
+            Notifications.prepare(onDecided: { health.releaseDeferred() })
+        }
+        let firstRun = OnboardingWindowController.isNeeded
+        if !firstRun { askNotifications() }
         // Checks the feed on its own schedule; Sparkle asks permission before
         // the first one, so nothing reaches the network unannounced.
         Updater.shared.start()
@@ -318,11 +325,12 @@ struct Run: ParsableCommand {
         // time with the reason beside it, instead of raising every system
         // prompt at once before anything has said what HoldFn is. Closing it,
         // finished or not, runs the same checks an ordinary start does.
-        if OnboardingWindowController.isNeeded {
+        if firstRun {
             OnboardingWindowController.shared.show(
                 menuBar: menuBar, startHotkey: bringUpHotkey,
                 onClose: {
                     checkPermissions()
+                    askNotifications()
                     health.releaseDeferred()
                 })
         } else {

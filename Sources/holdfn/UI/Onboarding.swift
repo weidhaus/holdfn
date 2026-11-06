@@ -106,6 +106,7 @@ struct OnboardingView: View {
     @State private var tried = ""
     @FocusState private var tryFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
 
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
     private let meterTick = Timer.publish(every: 1.0 / 20, on: .main, in: .common).autoconnect()
@@ -291,12 +292,17 @@ struct OnboardingView: View {
         }
     }
 
+    /// The current step is longer as well as coloured, so it does not rest
+    /// on colour alone. The others are the control border, 3:1 and more on
+    /// the surface (lineSubtle was 1.37:1), and the secondary text under
+    /// Increase Contrast.
     private var dots: some View {
         HStack(spacing: 6) {
             ForEach(steps.indices, id: \.self) { i in
-                Circle()
-                    .fill(i == index ? Studio.accentInk : Studio.lineSubtle)
-                    .frame(width: 6, height: 6)
+                Capsule()
+                    .fill(i == index ? Studio.accentInk
+                        : contrast == .increased ? Studio.textSecondary : Studio.controlBorder)
+                    .frame(width: i == index ? 16 : 6, height: 6)
             }
         }
         .accessibilityElement()
