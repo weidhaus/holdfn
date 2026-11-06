@@ -225,7 +225,19 @@ enum Notifications {
     }
 }
 
-func notifyUser(title: String, body: String, category: String? = nil) {
+/// `duringTake` posts it even while a take's microphone is open, which
+/// otherwise holds it (`Banners`).
+func notifyUser(title: String, body: String, category: String? = nil, duringTake: Bool = false) {
+    let banner = BannerHold.Banner(title: title, body: body, category: category)
+    guard duringTake || !Banners.wait(banner) else {
+        logStamped("notification held until the take's microphone closes: \(title)")
+        return
+    }
+    postBanner(banner)
+}
+
+private func postBanner(_ banner: BannerHold.Banner) {
+    let (title, body, category) = (banner.title, banner.body, banner.category)
     // The bare binary has no identity to ask permission for, so it borrows
     // osascript's. The app never does: an undecided or refused permission is
     // an answer to respect, not a reason to post as Script Editor — which is
@@ -249,6 +261,80 @@ func notifyUser(title: String, body: String, category: String? = nil) {
     ) { error in
         if let error {
             logStamped("notification failed (\(error.localizedDescription)): \(title)")
+        }
+    }
+}
+
+/// Banners wait while a take's microphone is open. VoiceOver reads a banner
+/// aloud, into the take — and a long hands-free take is just where the
+/// minute's checks, an earlier take's failure or Sparkle's update notice
+/// land. Posted once the microphone closes, or after `longest` whatever:
+/// nothing is held for good. The menu row is not held, nor the push to the
+/// phone, which is not the Mac's microphone. Pure, so `selftest` can drive
+/// it; `Banners` keeps the one in use.
+struct BannerHold {
+    struct Banner: Equatable, Sendable {
+        let title: String
+        let body: String
+        let category: String?
+    }
+
+    /// Longer than nearly any take, short enough that a problem raised in
+    /// one is still news.
+    static let longest: TimeInterval = 5 * 60
+
+    private(set) var held: [Banner] = []
+    private var since: TimeInterval?
+
+    /// True when `banner` is to wait: the mic is open — or others are
+    /// waiting still, and it goes after them.
+    mutating func hold(_ banner: Banner, micOpen: Bool, now: TimeInterval) -> Bool {
+        guard micOpen || !held.isEmpty else { return false }
+        if held.isEmpty { since = now }
+        held.append(banner)
+        return true
+    }
+
+    /// What may go now, oldest first: all of it, once the mic has closed or
+    /// the first has waited `longest`.
+    mutating func release(micOpen: Bool, now: TimeInterval) -> [Banner] {
+        guard let since, !micOpen || now - since >= Self.longest else { return [] }
+        defer {
+            held = []
+            self.since = nil
+        }
+        return held
+    }
+}
+
+/// The banners held for the take's microphone (`BannerHold`), looked at
+/// twice a second while any are.
+enum Banners {
+    /// A take's microphone is open. Set by the daemon.
+    nonisolated(unsafe) static var micOpen: @Sendable () -> Bool = { false }
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var hold = BannerHold()
+
+    /// True when `banner` waits.
+    static func wait(_ banner: BannerHold.Banner) -> Bool {
+        let open = micOpen()
+        lock.lock()
+        let waits = hold.hold(banner, micOpen: open, now: ProcessInfo.processInfo.systemUptime)
+        let first = waits && hold.held.count == 1
+        lock.unlock()
+        if first { look() }
+        return waits
+    }
+
+    private static func look() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            let open = micOpen()
+            lock.lock()
+            let due = hold.release(micOpen: open, now: ProcessInfo.processInfo.systemUptime)
+            let more = !hold.held.isEmpty
+            lock.unlock()
+            due.forEach(postBanner)
+            if more { look() }
         }
     }
 }

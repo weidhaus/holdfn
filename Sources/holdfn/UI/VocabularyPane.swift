@@ -56,6 +56,7 @@ struct VocabularyPane: View {
             if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { starter }
             TextEditor(text: $text)
                 .font(.system(size: 12).monospaced())
+                .accessibilityLabel("Terms")
                 .frame(minHeight: 220)
                 .scrollContentBackground(.hidden)
                 .padding(6)

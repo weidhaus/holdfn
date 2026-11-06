@@ -115,7 +115,13 @@ struct OnboardingView: View {
     @State private var keyProblem: String?
     /// Where the take in Try It is (`TakeStage`), live.
     @State private var stage: TakeStage?
+    /// Sticky Keys is on: the key is tapped, once to start and again to
+    /// finish, and the words say so.
+    @State private var sticky = false
     @FocusState private var tryFocused: Bool
+    /// VoiceOver's cursor, put on each screen's title as it arrives: the
+    /// button it was on may be gone with the screen.
+    @AccessibilityFocusState private var titleFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -183,6 +189,8 @@ struct OnboardingView: View {
             stage = (note.userInfo?["stage"] as? String).flatMap(TakeStage.init(rawValue:))
         }
         .onChange(of: step) { old, new in
+            titleFocused = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { titleFocused = true }
             if old == .micCheck { stopMicCheck() }
             if new == .micCheck { startMicCheck() }
             if new == .tryIt {
@@ -208,35 +216,36 @@ struct OnboardingView: View {
         case .welcome:
             screen(
                 hero: AnyView(Image(nsImage: BrandMark.iconImage(points: 96))),
-                title: "Hold \(keyName). Talk. Let go.",
+                title: title(.welcome),
                 text: "Your words appear wherever you are typing. Your speech is transcribed on this Mac.")
         case .microphone:
             screen(
-                symbol: "mic.fill", title: "Let HoldFn hear you",
-                text: "It transcribes only while you hold \(keyName). Between takes, nothing it hears is kept.")
+                symbol: "mic.fill", title: title(.microphone),
+                text: (sticky ? "It transcribes only from one tap of \(keyName) to the next."
+                    : "It transcribes only while you hold \(keyName).") + " Between takes, nothing it hears is kept.")
         case .accessibility:
             screen(
-                symbol: "character.cursor.ibeam", title: "Let HoldFn type for you",
+                symbol: "character.cursor.ibeam", title: title(.accessibility),
                 text: "Accessibility lets it put your words where your cursor is, in any app. Turn on HoldFn in the list that opens.")
         case .inputMonitoring:
             screen(
-                symbol: "keyboard.fill", title: "Let HoldFn notice \(keyName)",
+                symbol: "keyboard.fill", title: title(.inputMonitoring),
                 text: "Input Monitoring tells it when you press and let go. It reads that one key and nothing you type.")
         case .globeKey:
             screen(
-                symbol: "globe", title: "Give Fn to HoldFn",
+                symbol: "globe", title: title(.globeKey),
                 text: "Set “Press 🌐 key to” to Do Nothing, so holding Fn does not also open emoji or switch keyboards.") {
                 keyChooser
             }
         case .micCheck:
             screen(
-                symbol: "waveform", title: "Say something",
+                symbol: "waveform", title: title(.micCheck),
                 text: micName.map { "Listening on \($0). The bar should move as you talk." }
                     ?? "Could not open the microphone. Pick another one from the HoldFn menu bar icon.") {
                 meter
             }
         case .tryIt:
-            screen(symbol: "text.bubble.fill", title: "Your first sentence", text: tryItText) {
+            screen(symbol: "text.bubble.fill", title: title(.tryIt), text: tryItText) {
                 VStack(spacing: Studio.Space.s) {
                     if let modelFailure {
                         modelTrouble(modelFailure)
@@ -244,6 +253,7 @@ struct OnboardingView: View {
                         TextEditor(text: $tried)
                             .font(.system(size: 15))
                             .focused($tryFocused)
+                            .accessibilityLabel("Your first sentence")
                             .scrollContentBackground(.hidden)
                             .padding(Studio.Space.m)
                             .frame(height: 72)
@@ -256,26 +266,40 @@ struct OnboardingView: View {
             }
         case .done:
             screen(
-                symbol: "menubar.arrow.up.rectangle", title: "HoldFn is in your menu bar",
+                symbol: "menubar.arrow.up.rectangle", title: title(.done),
                 text: "Its icon, at the top right of your screen, has your last transcript, the microphone and the settings.") {
                 handsFreeTip
             }
         }
     }
 
+    private func title(_ step: Step) -> String {
+        switch step {
+        case .welcome: return sticky ? "Tap \(keyName). Talk. Tap it again." : "Hold \(keyName). Talk. Let go."
+        case .microphone: return "Let HoldFn hear you"
+        case .accessibility: return "Let HoldFn type for you"
+        case .inputMonitoring: return "Let HoldFn notice \(keyName)"
+        case .globeKey: return "Give Fn to HoldFn"
+        case .micCheck: return "Say something"
+        case .tryIt: return "Your first sentence"
+        case .done: return "HoldFn is in your menu bar"
+        }
+    }
+
     private var tryItText: String {
         if modelFailure != nil { return "The speech model did not load, so nothing can be typed yet." }
-        if !tried.isEmpty { return "That is all there is to it. Hold \(keyName) in any app." }
+        let use = sticky ? "Tap" : "Hold"
+        if !tried.isEmpty { return "That is all there is to it. \(use) \(keyName) in any app." }
         return modelReady
-            ? "Hold \(keyName), say anything, and let go."
-            : "The speech model is downloading, once. Hold \(keyName) and talk; it types as soon as it is ready."
+            ? (sticky ? "Tap \(keyName), say anything, and tap it again." : "Hold \(keyName), say anything, and let go.")
+            : "The speech model is downloading, once. \(use) \(keyName) and talk; it types as soon as it is ready."
     }
 
     /// The take as it happens: listening, transcribing, typed or copied.
     /// Room kept when there is none, so the buttons below never jump.
     private var stageLine: some View {
         let downloaded = menuBar.model.loading != nil ? menuBar.model.downloadFraction : nil
-        let line = TryItStage.line(stage, key: keyName, downloaded: downloaded)
+        let line = TryItStage.line(stage, key: keyName, downloaded: downloaded, sticky: sticky)
         return Label(line?.text ?? " ", systemImage: line?.symbol ?? "circle")
             .labelStyle(.titleAndIcon)
             .font(.system(size: 12))
@@ -308,7 +332,7 @@ struct OnboardingView: View {
             VStack(spacing: Studio.Space.xs) {
                 if recordingKey {
                     HStack(spacing: Studio.Space.s) {
-                        Text("Press and hold the key you want to use…")
+                        Text("Press the key you want to use, then let go…")
                             .foregroundStyle(Studio.accentInk)
                         Button("Cancel", action: cancelKey)
                             .keyboardShortcut(.cancelAction)
@@ -317,8 +341,14 @@ struct OnboardingView: View {
                     HStack(spacing: Studio.Space.xs) {
                         Text(usesFn ? "No Fn key on your keyboard?" : "Dictating with \(keyName).")
                             .foregroundStyle(Studio.textSecondary)
-                        Button("Use a Different Key…", action: recordKey)
-                            .buttonStyle(.link)
+                        // Plain, not .link: a link button is out of Full
+                        // Keyboard Access's reach, and this is the only way
+                        // off Fn here. Drawn as the link it was.
+                        Button(action: recordKey) {
+                            Text("Use a Different Key…").underline()
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Studio.accentInk)
                     }
                 }
                 if let problem = keyProblem ?? keyWarning {
@@ -333,7 +363,7 @@ struct OnboardingView: View {
     }
 
     private var keyWarning: String? {
-        if case .warning(let why) = key.fit { return why }
+        if case .warning(let why) = key.fit(voiceOver: NSWorkspace.shared.isVoiceOverEnabled) { return why }
         return nil
     }
 
@@ -341,7 +371,8 @@ struct OnboardingView: View {
     @ViewBuilder
     private var handsFreeTip: some View {
         // What this run can do: Pro as it started (`Relaunch`).
-        let latch = Relaunch.runsPro ? Config.latch(for: key) : nil
+        // Sticky Keys makes every take hands-free already.
+        let latch = Relaunch.runsPro && !sticky ? Config.latch(for: key) : nil
         if let tip = HandsFreeTip.text(key: key, latch: latch, phrase: Config.stopPhrase()) {
             HStack(alignment: .firstTextBaseline, spacing: Studio.Space.s) {
                 Image(systemName: "lock.fill")
@@ -385,6 +416,8 @@ struct OnboardingView: View {
                 .foregroundStyle(Studio.textPrimary)
                 .multilineTextAlignment(.center)
                 .padding(.top, Studio.Space.s)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityFocused($titleFocused)
             Text(text)
                 .font(.system(size: 14))
                 .foregroundStyle(Studio.textSecondary)
@@ -481,6 +514,7 @@ struct OnboardingView: View {
 
     private func plan() {
         key = menuBar.current.hotkey
+        sticky = menuBar.stickyKeys()
         if let preview {
             steps = Step.allCases
             index = steps.firstIndex(of: preview) ?? 0
@@ -499,9 +533,22 @@ struct OnboardingView: View {
         }
     }
 
-    private func advance() {
+    /// `said`: the move happened on its own — a permission granted in
+    /// System Settings, a key recorded — and VoiceOver hears where it went,
+    /// wherever its cursor is.
+    private func advance(said: String? = nil) {
         if index + 1 >= steps.count { return finish() }
-        withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .easeInOut(duration: 0.35)) { index += 1 }
+        let next = index + 1
+        withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .easeInOut(duration: 0.35)) { index = next }
+        if let said {
+            AccessibilityNotification.Announcement(
+                Self.arrival(said, step: next + 1, of: steps.count, title: title(steps[next]))).post()
+        }
+    }
+
+    /// "Accessibility is on. Step 4 of 7: Let HoldFn notice Fn". Pure.
+    nonisolated static func arrival(_ said: String, step: Int, of count: Int, title: String) -> String {
+        "\(said) Step \(step) of \(count): \(title)"
     }
 
     private func primary() {
@@ -544,6 +591,7 @@ struct OnboardingView: View {
     /// macOS says nothing when a permission is granted, in the prompt or in
     /// Settings, so look once a second and move on the moment it is.
     private func refresh() {
+        sticky = menuBar.stickyKeys()
         guard preview == nil else { return }
         if AXIsProcessTrusted() && Self.inputMonitoringGranted { _ = startHotkey() }
         let done: Bool
@@ -554,7 +602,18 @@ struct OnboardingView: View {
         case .globeKey: done = Self.fnClean
         default: done = false
         }
-        if done { advance() }
+        if done { advance(said: granted(step)) }
+    }
+
+    /// What a step that moves on by itself has just seen.
+    private func granted(_ step: Step) -> String {
+        switch step {
+        case .microphone: return "Microphone allowed."
+        case .accessibility: return "Accessibility is on."
+        case .inputMonitoring: return "Input Monitoring is on."
+        case .globeKey: return "Fn is set."
+        default: return ""
+        }
     }
 
     private func startMicCheck() {
@@ -576,12 +635,18 @@ struct OnboardingView: View {
     private func recordKey() {
         keyProblem = nil
         recordingKey = true
-        menuBar.recordHotkey { recorded in
+        AccessibilityNotification.Announcement("Recording. Press one key on its own, then let go.").post()
+        menuBar.recordHotkey { captured in
             recordingKey = false
-            if case .refused(let why) = recorded.fit { return keyProblem = why }
-            key = recorded
-            // Giving Fn to HoldFn is moot once the key is not Fn.
-            if step == .globeKey, !usesFn { advance() }
+            let line = Hotkey.recordedLine(captured, voiceOver: NSWorkspace.shared.isVoiceOverEnabled)
+            if let refusal = captured.refusal {
+                keyProblem = refusal
+            } else if case .key(let recorded) = captured {
+                key = recorded
+                // Giving Fn to HoldFn is moot once the key is not Fn.
+                if step == .globeKey, !usesFn { return advance(said: line) }
+            }
+            AccessibilityNotification.Announcement(line).post()
         }
     }
 
@@ -596,13 +661,17 @@ enum TryItStage {
     /// `downloaded` is how much of the first model has arrived, while it
     /// does: said before a take and while one waits for it, rather than
     /// minutes of "Waiting…". Nothing, before a take, otherwise.
-    static func line(_ stage: TakeStage?, key: String, downloaded: Double? = nil) -> (text: String, symbol: String)? {
+    static func line(
+        _ stage: TakeStage?, key: String, downloaded: Double? = nil, sticky: Bool = false
+    ) -> (text: String, symbol: String)? {
         if stage == nil || stage == .waitingForModel, let downloaded {
             return ("Downloading the speech model · \(ModelStatus.percent(downloaded))", "arrow.down.circle")
         }
         guard let stage else { return nil }
         switch stage {
-        case .listening: return ("Listening — let go of \(key) when you are done", "waveform")
+        case .listening:
+            return (sticky ? "Listening — tap \(key) again when you are done" : "Listening — let go of \(key) when you are done",
+                    "waveform")
         case .transcribing: return ("Transcribing…", "ellipsis")
         case .waitingForModel: return ("Waiting for the speech model to finish loading…", "arrow.down.circle")
         case .typed: return ("Typed.", "checkmark.circle")

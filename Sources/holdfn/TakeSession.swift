@@ -105,6 +105,14 @@ final class TakeSession {
     /// still waiting from before compares against this title, not the one
     /// its key went down to (`baseline`).
     private var landedIn: (target: FocusTarget, through: Int)?
+    /// The newest take that has started listening (`listening(take:)`).
+    private var listened = 0
+    /// The current take is locked open — by the latch, by Sticky Keys, or
+    /// from the menu, where the hotkey monitor may know nothing of it.
+    private var handsFree = false
+    /// The last take typed, for the space in front of the next where
+    /// Accessibility cannot read the caret (`typedBefore`).
+    private var lastTyped: Typed?
 
     init(
         capture: AudioCapture,
@@ -129,6 +137,7 @@ final class TakeSession {
             clipboard: options.useClipboard, overlay: fileAtLaunch.overlay)
         live = launchLive
         if options.pro { refreshVocabulary() }
+        overlay?.micOpen = { [capture] in capture.isRecording }
         // Off means no transcript on disk — including the one an earlier run
         // left, which Copy Last Transcript would otherwise still hand out.
         if !options.useRecall { try? TranscriptRecall.clear() }
@@ -181,6 +190,7 @@ final class TakeSession {
             live = Live.resolve(launch: launchLive, fileAtLaunch: fileAtLaunch, fileNow: .fromFile(pro: options.pro))
             try capture.start()
             generation.advance()
+            handsFree = false
             focus = FocusTarget.current()
             key = Self.keyName(monitor.hotkey)
             posted = false
@@ -200,11 +210,21 @@ final class TakeSession {
     /// stop phrase. With Live preview off the preview starts now, because it
     /// is what hears that phrase — turning the words off must not quietly
     /// turn spoken stopping off with them.
+    ///
+    /// It can come straight after `begin`, before the pill's delay — Start
+    /// Dictation in the menu, Sticky Keys — and then the menu bar has not
+    /// said it is listening yet, and listening starts here.
     func enterHandsFree() {
         guard capture.isRecording else { return }
+        handsFree = true
+        if !posted {
+            menuBar.setRecording(true)
+            menuBar.setHandsFree()
+        }
         posted = true
         present(.handsFree(key: key, stopPhrase: live.stopPhrase))
         if live.stopPhrase != nil { startPreview() }
+        listening(take: generation.current)
     }
 
     /// How long the key is held before the pill — and the menu bar's
@@ -219,6 +239,33 @@ final class TakeSession {
             guard let self, generation.isCurrent(take), capture.isRecording, !posted else { return }
             present(.recording(key: key))
             menuBar.setRecording(true)
+            listening(take: take)
+        }
+    }
+
+    /// The take is listening — after the pill's delay, or locked open at
+    /// once — and this runs once for it. A borrowed Bluetooth headset that
+    /// has sent nothing yet is still switching to its microphone: until it
+    /// does, the pill says "Connecting", and once the switch is over with
+    /// still nothing, that there is no signal. Then the start cue, for
+    /// VoiceOver on headphones.
+    private func listening(take: Int) {
+        guard listened != take else { return }
+        listened = take
+        guard capture.headsetSettling, !capture.takeSignal.signalSeen else {
+            StartCue.play()
+            return
+        }
+        overlay?.showConnecting(capture.deviceName)
+        Task { [weak self] in
+            while let self, generation.isCurrent(take), capture.isRecording, capture.headsetSettling,
+                !capture.takeSignal.signalSeen
+            {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            guard let self, generation.isCurrent(take), capture.isRecording else { return }
+            overlay?.showConnecting(nil)
+            if capture.takeSignal.signalSeen { StartCue.play() } else { checkLiveness(take: take, last: true) }
         }
     }
 
@@ -239,9 +286,9 @@ final class TakeSession {
             // Deferred to a later main-actor turn on purpose: finishing a
             // take stops the preview, and this is the preview calling us.
             Task { @MainActor in
-                guard let monitor = self.monitor, monitor.isLocked else { return }
+                guard self.generation.isCurrent(take), self.capture.isRecording, self.handsFree else { return }
                 FileHandle.standardError.write(Data("stop phrase heard — finishing take\n".utf8))
-                monitor.endLock()
+                self.monitor?.endLock()
                 self.finish()
             }
         }
@@ -303,7 +350,7 @@ final class TakeSession {
             try? await Task.sleep(for: .seconds(Self.teachAfter), clock: .suspending)
             guard let self, generation.isCurrent(take), capture.isRecording, live.overlay, let overlay,
                 let hint = Self.handsFreeHint(
-                    latch: monitor?.latch, locked: monitor?.isLocked ?? true, taught: taughtHandsFree)
+                    latch: monitor?.latch, locked: handsFree || monitor?.isLocked ?? true, taught: taughtHandsFree)
             else { return }
             taughtHandsFree = true
             overlay.showHint(hint)
@@ -787,6 +834,10 @@ final class TakeSession {
         if let pill = delivery.pill {
             present(pill)
         } else {
+            // A failure or a copy is read out by its pill; a typed take has
+            // none. The mic is closed: no newer take has begun. Before the
+            // pill goes, so a word waiting for it is said after this one.
+            if !text.isEmpty { RecordingOverlay.announce("Typed") }
             overlay?.hide()
             // Words heard, but none left to type — only the stop phrase, or
             // only fillers: Try It must not say "Typed".
@@ -835,10 +886,10 @@ final class TakeSession {
     /// up after `stuckKey`, so a stuck modifier cannot hold text back.
     private func keyReleased() async {
         var wait = KeyWait(now: ProcessInfo.processInfo.systemUptime)
-        while let flag = monitor?.hotkey.flag,
+        while let monitor,
             wait.holdsBack(
-                keyDown: CGEventSource.flagsState(.hidSystemState).contains(flag), recording: capture.isRecording,
-                now: ProcessInfo.processInfo.systemUptime)
+                keyDown: CGEventSource.flagsState(.hidSystemState).contains(monitor.hotkey.flag),
+                sticky: monitor.sticky, recording: capture.isRecording, now: ProcessInfo.processInfo.systemUptime)
         {
             try? await Task.sleep(for: .milliseconds(50))
         }
@@ -849,14 +900,18 @@ final class TakeSession {
     /// One take's wait for the key to come up. The give-up clock runs only
     /// while no take is recording: a newer take held for a minute and then
     /// dropped as a key combination must not leave this one typing into
-    /// the middle of it. Pure, so `selftest` can drive it.
+    /// the middle of it. None at all with Sticky Keys on, which keeps the
+    /// key down after a tap — or locked, for good — whichever way the take
+    /// ended: HoldFn's keystrokes carry no modifier of their own
+    /// (`TextInjector`), and a key Sticky Keys holds is no hand on it.
+    /// Pure, so `selftest` can drive it.
     struct KeyWait {
         private var since: Double
         init(now: Double) { since = now }
 
-        mutating func holdsBack(keyDown: Bool, recording: Bool, now: Double) -> Bool {
+        mutating func holdsBack(keyDown: Bool, sticky: Bool = false, recording: Bool, now: Double) -> Bool {
             if recording { since = now }
-            return keyDown && (recording || now - since < TakeSession.stuckKey)
+            return keyDown && !sticky && (recording || now - since < TakeSession.stuckKey)
         }
     }
 
@@ -1031,7 +1086,12 @@ final class TakeSession {
             return obstacle.delivery(copied: copied)
         }
         let code = Self.writesCode(bundleID: now.flatMap { NSRunningApplication(processIdentifier: $0.pid) }?.bundleIdentifier)
-        let typing = code ? text : Self.spaced(text, after: FocusTarget.textBeforeCaret())
+        // Read before this take's own typing, never after it: the session
+        // may count a posted key a moment late, HoldFn counts its own at once.
+        let inputs = Self.othersInputs()
+        let before = code ? nil : FocusTarget.textBeforeCaret() ?? Self.typedBefore(
+            lastTyped, now: now, at: ProcessInfo.processInfo.systemUptime, inputs: inputs)
+        let typing = code ? text : Self.spaced(text, after: before)
         if pastes {
             // The space is typed and only the words pasted: no copy of the
             // transcript, kept or put back, ever starts with it.
@@ -1041,9 +1101,11 @@ final class TakeSession {
                 logStamped("  pasting failed — " + (copied ? "the transcript is on the clipboard" : "copying it failed too"))
                 return .failed(copied: copied)
             }
+            remember(typing, in: now, inputs: inputs)
             return .typed
         }
         let typed = TextInjector.inject(typing) && !SecureInput.isActive
+        if typed { remember(typing, in: now, inputs: inputs) }
         if typed, let now { offerPasteTip(pid: now.pid) }
         switch TranscriptRecall.clipboardUse(typed: typed, keepCopy: keepCopy) {
         case .none:
@@ -1056,6 +1118,64 @@ final class TakeSession {
             logStamped("  typing failed — " + (copied ? "the transcript is on the clipboard" : "copying it failed too"))
             return .failed(copied: copied)
         }
+    }
+
+    // MARK: - The space after a take Accessibility cannot see
+
+    /// A typed take: where it went, its last two characters, and when — on
+    /// the uptime clock — with the keys and clicks not HoldFn's counted
+    /// just before it was typed (`othersInputs`).
+    struct Typed {
+        let target: FocusTarget
+        let tail: String
+        let at: TimeInterval
+        let inputs: UInt32
+    }
+
+    /// How long a typed take still says what is before the caret.
+    nonisolated static let typedRecently: Double = 120
+
+    /// What is before the caret where Accessibility cannot say — Chromium
+    /// and Electron build their tree only for a screen reader — as far as
+    /// the last typed take tells: its own last characters, when it went
+    /// into this window under the same title, under `typedRecently` ago,
+    /// with no key pressed or click made since. A sent message, a click
+    /// elsewhere or an arrow key is a caret moved; nil then, and no space,
+    /// as before. Pure, so `selftest` can drive it.
+    nonisolated static func typedBefore(_ last: Typed?, now: FocusTarget?, at: TimeInterval, inputs: UInt32) -> String? {
+        guard let last, let now, at - last.at < typedRecently, inputs == last.inputs,
+            FocusTarget.sameWindow(last.target, now), !FocusTarget.moved(from: last.target, to: now)
+        else { return nil }
+        return last.tail
+    }
+
+    private func remember(_ typing: String, in target: FocusTarget?, inputs: UInt32) {
+        lastTyped = target.map {
+            Typed(target: $0, tail: String(typing.suffix(2)), at: ProcessInfo.processInfo.systemUptime, inputs: inputs)
+        }
+    }
+
+    /// Keys pressed and clicks made so far by anyone but HoldFn: counted
+    /// in the session, where Voice Control, Switch Control and the
+    /// Accessibility Keyboard post theirs — "press return" said to Voice
+    /// Control never touches the hardware — less the key-downs HoldFn
+    /// posted typing. The push-to-talk and latch keys are modifiers, and
+    /// do not count.
+    /// ponytail: a 🌐 set to do something posts a keyDown with each Fn
+    /// take, and there no take is spaced this way — as before. A keyDown
+    /// tap that skips the hotkey's keycodes if that is ever seen.
+    private static func othersInputs() -> UInt32 {
+        let session = [CGEventType.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown].reduce(0) {
+            $0 &+ CGEventSource.counterForEventType(.combinedSessionState, eventType: $1)
+        }
+        return othersInputs(session: session, own: TextInjector.posted)
+    }
+
+    /// The session's count less HoldFn's own, wrapping as both counters
+    /// do: what is left moves only for someone else's key or click. Pure,
+    /// so `selftest` can drive it.
+    nonisolated static func othersInputs(session: UInt32, own: UInt32) -> UInt32 {
+        session &- own
     }
 
     // MARK: - The paste tip

@@ -24,6 +24,7 @@ extension SelfTest {
         editableTarget(c)
         pasteInsertion(c)
         roundThreeTake(c)
+        roundFourTake(c)
     }
 
     private func previewTrimming(_ c: Checks) {
@@ -318,8 +319,8 @@ extension SelfTest {
         }
 
         print("\nRecordingOverlay.State.spoken")
-        c.expect(State.recording(key: "Fn").spoken, "Listening", "VoiceOver hears only “Listening” while the mic is open")
-        let handsFree = State.handsFree(key: "Right Option", stopPhrase: "over and out").spoken ?? ""
+        c.expect(State.recording(key: "Fn").label(), "Listening", "the pill's label is only “Listening” while the mic is open")
+        let handsFree = State.handsFree(key: "Right Option", stopPhrase: "over and out").label() ?? ""
         c.expect(handsFree, "Hands-free", "and only “Hands-free” once it locks")
         c.expect(handsFree.contains("over and out"), false, "never the stop phrase, which the mic would hear")
         c.expect(State.waitingForModel.spoken, "Waiting for the speech model…", "waiting for the model says so")
@@ -581,7 +582,7 @@ extension SelfTest {
 
         print("\nTextCleaner.readsGerman")
         c.expect(TextCleaner.readsGerman("Wir treffen uns"), true, "two German words")
-        c.expect(TextCleaner.readsGerman("Ich ziehe um"), false, "one alone is not enough")
+        c.expect(TextCleaner.readsGerman("Das Boot is a film"), false, "one alone is not enough")
         c.expect(TextCleaner.readsGerman("Ich ziehe nächste Woche um"), true, "one with a letter only German has is")
         c.expect(TextCleaner.readsGerman("Müller met us, um, at noon"), false, "an umlaut in a name without German words is not")
         c.expect(TextCleaner.readsGerman("MIT and DAS"), false, "words in capitals are acronyms, not German")
@@ -868,5 +869,162 @@ extension SelfTest {
         c.expect(window.last, fiveMinutes.last, "up to the newest sample")
         let short = [Float](repeating: 0.1, count: 8 * 16_000)
         c.expect(StreamingPreview.previewed(short).count, short.count, "a short take whole")
+    }
+}
+
+// MARK: - Round 4
+
+extension SelfTest {
+    fileprivate func roundFourTake(_ c: Checks) {
+        nothingIntoTheMic(c)
+        mixedFillers(c)
+        spacingWithoutAccessibility(c)
+        headsetConnecting(c)
+        startCue(c)
+    }
+
+    private func nothingIntoTheMic(_ c: Checks) {
+        print("\nRecordingOverlay.State.spoken — the announcement table")
+        typealias State = RecordingOverlay.State
+        let table: [(State, String?, String)] = [
+            (.recording(key: "Fn"), nil, "listening: nothing — “Listening” 120 ms in was typed into the take"),
+            (.handsFree(key: "Fn", stopPhrase: "over and out"), nil, "locked hands-free: nothing either"),
+            (.hidden, nil, "a hidden pill says nothing"),
+            (.transcribing, "Transcribing", "once the mic is closed, transcribing is said"),
+            (.waitingForModel, "Waiting for the speech model…", "and waiting for the model"),
+            (.failed("No signal from Jabra · nothing typed"), "No signal from Jabra. nothing typed", "a failure"),
+            (.ready("Focus moved · copied, ⌘V"), "Focus moved. copied, Command V", "where a copied take went"),
+            (.notice("Copied 42 characters"), "Copied 42 characters", "a notice"),
+            (.tip("Slack may drop typed letters"), "Slack may drop typed letters", "and a tip"),
+        ]
+        for (state, said, why) in table { c.expect(state.spoken, said, why) }
+        c.expect(
+            State.recording(key: "Fn").label(connecting: "AirPods Pro"), "Connecting AirPods Pro…",
+            "the pill's own label says it is connecting, for VoiceOver to find, never to announce")
+
+        print("\nRecordingOverlay.showWhenFree — the mic open, pill or no pill")
+        let (waited, said): (Int, Int) = MainActor.assumeIsolated {
+            let overlay = RecordingOverlay()
+            var open = true
+            overlay.micOpen = { open }
+            var made = 0
+            // Nothing to show, so no window is ever made.
+            overlay.showWhenFree {
+                made += 1
+                return nil
+            }
+            let waited = made
+            open = false
+            overlay.hide()
+            return (waited, made)
+        }
+        c.expect(waited, 0, "an earlier take's word waits while a newer take's mic is open, with the pill off too")
+        c.expect(said, 1, "and is said once that take has let the pill go")
+    }
+
+    private func mixedFillers(_ c: Checks) {
+        print("\nTextCleaner.removeFillers, a take that mixes German and English")
+        let clean = TextCleaner.removeFillers
+        c.expect(
+            clean("Das Meeting ist, um, also, on Thursday, um, right?"), "Das Meeting ist, also, on Thursday, right?",
+            "an “um” between commas goes in a German take too")
+        c.expect(TextCleaner.readsGerman("Das Boot, ähm, was great"), false, "“ähm” is no German evidence")
+        c.expect(
+            clean("Das Boot, ähm, was great um really."), "Das Boot, was great really.",
+            "so a take German only by its “ähm” loses its bare “um”")
+        c.expect(clean("Wir treffen uns um 10 Uhr."), "Wir treffen uns um 10 Uhr.", "German “um” before a time stays")
+        c.expect(clean("Ich ziehe um."), "Ich ziehe um.", "and a separable verb's “um”")
+        c.expect(clean("Er dreht sich um, und dann geht er."), "Er dreht sich um, und dann geht er.", "and one before a comma")
+        c.expect(clean("Ich glaube, äh, dass er kommt."), "Ich glaube, dass er kommt.", "“äh” between commas leaves one")
+        c.expect(clean("Ich komme um, äh, drei."), "Ich komme um drei.", "“um, äh, drei” is “um drei”")
+    }
+
+    private func spacingWithoutAccessibility(_ c: Checks) {
+        print("\nTakeSession.typedBefore — Chromium and Electron")
+        let window = AXUIElementCreateApplication(300)
+        let slack = FocusTarget(pid: 300, window: window, title: "general — Slack")
+        let last = TakeSession.Typed(target: slack, tail: "y.", at: 1_000, inputs: 7)
+        let before = { (now: FocusTarget?, at: Double, inputs: UInt32) in
+            TakeSession.typedBefore(last, now: now, at: at, inputs: inputs)
+        }
+        c.expect(before(slack, 1_030, 7), "y.", "the last take typed into this window says what is before the caret")
+        c.expect(
+            TakeSession.spaced("Let’s", after: before(slack, 1_030, 7)), " Let’s",
+            "so “…Friday.” and “Let’s” make “…Friday. Let’s”")
+        c.expect(before(slack, 1_000 + TakeSession.typedRecently, 7), nil, "not two minutes on")
+        c.expect(before(slack, 1_030, 8), nil, "nor once a key was pressed or a click made — Return sent it, say")
+        c.expect(
+            before(FocusTarget(pid: 300, window: window, title: "random — Slack"), 1_030, 7), nil,
+            "nor in another channel of the same window")
+        c.expect(
+            before(FocusTarget(pid: 300, window: AXUIElementCreateApplication(301), title: "general — Slack"), 1_030, 7),
+            nil, "nor in another window")
+        c.expect(before(FocusTarget(pid: 300, window: nil, title: nil), 1_030, 7), nil, "nor where the window is not known")
+        c.expect(before(nil, 1_030, 7), nil, "nor with no app in front")
+        c.expect(TakeSession.typedBefore(nil, now: slack, at: 1_030, inputs: 7), nil, "and nothing before the first take")
+
+        print("\nTakeSession.othersInputs")
+        let typed = TakeSession.Typed(
+            target: slack, tail: "y.", at: 1_000, inputs: TakeSession.othersInputs(session: 5_000, own: 40))
+        func next(session: UInt32, own: UInt32) -> String? {
+            TakeSession.typedBefore(typed, now: slack, at: 1_030, inputs: TakeSession.othersInputs(session: session, own: own))
+        }
+        c.expect(next(session: 5_003, own: 43), "y.",
+                 "HoldFn's own typing since — three key-downs, in the session's count and its own — moves nothing")
+        c.expect(next(session: 5_004, own: 43), nil,
+                 "one more there is someone else's: Return said to Voice Control, Switch Control or the Accessibility Keyboard")
+        c.expect(next(session: 5_001, own: 40), nil, "and a click with no typing between")
+        c.expect(TakeSession.othersInputs(session: 2, own: 14), TakeSession.othersInputs(session: UInt32.max - 1, own: 10),
+                 "four of HoldFn's own across the counter's wrap still move nothing")
+    }
+
+    private func headsetConnecting(_ c: Checks) {
+        print("\nRecordingOverlay.State.lines, a headset still connecting")
+        typealias State = RecordingOverlay.State
+        func lines(_ state: State, _ preview: String = "") -> String {
+            let (main, helper) = state.lines(preview: preview, connecting: "AirPods Pro")
+            return [main, helper].compactMap { $0 }.joined(separator: " | ")
+        }
+        c.expect(lines(.recording(key: "Fn")), "Connecting AirPods Pro… | Release Fn to finish", "“Connecting”, not “Listening”")
+        c.expect(
+            lines(.handsFree(key: "Fn", stopPhrase: nil)), "Connecting AirPods Pro… | Tap Fn to finish",
+            "locked open from the menu too")
+        c.expect(lines(.recording(key: "Fn"), "Hi"), "Hi | Listening · release Fn to finish", "words mean it is listening")
+        c.expect(lines(.transcribing), "Transcribing", "and it is no part of what follows the take")
+        c.expect(State.recording(key: "Fn").spoken, nil, "never announced: the mic is open")
+        let cleared: String? = MainActor.assumeIsolated {
+            let model = OverlayModel()
+            model.connecting = "AirPods Pro"
+            model.reset()
+            return model.connecting
+        }
+        c.expect(cleared, nil, "a new take starts without it")
+    }
+
+    private func startCue(_ c: Checks) {
+        print("\nStartCue.plays and AudioDevices.isHeadphones")
+        var asked = false
+        let quiet = StartCue.plays(voiceOver: false, headphones: { asked = true; return true }())
+        c.expect(quiet, false, "no VoiceOver, no cue")
+        c.expect(asked, false, "and the output is not even asked")
+        c.expect(StartCue.plays(voiceOver: true, headphones: true), true, "VoiceOver on headphones: a tick")
+        c.expect(StartCue.plays(voiceOver: true, headphones: false), false, "on speakers nothing — the mic would hear it")
+        let builtIn = kAudioDeviceTransportTypeBuiltIn
+        let phones = AudioDevices.headphonesSource
+        let speakers: UInt32 = 0x6973_706B  // 'ispk'
+        let outputs: [(String, UInt32, UInt32?, Bool, String)] = [
+            ("MacBook Pro Speakers", builtIn, speakers, false, "the built-in speakers"),
+            ("External Headphones", builtIn, phones, true, "the headphone jack"),
+            ("Built-in Output", builtIn, phones, true, "the jack by its data source alone"),
+            ("AirPods Pro", kAudioDeviceTransportTypeBluetooth, nil, true, "AirPods"),
+            ("Sony WH-1000XM5", kAudioDeviceTransportTypeBluetoothLE, nil, true, "Bluetooth headphones"),
+            ("Jabra USB Headset", kAudioDeviceTransportTypeUSB, nil, true, "a USB headset that says so"),
+            ("Scarlett 2i2 USB", kAudioDeviceTransportTypeUSB, nil, false, "an interface, which drives monitors"),
+            ("LG UltraFine Display Audio", kAudioDeviceTransportTypeDisplayPort, nil, false, "a display's speakers"),
+            ("Living Room", kAudioDeviceTransportTypeAirPlay, nil, false, "an AirPlay speaker"),
+        ]
+        for (name, transport, source, expected, why) in outputs {
+            c.expect(AudioDevices.isHeadphones(name: name, transport: transport, dataSource: source), expected, why)
+        }
     }
 }

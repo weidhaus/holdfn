@@ -74,10 +74,13 @@ enum BrandMark {
         }
 
         /// A 7 pt SF Symbol 2 pt right of the glyph, as Chronato's pause badge.
+        /// Attention has one too: its "!" alone changed 9 pixels of the idle
+        /// glyph at 1x, and a problem that cannot be seen is not reported.
         var badge: String? {
             switch self {
             case .handsFree: return "lock.fill"
             case .loading: return "arrow.down"
+            case .attention: return "exclamationmark.triangle.fill"
             default: return nil
             }
         }
@@ -122,18 +125,25 @@ enum BrandMark {
     }
 
     /// The widest state's image: the glyph, and the widest badge 2 pt to its
-    /// right. The status item is given this much room in every state
+    /// right, to a whole even width, so the image centred in the status item
+    /// stays on whole pixels at 1x — the attention badge is 9 pt wide, the
+    /// others 8. The status item is given this much room in every state
     /// (MenuBarController), because one sized to its image moved every
     /// menu-bar item to the left of HoldFn's each time a take locked or a
     /// model began loading.
-    static let widestGlyph: CGFloat = State.allCases.map { glyphImage($0).size.width }.max() ?? 18
+    static let widestGlyph: CGFloat = State.allCases.map { state in
+        ((18 + (badgeImage(state).map { 2 + $0.size.width } ?? 0)) / 2).rounded(.up) * 2
+    }.max() ?? 18
 
     /// The glyph as one template image, its badge included, never tinted.
     /// The handler is `@Sendable` because AppKit calls it on whatever thread
     /// draws the image; otherwise Swift 6 pins it to the main actor and traps.
     static func glyphImage(_ state: State) -> NSImage {
-        let width = 18 + (badgeImage(state).map { 2 + $0.size.width } ?? 0)
-        let image = NSImage(size: NSSize(width: width, height: 18), flipped: false) { @Sendable _ in
+        // Every state as wide as the widest, the mark at its left: centred in
+        // the status item, the mark stays where it is as the state changes.
+        // Each sized to its own badge, it jumped 6 pt as a take began or
+        // ended while a problem showed.
+        let image = NSImage(size: NSSize(width: widestGlyph, height: 18), flipped: false) { @Sendable _ in
             guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
             ctx.addPath(glyph(state, scale: abs(ctx.convertToDeviceSpace(CGSize(width: 1, height: 1)).width)))
             ctx.setFillColor(.black)
