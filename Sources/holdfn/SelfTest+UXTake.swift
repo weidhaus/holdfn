@@ -735,6 +735,10 @@ extension SelfTest {
         c.expect(
             TakeSession.pasteTip(app: "Slack"), "Slack may drop typed letters · to paste instead, see Settings › Dictation",
             "names the app, the risk and where to change it")
+        c.expect(
+            TakeSession.pasteTipNow(app: "Slack", shown: false), .tip(TakeSession.pasteTip(app: "Slack")),
+            "decided when the pill can show it, after the take's own pill has gone")
+        c.expect(TakeSession.pasteTipNow(app: "Slack", shown: true), nil, "and not twice when two takes owed it")
     }
 
     private func pillDelay(_ c: Checks) {

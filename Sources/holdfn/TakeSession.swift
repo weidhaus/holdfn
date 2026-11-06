@@ -721,6 +721,8 @@ final class TakeSession {
         health.clear("take.failed", resolved: "dictation is working again")
         health.clear("take.standIn")
         var delivery = Delivery.typed
+        // A paste tip this take owes, once its own pill has had its say.
+        defer { showOwedTip() }
         if !text.isEmpty {
             if take > interruptedThrough { await keyReleased() }
             // Asked again after the wait: the Mac may have locked during it.
@@ -975,6 +977,9 @@ final class TakeSession {
     // MARK: - The paste tip
 
     nonisolated static let pasteTipShown = "holdfn.tip.pasteShown"
+    /// The paste tip `deliver` found owed, shown once the take's own pill
+    /// has had its say (`showOwedTip`).
+    private var owedTip: String?
 
     /// Once ever: the first take typed key by key into a Chromium or Electron
     /// app — which can drop characters typed this fast — because pasting was
@@ -991,15 +996,33 @@ final class TakeSession {
 
     /// Only reached on the keystroke path, so the insertion was typing.
     private func offerPasteTip(pid: pid_t) {
-        let defaults = UserDefaults.standard
         guard Self.showsPasteTip(
             insertion: .type, dropsTyping: TextInjector.dropsTyping(pid), typed: true,
-            shown: defaults.bool(forKey: Self.pasteTipShown))
+            shown: UserDefaults.standard.bool(forKey: Self.pasteTipShown))
         else { return }
-        defaults.set(true, forKey: Self.pasteTipShown)
-        let app = NSRunningApplication(processIdentifier: pid)?.localizedName ?? "This app"
-        logStamped("  typed into \(app) key by key: showing the paste tip, once")
-        overlay?.showWhenFree { .tip(Self.pasteTip(app: app)) }
+        owedTip = NSRunningApplication(processIdentifier: pid)?.localizedName ?? "This app"
+    }
+
+    /// After the take's own pill, never before it: with the pill switched
+    /// off, a tip shown from `deliver` was hidden at once by the take's end,
+    /// and counted as shown. Counted only when it is.
+    private func showOwedTip() {
+        guard let app = owedTip else { return }
+        owedTip = nil
+        overlay?.showWhenFree {
+            let defaults = UserDefaults.standard
+            guard let tip = Self.pasteTipNow(app: app, shown: defaults.bool(forKey: Self.pasteTipShown)) else { return nil }
+            defaults.set(true, forKey: Self.pasteTipShown)
+            logStamped("  typed into \(app) key by key: showing the paste tip, once")
+            return tip
+        }
+    }
+
+    /// The tip at the moment the pill can show it — which is when it counts
+    /// as shown — or nil when it already has been: two takes can each owe it
+    /// before either is shown. Pure, so `selftest` can drive it.
+    nonisolated static func pasteTipNow(app: String, shown: Bool) -> RecordingOverlay.State? {
+        shown ? nil : .tip(pasteTip(app: app))
     }
 
     /// Free keeps the fillers, because removing them is the Pro half; the
