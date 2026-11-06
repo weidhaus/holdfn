@@ -67,8 +67,29 @@ final class HotkeyMonitor {
     /// Sticky Keys is on (`StickyKeys`): a tapped modifier stays down until
     /// the next key, so the release a held take waits for never comes. A
     /// tap then starts a take, locked open, and the key's next event ends
-    /// it (`step`). Set at launch and at every check.
-    var sticky = false
+    /// it (`step`). Read by `readSticky`.
+    private(set) var sticky = false
+    /// What `readSticky` reads; a stand-in in `selftest`.
+    var stickyKeysOn: () -> Bool = { StickyKeys.isOn }
+    private var stickyReadAt: TimeInterval?
+
+    /// How long a reading of Sticky Keys stands. The key's own events read
+    /// it again, and a burst of taps reads it once.
+    static let stickyFresh: TimeInterval = 2
+
+    /// Read Sticky Keys again, unless that was under `stickyFresh` ago —
+    /// and only with no take open, whose end depends on what the key meant
+    /// as it began. At launch, at every check, when HoldFn comes forward,
+    /// as the menu shows the key, and as the key's own event arrives: System
+    /// Settings and Shift pressed five times turn it on with no word to
+    /// anyone else.
+    @discardableResult
+    func readSticky(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+        guard state.mode == .idle, stickyReadAt.map({ now - $0 >= Self.stickyFresh }) ?? true else { return sticky }
+        stickyReadAt = now
+        sticky = stickyKeysOn()
+        return sticky
+    }
 
     /// Called when the latch locks a take open. Not an `Event`: callers still
     /// see only start and stop, and this is for the menu bar to show it.
@@ -176,7 +197,9 @@ final class HotkeyMonitor {
         state = State()
     }
 
-    fileprivate func handle(type: CGEventType, event: CGEvent) {
+    /// One event from the tap. Internal, not private, so `selftest` can hand
+    /// it one.
+    func handle(type: CGEventType, event: CGEvent) {
         if debug {
             let keycode = event.getIntegerValueField(.keyboardEventKeycode)
             FileHandle.standardError.write(
@@ -186,12 +209,13 @@ final class HotkeyMonitor {
                 ))
         }
         guard type == .flagsChanged else { return }
+        let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+        if onCapture != nil || keyCode == hotkey.keyCode { readSticky() }
 
         // Recording takes the event instead of the state machine, so the key
         // being chosen cannot also start a take while it is chosen.
         if let done = onCapture {
-            guard let captured = Self.capture(
-                &capture, keyCode: event.getIntegerValueField(.keyboardEventKeycode), flags: event.flags)
+            guard let captured = Self.capture(&capture, keyCode: keyCode, flags: event.flags, sticky: sticky)
             else { return }
             onCapture = nil
             // A half-finished press of the old key must not survive into the
@@ -206,7 +230,7 @@ final class HotkeyMonitor {
             state: &state,
             hotkey: hotkey,
             latch: latch,
-            keyCode: event.getIntegerValueField(.keyboardEventKeycode),
+            keyCode: keyCode,
             flags: event.flags,
             sticky: sticky)
         if let emitted { onEvent?(emitted) }
@@ -338,11 +362,13 @@ final class HotkeyMonitor {
 // MARK: - Sticky Keys and recording a key
 
 extension HotkeyMonitor {
-    /// Sticky Keys on: the key's own events, whatever they say. The press
-    /// that latches the modifier starts a take, locked, since no release is
-    /// coming; the key's next event — the next tap, or the latch let go —
-    /// ends it. A key Sticky Keys leaves alone still sends its release, and
-    /// that ends the take as letting go always has. Pure.
+    /// Sticky Keys on: the key's own events, whatever their flag says. The
+    /// press that latches the modifier starts a take, locked, since no
+    /// release is coming; the key's next event of its own ends it. That is
+    /// the next tap whether Sticky Keys locks the key on it (flag still set)
+    /// or sends nothing for it (then the tap after, which clears the flag);
+    /// or the latch let go by another key. A flag clearing with no take open
+    /// — the tap that unlocks a locked key — starts nothing. Pure.
     static func stickyStep(state: inout State, down: Bool) -> Event? {
         defer { state.isPressed = down }
         guard state.mode == .idle else {
@@ -391,8 +417,9 @@ extension HotkeyMonitor {
     /// One modifier event while recording. A key is named by the event that
     /// put it down — a release names nothing — and taken once it is let go
     /// with nothing pressed alongside it; anything else is a chord. Caps
-    /// Lock is answered at once, because it is never let go. Pure.
-    static func capture(_ c: inout Capture, keyCode: Int64, flags: CGEventFlags) -> Captured? {
+    /// Lock is answered at once, because it is never let go; so is any key
+    /// with Sticky Keys on, which keeps it down after the tap. Pure.
+    static func capture(_ c: inout Capture, keyCode: Int64, flags: CGEventFlags, sticky: Bool = false) -> Captured? {
         let down = held(flags)
         guard c.ready else {
             c.ready = down.isEmpty
@@ -413,7 +440,12 @@ extension HotkeyMonitor {
                 c.ready = false
                 return nil
             }
-            c.candidate = Hotkey(captured: keyCode, flag: flag)
+            let key = Hotkey(captured: keyCode, flag: flag)
+            guard !sticky else {
+                c = Capture(ready: true)
+                return down.count > 1 ? .chord : .key(key)
+            }
+            c.candidate = key
             c.chord = down.count > 1
             return nil
         }
@@ -482,10 +514,12 @@ enum StickyKeys {
         return CFPreferencesGetAppBooleanValue("stickyKey" as CFString, domain, nil)
     }
 
-    /// Settings › Dictation's line while it is on.
+    /// Settings › Dictation's line while it is on: what HoldFn does, where
+    /// that can fall short, and the way that cannot.
     static func note(key: Hotkey) -> String {
-        "Sticky Keys is on, so \(key.label) is tapped, not held: tap it to start a take and tap it again to finish. "
-            + "Sticky Keys keeps the key down after a tap, so HoldFn never hears it let go."
+        "Sticky Keys is on, so HoldFn listens from one tap of \(key.label) to the next instead of while it is held. "
+            + "Sticky Keys can lock \(key.label) when it is tapped twice, and then it may take an extra tap to start or finish. "
+            + "Start Dictation in the HoldFn menu needs no key at all, and is the dependable way."
     }
 }
 

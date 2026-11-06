@@ -612,9 +612,12 @@ struct Run: ParsableCommand {
             handsFree()
         }
         // Sticky Keys turns holding into tapping: read now, at each check,
-        // and when HoldFn comes forward, as from Accessibility settings.
-        let readStickyKeys: @MainActor () -> Void = { [weak monitor] in monitor?.sticky = StickyKeys.isOn }
+        // when HoldFn comes forward, as from Accessibility settings, and as
+        // the menu or the welcome window name the key; the monitor reads it
+        // too as the key goes down (`HotkeyMonitor.readSticky`).
+        let readStickyKeys: @MainActor () -> Void = { [weak monitor] in monitor?.readSticky() }
         readStickyKeys()
+        menuBar.stickyKeys = { [weak monitor] in monitor?.readSticky() ?? false }
         NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { _ in MainActor.assumeIsolated { readStickyKeys() } }

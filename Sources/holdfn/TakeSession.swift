@@ -885,10 +885,10 @@ final class TakeSession {
     /// up after `stuckKey`, so a stuck modifier cannot hold text back.
     private func keyReleased() async {
         var wait = KeyWait(now: ProcessInfo.processInfo.systemUptime)
-        while let flag = monitor?.hotkey.flag,
+        while let monitor,
             wait.holdsBack(
-                keyDown: CGEventSource.flagsState(.hidSystemState).contains(flag), recording: capture.isRecording,
-                now: ProcessInfo.processInfo.systemUptime)
+                keyDown: CGEventSource.flagsState(.hidSystemState).contains(monitor.hotkey.flag),
+                sticky: monitor.sticky, recording: capture.isRecording, now: ProcessInfo.processInfo.systemUptime)
         {
             try? await Task.sleep(for: .milliseconds(50))
         }
@@ -899,14 +899,18 @@ final class TakeSession {
     /// One take's wait for the key to come up. The give-up clock runs only
     /// while no take is recording: a newer take held for a minute and then
     /// dropped as a key combination must not leave this one typing into
-    /// the middle of it. Pure, so `selftest` can drive it.
+    /// the middle of it. None at all with Sticky Keys on, which keeps the
+    /// key down after a tap — or locked, for good — whichever way the take
+    /// ended: HoldFn's keystrokes carry no modifier of their own
+    /// (`TextInjector`), and a key Sticky Keys holds is no hand on it.
+    /// Pure, so `selftest` can drive it.
     struct KeyWait {
         private var since: Double
         init(now: Double) { since = now }
 
-        mutating func holdsBack(keyDown: Bool, recording: Bool, now: Double) -> Bool {
+        mutating func holdsBack(keyDown: Bool, sticky: Bool = false, recording: Bool, now: Double) -> Bool {
             if recording { since = now }
-            return keyDown && (recording || now - since < TakeSession.stuckKey)
+            return keyDown && !sticky && (recording || now - since < TakeSession.stuckKey)
         }
     }
 

@@ -1079,8 +1079,108 @@ extension SelfTest {
         var st = HotkeyMonitor.State()
         c.expect(HotkeyMonitor.step(state: &st, hotkey: opt, keyCode: 58, flags: [.maskAlternate], sticky: true), nil,
                  "the other Option, latched, is not this key")
-        c.expect(StickyKeys.note(key: .default).hasPrefix("Sticky Keys is on, so Fn is tapped, not held"), true,
-                 "Settings › Dictation says so")
+        c.expect(StickyKeys.note(key: .default).hasPrefix("Sticky Keys is on, so HoldFn listens from one tap of Fn to the next"),
+                 true, "Settings › Dictation says what HoldFn does")
+        c.expect(StickyKeys.note(key: .default).hasSuffix("Start Dictation in the HoldFn menu needs no key at all, and is the dependable way."),
+                 true, "and names the way that needs no key")
+        stickyKeySequences(c, opt)
+        stickyKeysRead(c, opt)
+        stickyKeysWords(c, opt)
+    }
+
+    /// The two ways Sticky Keys may treat a second tap, neither seen on
+    /// hardware here: it locks the key (its flag stays set; a third tap
+    /// clears it), or it sends nothing at all.
+    private func stickyKeySequences(_ c: Checks, _ opt: Hotkey) {
+        print("\nSticky Keys, either way it takes a second tap")
+        func steps(_ events: [CGEventFlags], from mode: HotkeyMonitor.Mode = .idle) -> [String] {
+            var st = HotkeyMonitor.State(mode: mode)
+            return events.map { flags in
+                let event = HotkeyMonitor.step(state: &st, hotkey: opt, keyCode: opt.keyCode, flags: flags, sticky: true)
+                return "\(event.map { "\($0)" } ?? "-")/\(st.mode)"
+            }
+        }
+        let set: CGEventFlags = [.maskAlternate]
+        c.expect(steps([set, set, [], set, set, []]),
+                 ["pressed/locked", "released/idle", "-/idle", "pressed/locked", "released/idle", "-/idle"],
+                 "locked on the second tap: that tap ends the take, and the third, unlocking, starts none")
+        c.expect(steps([set, [], set, []]), ["pressed/locked", "released/idle", "pressed/locked", "released/idle"],
+                 "no event for the second tap: the third, clearing the flag, ends the take, and the next tap starts one")
+        c.expect(steps([[]]), ["-/idle"],
+                 "a take ended by the stop phrase or Stop Dictation, the key still locked: unlocking it starts nothing")
+        c.expect(steps([set]), ["pressed/locked"], "and the key latched again starts the next")
+        var wait = TakeSession.KeyWait(now: 0)
+        c.expect(wait.holdsBack(keyDown: true, sticky: true, recording: false, now: 0), false,
+                 "the key latched or locked by Sticky Keys holds no take back: its typing carries no modifier")
+        c.expect(wait.holdsBack(keyDown: true, sticky: true, recording: true, now: 1), false,
+                 "nor while the next take listens")
+        c.expect(wait.holdsBack(keyDown: true, recording: false, now: 1), true, "with Sticky Keys off, a key held still does")
+    }
+
+    /// Sticky Keys turned on in System Settings, or with Shift five times,
+    /// says so to no one: the key's own press reads it.
+    private func stickyKeysRead(_ c: Checks, _ opt: Hotkey) {
+        print("\nHotkeyMonitor.readSticky")
+        let monitor = HotkeyMonitor(hotkey: opt)
+        var reads = 0
+        var on = true
+        monitor.stickyKeysOn = {
+            reads += 1
+            return on
+        }
+        func event(_ flags: CGEventFlags, keyCode: Int64 = 61) -> CGEvent? {
+            let event = CGEvent(source: nil)
+            event?.type = .flagsChanged
+            event?.setIntegerValueField(.keyboardEventKeycode, value: keyCode)
+            event?.flags = flags
+            return event
+        }
+        let t = ProcessInfo.processInfo.systemUptime
+        event([.maskShift], keyCode: 60).map { monitor.handle(type: .flagsChanged, event: $0) }
+        c.expect(reads, 0, "another key's event reads nothing")
+        event([.maskAlternate]).map { monitor.handle(type: .flagsChanged, event: $0) }
+        c.expect([reads == 1, monitor.sticky, monitor.isLocked], [true, true, true],
+                 "the key's own press, no take open, reads it: on since the last check, and the tap opens a take, locked")
+        event([.maskAlternate]).map { monitor.handle(type: .flagsChanged, event: $0) }
+        c.expect([reads, monitor.isLocked ? 1 : 0], [1, 0], "the next tap ends it, and nothing is read with the take open")
+        on = false
+        c.expect([monitor.readSticky(now: t + 1) ? 1 : 0, reads], [1, 1], "a reading stands for 2 s")
+        c.expect([monitor.readSticky(now: t + HotkeyMonitor.stickyFresh + 1) ? 1 : 0, reads], [0, 2], "and is read again after")
+        monitor.lockFromMenu()
+        on = true
+        c.expect([monitor.readSticky(now: t + 10) ? 1 : 0, reads], [0, 2],
+                 "never with a take open, whose end depends on what the key meant as it began")
+
+        print("\nHotkeyMonitor.capture(sticky:)")
+        typealias M = HotkeyMonitor
+        var cap = M.Capture(ready: true)
+        c.expect(M.capture(&cap, keyCode: 61, flags: [.maskAlternate], sticky: true), .key(opt),
+                 "Record a Key with Sticky Keys on: the key is taken as it goes down, as no release is coming")
+        cap = M.Capture(ready: true)
+        c.expect(M.capture(&cap, keyCode: 58, flags: [.maskControl, .maskAlternate], sticky: true), .chord,
+                 "with another key latched alongside it, a chord")
+        cap = M.Capture(ready: false)
+        c.expect([M.capture(&cap, keyCode: 59, flags: [.maskControl], sticky: true),
+                  M.capture(&cap, keyCode: 59, flags: [], sticky: true),
+                  M.capture(&cap, keyCode: 61, flags: [.maskAlternate], sticky: true)], [nil, nil, .key(opt)],
+                 "a key still latched as recording began is waited out first")
+    }
+
+    /// "Hold" said where the key is tapped.
+    private func stickyKeysWords(_ c: Checks, _ opt: Hotkey) {
+        print("\nHeaderLine, TryItStage with Sticky Keys")
+        func ready(_ model: HeaderLine.Model, sticky: Bool) -> String {
+            HeaderLine.line(
+                key: "Fn", recording: false, transcribing: false, handsFree: false, message: nil,
+                waitingForPermission: false, blocker: nil, model: model, sticky: sticky
+            ).text
+        }
+        c.expect([ready(.ready, sticky: true), ready(.loading, sticky: true), ready(.downloading(nil), sticky: true)],
+                 ["Ready · tap Fn to dictate", "Getting ready · tap Fn to dictate", "Downloading the speech model · tap Fn to dictate"],
+                 "the menu says tap with Sticky Keys on")
+        c.expect(ready(.ready, sticky: false), "Ready · hold Fn to dictate", "and hold with it off")
+        c.expect(TryItStage.line(.listening, key: "Fn", sticky: true)?.text, "Listening — tap Fn again when you are done",
+                 "Try It says to tap again, not to let go")
     }
 
     /// Start Dictation from the menu: the key ends the take, never starts a second.
