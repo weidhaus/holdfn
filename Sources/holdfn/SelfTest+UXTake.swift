@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 import ApplicationServices
 import Foundation
@@ -22,6 +23,7 @@ extension SelfTest {
         handsFreeHint(c)
         editableTarget(c)
         pasteInsertion(c)
+        roundThreeTake(c)
     }
 
     private func previewTrimming(_ c: Checks) {
@@ -75,6 +77,23 @@ extension SelfTest {
         c.expect(classify(zeros, held: 2), .failed(.noSignal), "and exact zeros on a held take are a dead mic")
         c.expect(classify(Signal(), held: 2), .failed(.noBuffers), "as is no audio at all")
         c.expect(TakeSession.Outcome.tap.verdict, .inconclusive, "a short hold says nothing about the device")
+
+        print("\nTakeSession.classify, a Bluetooth headset coming up")
+        func settling(_ signal: Signal, held: Double) -> TakeSession.Outcome {
+            TakeSession.classify(signal: signal, seconds: held, held: held, settling: true)
+        }
+        c.expect(settling(zeros, held: 2), .failed(.connecting), "zeros while the headset switches to its mic: still connecting")
+        c.expect(settling(Signal(), held: 2), .failed(.connecting), "and so is no audio yet")
+        c.expect(TakeSession.Outcome.failed(.connecting).verdict, .inconclusive, "so the pinned headset is not skipped next take")
+        c.expect(TakeSession.reportsToHealth(.connecting, streak: 5), false, "and nothing is alerted")
+        c.expect(settling(speech, held: 2), .transcribe(realAudio: true), "a headset that came up in time is transcribed")
+        c.expect(classify(zeros, held: 4), .failed(.noSignal), "past the switch, zeros are a dead headset again")
+        c.expect(
+            TakeSession.pillLine(for: .connecting, device: "AirPods Pro", micGranted: true),
+            "AirPods Pro is still connecting · nothing typed", "the pill says why nothing was typed")
+        c.expect(
+            (2...3).contains(AudioCapture.headsetSwitch), true,
+            "the switch gets \(AudioCapture.headsetSwitch) s: room for HFP to come up, short of hiding a dead headset")
     }
 
     private func focusLock(_ c: Checks) {
@@ -249,8 +268,8 @@ extension SelfTest {
             TakeSession.Delivery.blocked(holder: "Terminal", copied: true).pill,
             .ready("Terminal is blocking typing · copied, ⌘V"), "secure input names the app and the way out")
         c.expect(
-            TakeSession.Delivery.focusMoved(copied: true).pill, .ready("Transcript ready · ⌘V"),
-            "focus moved: the transcript waits on the clipboard")
+            TakeSession.Delivery.focusMoved(copied: true).pill, .ready("Focus moved · copied, ⌘V"),
+            "focus moved: the pill says so, and that the transcript waits on the clipboard")
         c.expect(
             TakeSession.Delivery.failed(copied: false).pill, .failed("Couldn’t type · nothing typed"),
             "no ⌘V when nothing was copied")
@@ -290,7 +309,7 @@ extension SelfTest {
     private func pillTiming(_ c: Checks) {
         print("\nRecordingOverlay.State.lingers")
         typealias State = RecordingOverlay.State
-        c.expect(State.ready("Transcript ready · ⌘V").lingers, 4, "“Transcript ready · ⌘V” stays four seconds")
+        c.expect(State.ready("Focus moved · copied, ⌘V").lingers, 4, "“Focus moved · copied, ⌘V” stays four seconds")
         c.expect(State.ready("Copied · ⌘V").lingers, 4, "as does every copy")
         c.expect(State.failed("No words recognised · nothing typed").lingers, 3, "a failure three")
         c.expect(State.notice("Copied 42 characters").lingers, 2.5, "a notice outside a take two and a half")
@@ -355,8 +374,8 @@ extension SelfTest {
         c.expect(Delivery.failed(copied: true).outcome, .copiedFailed, "typing failed")
         c.expect(Delivery.notEditable(copied: true).outcome, .copiedNotEditable, "no text field had focus")
         c.expect(
-            Delivery.notEditable(copied: true).pill, .ready("Transcript ready · ⌘V"),
-            "a target that takes no text gets the transcript on the clipboard instead")
+            Delivery.notEditable(copied: true).pill, .ready("No text field · copied, ⌘V"),
+            "a target that takes no text gets the transcript on the clipboard instead, and says why")
         c.expect(
             Delivery.notEditable(copied: false).pill, .failed("No text field · nothing typed"), "and no ⌘V without a copy")
 
@@ -473,5 +492,381 @@ extension SelfTest {
         ledger.restored(51, ours: false)
         c.expect(ledger.isOwn(51), false, "a restored copy of the person's is theirs")
         c.expect(TextInjector.restoreAfter >= 0.5, true, "and nothing is put back before the app has read the paste")
+    }
+}
+
+// MARK: - Round 3
+
+extension SelfTest {
+    fileprivate func roundThreeTake(_ c: Checks) {
+        caretSpacing(c)
+        fillersInTwoLanguages(c)
+        channelMix(c)
+        deliveryChecks(c)
+        landingOrder(c)
+        graphemeChunks(c)
+        focusTitles(c)
+        noticeRouting(c)
+        pasteTipOnce(c)
+        pillDelay(c)
+        previewWindow(c)
+    }
+
+    private func caretSpacing(_ c: Checks) {
+        print("\nTakeSession.spaced")
+        let spaced = TakeSession.spaced
+        c.expect(spaced("Let’s meet.", "y."), " Let’s meet.", "a take after a full stop gets its space")
+        c.expect(spaced("and then", "rd"), " and then", "and after a word")
+        c.expect(spaced("42 items", "is"), " 42 items", "a take that starts with a digit too")
+        c.expect(spaced("Wir treffen uns", "t."), " Wir treffen uns", "the take's casing is left alone")
+        c.expect(spaced("Let’s", "y "), "Let’s", "after a space: none added")
+        c.expect(spaced("Let’s", "y\n"), "Let’s", "nor after a line break")
+        c.expect(spaced("Let’s", ""), "Let’s", "nor at the start of the text")
+        c.expect(spaced("Let’s", nil), "Let’s", "and when Accessibility cannot tell, as before")
+        for opener in ["(", "[", "“", "‘", "«", "„", "¿"] {
+            c.expect(spaced("quote", "a" + opener), "quote", "nor after an opening \(opener)")
+        }
+        c.expect(spaced("quote", " \""), "quote", "nor after a straight quote that opens a word")
+        c.expect(spaced("quote", "\""), "quote", "or the whole text")
+        c.expect(spaced("Next", ".\""), " Next", "while one that closes gets the space")
+        c.expect(spaced(", and so", "t."), ", and so", "a take that starts with punctuation follows on as it is")
+        c.expect(spaced("", "t."), "", "nothing is nothing")
+        for joiner in ["/", "-", "@", "_", "#", "~"] {
+            c.expect(spaced("name", "a" + joiner), "name", "none after \(joiner)")
+        }
+        for mark in ["。", "、", "，"] {
+            c.expect(spaced("次に", "す" + mark), "次に", "none after the CJK \(mark)")
+        }
+        c.expect(spaced("Next", "t!"), " Next", "after sentence punctuation still one")
+
+        print("\nTakeSession.writesCode")
+        for id in [
+            "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "dev.warp.Warp-Stable",
+            "com.microsoft.VSCode", "com.todesktop.230313mzl4w4u92", "dev.zed.Zed", "com.apple.dt.Xcode",
+            "com.jetbrains.intellij", "com.jetbrains.pycharm",
+        ] {
+            c.expect(TakeSession.writesCode(bundleID: id), true, "\(id): no space put in front")
+        }
+        for id in ["com.apple.TextEdit", "com.apple.mail", "com.tinyspeck.slackmacgap", nil] {
+            c.expect(TakeSession.writesCode(bundleID: id), false, "\(id ?? "no app"): prose, spaced")
+        }
+
+        print("\nFocusTarget.Budget")
+        let budget = FocusTarget.Budget(now: 10)
+        c.expect(budget.left(now: 10).map { abs($0 - 0.1) < 0.0001 }, true, "the first question gets the whole 100 ms")
+        c.expect(budget.left(now: 10.06).map { abs($0 - 0.04) < 0.0001 }, true, "a later one what the earlier left")
+        c.expect(budget.left(now: 10.1), nil, "none once it is spent: the delivery goes on without asking")
+    }
+
+    private func fillersInTwoLanguages(_ c: Checks) {
+        print("\nTextCleaner.removeFillers, German and English")
+        let clean = TextCleaner.removeFillers
+        c.expect(clean("Wir treffen uns um 10 Uhr."), "Wir treffen uns um 10 Uhr.", "German “um” before a time stays")
+        c.expect(clean("Ich ziehe nächste Woche um."), "Ich ziehe nächste Woche um.", "and a separable verb's “um” before a full stop")
+        c.expect(clean("Er dreht sich um, und dann geht er."), "Er dreht sich um, und dann geht er.", "and before a comma")
+        c.expect(clean("Um zu gewinnen, müssen wir üben."), "Um zu gewinnen, müssen wir üben.", "and “um zu”")
+        c.expect(clean("Ähm, wir treffen uns um 10 Uhr."), "Wir treffen uns um 10 Uhr.", "while “ähm” goes")
+        c.expect(clean("Ich komme um, äh, drei."), "Ich komme um drei.", "an “äh” set off by commas after “um” takes both commas")
+        c.expect(clean("Ich glaube, äh, dass er kommt."), "Ich glaube, dass er kommt.", "elsewhere it leaves the comma “dass” needs")
+        c.expect(clean("Ich weiß nicht, öhm, ob er kommt."), "Ich weiß nicht, ob er kommt.", "and the one before “ob”")
+        c.expect(clean("Ich bin ähnlich gut."), "Ich bin ähnlich gut.", "a word that starts with “äh” stays")
+        c.expect(clean("Wir sind um, dann gehen wir."), "Wir sind um, dann gehen wir.", "a German take keeps every bare “um”")
+        c.expect(clean("Um, I think so."), "I think so.", "English “um” before a comma goes")
+        c.expect(clean("apples, um, oranges and pears"), "Apples, oranges and pears", "between commas, one comma stays for the list")
+        c.expect(clean("I think um we should go."), "I think we should go.", "and a bare English “um” goes anywhere, as it did")
+        c.expect(clean("We met at MIT, um, last spring."), "We met at MIT, last spring.", "MIT is not German “mit”")
+        c.expect(clean("Das Boot was great, um, really."), "Das Boot was great, really.", "nor is one German word a German take")
+        c.expect(clean("Umm I think so."), "I think so.", "“umm” goes anywhere")
+        c.expect(clean("Erm, is it uhm umbrella weather?"), "Is it umbrella weather?", "uhm and erm go")
+
+        print("\nTextCleaner.readsGerman")
+        c.expect(TextCleaner.readsGerman("Wir treffen uns"), true, "two German words")
+        c.expect(TextCleaner.readsGerman("Ich ziehe um"), false, "one alone is not enough")
+        c.expect(TextCleaner.readsGerman("Ich ziehe nächste Woche um"), true, "one with a letter only German has is")
+        c.expect(TextCleaner.readsGerman("Müller met us, um, at noon"), false, "an umlaut in a name without German words is not")
+        c.expect(TextCleaner.readsGerman("MIT and DAS"), false, "words in capitals are acronyms, not German")
+        c.expect(TextCleaner.readsGerman("Mit dem Zug und dann"), true, "a capital to start a sentence still counts")
+    }
+
+    private func channelMix(_ c: Checks) {
+        print("\nTapConverter.ChannelPick")
+        typealias Pick = TapConverter.ChannelPick
+        /// Ten-millisecond buffers at these levels until `seconds` have gone.
+        func run(_ pick: inout Pick, _ levels: [Float], for seconds: Double) -> Int {
+            var channel = pick.channel
+            for _ in 0..<Int((seconds * 100).rounded()) { channel = pick.next(levels: levels, seconds: 0.01) }
+            return channel
+        }
+        var pick = Pick()
+        c.expect(run(&pick, [0.1, 0.1, 0.1], for: 3), 0, "equal inputs: channel 1")
+        c.expect(run(&pick, [0.1, 0.18], for: 3), 0, "one 5 dB louder is not enough, however long")
+        c.expect(run(&pick, [0.1, 0.2], for: 0.9), 0, "6 dB louder for under a second: still channel 1")
+        c.expect(run(&pick, [0.1, 0.2], for: 0.2), 1, "for a second on end: that channel")
+        c.expect(run(&pick, [0.3, 0.2], for: 3), 1, "and it stays there while channel 1 is under 6 dB louder")
+        c.expect(run(&pick, [0.5, 0.2], for: 1.1), 0, "back once channel 1 is 6 dB louder for a second")
+
+        pick = Pick()
+        _ = run(&pick, [0.1, 0.2], for: 0.6)
+        _ = run(&pick, [0.1, 0.1], for: 0.1)
+        c.expect(run(&pick, [0.1, 0.2], for: 0.6), 0, "a louder spell that breaks starts its second again")
+
+        pick = Pick()
+        c.expect(pick.next(levels: [0, 0.2], seconds: 0.01), 1, "channel 1 sending exact zeros: a voice on input 2 at once")
+        pick = Pick()
+        c.expect(run(&pick, [0, 0], for: 1), 0, "every input exact zeros: channel 1, so a dead device still reads dead")
+        pick = Pick()
+        _ = run(&pick, [0.001, 0], for: 0.1)
+        c.expect(run(&pick, [0, 0.2], for: 0.5), 0, "a channel that has carried something is not left at once for a gap")
+
+        guard let layout = AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | 2),
+            let stereo48 = Optional(AVAudioFormat(
+                commonFormat: .pcmFormatFloat32, sampleRate: 48_000, interleaved: false, channelLayout: layout)),
+            let converter = TapConverter(from: stereo48), let opposed = TapConverter(from: stereo48)
+        else {
+            c.expect(false, true, "a two-channel converter can be made")
+            return
+        }
+        func peak(_ s: [Float]) -> Float { s.map(abs).max() ?? 0 }
+        // One second, in the 10 ms buffers a device delivers.
+        var out: [Float] = []
+        var cancelled: [Float] = []
+        for n in 0..<100 {
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: stereo48, frameCapacity: 480),
+                let other = AVAudioPCMBuffer(pcmFormat: stereo48, frameCapacity: 480),
+                let data = buffer.floatChannelData, let mirrored = other.floatChannelData
+            else { break }
+            buffer.frameLength = 480
+            other.frameLength = 480
+            for i in 0..<480 {
+                let tone = Float(sin(Double(n * 480 + i) * 2 * .pi * 440 / 48_000)) * 0.3
+                data[0][i] = 0
+                data[1][i] = tone
+                mirrored[0][i] = tone
+                mirrored[1][i] = -tone
+            }
+            out += converter.convert(buffer) ?? []
+            cancelled += opposed.convert(other) ?? []
+        }
+        c.expect(abs(out.count - 16_000) <= 160, true, "a second on two channels at 48 kHz is a second at 16 kHz (\(out.count) frames)")
+        c.expect(peak(out) > 0.25, true, "carrying the voice from the second input (peak \(peak(out)))")
+        c.expect(peak(Array(out.prefix(1_600))) > 0.25, true, "from its first tenth of a second")
+        c.expect(peak(cancelled) > 0.25, true, "one channel is read, never a mean: two in opposite phase do not cancel")
+    }
+
+    private func deliveryChecks(_ c: Checks) {
+        print("\nTakeSession.obstacle")
+        let obstacle = TakeSession.obstacle
+        c.expect(obstacle(false, nil, false, .editable), .noAccess, "Accessibility off: nothing can be typed")
+        c.expect(obstacle(false, "Terminal", true, .notEditable), .noAccess, "and that is said first, whatever else holds")
+        c.expect(obstacle(true, "Terminal", true, .editable), .secureInput(holder: "Terminal"), "then secure input")
+        c.expect(obstacle(true, nil, true, .editable), .focusMoved, "then focus moved")
+        c.expect(obstacle(true, nil, false, .notEditable), .notEditable, "then no text field")
+        c.expect(obstacle(true, nil, false, .unknown), nil, "nothing in the way: type")
+        typealias Delivery = TakeSession.Delivery
+        c.expect(
+            TakeSession.Obstacle.noAccess.delivery(copied: true).pill, .ready("Accessibility is off for HoldFn · copied, ⌘V"),
+            "the pill says why, and that it was copied")
+        c.expect(Delivery.noAccess(copied: true).outcome, .copiedFailed, "the menu's last take: not typed")
+        c.expect(Delivery.noAccess(copied: false).pill, .failed("Accessibility is off for HoldFn · nothing typed"), "no ⌘V without a copy")
+
+        print("\nTakeSession.Delivery.pill — why it was not typed")
+        let lines: [(Delivery, String)] = [
+            (.focusMoved(copied: true), "Focus moved · copied, ⌘V"),
+            (.notEditable(copied: true), "No text field · copied, ⌘V"),
+            (.blocked(holder: "1Password", copied: true), "1Password is blocking typing · copied, ⌘V"),
+            (.failed(copied: true), "Couldn’t type · copied, ⌘V"),
+            (.interrupted(copied: true), "Take interrupted · copied, ⌘V"),
+        ]
+        for (delivery, line) in lines {
+            c.expect(delivery.pill, .ready(line), "“\(line)”")
+            let words = line.split(separator: " ").map(String.init)
+            let count: Int = MainActor.assumeIsolated {
+                RecordingOverlay.lineCount(words, width: OverlayModel.previewWidth - 4) { OverlayModel.measure($0) }
+            }
+            c.expect(count <= 2, true, "fits the pill's two lines (\(count))")
+        }
+        c.expect(Delivery.interrupted(copied: true).outcome, .copiedFailed, "an interrupted take was not typed")
+        let model = TakeSession.message(for: .transcriptionFailed("x"), device: "Mic", micGranted: true).body
+        c.expect(model.contains("Settings › Model"), true, "a failing model points to where models are chosen")
+        c.expect(model.contains("HoldFn menu"), false, "not to a menu that has none")
+    }
+
+    private func landingOrder(_ c: Checks) {
+        print("\nTakeSession.inTurn")
+        final class Log { var landed: [Int] = [] }
+        let began = Date()
+        let landed: [Int] = MainActor.assumeIsolated {
+            let log = Log()
+            var tail: Task<Void, Never>?
+            // The first take transcribes slowest; all three run at once.
+            for (take, delay) in [(1, 0.3), (2, 0.0), (3, 0.1)] {
+                tail = TakeSession.inTurn(after: tail) { () -> Int in
+                    try? await Task.sleep(for: .seconds(delay))
+                    return take
+                } land: { take in
+                    log.landed.append(take)
+                }
+            }
+            let deadline = Date().addingTimeInterval(3)
+            while log.landed.count < 3, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+            return log.landed
+        }
+        let took = Date().timeIntervalSince(began)
+        c.expect(landed, [1, 2, 3], "takes land in the order they were spoken, whichever finished first")
+        c.expect(took < 0.38, true, "while their transcriptions ran side by side (\(String(format: "%.2f", took)) s, not 0.4)")
+
+        print("\nTakeSession.KeyWait")
+        var wait = TakeSession.KeyWait(now: 0)
+        c.expect(wait.holdsBack(keyDown: true, recording: true, now: 30), true, "the key held for a newer take: wait, however long")
+        c.expect(wait.holdsBack(keyDown: false, recording: true, now: 31), false, "a newer take gone hands-free, key up: land")
+        wait = TakeSession.KeyWait(now: 0)
+        c.expect(wait.holdsBack(keyDown: true, recording: false, now: 1), true, "the key down after a key combination: wait")
+        c.expect(
+            wait.holdsBack(keyDown: true, recording: false, now: TakeSession.stuckKey), false,
+            "but not for good, in case the modifier is stuck")
+        c.expect(wait.holdsBack(keyDown: false, recording: false, now: 0), false, "nothing held: land at once")
+        wait = TakeSession.KeyWait(now: 0)
+        _ = wait.holdsBack(keyDown: true, recording: true, now: 60)
+        c.expect(
+            wait.holdsBack(keyDown: true, recording: false, now: 60.1), true,
+            "a newer take held a minute, then dropped as a key combination: still wait for the key")
+        c.expect(
+            wait.holdsBack(keyDown: true, recording: false, now: 60 + TakeSession.stuckKey), false,
+            "and give up only once it has been down that long with no take running")
+    }
+
+    private func graphemeChunks(_ c: Checks) {
+        print("\nTextInjector.chunks")
+        let family = "👨‍👩‍👧‍👦"
+        let text = String(repeating: "a", count: 18) + family + "ok 🇩🇪 é" + String(repeating: "b", count: 25)
+        let chunks = TextInjector.chunks(text)
+        let pieces = chunks.map { String(utf16CodeUnits: $0, count: $0.count) }
+        c.expect(pieces.joined(), text, "the chunks are the text")
+        c.expect(chunks.allSatisfy { $0.count <= 20 }, true, "none over twenty UTF-16 units")
+        c.expect(pieces.contains { $0.contains(family) }, true, "the family emoji goes whole, never split across two events")
+        c.expect(
+            pieces.allSatisfy { piece in piece.unicodeScalars.allSatisfy { $0.value != 0xFFFD } }, true,
+            "and no chunk ends in half a character")
+        c.expect(TextInjector.chunks("").isEmpty, true, "nothing is no events")
+        let flags = String(repeating: "🏴󠁧󠁢󠁳󠁣󠁴󠁿", count: 3)
+        c.expect(
+            TextInjector.chunks(flags).map { String(utf16CodeUnits: $0, count: $0.count) }, ["🏴󠁧󠁢󠁳󠁣󠁴󠁿", "🏴󠁧󠁢󠁳󠁣󠁴󠁿", "🏴󠁧󠁢󠁳󠁣󠁴󠁿"],
+            "fourteen-unit flags go one to an event")
+    }
+
+    private func focusTitles(_ c: Checks) {
+        print("\nFocusTarget.moved, by title")
+        let window = AXUIElementCreateApplication(100)
+        func target(_ title: String?) -> FocusTarget { FocusTarget(pid: 100, window: window, title: title) }
+        c.expect(TakeSession.shouldType(from: target("general — Slack"), to: target("general — Slack")), true, "same title: type")
+        c.expect(
+            TakeSession.shouldType(from: target("general — Slack"), to: target("random — Slack")), false,
+            "another channel in the same window: copy instead")
+        c.expect(
+            TakeSession.shouldType(from: target("Issue #123 · GitHub"), to: target("Issue #456 · GitHub")), false,
+            "another tab: copy instead")
+        c.expect(
+            TakeSession.shouldType(from: target("(3) Inbox — Mail"), to: target("(4) Inbox — Mail")), true,
+            "an unread count ticking is not a move")
+        c.expect(TakeSession.shouldType(from: target("• general"), to: target("general")), true, "nor an unread dot")
+        c.expect(TakeSession.shouldType(from: target(nil), to: target("general")), true, "a title not known at the start is no move")
+        c.expect(TakeSession.shouldType(from: target("general"), to: target(nil)), true, "nor one not known at the end")
+        c.expect(
+            TakeSession.shouldType(from: target("Notes.txt"), to: target("Notes.txt — Edited")), true,
+            "a document marked Edited by the typing is no move")
+        c.expect(
+            TakeSession.shouldType(from: target("Notizen.txt"), to: target("Notizen.txt – Bearbeitet")), true,
+            "nor in German")
+
+        print("\nFocusTarget.rebased")
+        let typedInto = target("jcw — vim notes.md")
+        let waiting = FocusTarget.rebased(target("jcw — -zsh"), on: typedInto)
+        c.expect(waiting.title, "jcw — vim notes.md", "a take waiting in the same window takes the title the last landing left")
+        c.expect(TakeSession.shouldType(from: waiting, to: target("jcw — vim notes.md")), true, "so that title is no move")
+        c.expect(
+            TakeSession.shouldType(from: waiting, to: target("jcw — ssh prod")), false,
+            "while a real switch after it still is")
+        let elsewhere = FocusTarget(pid: 100, window: AXUIElementCreateApplication(101), title: "random — Slack")
+        c.expect(
+            FocusTarget.rebased(target("general — Slack"), on: elsewhere).title, "general — Slack",
+            "a landing in another window changes nothing")
+        c.expect(
+            FocusTarget.rebased(FocusTarget(pid: 100, window: nil, title: "a"), on: target("b")).title, "a",
+            "nor one where the window is not known")
+    }
+
+    private func noticeRouting(_ c: Checks) {
+        print("\nTakeSession.showsInPill — the pill switched off")
+        typealias State = RecordingOverlay.State
+        let shows = TakeSession.showsInPill
+        c.expect(shows(.recording(key: "Fn"), false), false, "no listening pill when it is off")
+        c.expect(shows(.transcribing, false), false, "nor transcribing")
+        c.expect(shows(.ready("Focus moved · copied, ⌘V"), false), true, "but a take not typed still shows, briefly")
+        c.expect(shows(.failed("No words recognised · nothing typed"), false), true, "and a failed one")
+        c.expect(shows(.notice("Copied 42 characters"), false), true, "and a notice")
+        c.expect(shows(.recording(key: "Fn"), true), true, "everything shows when it is on")
+
+        print("\nTakeSession.earlierLine — a take under a newer one")
+        typealias Delivery = TakeSession.Delivery
+        c.expect(
+            TakeSession.earlierLine(.focusMoved(copied: true), stillOnClipboard: true),
+            .ready("Earlier take: Focus moved · copied, ⌘V"), "a copied earlier take is named once the newer one is done")
+        c.expect(
+            TakeSession.earlierLine(.focusMoved(copied: true), stillOnClipboard: false),
+            .failed("Earlier take: Focus moved · nothing typed"), "no ⌘V once the clipboard has been written since")
+        c.expect(
+            TakeSession.earlierLine(.notEditable(copied: false), stillOnClipboard: true),
+            .failed("Earlier take: No text field · nothing typed"), "nor when the copy failed")
+        c.expect(TakeSession.earlierLine(.typed, stillOnClipboard: true), nil, "a typed earlier take says nothing")
+        c.expect(State.notice("Copied 42 characters").lingers, 2.5, "a short notice is read at a glance")
+        c.expect(State.tip(TakeSession.pasteTip(app: "Slack")).lingers, 5, "a two-line tip stays long enough to read")
+        c.expect(TakeSession.showsInPill(.tip("x"), pillOn: false), true, "and shows with the pill off, once")
+        c.expect(State.tip("x").stage, nil, "a tip is not a take")
+    }
+
+    private func pasteTipOnce(_ c: Checks) {
+        print("\nTakeSession.showsPasteTip")
+        let tip = TakeSession.showsPasteTip
+        c.expect(tip(.type, true, true, false), true, "typed key by key into Chromium or Electron: tell once")
+        c.expect(tip(.type, true, true, true), false, "never twice")
+        c.expect(tip(.paste, true, true, false), false, "not where HoldFn pasted")
+        c.expect(tip(.type, false, true, false), false, "not for an app that takes typing")
+        c.expect(tip(.type, true, false, false), false, "not for a take that was not typed")
+        c.expect(
+            TakeSession.pasteTip(app: "Slack"), "Slack may drop typed letters · to paste instead, see Settings › Dictation",
+            "names the app, the risk and where to change it")
+        c.expect(
+            TakeSession.pasteTipNow(app: "Slack", shown: false), .tip(TakeSession.pasteTip(app: "Slack")),
+            "decided when the pill can show it, after the take's own pill has gone")
+        c.expect(TakeSession.pasteTipNow(app: "Slack", shown: true), nil, "and not twice when two takes owed it")
+    }
+
+    private func pillDelay(_ c: Checks) {
+        print("\nTakeSession.pillDelay")
+        c.expect(TakeSession.pillDelay, 0.12, "the pill waits 120 ms of hold")
+        c.expect(
+            TakeSession.pillDelay < HotkeyMonitor.latchDwell, true,
+            "less than the latch dwell, so hands-free never finds it missing")
+        c.expect(TakeSession.pillDelay < 0.6, true, "and before the first look at the microphone")
+
+        print("\nRecordingOverlay.State.lines, the model downloading")
+        typealias State = RecordingOverlay.State
+        c.expect(
+            State.waitingForModel.lines(preview: "", downloaded: 0.426).main, "Downloading the speech model · 42%",
+            "a known download shows its percentage")
+        c.expect(
+            State.waitingForModel.lines(preview: "Hi", downloaded: 1).helper, "Downloading the speech model · 100%",
+            "under the words too")
+        c.expect(State.waitingForModel.lines(preview: "", downloaded: nil).main, "Waiting for the speech model…", "none without one")
+    }
+
+    private func previewWindow(_ c: Checks) {
+        print("\nStreamingPreview.previewed")
+        let fiveMinutes = (0..<(5 * 60 * 16_000)).map { Float($0) }
+        let window = StreamingPreview.previewed(fiveMinutes)
+        c.expect(window.count, 20 * 16_000, "a five-minute take is previewed from its last twenty seconds")
+        c.expect(window.last, fiveMinutes.last, "up to the newest sample")
+        let short = [Float](repeating: 0.1, count: 8 * 16_000)
+        c.expect(StreamingPreview.previewed(short).count, short.count, "a short take whole")
     }
 }

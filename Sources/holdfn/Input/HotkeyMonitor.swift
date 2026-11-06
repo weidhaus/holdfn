@@ -61,8 +61,14 @@ final class HotkeyMonitor {
     /// see only start and stop, and this is for the menu bar to show it.
     var onLock: (() -> Void)?
 
+    /// Called when another key goes down while the hotkey is held for a
+    /// take (not latched): Fn+Delete, Fn+→, Option+L for @ — a chord, not
+    /// dictation, and the take is to be dropped. The release that follows
+    /// ends nothing.
+    var onChord: (() -> Void)?
+
     fileprivate let debug: Bool
-    private var onEvent: ((Event) -> Void)?
+    fileprivate var onEvent: ((Event) -> Void)?
     fileprivate var tap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private var state = State()
@@ -96,10 +102,13 @@ final class HotkeyMonitor {
             throw HotkeyError.inputMonitoringDenied
         }
 
-        // Only flagsChanged is ever acted on (see `handle`). Subscribing to
-        // keyDown/keyUp as well would hand us every keystroke on the system —
-        // including passwords typed into non-secure fields — for nothing.
-        let mask: CGEventMask = 1 << CGEventType.flagsChanged.rawValue
+        // flagsChanged drives the state machine (see `handle`). keyDown is
+        // taken only to learn that some key went down while the hotkey is
+        // held (`keyWentDown`): its keycode is compared with the hotkey's own
+        // and 🌐's, never kept or logged, and what it types is never read.
+        // keyUp is not taken at all.
+        let mask: CGEventMask =
+            (1 << CGEventType.flagsChanged.rawValue) | (1 << CGEventType.keyDown.rawValue)
         let userInfo = Unmanaged.passUnretained(self).toOpaque()
 
         // .cgSessionEventTap is the right level for an accessibility-granted
@@ -132,6 +141,29 @@ final class HotkeyMonitor {
     /// next fn press starts a fresh take instead of acting as the ending tap.
     func endLock() {
         if state.mode == .locked { state.mode = .idle }
+    }
+
+    /// Forget the key: the Mac is going to sleep, locking or switching user,
+    /// and the key-up a held take waits for may never arrive — the next
+    /// press would be taken for it. The take itself is the session's to end.
+    func reset() {
+        state = State()
+    }
+
+    /// Bring the key state in line with the keyboard after a stretch the tap
+    /// may not have seen — waking, or the tap re-enabled. `.released` when
+    /// that ends a held take; the caller decides what that take comes to.
+    @discardableResult
+    func resync(flags: CGEventFlags = CGEventSource.flagsState(.combinedSessionState)) -> Event? {
+        Self.resync(state: &state, hotkey: hotkey, flags: flags)
+    }
+
+    /// A key went down somewhere. Only that, and its keycode: the event
+    /// itself never gets here.
+    fileprivate func keyWentDown(_ keyCode: Int64) {
+        guard onCapture == nil, Self.isChordKey(keyCode, hotkey: hotkey), Self.chord(state: &state) else { return }
+        if debug { FileHandle.standardError.write(Data("  [chord] a key went down while held — not a take\n".utf8)) }
+        onChord?()
     }
 
     func stop() {
@@ -212,6 +244,38 @@ final class HotkeyMonitor {
     /// already talking, so the wait costs nothing.
     static let latchDwell: TimeInterval = 0.4
 
+    /// 🌐 on Apple keyboards, which can post a keyDown of its own while
+    /// held, depending on what “Press 🌐 key to” is set to.
+    static let globeKeyCode: Int64 = 179
+
+    /// Whether a keyDown can make a chord: not one the hotkey itself posts
+    /// (its own keycode), and not 🌐/Fn's, or an Fn take would drop itself.
+    /// Pure.
+    static func isChordKey(_ keyCode: Int64, hotkey: Hotkey) -> Bool {
+        keyCode != hotkey.keyCode && keyCode != globeKeyCode && keyCode != Hotkey.default.keyCode
+    }
+
+    /// A key pressed while the hotkey is held for a take — not latched, when
+    /// typing alongside a hands-free take is fine — makes it a chord. The
+    /// take is dropped, and the hotkey's own release then ends nothing. Pure.
+    static func chord(state: inout State) -> Bool {
+        guard state.mode == .holding else { return false }
+        state.mode = .idle
+        return true
+    }
+
+    /// The keyboard says the hotkey is up: a press the tap still holds is
+    /// over, and a held take with it. A key found down is left alone — the
+    /// flags cannot say which of a left/right pair it is. Pure.
+    static func resync(state: inout State, hotkey: Hotkey, flags: CGEventFlags) -> Event? {
+        guard state.isPressed, !flags.contains(hotkey.flag) else { return nil }
+        state.isPressed = false
+        state.pressedAt = nil
+        guard state.mode == .holding else { return nil }
+        state.mode = .idle
+        return .released
+    }
+
     static func step(
         state: inout State, hotkey: Hotkey, latch: LatchKey? = nil, keyCode: Int64,
         flags: CGEventFlags, now: Date = Date()
@@ -277,6 +341,21 @@ private func hotkeyCallback(
     guard let userInfo else { return Unmanaged.passUnretained(event) }
     let monitor = Unmanaged<HotkeyMonitor>.fromOpaque(userInfo).takeUnretainedValue()
 
+    // Some key went down. Only its keycode goes on, to be told from the
+    // hotkey's own (`isChordKey`), and nothing is logged; a keystroke HoldFn
+    // posted itself, typing a take, is no chord. Hopped to the main queue
+    // like the rest, so it is weighed after any hotkey press that came
+    // before it.
+    if type == .keyDown {
+        guard event.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid()) else {
+            return Unmanaged.passUnretained(event)
+        }
+        let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+        nonisolated(unsafe) let target = monitor
+        DispatchQueue.main.async { target.keyWentDown(keyCode) }
+        return Unmanaged.passUnretained(event)
+    }
+
     // Log at the callback itself, not just in `handle`. Three very different
     // failures look identical from outside — the tap never firing, the tap
     // firing but the main-queue hop never running, and `handle` rejecting the
@@ -296,6 +375,11 @@ private func hotkeyCallback(
         // Re-enable rather than silently going deaf for the rest of the session.
         if let tap = monitor.tap {
             CGEvent.tapEnable(tap: tap, enable: true)
+        }
+        // A release while it was off went unheard: the keyboard says now.
+        nonisolated(unsafe) let target = monitor
+        DispatchQueue.main.async {
+            if let event = target.resync() { target.onEvent?(event) }
         }
         return Unmanaged.passUnretained(event)
     }

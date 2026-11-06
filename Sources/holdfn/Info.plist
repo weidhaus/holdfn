@@ -8,6 +8,8 @@
 	<string>com.holdfn.HoldFn</string>
 	<key>CFBundleName</key>
 	<string>HoldFn</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.2.12</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -19,10 +21,8 @@
 			</array>
 		</dict>
 	</array>
-	<key>CFBundleShortVersionString</key>
-	<string>1.2.11</string>
 	<key>CFBundleVersion</key>
-	<string>22</string>
+	<string>23</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>26.0</string>
 	<key>NSInputMonitoringUsageDescription</key>

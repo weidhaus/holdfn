@@ -150,8 +150,7 @@ enum DoctorReport {
     /// macOS routes Fn (🌐) to one of: Do Nothing / Change Input Source / Show Emoji / Start Dictation.
     /// We need "Do Nothing" so Fn is a clean modifier.
     static func checkFnKeyMapping() -> Check {
-        let raw = readDefault(domain: "com.apple.HIToolbox", key: "AppleFnUsageType")
-        guard let raw, let value = Int(raw) else {
+        guard let value = fnUsage() else {
             return Check(
                 name: "fn key mapping",
                 status: .warn("unset — system default may intercept Fn"),
@@ -188,22 +187,28 @@ enum DoctorReport {
         }
     }
 
-    private static func readDefault(domain: String, key: String) -> String? {
-        let task = Process()
-        task.launchPath = "/usr/bin/defaults"
-        task.arguments = ["read", domain, key]
-        let pipe = Pipe()
-        task.standardOutput = pipe
-        task.standardError = Pipe()
-        do {
-            try task.run()
-        } catch {
-            return nil
+    /// "Press 🌐 key to", as macOS stores it: 0 Do Nothing, 1 Change Input
+    /// Source, 2 Show Emoji & Symbols, 3 Start Dictation; nil when it was
+    /// never set. Read through CFPreferences, so the minute check spawns
+    /// nothing; synchronised first, because System Settings writes it from
+    /// another process.
+    static func fnUsage() -> Int? {
+        let domain = "com.apple.HIToolbox" as CFString
+        CFPreferencesAppSynchronize(domain)
+        return (CFPreferencesCopyAppValue("AppleFnUsageType" as CFString, domain) as? NSNumber)?.intValue
+    }
+
+    /// What holding Fn also does besides dictating, by `fnUsage`, as the
+    /// menu's problem row says it; nil when it is set to Do Nothing. Unset is
+    /// the system default, which does something. Pure.
+    static func fnConflict(_ usage: Int?) -> String? {
+        switch usage {
+        case 0: return nil
+        case 1: return "Fn also switches the input source"
+        case 2: return "Fn also opens Emoji & Symbols"
+        case 3: return "Fn also starts macOS dictation"
+        default: return "Fn may also open emoji or switch keyboards"
         }
-        task.waitUntilExit()
-        guard task.terminationStatus == 0 else { return nil }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
 

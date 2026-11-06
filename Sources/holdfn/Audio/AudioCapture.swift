@@ -119,8 +119,9 @@ final class AudioCapture: @unchecked Sendable {
     private var skipPinnedUID: String?
     /// The default input holdfn borrowed for a Bluetooth headset: what to put
     /// back, and what holdfn set — the latter is how a change made since by
-    /// anyone else is recognised and left alone.
-    private var borrowed: (restore: AudioDeviceID?, set: AudioDeviceID)?
+    /// anyone else is recognised and left alone — and when, on the uptime
+    /// clock (`headsetSettling`).
+    private var borrowed: (restore: AudioDeviceID?, set: AudioDeviceID, at: TimeInterval)?
     /// So the "not connected" warning is logged once per disappearance.
     private var warnedMissingUID: String?
     /// Same: one line when macOS promotes a headset to default input.
@@ -193,6 +194,22 @@ final class AudioCapture: @unchecked Sendable {
         return ProcessInfo.processInfo.systemUptime - wokeAt < Self.wakeGrace
     }
 
+    /// How long a borrowed Bluetooth headset is given to come up. Becoming
+    /// the default input moves it from its listening profile (A2DP) to the
+    /// call profile (HFP), and until that is done it sends nothing or exact
+    /// zeros. The switch is commonly put at one to two seconds; 2.5 covers a
+    /// slow one, and is still short enough that a headset that is really
+    /// dead shows as dead on any take held past it. Every Bluetooth take
+    /// pays it, because the borrowed default goes back at each take's end.
+    static let headsetSwitch: TimeInterval = 2.5
+
+    /// A borrowed headset is still switching to its microphone: nothing it
+    /// sends yet says the device is dead.
+    var headsetSettling: Bool {
+        guard let borrowed else { return false }
+        return ProcessInfo.processInfo.systemUptime - borrowed.at < Self.headsetSwitch
+    }
+
     // MARK: - What a take received
 
     struct TakeSignal: Equatable {
@@ -225,9 +242,14 @@ final class AudioCapture: @unchecked Sendable {
 
     // MARK: - Takes
 
-    /// Open the mic ahead of any take. Only used for `alwaysOn`.
+    /// Open the mic ahead of any take. Only used for `alwaysOn` — and not
+    /// for a Bluetooth headset, which would hold the borrowed default input
+    /// all day (`adjustBorrow(for:)`).
     func warmUp() throws {
         guard alwaysOn else { return }
+        if let device = AudioDevices.captureChoice(preferredUID: preferredDeviceUID, avoiding: skipPinnedUID)?.device,
+            AudioDevices.isBluetooth(AudioDevices.transportType(device.id))
+        { return }
         try open(reason: "always on")
     }
 
@@ -389,7 +411,15 @@ final class AudioCapture: @unchecked Sendable {
     }
 
     private func scheduleIdleShutdown() {
-        guard !alwaysOn, !isMonitoring else { return }
+        guard !isMonitoring else { return }
+        // A borrowed default goes back the moment the take is over, not
+        // after the idle wait: meeting apps follow the default input, and a
+        // headset left as the default holds them on its call-quality mic.
+        if borrowed != nil {
+            closeMic()
+            return
+        }
+        guard !alwaysOn else { return }
         guard idleSeconds > 0 else {
             closeMic()
             return
@@ -475,7 +505,8 @@ final class AudioCapture: @unchecked Sendable {
                 throw CaptureError.invalidInputFormat(
                     sampleRate: hardware.mSampleRate, channels: hardware.mChannelsPerFrame)
             }
-            let client = try HAL.setClientFormat(unit, sampleRate: hardware.mSampleRate)
+            let client = try HAL.setClientFormat(
+                unit, sampleRate: hardware.mSampleRate, channels: hardware.mChannelsPerFrame)
             guard let converter = TapConverter(from: client) else {
                 throw CaptureError.converterCreationFailed
             }
@@ -542,7 +573,10 @@ final class AudioCapture: @unchecked Sendable {
     /// moves it to the call profile (HFP) — anarlog's finding. So for a pinned
     /// Bluetooth input alone the default is borrowed, and given back when the
     /// mic closes only if it is still what holdfn set. Every other device is
-    /// opened directly, and the default is never touched.
+    /// opened directly, and the default is never touched. The borrow lasts
+    /// only while something listens: the mic closes, and the default goes
+    /// back, as soon as the take or the Mic Check is over
+    /// (`scheduleIdleShutdown`), so the headset is not kept warm.
     private func adjustBorrow(for device: AudioDevices.Device) {
         guard AudioDevices.isBluetooth(AudioDevices.transportType(device.id)) else {
             releaseBorrowedDefault()
@@ -558,7 +592,7 @@ final class AudioCapture: @unchecked Sendable {
         }
         // The earliest default is the one to give back: the person's own, not
         // one holdfn set for an earlier headset.
-        borrowed = (restore: borrowed?.restore ?? current, set: device.id)
+        borrowed = (restore: borrowed?.restore ?? current, set: device.id, at: ProcessInfo.processInfo.systemUptime)
         logStamped("[audio] borrowed the default input for \(device.name)")
     }
 
@@ -683,7 +717,10 @@ final class AudioCapture: @unchecked Sendable {
 
     /// The processing queue: one buffer from one unit's I/O cycle.
     fileprivate func process(_ buffer: AVAudioPCMBuffer?, status: OSStatus, converter: TapConverter) {
-        guard let buffer, let chunk = converter.convert(buffer) else {
+        lock.lock()
+        let listening = recording || monitoring
+        lock.unlock()
+        guard let buffer, let chunk = converter.convert(buffer, steer: listening) else {
             noteDropped(status == noErr ? "conversion to 16 kHz failed" : "render failed, OSStatus \(status)")
             return
         }
@@ -731,18 +768,93 @@ final class AudioCapture: @unchecked Sendable {
 /// its second half at the wrong speed.
 final class TapConverter: @unchecked Sendable {
     let input: AVAudioFormat
+    /// The device's rate, one channel: the channel `pick` reads.
+    private let mono: AVAudioFormat
     private let output: AVAudioFormat
     private let converter: AVAudioConverter
+    /// Which input channel is read. Only ever touched on the processing
+    /// queue, one buffer at a time.
+    private var pick = ChannelPick()
 
     init?(from input: AVAudioFormat) {
-        guard let output = AVAudioFormat(
-            commonFormat: .pcmFormatFloat32, sampleRate: AudioCapture.targetSampleRate,
-            channels: 1, interleaved: false),
-            let converter = AVAudioConverter(from: input, to: output)
+        guard let mono = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32, sampleRate: input.sampleRate, channels: 1, interleaved: false),
+            let output = AVAudioFormat(
+                commonFormat: .pcmFormatFloat32, sampleRate: AudioCapture.targetSampleRate,
+                channels: 1, interleaved: false),
+            let converter = AVAudioConverter(from: input.channelCount > 1 ? mono : input, to: output)
         else { return nil }
         self.input = input
+        self.mono = mono
         self.output = output
         self.converter = converter
+    }
+
+    /// Which one input channel a take is read from — never a mix of them.
+    /// Creator interfaces (Rodecaster, Vocaster, a Scarlett's loopback) bring
+    /// the Mac's own audio in as extra inputs, and a mix of everything loud
+    /// transcribed the video playing next to the dictation. So channel 1
+    /// until another is at least 6 dB louder for a second on end. One that
+    /// has sent only exact zeros — an unused digital input, an empty slot in
+    /// an aggregate device — is left at once for one that carries anything:
+    /// a voice on input 2 loses no words to it. Pure, so `selftest` can
+    /// drive it.
+    /// ponytail: a loopback 6 dB louder than the voice for a second still
+    /// wins; the mic's own channel by name, if a device ever says which.
+    struct ChannelPick {
+        private(set) var channel = 0
+        private var rival: Int?
+        private var rivalFor: Double = 0
+        private var silentSoFar = true
+
+        /// 6 dB, as a ratio of RMS levels.
+        static let margin: Float = 1.995
+        static let dwell: Double = 1
+
+        /// One buffer's RMS level per channel, and how long it lasted; the
+        /// channel to read it from.
+        mutating func next(levels: [Float], seconds: Double) -> Int {
+            guard levels.indices.contains(channel) else { return 0 }
+            if levels[channel] > 0 { silentSoFar = false }
+            guard let best = levels.indices.filter({ $0 != channel }).max(by: { levels[$0] < levels[$1] }),
+                levels[best] > 0, levels[best] >= levels[channel] * Self.margin
+            else {
+                rival = nil
+                rivalFor = 0
+                return channel
+            }
+            rivalFor = rival == best ? rivalFor + seconds : seconds
+            rival = best
+            if silentSoFar || rivalFor >= Self.dwell {
+                channel = best
+                rival = nil
+                rivalFor = 0
+                silentSoFar = false
+            }
+            return channel
+        }
+    }
+
+    /// The buffer as one channel at the device's rate. `steer` is whether
+    /// this buffer may move the pick: only a take's or the Mic Check's, so
+    /// a video playing while the mic sits warm between takes does not.
+    private func monoBuffer(_ buffer: AVAudioPCMBuffer, steer: Bool) -> AVAudioPCMBuffer? {
+        guard input.channelCount > 1 else { return buffer }
+        let frames = Int(buffer.frameLength)
+        guard let data = buffer.floatChannelData,
+            let out = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: buffer.frameLength),
+            let target = out.floatChannelData
+        else { return nil }
+        var channel = pick.channel
+        if steer {
+            let levels = (0..<Int(input.channelCount)).map {
+                computeRMS(Array(UnsafeBufferPointer(start: data[$0], count: frames)))
+            }
+            channel = pick.next(levels: levels, seconds: Double(frames) / input.sampleRate)
+        }
+        target[0].update(from: data[channel], count: frames)
+        out.frameLength = buffer.frameLength
+        return out
     }
 
     static func outputCapacity(frames: AVAudioFrameCount, sampleRate: Double) -> AVAudioFrameCount {
@@ -752,8 +864,8 @@ final class TapConverter: @unchecked Sendable {
     /// The buffer at 16 kHz, or nil when it could not be converted — including
     /// a buffer in any format but the one this converter was made for, which
     /// is dropped rather than misread.
-    func convert(_ buffer: AVAudioPCMBuffer) -> [Float]? {
-        guard buffer.format == input,
+    func convert(_ buffer: AVAudioPCMBuffer, steer: Bool = true) -> [Float]? {
+        guard buffer.format == input, let buffer = monoBuffer(buffer, steer: steer),
             let out = AVAudioPCMBuffer(
                 pcmFormat: output,
                 frameCapacity: Self.outputCapacity(
@@ -885,12 +997,17 @@ private enum HAL {
         return asbd
     }
 
-    /// Float32, one channel, at the device's own rate. On input the HAL unit
-    /// converts sample format and maps channels, but does not resample — so the
-    /// rate stays the device's, and `TapConverter` takes it to 16 kHz.
-    static func setClientFormat(_ unit: AudioUnit, sampleRate: Double) throws -> AVAudioFormat {
-        guard let format = AVAudioFormat(
-            commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false)
+    /// Float32, every channel the device has, at its own rate. On input the
+    /// HAL unit converts sample format but does not resample — so the rate
+    /// stays the device's, and `TapConverter` picks one channel and takes it
+    /// to 16 kHz.
+    /// Asking it for one channel kept only the first: a mic on input 2 of an
+    /// interface, or in an aggregate device, recorded silence.
+    static func setClientFormat(_ unit: AudioUnit, sampleRate: Double, channels: UInt32) throws -> AVAudioFormat {
+        let layout = channels > 1 ? AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | channels) : nil
+        guard let format = layout.map({
+            AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, interleaved: false, channelLayout: $0)
+        }) ?? AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false)
         else { throw AudioCapture.CaptureError.converterCreationFailed }
         try set(
             unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1,

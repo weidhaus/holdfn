@@ -267,10 +267,11 @@ struct DictationPane: View {
             Toggle("Also copy each transcript to the clipboard", isOn: $clipboard)
                 .onChange(of: clipboard) { save("clipboard", clipboard) }
             hubNote("Off, HoldFn leaves your clipboard alone. A take it could not type — it failed, another app blocked it, or the focus moved — is copied either way, so ⌘V puts it where you meant. Copy Last Transcript in the menu works either way too.")
+            PasteAccessRow(clipboard: clipboard)
             if LicenceStore.allowsPro {
                 Toggle("Remove filler words", isOn: $removeFillers)
                     .onChange(of: removeFillers) { save("keep_fillers", !removeFillers) }
-                hubNote("Drops the ums and uhs before the text is typed.")
+                hubNote("Removes um, uh, äh and ähm before the text is typed.")
             } else {
                 ProLocked(feature: .fillerRemoval, showsBuy: false)
             }
@@ -352,6 +353,106 @@ struct DictationPane: View {
                 .foregroundStyle(Studio.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+}
+
+/// Pasting instead of typing in Chrome, Slack, VS Code and Notion — what
+/// macOS lets HoldFn do, read live, and how to change it. The pill's tip for
+/// an app that drops typed letters sends people here to "paste instead".
+private struct PasteAccessRow: View {
+    let clipboard: Bool
+    @State private var behavior = NSPasteboard.general.accessBehavior
+
+    var body: some View {
+        let row = PasteAccess.row(behavior, clipboard: clipboard)
+        VStack(alignment: .leading, spacing: Studio.Space.xs) {
+            Divider().overlay(Studio.lineSubtle).padding(.vertical, Studio.Space.xs)
+            // The icon in the checkboxes' column, the words in their labels'.
+            HStack(spacing: 0) {
+                Image(systemName: row.pastes ? "checkmark.circle" : "keyboard")
+                    .font(.system(size: 11))
+                    .foregroundStyle(row.pastes ? Studio.accentInk : Studio.textSecondary)
+                    .frame(width: 20, alignment: .leading)
+                    .accessibilityHidden(true)
+                Text(row.title)
+                    .foregroundStyle(Studio.textPrimary)
+            }
+            .font(.system(size: 13, weight: .medium))
+            hubNote(row.detail)
+            if let steps = row.steps { hubNote(steps) }
+            if !row.pastes {
+                HStack(spacing: Studio.Space.s) {
+                    Button("Open Paste from Other Apps") { NSWorkspace.shared.open(PasteAccess.settingsURL) }
+                    if row.notListed {
+                        Button("Ask macOS Now") {
+                            PasteAccess.ask()
+                            behavior = NSPasteboard.general.accessBehavior
+                        }
+                        .help("Reads the clipboard once, so macOS asks whether HoldFn may, and lists it in that pane. What it reads is not kept.")
+                    }
+                }
+                .padding(.leading, 20)
+                .padding(.bottom, Studio.Space.xs)
+            }
+        }
+        // Back from System Settings: what it says now.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            behavior = NSPasteboard.general.accessBehavior
+        }
+    }
+}
+
+/// Chromium and Electron apps drop characters typed as fast as HoldFn types,
+/// so there it pastes instead — only where putting the clipboard back is
+/// silent (`TextInjector.insertion`): HoldFn's paste access is Allow, or the
+/// transcript is meant to stay on the clipboard anyway.
+enum PasteAccess {
+    /// Privacy & Security › Paste from Other Apps, on macOS 26.
+    static let settingsURL = URL(
+        string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Pasteboard")!
+
+    struct Row: Equatable {
+        let title: String
+        let detail: String
+        /// How to make it paste, when it does not.
+        var steps: String?
+        /// HoldFn pastes in those apps.
+        let pastes: Bool
+        /// HoldFn is not in that pane's list yet: macOS lists an app once it
+        /// has asked about it.
+        let notListed: Bool
+    }
+
+    static let how = "To allow it: System Settings › Privacy & Security › Paste from Other Apps, turn on HoldFn, then restart HoldFn."
+    static let alternative = "Or turn on “Also copy each transcript to the clipboard” above: HoldFn then pastes there and leaves the transcript on the clipboard."
+
+    /// Pure.
+    static func row(_ behavior: NSPasteboard.AccessBehavior, clipboard: Bool) -> Row {
+        if clipboard {
+            return Row(
+                title: "Pastes instead of typing in Chrome, Slack, VS Code and Notion",
+                detail: "Each transcript is on the clipboard anyway, so in those apps HoldFn pastes it, which they take more reliably than fast typing.",
+                pastes: true, notListed: false)
+        }
+        if behavior == .alwaysAllow {
+            return Row(
+                title: "Pastes instead of typing in Chrome, Slack, VS Code and Notion",
+                detail: "HoldFn may read the clipboard without asking, so in those apps it pastes each take — more reliable than fast typing — and then puts back what you had copied.",
+                pastes: true, notListed: false)
+        }
+        let listed = behavior == .default ? " HoldFn is listed there once macOS has asked you about it." : ""
+        return Row(
+            title: "Paste instead of typing in Chrome, Slack, VS Code and Notion",
+            detail: "HoldFn types there now, and those apps can drop letters typed this fast. Pasting is more reliable, but then HoldFn has to put back what you had copied, and macOS lets it read the clipboard only if you allow it.",
+            steps: how + listed + " " + alternative,
+            pastes: false, notListed: behavior == .default)
+    }
+
+    /// Read the clipboard once and drop what it held: macOS asks whether
+    /// HoldFn may, and from then on lists it in Paste from Other Apps.
+    @MainActor
+    static func ask() {
+        _ = NSPasteboard.general.data(forType: .string)
     }
 }
 
@@ -620,10 +721,11 @@ struct ModelPane: View {
             case .inUse:
                 badge("In use", Studio.accentInk)
             case .loading(let downloading):
-                // Indeterminate: the loaders report no progress, and a
-                // made-up percentage is worse than none.
+                // The percentage is the bytes on disk (`downloadedFraction`);
+                // the loaders report none, and a made-up one is worse.
                 ProgressView().controlSize(.mini)
-                Text(downloading ? "Downloading…" : "Loading…")
+                Text(!downloading ? "Loading…"
+                    : menuBar?.model.downloadFraction.map { "Downloading · \(ModelStatus.percent($0))" } ?? "Downloading…")
                     .font(.system(size: 11))
                     .foregroundStyle(Studio.textSecondary)
             case .failed:

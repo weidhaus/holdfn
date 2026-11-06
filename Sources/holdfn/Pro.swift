@@ -35,7 +35,7 @@ enum ProFeature: String, CaseIterable, Identifiable {
         case .vocabulary:
             return "Your names, jargon and spellings, corrected in every take."
         case .fillerRemoval:
-            return "The ums and likes, dropped before the text lands."
+            return "Um, uh, äh and ähm, dropped before the text lands."
         case .stopPhrase:
             return "Finish a take by saying so, with no hand on the keyboard."
         case .livePreview:

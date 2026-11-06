@@ -12,26 +12,106 @@ import ApplicationServices
 /// The window, not the focused element: Chromium and Electron rebuild their
 /// Accessibility tree, and a React field remounts, so the element compares
 /// unequal while the person never moved — and locking hands-free, then
-/// clicking into the field, is ordinary use.
+/// clicking into the field, is ordinary use. The window's title as well: a
+/// browser tab or a chat channel changes inside the same window, and its
+/// title is what says so.
 struct FocusTarget {
     let pid: pid_t
     let window: AXUIElement?
+    /// The focused window's title, nil where Accessibility does not say.
+    var title: String? = nil
 
     /// The frontmost app and its focused window, nil with no frontmost app.
     @MainActor
     static func current() -> FocusTarget? {
         guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }
-        return FocusTarget(pid: pid, window: element(app(pid), kAXFocusedWindowAttribute))
+        let window = element(app(pid), kAXFocusedWindowAttribute)
+        return FocusTarget(pid: pid, window: window, title: window.flatMap { copy($0, kAXTitleAttribute) as? String })
     }
 
     /// Whether the text should no longer be typed: another app, or another
-    /// window where both ends know theirs. Not knowing is not a move — an
-    /// app that answers no Accessibility queries must still be typed into.
+    /// window or title where both ends know theirs. Not knowing is not a
+    /// move — an app that answers no Accessibility queries must still be
+    /// typed into.
     static func moved(from start: FocusTarget?, to end: FocusTarget?) -> Bool {
         guard let start, let end else { return false }
         if start.pid != end.pid { return true }
-        guard let before = start.window, let after = end.window else { return false }
-        return !CFEqual(before, after)
+        if let before = start.window, let after = end.window, !CFEqual(before, after) { return true }
+        guard let before = start.title, let after = end.title else { return false }
+        return settled(before) != settled(after)
+    }
+
+    /// A title without what changes while nobody moves: an unread count —
+    /// "(3) Inbox", "Slack [2]" — an unread dot, and the "— Edited" a
+    /// document gains from the take's own typing (TextEdit, Pages; German
+    /// "Bearbeitet").
+    /// ponytail: other title churn (a ticking clock) reads as a move, and
+    /// the take is copied rather than typed — the safe side.
+    static func settled(_ title: String) -> String {
+        title.replacingOccurrences(
+            of: #"[(\[]\d+\+?[)\]]|[•●*]|(?:\s*[—–-])?\s*\b(?:Edited|Bearbeitet)\s*$"#, with: "",
+            options: .regularExpression)
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    /// The same app and the same window, where both ends know theirs.
+    static func sameWindow(_ a: FocusTarget, _ b: FocusTarget) -> Bool {
+        guard a.pid == b.pid, let one = a.window, let other = b.window else { return false }
+        return CFEqual(one, other)
+    }
+
+    /// `start`, with the title `landed` read, when both are the same window:
+    /// what a take typed there did to the title is no move for the next.
+    static func rebased(_ start: FocusTarget, on landed: FocusTarget) -> FocusTarget {
+        guard sameWindow(start, landed) else { return start }
+        var start = start
+        start.title = landed.title
+        return start
+    }
+
+    // MARK: - What is just before the caret
+
+    /// Up to two characters before the caret in the element that has the
+    /// keyboard: "" at the very start of the text, nil when Accessibility
+    /// cannot tell. Its three questions share one 100 ms: a hung app costs a
+    /// delivery that, not 100 ms a question.
+    @MainActor
+    static func textBeforeCaret() -> String? {
+        let budget = Budget(now: ProcessInfo.processInfo.systemUptime)
+        func timed(_ element: AXUIElement) -> AXUIElement? {
+            guard let left = budget.left(now: ProcessInfo.processInfo.systemUptime) else { return nil }
+            AXUIElementSetMessagingTimeout(element, left)
+            return element
+        }
+        var range = CFRange()
+        guard let focused = focusedElement().flatMap(timed), let value = copy(focused, kAXSelectedTextRangeAttribute),
+            CFGetTypeID(value) == AXValueGetTypeID(), AXValueGetValue(value as! AXValue, .cfRange, &range),
+            range.location >= 0
+        else { return nil }
+        guard range.location > 0 else { return "" }
+        var before = CFRange(location: max(0, range.location - 2), length: min(2, range.location))
+        var out: CFTypeRef?
+        guard timed(focused) != nil, let parameter = AXValueCreate(.cfRange, &before),
+            AXUIElementCopyParameterizedAttributeValue(
+                focused, kAXStringForRangeParameterizedAttribute as CFString, parameter, &out) == .success,
+            let text = out as? String, !text.isEmpty
+        else { return nil }
+        return text
+    }
+
+    /// One allowance of Accessibility time, spent across several questions.
+    /// Pure, so `selftest` can drive it.
+    struct Budget {
+        static let total: Double = 0.1
+        private let deadline: Double
+        init(now: Double) { deadline = now + Self.total }
+
+        /// The timeout for the next question, or nil when there is no time
+        /// left worth asking with.
+        func left(now: Double) -> Float? {
+            let left = deadline - now
+            return left > 0.005 ? Float(left) : nil
+        }
     }
 
     // MARK: - Whether typing there makes text
@@ -75,18 +155,26 @@ struct FocusTarget {
     /// where the text goes.
     @MainActor
     static func focusedEditability() -> Editability {
+        guard let focused = focusedElement() else { return .unknown }
+        var settable: DarwinBoolean = false
+        let canSet = AXUIElementIsAttributeSettable(focused, kAXValueAttribute as CFString, &settable) == .success
+        return editability(
+            role: copy(focused, kAXRoleAttribute) as? String, valueSettable: canSet && settable.boolValue,
+            editable: copy(focused, "AXEditable") as? Bool == true)
+    }
+
+    /// The element that has the keyboard, asked system-wide, when it is in
+    /// the frontmost app (see `focusedEditability`).
+    @MainActor
+    private static func focusedElement() -> AXUIElement? {
         let system = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(system, 0.1)
         var owner: pid_t = 0
         guard let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier,
             let focused = element(system, kAXFocusedUIElementAttribute),
             AXUIElementGetPid(focused, &owner) == .success, owner == frontmost
-        else { return .unknown }
-        var settable: DarwinBoolean = false
-        let canSet = AXUIElementIsAttributeSettable(focused, kAXValueAttribute as CFString, &settable) == .success
-        return editability(
-            role: copy(focused, kAXRoleAttribute) as? String, valueSettable: canSet && settable.boolValue,
-            editable: copy(focused, "AXEditable") as? Bool == true)
+        else { return nil }
+        return focused
     }
 
     // MARK: - Where the pill goes

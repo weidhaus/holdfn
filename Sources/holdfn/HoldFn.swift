@@ -171,7 +171,7 @@ struct Run: ParsableCommand {
         // than being checked at each of the places that could reach it.
         let monitor = HotkeyMonitor(
             hotkey: settings.key,
-            latch: LicenceStore.allowsPro ? Config.latch(for: settings.key) : nil,
+            latch: settings.take.pro ? Config.latch(for: settings.key) : nil,
             debug: debugHotkey)
         let capture = AudioCapture()
         capture.debug = debugHotkey
@@ -301,6 +301,13 @@ struct Run: ParsableCommand {
                 session?.enterHandsFree()
             }
         }
+        // An update's relaunch waits for the take in flight.
+        Updater.shared.isBusy = { [weak session] in session?.isBusy ?? false }
+        // Fn+Delete, Option+L for @: a chord, not a take.
+        monitor.onChord = { [weak session] in
+            MainActor.assumeIsolated { session?.abandon() }
+        }
+        Self.watchAbsence(monitor, session)
 
         // Stay up rather than exiting. As a LaunchAgent the only evidence of an
         // exit is a log file nobody reads — the icon simply never appears and
@@ -310,10 +317,12 @@ struct Run: ParsableCommand {
         // Guarded, because the welcome window, the menu's recheck and this
         // startup path can each ask, and a second success would register a
         // second tap for the same key.
-        var hotkeyLive = false
+        //
+        // A permission taken away leaves the tap registered and deaf, and
+        // giving it back does not wake it: it has to be made again.
+        var tap = TapLife()
         let bringUpHotkey = { [self] () -> Bool in
-            if !hotkeyLive { hotkeyLive = startHotkey(monitor, session) }
-            return hotkeyLive
+            tap.bringUp(permitted: Self.tapPermitted, stop: monitor.stop) { startHotkey(monitor, session) }
         }
         let checkPermissions = { [self] in
             if bringUpHotkey() {
@@ -321,10 +330,7 @@ struct Run: ParsableCommand {
             } else {
                 FileHandle.standardError.write(Data(
                     "run `holdfn setup` to configure permissions.\n".utf8))
-                let missing: MenuBarController.Blocked =
-                    IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted
-                    ? .accessibility : .inputMonitoring
-                menuBar.setBlocked(missing)
+                menuBar.setBlocked(Self.tapBlocked)
             }
             requestMicrophoneAccess(menuBar: menuBar)
         }
@@ -356,6 +362,17 @@ struct Run: ParsableCommand {
         let modelRetry = ModelRetry()
         startHealthChecks(health, hotkey: settings.key) { [weak menuBar] in
             modelRetry.tick(transcribers, menuBar: menuBar)
+            menuBar?.refreshFnUsage()
+            tap.checked(permitted: Self.tapPermitted)
+            guard tap.deaf, Self.tapPermitted else { return }
+            if bringUpHotkey() {
+                logStamped("permission back — the hotkey tap is made again")
+                menuBar?.clearBlocked()
+            } else {
+                // The menu says so, and the next check tries again.
+                logStamped("permission back, but the hotkey tap could not be made — trying again at the next check")
+                menuBar?.setBlocked(Self.tapBlocked)
+            }
         }
 
         // Every way out, not just ^C.
@@ -528,7 +545,9 @@ struct Run: ParsableCommand {
     ) {
         monitor?.hotkey = updated.hotkey
         // After the hotkey, because the latch depends on which key it is.
-        monitor?.latch = LicenceStore.allowsPro
+        // Pro as this run started: a licence that changes mid-run applies
+        // from the restart, all of it at once.
+        monitor?.latch = Relaunch.runsPro
             ? Config.latch(for: updated.hotkey) : nil
         guard let capture else { return }
         let deviceChanged = capture.preferredDeviceUID != updated.deviceUID
@@ -545,6 +564,49 @@ struct Run: ParsableCommand {
         }
         if updated.alwaysOn {
             try? capture.warmUp()
+        }
+    }
+
+    /// Accessibility and Input Monitoring, the two the tap needs.
+    private static var tapPermitted: Bool {
+        AXIsProcessTrusted() && IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted
+    }
+
+    /// What the menu names when the tap is not listening.
+    private static var tapBlocked: MenuBarController.Blocked {
+        IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted ? .accessibility : .inputMonitoring
+    }
+
+    /// Sleep, a locked screen and a switch to another user end the take in
+    /// flight (`Absence`); coming back puts the key state right.
+    @MainActor
+    private static func watchAbsence(_ monitor: HotkeyMonitor, _ session: TakeSession) {
+        var away: TimeInterval?
+        let absent: @MainActor (Absence) -> Void = { [weak monitor, weak session] absence in
+            guard let monitor, let session else { return }
+            // A take begun since the Mac came back owns the key: leave both be.
+            guard let cutoff = absence.cutoff(
+                takeBegan: session.takeBegan, away: &away, now: ProcessInfo.processInfo.systemUptime)
+            else { return }
+            let released = absence == .back && monitor.resync() != nil
+            guard absence.interrupts(busy: session.isBusy || monitor.isLocked, released: released) else { return }
+            if session.isBusy { logStamped("\(absence): the take in flight is interrupted") }
+            session.interrupt(startedBefore: cutoff)
+            monitor.reset()
+        }
+        let workspace = NSWorkspace.shared.notificationCenter
+        let distributed = DistributedNotificationCenter.default()
+        for name in Absence.workspaceNames {
+            workspace.addObserver(forName: name, object: nil, queue: .main) { note in
+                let name = note.name
+                MainActor.assumeIsolated { Absence(name).map(absent) }
+            }
+        }
+        for name in Absence.distributedNames {
+            distributed.addObserver(forName: name, object: nil, queue: .main) { note in
+                let name = note.name
+                MainActor.assumeIsolated { Absence(name).map(absent) }
+            }
         }
     }
 
@@ -1007,5 +1069,32 @@ struct RetryBackoff: Equatable {
     mutating func failed(at now: Date) {
         next = now.addingTimeInterval(delay)
         delay = min(delay * 2, Self.longest)
+    }
+}
+
+/// The hotkey's event tap between permission checks: made or not, and deaf
+/// when a permission it needs was taken away after it was made. Pure, so
+/// `selftest` can drive it.
+struct TapLife {
+    private(set) var live = false
+    private(set) var deaf = false
+
+    /// A check found the permissions: a tap made without them hears nothing.
+    mutating func checked(permitted: Bool) {
+        if live, !permitted { deaf = true }
+    }
+
+    /// Make the tap if it is not listening: true once it is. A deaf one is
+    /// taken down and made again once permitted, and stays deaf until that
+    /// works — so a failed attempt is tried again, not forgotten.
+    mutating func bringUp(permitted: Bool, stop: () -> Void, start: () -> Bool) -> Bool {
+        if deaf {
+            guard permitted else { return false }
+            stop()
+            live = false
+        }
+        if !live { live = start() }
+        if live { deaf = false }
+        return live
     }
 }

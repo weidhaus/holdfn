@@ -16,21 +16,37 @@ enum TextInjector {
     /// text arrived — posting has no receipt — only that nothing failed here.
     @discardableResult
     static func inject(_ text: String) -> Bool {
-        let text = typeable(text)
-        guard !text.isEmpty else { return true }
-
-        let utf16 = Array(text.utf16)
-        let chunkSize = 20
-        var index = 0
         var posted = true
-
-        while index < utf16.count {
-            let end = min(index + chunkSize, utf16.count)
-            var chunk = Array(utf16[index..<end])
-            posted = postChunk(&chunk) && posted
-            index = end
-        }
+        for var chunk in chunks(typeable(text)) { posted = postChunk(&chunk) && posted }
         return posted
+    }
+
+    /// The text in pieces of at most `limit` UTF-16 units, cut only between
+    /// characters as a person sees them: an emoji, a flag or an accented
+    /// letter split across two events arrives as two broken halves. A
+    /// single character longer than `limit` goes on its own, cut between
+    /// its scalars only then. Pure, so `selftest` can drive it.
+    static func chunks(_ text: String, limit: Int = 20) -> [[UniChar]] {
+        var out: [[UniChar]] = []
+        var chunk: [UniChar] = []
+        for character in text {
+            let units = Array(String(character).utf16)
+            if chunk.count + units.count > limit, !chunk.isEmpty {
+                out.append(chunk)
+                chunk = []
+            }
+            guard units.count > limit else {
+                chunk += units
+                continue
+            }
+            for scalar in character.unicodeScalars {
+                let piece = Array(String(scalar).utf16)
+                if chunk.count + piece.count > limit { out.append(chunk); chunk = [] }
+                chunk += piece
+            }
+        }
+        if !chunk.isEmpty { out.append(chunk) }
+        return out
     }
 
     /// The text with every character that could act as a key rather than as
@@ -102,13 +118,24 @@ enum TextInjector {
     @MainActor
     static func insertion(for pid: pid_t, keepCopy: Bool) -> Insertion {
         let app = NSRunningApplication(processIdentifier: pid)
-        let electron = app?.bundleURL.map {
+        return insertion(
+            bundleID: app?.bundleIdentifier, electron: isElectron(app), keepCopy: keepCopy,
+            readsSilently: NSPasteboard.general.accessBehavior == .alwaysAllow)
+    }
+
+    /// A Chromium browser or an Electron app: where typed text can drop
+    /// characters, whichever way it is inserted this time.
+    @MainActor
+    static func dropsTyping(_ pid: pid_t) -> Bool {
+        let app = NSRunningApplication(processIdentifier: pid)
+        return isElectron(app) || app?.bundleIdentifier.map { chromiumBrowsers.contains($0.lowercased()) } == true
+    }
+
+    private static func isElectron(_ app: NSRunningApplication?) -> Bool {
+        app?.bundleURL.map {
             FileManager.default.fileExists(
                 atPath: $0.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path)
         } ?? false
-        return insertion(
-            bundleID: app?.bundleIdentifier, electron: electron, keepCopy: keepCopy,
-            readsSilently: NSPasteboard.general.accessBehavior == .alwaysAllow)
     }
 
     /// Long enough for a busy Electron app to read the pasteboard before
@@ -210,6 +237,10 @@ enum TextInjector {
             let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false)
         else { return false }
 
+        // No modifiers, whatever is held: the push-to-talk key or a ⌘ still
+        // down would otherwise make each chunk a shortcut instead of text.
+        down.flags = []
+        up.flags = []
         down.keyboardSetUnicodeString(stringLength: length, unicodeString: &chunk)
         down.post(tap: .cgSessionEventTap)
         up.keyboardSetUnicodeString(stringLength: length, unicodeString: &chunk)
