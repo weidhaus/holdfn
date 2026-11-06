@@ -366,10 +366,19 @@ private struct PasteAccessRow: View {
         let row = PasteAccess.row(behavior, clipboard: clipboard)
         VStack(alignment: .leading, spacing: Studio.Space.xs) {
             Divider().overlay(Studio.lineSubtle).padding(.vertical, Studio.Space.xs)
-            Label(row.title, systemImage: row.pastes ? "checkmark.circle" : "keyboard")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Studio.textPrimary)
+            // The icon in the checkboxes' column, the words in their labels'.
+            HStack(spacing: 0) {
+                Image(systemName: row.pastes ? "checkmark.circle" : "keyboard")
+                    .font(.system(size: 11))
+                    .foregroundStyle(row.pastes ? Studio.accentInk : Studio.textSecondary)
+                    .frame(width: 20, alignment: .leading)
+                    .accessibilityHidden(true)
+                Text(row.title)
+                    .foregroundStyle(Studio.textPrimary)
+            }
+            .font(.system(size: 13, weight: .medium))
             hubNote(row.detail)
+            if let steps = row.steps { hubNote(steps) }
             if !row.pastes {
                 HStack(spacing: Studio.Space.s) {
                     Button("Open Paste from Other Apps") { NSWorkspace.shared.open(PasteAccess.settingsURL) }
@@ -382,6 +391,7 @@ private struct PasteAccessRow: View {
                     }
                 }
                 .padding(.leading, 20)
+                .padding(.bottom, Studio.Space.xs)
             }
         }
         // Back from System Settings: what it says now.
@@ -403,6 +413,8 @@ enum PasteAccess {
     struct Row: Equatable {
         let title: String
         let detail: String
+        /// How to make it paste, when it does not.
+        var steps: String?
         /// HoldFn pastes in those apps.
         let pastes: Bool
         /// HoldFn is not in that pane's list yet: macOS lists an app once it
@@ -410,8 +422,8 @@ enum PasteAccess {
         let notListed: Bool
     }
 
-    static let how = "In System Settings › Privacy & Security › Paste from Other Apps, turn on HoldFn, then restart HoldFn."
-    static let alternative = "Or turn on “Also copy each transcript to the clipboard” above: then HoldFn pastes there and leaves the transcript on the clipboard."
+    static let how = "To allow it: System Settings › Privacy & Security › Paste from Other Apps, turn on HoldFn, then restart HoldFn."
+    static let alternative = "Or turn on “Also copy each transcript to the clipboard” above: HoldFn then pastes there and leaves the transcript on the clipboard."
 
     /// Pure.
     static func row(_ behavior: NSPasteboard.AccessBehavior, clipboard: Bool) -> Row {
@@ -427,13 +439,11 @@ enum PasteAccess {
                 detail: "HoldFn may read the clipboard without asking, so in those apps it pastes each take — more reliable than fast typing — and then puts back what you had copied.",
                 pastes: true, notListed: false)
         }
-        let listed = behavior == .default
-            ? " HoldFn appears in that list once macOS has asked you about it."
-            : ""
+        let listed = behavior == .default ? " HoldFn is listed there once macOS has asked you about it." : ""
         return Row(
             title: "Types into Chrome, Slack, VS Code and Notion",
-            detail: "Those apps can drop letters typed this fast; pasting is more reliable. To paste, HoldFn has to put back what you had copied, and macOS lets it read the clipboard only if you allow it. "
-                + how + listed + " " + alternative,
+            detail: "Those apps can drop letters typed this fast; pasting is more reliable. But then HoldFn has to put back what you had copied, and macOS lets it read the clipboard only if you allow it.",
+            steps: how + listed + " " + alternative,
             pastes: false, notListed: behavior == .default)
     }
 
