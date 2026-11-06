@@ -501,6 +501,7 @@ extension SelfTest {
         print("\nUX · shell, round 3")
         absence(c)
         chords(c)
+        tapRebuild(c)
         fnUsageRow(c)
         licenceGate(c)
         try multiWordVocabulary(c)
@@ -528,6 +529,17 @@ extension SelfTest {
         c.expect(Absence.back.interrupts(busy: true, released: false), true, "a take that ran through the absence is interrupted")
         c.expect(Absence.back.interrupts(busy: false, released: true), true,
                  "and so is a hold whose release went unseen, rather than being finished and typed")
+
+        var away: TimeInterval?
+        c.expect(Absence.sleep.cutoff(takeBegan: 90, away: &away, now: 100), 100, "going to sleep ends every take begun so far")
+        c.expect(away, 100, "and remembers when")
+        c.expect(Absence.back.cutoff(takeBegan: 103, away: &away, now: 105), nil,
+                 "a take begun after waking is not interrupted by the unlock that follows")
+        c.expect(Absence.back.cutoff(takeBegan: 95, away: &away, now: 105), 100,
+                 "one begun before the Mac went away still is, and only those")
+        c.expect(away, 100, "coming back leaves the time it went away")
+        var none: TimeInterval?
+        c.expect(Absence.back.cutoff(takeBegan: 95, away: &none, now: 105), 105, "with no going away seen, as before")
 
         let fn = Hotkey.default
         let noncoalesced = CGEventFlags(rawValue: 0x100)
@@ -557,6 +569,31 @@ extension SelfTest {
         c.expect(st.mode, .locked, "and stays latched")
     }
 
+    /// A permission taken away and given back: the tap is made again, and a
+    /// failed attempt is tried again at the next check.
+    private func tapRebuild(_ c: Checks) {
+        print("\nTapLife")
+        var tap = TapLife()
+        var starts = 0
+        var stops = 0
+        func bringUp(permitted: Bool, works: Bool) -> Bool {
+            tap.bringUp(permitted: permitted, stop: { stops += 1 }) {
+                starts += 1
+                return works
+            }
+        }
+        c.expect(bringUp(permitted: true, works: true), true, "made at launch")
+        c.expect(bringUp(permitted: true, works: true), true, "and not made twice")
+        c.expect(starts, 1, "one tap for one key")
+        tap.checked(permitted: false)
+        c.expect(tap.deaf, true, "a permission taken away leaves it deaf")
+        c.expect(bringUp(permitted: false, works: true), false, "and not listening until it is back")
+        c.expect(bringUp(permitted: true, works: false), false, "back, but the tap will not make: not listening")
+        c.expect(tap.deaf, true, "still deaf, so the menu stays blocked and the next check tries again")
+        c.expect(bringUp(permitted: true, works: true), true, "the next check makes it")
+        c.expect([starts, stops, tap.deaf ? 1 : 0], [3, 2, 0], "taken down before each attempt, and deaf no more")
+    }
+
     /// Fn+Delete, Option+L: a chord while held drops the take; hands-free, it does not.
     private func chords(_ c: Checks) {
         print("\nHotkeyMonitor.chord")
@@ -578,6 +615,15 @@ extension SelfTest {
         c.expect(st.mode, .locked, "and it goes on")
         var idle = HotkeyMonitor.State()
         c.expect(HotkeyMonitor.chord(state: &idle), false, "nor is a key pressed with nothing held")
+
+        print("\nHotkeyMonitor.isChordKey")
+        c.expect(HotkeyMonitor.isChordKey(179, hotkey: fn), false, "the keyDown 🌐 posts while held is no chord: the Fn take goes on")
+        c.expect(HotkeyMonitor.isChordKey(63, hotkey: fn), false, "nor Fn's own keycode")
+        c.expect(HotkeyMonitor.isChordKey(51, hotkey: fn), true, "Fn+Delete is")
+        let option = Hotkey.named("right-option")!
+        c.expect(HotkeyMonitor.isChordKey(61, hotkey: option), false, "a keyDown the hotkey itself posts is no chord")
+        c.expect(HotkeyMonitor.isChordKey(37, hotkey: option), true, "Option+L is")
+        c.expect(HotkeyMonitor.isChordKey(179, hotkey: option), false, "and 🌐 is never one")
     }
 
     /// Skipping "Give Fn to HoldFn" is said in the menu while it matters.

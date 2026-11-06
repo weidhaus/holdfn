@@ -39,4 +39,17 @@ enum Absence: Equatable {
     func interrupts(busy: Bool, released: Bool) -> Bool {
         self != .back || busy || released
     }
+
+    /// Which takes this absence may end: those begun before the returned
+    /// uptime, or none (nil). Going away, every take so far — and `away`
+    /// remembers when. Coming back, only those begun before the Mac went
+    /// away: waking, unlocking and the session coming back arrive one after
+    /// another, and a take started after the first of them is the person
+    /// dictating again, not something that ran through the absence. With no
+    /// going away seen, now. Pure.
+    func cutoff(takeBegan: TimeInterval, away: inout TimeInterval?, now: TimeInterval) -> TimeInterval? {
+        if self != .back { away = now }
+        let cutoff = self == .back ? away ?? now : now
+        return takeBegan < cutoff ? cutoff : nil
+    }
 }

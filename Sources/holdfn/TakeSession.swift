@@ -100,6 +100,11 @@ final class TakeSession {
     /// Takes up to this one were cut short by the Mac locking or sleeping
     /// (`interrupt`): they land on the clipboard, never as keystrokes.
     private var interruptedThrough = 0
+    /// The window the last typed take went into, read again once that typing
+    /// had shown in its title, and the newest take begun by then. A take
+    /// still waiting from before compares against this title, not the one
+    /// its key went down to (`baseline`).
+    private var landedIn: (target: FocusTarget, through: Int)?
 
     init(
         capture: AudioCapture,
@@ -315,8 +320,9 @@ final class TakeSession {
     /// has sent nothing gets one reopen; at 1.5 s one that still has not, or
     /// has sent only exact zeros, is named in the pill — while there is still
     /// time to let go and fix it, rather than after the whole thing was spoken.
-    /// Not in the seconds after wake, when the HAL is still settling. On the
-    /// suspending clock, so a lid closed mid-take does not count.
+    /// Not in the seconds after wake, when the HAL is still settling, nor
+    /// while a Bluetooth headset is still switching to its microphone. On
+    /// the suspending clock, so a lid closed mid-take does not count.
     private func watchLiveness(take: Int) {
         for (delay, last) in [(0.6, false), (1.5, true)] {
             Task { [weak self] in
@@ -327,7 +333,8 @@ final class TakeSession {
     }
 
     private func checkLiveness(take: Int, last: Bool) {
-        guard generation.isCurrent(take), capture.isRecording, !capture.inWakeGrace else { return }
+        guard generation.isCurrent(take), capture.isRecording, !capture.inWakeGrace, !capture.headsetSettling
+        else { return }
         let liveness = AudioCapture.liveness(capture.takeSignal)
         guard last else {
             if liveness == .noBuffers { capture.reopenForLiveness() }
@@ -345,6 +352,8 @@ final class TakeSession {
         preview.stop()
         previewRunning = false
         guard capture.isRecording else { return }
+        // Before `stop`, which gives a borrowed headset's default back.
+        let settling = capture.headsetSettling
         let samples = capture.stop()
         let seconds = Double(samples.count) / AudioCapture.targetSampleRate
         let rms = computeRMS(samples)
@@ -354,7 +363,7 @@ final class TakeSession {
         ))
         dumpIfRequested(samples)
         let held = ProcessInfo.processInfo.systemUptime - pressBegan
-        let outcome = Self.classify(signal: signal, seconds: seconds, held: held)
+        let outcome = Self.classify(signal: signal, seconds: seconds, held: held, settling: settling)
         let device = capture.deviceName
         let standIn = capture.noteTake(outcome.verdict)
         switch outcome {
@@ -431,7 +440,10 @@ final class TakeSession {
     /// The shell calls it at every sleep, lock and session switch, and again
     /// on wake: with no take in flight it does nothing, and a second call
     /// does nothing more. The shell resets the hotkey monitor after it.
-    func interrupt() {
+    /// `cutoff` is when the Mac went away, on the uptime clock: a take begun
+    /// after it — once the Mac was back — is not the absence's to end.
+    func interrupt(startedBefore cutoff: TimeInterval) {
+        guard takeBegan < cutoff else { return }
         interruptedThrough = generation.current
         guard capture.isRecording else { return }
         preview.stop()
@@ -450,6 +462,10 @@ final class TakeSession {
         transcribe(samples, seconds: seconds, realAudio: realAudio, device: capture.deviceName)
     }
 
+    /// When the newest take's key went down, on the uptime clock; 0 before
+    /// the first.
+    var takeBegan: TimeInterval { pressBegan }
+
     /// From the key going down until the take's text has landed or been
     /// copied — and a paste's clipboard put back. The shell holds a Sparkle
     /// relaunch while this is true.
@@ -463,6 +479,9 @@ final class TakeSession {
         case noBuffers
         /// It delivered buffers of exact 0.0: no device noise floor does that.
         case noSignal
+        /// Nothing yet, from a Bluetooth headset still switching to its
+        /// microphone (`AudioCapture.headsetSwitch`): no verdict on it.
+        case connecting
         /// Real signal, but below the noise floor of a working microphone.
         case silence(peak: Float)
         /// The input kept reconfiguring, or would not reopen after it did.
@@ -499,13 +518,17 @@ final class TakeSession {
     /// used to raise an urgent "heard nothing" alert.
     nonisolated static let shortestHold: Double = 1.0
 
-    /// Pure, so `selftest` can drive it.
+    /// `settling` when the take ended inside a borrowed headset's switch to
+    /// its microphone: nothing or zeros then are the switch, not a dead
+    /// device — no stand-in for the next take, and no alert. Pure, so
+    /// `selftest` can drive it.
     nonisolated static func classify(
-        signal: AudioCapture.TakeSignal, seconds: Double, held: Double
+        signal: AudioCapture.TakeSignal, seconds: Double, held: Double, settling: Bool = false
     ) -> Outcome {
         let liveness = AudioCapture.liveness(signal)
         let level = MicLevel.of(peak: signal.peak)
         if held < shortestHold, liveness != .ok || level == .silent { return .tap }
+        if settling, liveness != .ok { return .failed(.connecting) }
         switch liveness {
         case .noBuffers: return .failed(.noBuffers)
         case .noSignal: return .failed(.noSignal)
@@ -535,6 +558,9 @@ final class TakeSession {
                 (micGranted
                     ? "\(device) is sending no signal — a headset that is off, asleep or muted behind its dongle, or a muted input."
                     : permission) + next)
+        case .connecting:
+            return ("HoldFn heard nothing yet",
+                "\(device) was still switching to its microphone. Hold the key a moment longer before you speak.")
         case .silence:
             return ("HoldFn heard only silence",
                 "\(device) picked up nothing but silence. Is the microphone on and unmuted?")
@@ -560,6 +586,7 @@ final class TakeSession {
         case .noBuffers where !micGranted, .noSignal where !micGranted: return "Microphone access is off · nothing typed"
         case .noBuffers: return "No audio from \(device) · nothing typed"
         case .noSignal: return "No signal from \(device) · nothing typed"
+        case .connecting: return "\(device) is still connecting · nothing typed"
         case .silence: return "Only silence from \(device) · nothing typed"
         case .unstable: return "\(device) dropped out"
         case .nothingRecognised: return "No words recognised · nothing typed"
@@ -577,7 +604,9 @@ final class TakeSession {
         _ failure: TakeFailure, device: String, standIn: AudioDevices.Device? = nil, inPill: Bool = true,
         earlier: Bool = false
     ) {
-        failureStreak += 1
+        // A headset still connecting says nothing about it, so it is no
+        // step towards an alert either.
+        if failure != .connecting { failureStreak += 1 }
         // Re-read every time: a missing grant delivers zeros, not an error, so
         // the permission is a suspect for every silent take.
         let granted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
@@ -611,6 +640,7 @@ final class TakeSession {
     /// is news at once. Pure, so `selftest` can drive it.
     nonisolated static func reportsToHealth(_ failure: TakeFailure, streak: Int) -> Bool {
         switch failure {
+        case .connecting: return false
         case .silence, .nothingRecognised: return streak >= 2
         case .noBuffers, .noSignal, .captureFailed, .unstable, .transcriptionFailed: return true
         }
@@ -721,6 +751,8 @@ final class TakeSession {
         health.clear("take.failed", resolved: "dictation is working again")
         health.clear("take.standIn")
         var delivery = Delivery.typed
+        // A paste tip this take owes, once its own pill has had its say.
+        defer { showOwedTip() }
         if !text.isEmpty {
             if take > interruptedThrough { await keyReleased() }
             // Asked again after the wait: the Mac may have locked during it.
@@ -728,9 +760,18 @@ final class TakeSession {
                 delivery = .interrupted(copied: TranscriptRecall.copy(text, recovery: true))
                 tellInterrupted(copied: delivery.copied)
             } else {
-                delivery = deliver(text, focus: focus, keepCopy: live.clipboard)
+                delivery = deliver(text, focus: baseline(focus, take: take), keepCopy: live.clipboard)
             }
             LastTake.outcome = delivery.outcome
+        }
+        // Typed while a newer take waits its turn: what the typing did to the
+        // window's title — "— Edited", a terminal naming its job — is no move
+        // for that take. Read once the title has had time to show it.
+        if delivery == .typed, !text.isEmpty, !generation.isCurrent(take), let focus {
+            try? await Task.sleep(for: .seconds(Self.titleSettle))
+            if let now = FocusTarget.current(), FocusTarget.sameWindow(focus, now) {
+                landedIn = (now, generation.current)
+            }
         }
         guard generation.isCurrent(take) else {
             // A newer take has the pill: this one's word comes once it is done.
@@ -751,6 +792,19 @@ final class TakeSession {
             // only fillers: Try It must not say "Typed".
             post(text.isEmpty ? .failed : .typed)
         }
+    }
+
+    /// How long a window's title is given to show what typing into it
+    /// changed before it becomes the waiting takes' baseline.
+    /// ponytail: a fixed wait; a tab switched inside it is taken as the
+    /// typing's doing. Shorter, or a title read per keystroke, if seen.
+    nonisolated static let titleSettle: Double = 0.25
+
+    /// The take's focus, with the title the last typed take left in the
+    /// same window — when that landing came after this take began.
+    private func baseline(_ focus: FocusTarget?, take: Int) -> FocusTarget? {
+        guard let landedIn, landedIn.through >= take, let focus else { return focus }
+        return FocusTarget.rebased(focus, on: landedIn.target)
     }
 
     /// An earlier take's outcome, said once the newer take that held the pill
@@ -780,11 +834,11 @@ final class TakeSession {
     /// with the key's modifier held. A key down with no take running gives
     /// up after `stuckKey`, so a stuck modifier cannot hold text back.
     private func keyReleased() async {
-        let since = ProcessInfo.processInfo.systemUptime
+        var wait = KeyWait(now: ProcessInfo.processInfo.systemUptime)
         while let flag = monitor?.hotkey.flag,
-            Self.holdsBack(
+            wait.holdsBack(
                 keyDown: CGEventSource.flagsState(.hidSystemState).contains(flag), recording: capture.isRecording,
-                waited: ProcessInfo.processInfo.systemUptime - since)
+                now: ProcessInfo.processInfo.systemUptime)
         {
             try? await Task.sleep(for: .milliseconds(50))
         }
@@ -792,9 +846,18 @@ final class TakeSession {
 
     nonisolated static let stuckKey: Double = 5
 
-    /// Pure, so `selftest` can drive it.
-    nonisolated static func holdsBack(keyDown: Bool, recording: Bool, waited: Double) -> Bool {
-        keyDown && (recording || waited < stuckKey)
+    /// One take's wait for the key to come up. The give-up clock runs only
+    /// while no take is recording: a newer take held for a minute and then
+    /// dropped as a key combination must not leave this one typing into
+    /// the middle of it. Pure, so `selftest` can drive it.
+    struct KeyWait {
+        private var since: Double
+        init(now: Double) { since = now }
+
+        mutating func holdsBack(keyDown: Bool, recording: Bool, now: Double) -> Bool {
+            if recording { since = now }
+            return keyDown && (recording || now - since < TakeSession.stuckKey)
+        }
     }
 
     /// Where a transcript went. Never "inserted": a posted key event has no
@@ -900,6 +963,25 @@ final class TakeSession {
 
     /// Brackets and quotes that open: the take follows them without a space.
     nonisolated static let opening: Set<Character> = ["(", "[", "{", "<", "“", "‘", "«", "‹", "„", "‚", "¿", "¡"]
+    /// What a take runs straight on from: a path, a handle, a tag, a word
+    /// with a hyphen, and the CJK marks, which take no space after them.
+    nonisolated static let joining: Set<Character> = ["/", "-", "@", "_", "#", "~", "。", "、", "，", "！", "？", "：", "；"]
+
+    /// Terminals and code editors, lowercased — bundle ids compare without
+    /// case — and every JetBrains IDE by its prefix. There the take goes in
+    /// as spoken, with no space put in front: a prompt, a path or an
+    /// identifier is not prose. Pure, so `selftest` can drive it.
+    nonisolated static let codeApps: Set<String> = [
+        "com.apple.terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "dev.warp.warp-stable",
+        "net.kovidgoyal.kitty", "org.alacritty", "com.github.wez.wezterm",
+        "com.microsoft.vscode", "com.microsoft.vscodeinsiders", "com.todesktop.230313mzl4w4u92",
+        "dev.zed.zed", "dev.zed.zed-preview", "com.apple.dt.xcode", "com.google.android.studio",
+    ]
+
+    nonisolated static func writesCode(bundleID: String?) -> Bool {
+        guard let id = bundleID?.lowercased() else { return false }
+        return codeApps.contains(id) || id.hasPrefix("com.jetbrains.")
+    }
 
     /// The take, with a space in front where it would otherwise run into the
     /// text before the caret: "…Thursday." and "Let’s" make "…Thursday. Let’s".
@@ -909,7 +991,7 @@ final class TakeSession {
     /// `selftest` can drive it.
     nonisolated static func spaced(_ text: String, after before: String?) -> String {
         guard let first = text.first, first.isLetter || first.isNumber,
-            let before, let last = before.last, !last.isWhitespace, !opening.contains(last)
+            let before, let last = before.last, !last.isWhitespace, !opening.contains(last), !joining.contains(last)
         else { return text }
         // A straight quote opens where it starts a word.
         if last == "\"" || last == "'", before.dropLast().last.map({ $0.isWhitespace || opening.contains($0) }) ?? true {
@@ -948,9 +1030,13 @@ final class TakeSession {
             }
             return obstacle.delivery(copied: copied)
         }
-        let typing = Self.spaced(text, after: FocusTarget.textBeforeCaret())
+        let code = Self.writesCode(bundleID: now.flatMap { NSRunningApplication(processIdentifier: $0.pid) }?.bundleIdentifier)
+        let typing = code ? text : Self.spaced(text, after: FocusTarget.textBeforeCaret())
         if pastes {
-            guard TextInjector.paste(typing, keepCopy: keepCopy) else {
+            // The space is typed and only the words pasted: no copy of the
+            // transcript, kept or put back, ever starts with it.
+            if typing != text { TextInjector.inject(" ") }
+            guard TextInjector.paste(text, keepCopy: keepCopy) else {
                 let copied = TranscriptRecall.copy(text, recovery: true)
                 logStamped("  pasting failed — " + (copied ? "the transcript is on the clipboard" : "copying it failed too"))
                 return .failed(copied: copied)
@@ -975,6 +1061,9 @@ final class TakeSession {
     // MARK: - The paste tip
 
     nonisolated static let pasteTipShown = "holdfn.tip.pasteShown"
+    /// The paste tip `deliver` found owed, shown once the take's own pill
+    /// has had its say (`showOwedTip`).
+    private var owedTip: String?
 
     /// Once ever: the first take typed key by key into a Chromium or Electron
     /// app — which can drop characters typed this fast — because pasting was
@@ -991,15 +1080,33 @@ final class TakeSession {
 
     /// Only reached on the keystroke path, so the insertion was typing.
     private func offerPasteTip(pid: pid_t) {
-        let defaults = UserDefaults.standard
         guard Self.showsPasteTip(
             insertion: .type, dropsTyping: TextInjector.dropsTyping(pid), typed: true,
-            shown: defaults.bool(forKey: Self.pasteTipShown))
+            shown: UserDefaults.standard.bool(forKey: Self.pasteTipShown))
         else { return }
-        defaults.set(true, forKey: Self.pasteTipShown)
-        let app = NSRunningApplication(processIdentifier: pid)?.localizedName ?? "This app"
-        logStamped("  typed into \(app) key by key: showing the paste tip, once")
-        overlay?.showWhenFree { .tip(Self.pasteTip(app: app)) }
+        owedTip = NSRunningApplication(processIdentifier: pid)?.localizedName ?? "This app"
+    }
+
+    /// After the take's own pill, never before it: with the pill switched
+    /// off, a tip shown from `deliver` was hidden at once by the take's end,
+    /// and counted as shown. Counted only when it is.
+    private func showOwedTip() {
+        guard let app = owedTip else { return }
+        owedTip = nil
+        overlay?.showWhenFree {
+            let defaults = UserDefaults.standard
+            guard let tip = Self.pasteTipNow(app: app, shown: defaults.bool(forKey: Self.pasteTipShown)) else { return nil }
+            defaults.set(true, forKey: Self.pasteTipShown)
+            logStamped("  typed into \(app) key by key: showing the paste tip, once")
+            return tip
+        }
+    }
+
+    /// The tip at the moment the pill can show it — which is when it counts
+    /// as shown — or nil when it already has been: two takes can each owe it
+    /// before either is shown. Pure, so `selftest` can drive it.
+    nonisolated static func pasteTipNow(app: String, shown: Bool) -> RecordingOverlay.State? {
+        shown ? nil : .tip(pasteTip(app: app))
     }
 
     /// Free keeps the fillers, because removing them is the Pro half; the

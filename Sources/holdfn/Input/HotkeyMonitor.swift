@@ -104,8 +104,9 @@ final class HotkeyMonitor {
 
         // flagsChanged drives the state machine (see `handle`). keyDown is
         // taken only to learn that some key went down while the hotkey is
-        // held (`keyWentDown`): the callback never reads which key or what it
-        // types, and never logs it. keyUp is not taken at all.
+        // held (`keyWentDown`): its keycode is compared with the hotkey's own
+        // and 🌐's, never kept or logged, and what it types is never read.
+        // keyUp is not taken at all.
         let mask: CGEventMask =
             (1 << CGEventType.flagsChanged.rawValue) | (1 << CGEventType.keyDown.rawValue)
         let userInfo = Unmanaged.passUnretained(self).toOpaque()
@@ -157,9 +158,10 @@ final class HotkeyMonitor {
         Self.resync(state: &state, hotkey: hotkey, flags: flags)
     }
 
-    /// A key went down somewhere. Only that: the event itself never gets here.
-    fileprivate func keyWentDown() {
-        guard onCapture == nil, Self.chord(state: &state) else { return }
+    /// A key went down somewhere. Only that, and its keycode: the event
+    /// itself never gets here.
+    fileprivate func keyWentDown(_ keyCode: Int64) {
+        guard onCapture == nil, Self.isChordKey(keyCode, hotkey: hotkey), Self.chord(state: &state) else { return }
         if debug { FileHandle.standardError.write(Data("  [chord] a key went down while held — not a take\n".utf8)) }
         onChord?()
     }
@@ -241,6 +243,17 @@ final class HotkeyMonitor {
     /// Chords are over in well under this. Going hands-free means you are
     /// already talking, so the wait costs nothing.
     static let latchDwell: TimeInterval = 0.4
+
+    /// 🌐 on Apple keyboards, which can post a keyDown of its own while
+    /// held, depending on what “Press 🌐 key to” is set to.
+    static let globeKeyCode: Int64 = 179
+
+    /// Whether a keyDown can make a chord: not one the hotkey itself posts
+    /// (its own keycode), and not 🌐/Fn's, or an Fn take would drop itself.
+    /// Pure.
+    static func isChordKey(_ keyCode: Int64, hotkey: Hotkey) -> Bool {
+        keyCode != hotkey.keyCode && keyCode != globeKeyCode && keyCode != Hotkey.default.keyCode
+    }
 
     /// A key pressed while the hotkey is held for a take — not latched, when
     /// typing alongside a hands-free take is fine — makes it a chord. The
@@ -328,16 +341,18 @@ private func hotkeyCallback(
     guard let userInfo else { return Unmanaged.passUnretained(event) }
     let monitor = Unmanaged<HotkeyMonitor>.fromOpaque(userInfo).takeUnretainedValue()
 
-    // Some key went down. Which one is never read and never logged; a
-    // keystroke HoldFn posted itself, typing a take, is no chord. Hopped to
-    // the main queue like the rest, so it is weighed after any hotkey press
-    // that came before it.
+    // Some key went down. Only its keycode goes on, to be told from the
+    // hotkey's own (`isChordKey`), and nothing is logged; a keystroke HoldFn
+    // posted itself, typing a take, is no chord. Hopped to the main queue
+    // like the rest, so it is weighed after any hotkey press that came
+    // before it.
     if type == .keyDown {
         guard event.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid()) else {
             return Unmanaged.passUnretained(event)
         }
+        let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
         nonisolated(unsafe) let target = monitor
-        DispatchQueue.main.async { target.keyWentDown() }
+        DispatchQueue.main.async { target.keyWentDown(keyCode) }
         return Unmanaged.passUnretained(event)
     }
 
