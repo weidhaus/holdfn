@@ -583,13 +583,17 @@ struct OverlayPill: View {
 }
 
 /// The capsule as a machined part: the Studio surface, a faint light from
-/// above, a dark outer edge that holds the shape on a light page, a hairline
-/// white ring just inside it that holds it on a dark one, and one soft
-/// shadow. Circular corners: a continuous corner at half the height strokes
-/// a stray straight sliver at each end of the capsule.
+/// above, a dark outer edge that holds the shape on a light page, a white
+/// ring just inside it that holds it on a dark one, and one soft shadow.
+/// Circular corners: a continuous corner at half the height strokes a stray
+/// straight sliver at each end of the capsule.
 ///
-/// `strong` is Increase Contrast: a full-point edge and a ring bright enough
-/// to draw the pill's outline on a dark page by itself.
+/// The ring is a full point at 30 %: on a page the colour of the pill itself
+/// — a dark editor, a dark chat — it is the only edge there is, and it has
+/// to make 3:1 there (measured in renders: 3.4:1, and 4.2:1 on a near-black
+/// page). The half-point ring at 12 % it replaces made 1.8:1, and less at 1x.
+///
+/// `strong` is Increase Contrast: a full-point outer edge and a brighter ring.
 private struct Machined: View {
     let strong: Bool
 
@@ -604,7 +608,7 @@ private struct Machined: View {
             .overlay(shape.strokeBorder(Color.black.opacity(strong ? 0.9 : 0.5), lineWidth: strong ? 1 : 0.5))
             .overlay(
                 shape.inset(by: strong ? 1 : 0.5)
-                    .strokeBorder(Color.white.opacity(strong ? 0.55 : 0.12), lineWidth: strong ? 1 : 0.5))
+                    .strokeBorder(Color.white.opacity(strong ? 0.55 : 0.3), lineWidth: 1))
     }
 }
 
