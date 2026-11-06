@@ -234,8 +234,8 @@ struct Run: ParsableCommand {
         // this one. The window asks; the monitor answers with whatever is
         // pressed next.
         menuBar.onRecordHotkey = { [weak monitor] done in
-            monitor?.onCapture = { key in
-                MainActor.assumeIsolated { done(key) }
+            monitor?.onCapture = { captured in
+                MainActor.assumeIsolated { done(captured) }
             }
         }
         menuBar.onCancelRecordHotkey = { [weak monitor] in monitor?.cancelCapture() }

@@ -327,7 +327,7 @@ struct OnboardingView: View {
             VStack(spacing: Studio.Space.xs) {
                 if recordingKey {
                     HStack(spacing: Studio.Space.s) {
-                        Text("Press and hold the key you want to use…")
+                        Text("Press the key you want to use, then let go…")
                             .foregroundStyle(Studio.accentInk)
                         Button("Cancel", action: cancelKey)
                             .keyboardShortcut(.cancelAction)
@@ -358,7 +358,7 @@ struct OnboardingView: View {
     }
 
     private var keyWarning: String? {
-        if case .warning(let why) = key.fit { return why }
+        if case .warning(let why) = key.fit(voiceOver: NSWorkspace.shared.isVoiceOverEnabled) { return why }
         return nil
     }
 
@@ -627,12 +627,18 @@ struct OnboardingView: View {
     private func recordKey() {
         keyProblem = nil
         recordingKey = true
-        menuBar.recordHotkey { recorded in
+        AccessibilityNotification.Announcement("Recording. Press one key on its own, then let go.").post()
+        menuBar.recordHotkey { captured in
             recordingKey = false
-            if case .refused(let why) = recorded.fit { return keyProblem = why }
-            key = recorded
-            // Giving Fn to HoldFn is moot once the key is not Fn.
-            if step == .globeKey, !usesFn { advance() }
+            let line = Hotkey.recordedLine(captured, voiceOver: NSWorkspace.shared.isVoiceOverEnabled)
+            if let refusal = captured.refusal {
+                keyProblem = refusal
+            } else if case .key(let recorded) = captured {
+                key = recorded
+                // Giving Fn to HoldFn is moot once the key is not Fn.
+                if step == .globeKey, !usesFn { return advance(said: line) }
+            }
+            AccessibilityNotification.Announcement(line).post()
         }
     }
 

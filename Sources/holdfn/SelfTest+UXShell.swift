@@ -882,6 +882,72 @@ extension SelfTest {
     func roundFour(_ c: Checks) {
         print("\nUX · shell, round 4")
         onboardingArrival(c)
+        keyRecording(c)
+        voiceOverKeys(c)
+    }
+
+    /// Recording takes a key from the event that put it down, once it is let
+    /// go alone, and only after everything held as recording began is up.
+    private func keyRecording(_ c: Checks) {
+        print("\nHotkeyMonitor.capture")
+        typealias M = HotkeyMonitor
+        let ctrl = CGEventFlags.maskControl, opt = CGEventFlags.maskAlternate, cmd = CGEventFlags.maskCommand
+        func run(ready: Bool, _ events: [(Int64, CGEventFlags)], keysDown: [Int64] = []) -> [M.Captured?] {
+            var capture = M.Capture(ready: ready)
+            return events.enumerated().map { i, event in
+                if i == 1 { keysDown.forEach { M.captureKeyDown(&capture, keyCode: $0) } }
+                return M.capture(&capture, keyCode: event.0, flags: event.1)
+            }
+        }
+        let rightCommand = Hotkey.named("right-command")!
+        // VoiceOver presses Record a Key with Control-Option-Space: both still down.
+        c.expect(M.held([ctrl, opt]).count, 2, "Control-Option held as recording begins: not ready")
+        c.expect(run(ready: false, [(58, ctrl), (59, []), (54, cmd), (54, [])]),
+                 [nil, nil, nil, .key(rightCommand)],
+                 "Option let go before Control records nothing (it was \u{201C}key 58\u{201D}); the next key alone is taken")
+        c.expect(run(ready: false, [(59, opt), (58, [])]), [nil, nil],
+                 "Control let go first, then Option: still nothing")
+        c.expect(run(ready: true, [(58, ctrl)]), [nil],
+                 "a release is never a key, even when recording thinks all was up")
+        c.expect(run(ready: true, [(61, opt), (61, [])]), [nil, .key(Hotkey.named("right-option")!)],
+                 "Right Option pressed and let go alone is recorded")
+        c.expect(run(ready: true, [(54, cmd)]), [nil], "and nothing is taken while it is still down")
+        c.expect(run(ready: true, [(59, ctrl), (58, [ctrl, opt]), (58, ctrl), (59, [])]), [nil, nil, nil, .chord],
+                 "Control then Option, let go in press order: a chord, refused")
+        c.expect(run(ready: true, [(59, ctrl), (58, [ctrl, opt]), (59, opt), (58, [])]), [nil, nil, nil, .chord],
+                 "let go in the other order: a chord too")
+        c.expect(run(ready: true, [(58, opt), (61, opt), (58, opt), (61, [])]), [nil, nil, nil, .chord],
+                 "both Options at once is a chord, though the flags never change")
+        c.expect(run(ready: true, [(55, cmd), (55, [])], keysDown: [13]), [nil, .chord],
+                 "a key pressed while one is held (⌘W, Control-Option-→) makes it a chord")
+        c.expect(run(ready: true, [(63, .maskSecondaryFn), (63, [])], keysDown: [179]), [nil, .key(.default)],
+                 "🌐's own keyDown while Fn is held is no chord")
+        c.expect(run(ready: true, [(57, .maskAlphaShift)]).first??.refusal?.hasPrefix("Caps Lock"), true,
+                 "Caps Lock is answered at once, and refused")
+        c.expect(M.held([.maskAlphaShift, cmd]), [cmd], "Caps Lock on is not a key held")
+        c.expect(M.Captured.chord.refusal, Hotkey.chordRefusal, "a chord says why it was not taken")
+        c.expect(M.Captured.key(rightCommand).refusal, nil, "a key that can work is taken")
+    }
+
+    /// Control and Option are VoiceOver's keys.
+    private func voiceOverKeys(_ c: Checks) {
+        print("\nHotkey.fit(voiceOver:)")
+        func warns(_ name: String, _ voiceOver: Bool) -> Bool {
+            if case .warning(let why) = Hotkey.named(name)!.fit(voiceOver: voiceOver) { return why == Hotkey.voiceOverWarning }
+            return false
+        }
+        c.expect(["right-control", "left-control", "right-option", "left-option"].map { warns($0, true) },
+                 [true, true, true, true], "with VoiceOver on, every Control and Option key is warned about")
+        c.expect(warns("right-control", false), false, "with it off, Right Control is fine as ever")
+        c.expect(["fn", "right-command", "right-shift"].map { warns($0, true) }, [false, false, false],
+                 "Fn, Right ⌘ and Right Shift are not VoiceOver's")
+        c.expect(Hotkey.voiceOverWarning.contains("VoiceOver uses Control and Option"), true, "and it says so")
+        c.expect(Hotkey.recordedLine(.key(Hotkey.named("right-control")!), voiceOver: true),
+                 "Push-to-talk key: Right Control. \(Hotkey.voiceOverWarning)",
+                 "the new key is announced with its warning")
+        c.expect(Hotkey.recordedLine(.key(.default), voiceOver: true), "Push-to-talk key: Fn.", "and without one")
+        c.expect(Hotkey.recordedLine(.chord, voiceOver: false), "Not recorded. \(Hotkey.chordRefusal)",
+                 "a chord is announced as not recorded")
     }
 
     /// A screen the welcome window moves to on its own is said out loud.

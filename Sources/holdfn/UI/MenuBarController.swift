@@ -272,19 +272,20 @@ final class MenuBarController: NSObject {
     /// hear the key is the daemon's and this window may be in another process.
     /// nil there means recording is not available, and the pane says so
     /// rather than arming a button that can never fire.
-    var onRecordHotkey: ((@escaping (Hotkey) -> Void) -> Void)?
+    var onRecordHotkey: ((@escaping (HotkeyMonitor.Captured) -> Void) -> Void)?
 
     var canRecordHotkey: Bool { onRecordHotkey != nil }
 
     /// Disarms what `onRecordHotkey` armed.
     var onCancelRecordHotkey: (() -> Void)?
 
-    /// `done` gets every key pressed, a refused one too, so the window can say
-    /// why it was not taken; only a key that can work becomes the hotkey.
-    func recordHotkey(_ done: @escaping (Hotkey) -> Void) {
-        onRecordHotkey? { [weak self] key in
-            if case .refused = key.fit {} else { self?.choose(hotkey: key) }
-            done(key)
+    /// `done` gets whatever was pressed, a refused key or a chord too, so the
+    /// window can say why it was not taken; only a key that can work becomes
+    /// the hotkey.
+    func recordHotkey(_ done: @escaping (HotkeyMonitor.Captured) -> Void) {
+        onRecordHotkey? { [weak self] captured in
+            if case .key(let key) = captured, captured.refusal == nil { self?.choose(hotkey: key) }
+            done(captured)
         }
     }
 

@@ -157,7 +157,7 @@ struct DictationPane: View {
                     note: "Held down to dictate. A modifier you do not otherwise use is the point — HoldFn only listens while it is down."
                 ) {
                     HStack(spacing: Studio.Space.m) {
-                        Text(recording ? "Press and hold a key…" : key.label.prefix(1).uppercased() + key.label.dropFirst())
+                        Text(recording ? "Press a key, then let go…" : key.label.prefix(1).uppercased() + key.label.dropFirst())
                             .font(.system(size: 15, weight: .medium).monospaced())
                             .foregroundStyle(recording ? Studio.accentInk : Studio.textPrimary)
                             .frame(minWidth: 150, alignment: .leading)
@@ -177,11 +177,11 @@ struct DictationPane: View {
                     }
                     if let refusal {
                         keyProblem(refusal)
-                    } else if case .warning(let why) = key.fit, !recording {
+                    } else if case .warning(let why) = key.fit(voiceOver: NSWorkspace.shared.isVoiceOverEnabled), !recording {
                         keyProblem(why)
                     }
                     hubNote(recording
-                        ? "Hold any modifier key on the keyboard you actually type on. Whatever HoldFn hears is what it will listen for — it does not have to be one it has a name for."
+                        ? "Press one modifier key on the keyboard you actually type on, on its own, and let go. Whatever HoldFn hears is what it will listen for — it does not have to be one it has a name for."
                         : "Record whichever key suits your keyboard. Fn is worth knowing about: macOS only creates it for Apple keyboards, so on a third-party one it is pressed and nothing is sent at all.")
                 }
 
@@ -319,9 +319,14 @@ struct DictationPane: View {
         guard !recording else { return cancelRecording() }
         refusal = nil
         recording = true
-        menuBar.recordHotkey { recorded in
+        AccessibilityNotification.Announcement("Recording. Press one key on its own, then let go.").post()
+        menuBar.recordHotkey { captured in
             recording = false
-            if case .refused(let why) = recorded.fit { refusal = why } else { key = recorded }
+            refusal = captured.refusal
+            if refusal == nil, case .key(let recorded) = captured { key = recorded }
+            // Said, not only shown: the line appears away from the button.
+            AccessibilityNotification.Announcement(
+                Hotkey.recordedLine(captured, voiceOver: NSWorkspace.shared.isVoiceOverEnabled)).post()
         }
     }
 

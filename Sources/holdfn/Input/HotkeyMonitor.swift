@@ -47,7 +47,14 @@ final class HotkeyMonitor {
     /// already running and already carries the Input Monitoring grant, and a
     /// settings window that has to ask for a permission before it can offer a
     /// choice is a settings window nobody gets through.
-    var onCapture: ((Hotkey) -> Void)?
+    ///
+    /// It listens once every modifier is up: VoiceOver presses Record a Key
+    /// with Control-Option-Space, and the Control or Option let go last was
+    /// once recorded as "the key you chose" (`capture`).
+    var onCapture: ((Captured) -> Void)? {
+        didSet { capture = Capture(ready: Self.held(CGEventSource.flagsState(.combinedSessionState)).isEmpty) }
+    }
+    private var capture = Capture()
 
     /// Waiting for the key to record.
     var isCapturing: Bool { onCapture != nil }
@@ -161,7 +168,8 @@ final class HotkeyMonitor {
     /// A key went down somewhere. Only that, and its keycode: the event
     /// itself never gets here.
     fileprivate func keyWentDown(_ keyCode: Int64) {
-        guard onCapture == nil, Self.isChordKey(keyCode, hotkey: hotkey), Self.chord(state: &state, now: Date())
+        if onCapture != nil { return Self.captureKeyDown(&capture, keyCode: keyCode) }
+        guard Self.isChordKey(keyCode, hotkey: hotkey), Self.chord(state: &state, now: Date())
         else { return }
         if debug { FileHandle.standardError.write(Data("  [chord] a key went down while held — not a take\n".utf8)) }
         onChord?()
@@ -193,16 +201,15 @@ final class HotkeyMonitor {
 
         // Recording takes the event instead of the state machine, so the key
         // being chosen cannot also start a take while it is chosen.
-        if let capture = onCapture {
-            guard let recorded = Hotkey.recorded(
-                keyCode: event.getIntegerValueField(.keyboardEventKeycode),
-                flags: event.flags)
+        if let done = onCapture {
+            guard let captured = Self.capture(
+                &capture, keyCode: event.getIntegerValueField(.keyboardEventKeycode), flags: event.flags)
             else { return }
             onCapture = nil
             // A half-finished press of the old key must not survive into the
-            // new one, and the new key is down right now.
+            // new one.
             state = State()
-            capture(recorded)
+            done(captured)
             return
         }
 
@@ -336,6 +343,89 @@ final class HotkeyMonitor {
         }
         return nil
     }
+}
+
+// MARK: - Recording a key
+
+extension HotkeyMonitor {
+    /// What recording heard: one key on its own, or keys pressed together.
+    enum Captured: Equatable {
+        case key(Hotkey)
+        /// A shortcut — Control-Option, ⌘W — not one key to hold.
+        case chord
+
+        /// Why it does not become the key, or nil when it does.
+        var refusal: String? {
+            switch self {
+            case .chord: return Hotkey.chordRefusal
+            case .key(let key):
+                if case .refused(let why) = key.fit { return why }
+                return nil
+            }
+        }
+    }
+
+    /// Recording a key, between events.
+    struct Capture: Equatable {
+        /// Every modifier has been seen up since recording began.
+        var ready = false
+        /// The key that went down, waiting to be let go on its own.
+        var candidate: Hotkey?
+        /// Another key went down while it was held.
+        var chord = false
+    }
+
+    /// The modifiers held. Caps Lock is left out: its flag stays set while
+    /// it is on, and says nothing about a key being held.
+    static func held(_ flags: CGEventFlags) -> [CGEventFlags] {
+        Hotkey.modifierMasks.filter { $0 != .maskAlphaShift && flags.contains($0) }
+    }
+
+    /// One modifier event while recording. A key is named by the event that
+    /// put it down — a release names nothing — and taken once it is let go
+    /// with nothing pressed alongside it; anything else is a chord. Caps
+    /// Lock is answered at once, because it is never let go. Pure.
+    static func capture(_ c: inout Capture, keyCode: Int64, flags: CGEventFlags) -> Captured? {
+        let down = held(flags)
+        guard c.ready else {
+            c.ready = down.isEmpty
+            return nil
+        }
+        if keyCode == capsLockKeyCode {
+            guard c.candidate == nil else {
+                c.chord = true
+                return nil
+            }
+            return .key(Hotkey(captured: keyCode, flag: .maskAlphaShift))
+        }
+        guard let candidate = c.candidate else {
+            guard let flag = down.first else { return nil }
+            // A key we know whose own flag is clear was let go, not pressed:
+            // Option released with Control still down. Wait for all up.
+            if let known = Hotkey.all.first(where: { $0.keyCode == keyCode }), !flags.contains(known.flag) {
+                c.ready = false
+                return nil
+            }
+            c.candidate = Hotkey(captured: keyCode, flag: flag)
+            c.chord = down.count > 1
+            return nil
+        }
+        guard down.isEmpty else {
+            if down != [candidate.flag] || keyCode != candidate.keyCode { c.chord = true }
+            return nil
+        }
+        defer { c = Capture(ready: true) }
+        return c.chord ? .chord : .key(candidate)
+    }
+
+    /// Any other key going down while one is held for recording makes it a
+    /// shortcut: ⌘W, VoiceOver's Control-Option-→. Pure.
+    static func captureKeyDown(_ c: inout Capture, keyCode: Int64) {
+        guard let candidate = c.candidate, isChordKey(keyCode, hotkey: candidate) else { return }
+        c.chord = true
+    }
+
+    static let capsLockKeyCode: Int64 = 57
 }
 
 private func hotkeyCallback(
