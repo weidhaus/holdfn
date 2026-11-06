@@ -3,9 +3,10 @@ import Foundation
 /// User dictionary in ~/Library/Application Support/HoldFn — one term per line,
 /// optionally "Term: alias1, alias2" (# for comments). Recognized words that
 /// match a term case-insensitively, match an alias, or sit within edit
-/// distance 1 of a term (length >= 5, same first letter — so "kanton" fixes
+/// distance 1 of a term (length >= 5, same first letter — so "cantn" fixes
 /// to "Canton" but "wanton" is left alone) are rewritten to the term's exact
-/// spelling. This is output correction, not decoder biasing; the file format
+/// spelling. A term or alias of several words matches those words in a row:
+/// "new york times" becomes "New York Times". This is output correction, not decoder biasing; the file format
 /// matches FluidAudio's simple vocabulary format, so a later upgrade to CTC
 /// vocabulary boosting can read the very same file.
 struct VocabularyCorrector {
@@ -17,7 +18,8 @@ struct VocabularyCorrector {
     private let terms: [Term]
     /// normalized token sequence (spaces between words) -> canonical spelling
     private let exact: [String: String]
-    private let maxAliasWords: Int
+    /// The most words any term or alias has: the longest run `correct` tries.
+    private let maxWords: Int
 
     /// Where a new dictionary goes. ~/.config is invisible in Finder, which
     /// is a poor home for a file whose whole purpose is that the user opens
@@ -59,20 +61,22 @@ struct VocabularyCorrector {
             }
             guard !word.isEmpty else { continue }
 
-            let norm = Self.normalize(word)
-            terms.append(Term(text: word, normalized: norm))
-            exact[norm] = word
-            for alias in aliases {
-                let a = Self.normalizedPhrase(alias)
-                exact[a] = word
-                maxWords = max(maxWords, a.split(separator: " ").count)
+            terms.append(Term(text: word, normalized: Self.normalize(word)))
+            // Keyed by its words, as `correct` reads the text: keyed with
+            // the spaces stripped, "Claude Weidhaus" was looked up as
+            // "claude weidhaus" and never found.
+            for phrase in [word] + aliases {
+                let key = Self.normalizedPhrase(phrase)
+                guard !key.isEmpty else { continue }
+                exact[key] = word
+                maxWords = max(maxWords, key.split(separator: " ").count)
             }
         }
 
         guard !terms.isEmpty else { return nil }
         self.terms = terms
         self.exact = exact
-        self.maxAliasWords = maxWords
+        self.maxWords = maxWords
     }
 
     var count: Int { terms.count }
@@ -80,12 +84,11 @@ struct VocabularyCorrector {
     /// Rewrite matching words/phrases to their canonical spelling, leaving
     /// everything else (punctuation, spacing) untouched.
     func correct(_ text: String) -> String {
-        guard let re = try? NSRegularExpression(pattern: #"[\p{L}\p{N}'’-]+"#) else { return text }
+        let found = Self.words(in: text)
+        guard !found.isEmpty else { return text }
         let ns = text as NSString
-        let matches = re.matches(in: text, range: NSRange(location: 0, length: ns.length))
-        guard !matches.isEmpty else { return text }
-
-        let words = matches.map { ns.substring(with: $0.range) }
+        let matches = found.map(\.range)
+        let words = found.map(\.text)
         let norms = words.map { Self.normalize($0) }
 
         // For each position, prefer the longest alias/term phrase match, then
@@ -94,7 +97,7 @@ struct VocabularyCorrector {
         var i = 0
         while i < words.count {
             var matched = false
-            for span in stride(from: min(maxAliasWords, words.count - i), through: 1, by: -1) {
+            for span in stride(from: min(maxWords, words.count - i), through: 1, by: -1) {
                 let key = norms[i..<(i + span)].joined(separator: " ")
                 if let canonical = exact[key] {
                     replacement[i] = (span, canonical)
@@ -116,8 +119,8 @@ struct VocabularyCorrector {
         var idx = words.count - 1
         while idx >= 0 {
             if let (span, canonical) = replacement[idx] {
-                let start = matches[idx].range.location
-                let end = matches[idx + span - 1].range.location + matches[idx + span - 1].range.length
+                let start = matches[idx].location
+                let end = matches[idx + span - 1].location + matches[idx + span - 1].length
                 out = out.replacingCharacters(
                     in: NSRange(location: start, length: end - start), with: canonical) as NSString
             }
@@ -182,9 +185,21 @@ struct VocabularyCorrector {
         String(s.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) })
     }
 
+    /// The words of `text` as `correct` reads them, and where each one is.
+    private static func words(in text: String) -> [(range: NSRange, text: String)] {
+        guard let re = try? NSRegularExpression(pattern: #"[\p{L}\p{N}'’-]+"#) else { return [] }
+        let ns = text as NSString
+        return re.matches(in: text, range: NSRange(location: 0, length: ns.length))
+            .map { ($0.range, ns.substring(with: $0.range)) }
+    }
+
+    /// How many words `correct` reads in `text`: what a term may have.
+    static func wordCount(_ text: String) -> Int { words(in: text).count }
+
+    /// A term or alias as `correct` looks it up: its words, normalised, one
+    /// space between them.
     private static func normalizedPhrase(_ s: String) -> String {
-        s.split(separator: " ").map { normalize(String($0)) }.filter { !$0.isEmpty }
-            .joined(separator: " ")
+        words(in: s).map { normalize($0.text) }.filter { !$0.isEmpty }.joined(separator: " ")
     }
 }
 

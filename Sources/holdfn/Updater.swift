@@ -71,6 +71,40 @@ final class Updater: NSObject, SPUUpdaterDelegate {
         Task { @MainActor in Updater.shared.announce(version) }
     }
 
+    /// A take is under way, from key-down until its text has landed. Set by
+    /// `Run` once the session exists.
+    var isBusy: () -> Bool = { false }
+
+    /// The longest an update's relaunch waits for a take.
+    nonisolated static let longestWait: TimeInterval = 30
+
+    /// Whether the relaunch may go now, `waited` seconds after it first
+    /// asked. Pure.
+    nonisolated static func relaunchMayGo(busy: Bool, waited: TimeInterval) -> Bool {
+        !busy || waited >= longestWait
+    }
+
+    /// "Install and Relaunch" in the middle of a take quit HoldFn under it,
+    /// and the take was lost. The relaunch waits until the take has landed —
+    /// `longestWait` at most, so a take that never ends cannot hold an
+    /// update back. Not called at all when the app will not relaunch.
+    func updater(
+        _ updater: SPUUpdater, shouldPostponeRelaunchForUpdate item: SUAppcastItem,
+        untilInvokingBlock installHandler: @escaping () -> Void
+    ) -> Bool {
+        guard isBusy() else { return false }
+        logStamped("update: the relaunch waits for the take in flight")
+        nonisolated(unsafe) let install = installHandler
+        let asked = Date()
+        Task { @MainActor [weak self] in
+            while !Self.relaunchMayGo(busy: self?.isBusy() ?? false, waited: Date().timeIntervalSince(asked)) {
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            install()
+        }
+        return true
+    }
+
     /// Sparkle's installer quits the app with a quit Apple event, and AppKit
     /// refuses that while any window has a sheet up ("App termination blocked
     /// by modal sheet"). Meetfacts has Check for Updates inside its Settings

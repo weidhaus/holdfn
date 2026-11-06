@@ -102,6 +102,8 @@ struct Hotkey: Sendable, Equatable {
             return .warning("Left ⌘ is used by shortcuts — every ⌘ shortcut would open the mic.")
         case (56, .maskShift):
             return .warning("Left Shift is used for capitals — every capital letter would open the mic.")
+        case (58, .maskAlternate), (61, .maskAlternate):
+            return .warning("Option types @, € and brackets on many layouts — typing one would open the mic.")
         default:
             return .fine
         }

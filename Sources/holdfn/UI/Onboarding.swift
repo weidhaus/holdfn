@@ -148,8 +148,7 @@ struct OnboardingView: View {
     private var modelReady: Bool { menuBar.model.loading == nil && modelFailure == nil }
 
     private static var fnClean: Bool {
-        if case .ok = DoctorReport.checkFnKeyMapping().status { return true }
-        return false
+        DoctorReport.fnConflict(DoctorReport.fnUsage()) == nil
     }
 
     var body: some View {
@@ -275,7 +274,8 @@ struct OnboardingView: View {
     /// The take as it happens: listening, transcribing, typed or copied.
     /// Room kept when there is none, so the buttons below never jump.
     private var stageLine: some View {
-        let line = stage.map { TryItStage.line($0, key: keyName) }
+        let downloaded = menuBar.model.loading != nil ? menuBar.model.downloadFraction : nil
+        let line = TryItStage.line(stage, key: keyName, downloaded: downloaded)
         return Label(line?.text ?? " ", systemImage: line?.symbol ?? "circle")
             .labelStyle(.titleAndIcon)
             .font(.system(size: 12))
@@ -340,7 +340,8 @@ struct OnboardingView: View {
     /// The last screen names what the first sentence did not show.
     @ViewBuilder
     private var handsFreeTip: some View {
-        let latch = LicenceStore.allowsPro ? Config.latch(for: key) : nil
+        // What this run can do: Pro as it started (`Relaunch`).
+        let latch = Relaunch.runsPro ? Config.latch(for: key) : nil
         if let tip = HandsFreeTip.text(key: key, latch: latch, phrase: Config.stopPhrase()) {
             HStack(alignment: .firstTextBaseline, spacing: Studio.Space.s) {
                 Image(systemName: "lock.fill")
@@ -550,7 +551,6 @@ struct OnboardingView: View {
         case .microphone: done = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
         case .accessibility: done = AXIsProcessTrusted()
         case .inputMonitoring: done = Self.inputMonitoringGranted
-        // Spawns `defaults`, so only while this screen is up.
         case .globeKey: done = Self.fnClean
         default: done = false
         }
@@ -593,7 +593,14 @@ struct OnboardingView: View {
 
 /// What Try It says while the take happens.
 enum TryItStage {
-    static func line(_ stage: TakeStage, key: String) -> (text: String, symbol: String) {
+    /// `downloaded` is how much of the first model has arrived, while it
+    /// does: said before a take and while one waits for it, rather than
+    /// minutes of "Waiting…". Nothing, before a take, otherwise.
+    static func line(_ stage: TakeStage?, key: String, downloaded: Double? = nil) -> (text: String, symbol: String)? {
+        if stage == nil || stage == .waitingForModel, let downloaded {
+            return ("Downloading the speech model · \(ModelStatus.percent(downloaded))", "arrow.down.circle")
+        }
+        guard let stage else { return nil }
         switch stage {
         case .listening: return ("Listening — let go of \(key) when you are done", "waveform")
         case .transcribing: return ("Transcribing…", "ellipsis")

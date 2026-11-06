@@ -29,12 +29,3 @@ extension Notification.Name {
 enum LastTake {
     static var outcome: TakeOutcome?
 }
-
-// Round-3 contracts: `TakeSession.abandon()`, `interrupt()` and `isBusy`
-// live in TakeSession.swift; the shell engineer implements
-// `downloadedFraction` in Models/.
-extension TranscriptionModel {
-    /// 0...1 while this model's weights are arriving on disk; nil when it is
-    /// not downloading or the size is unknown.
-    var downloadedFraction: Double? { nil }
-}

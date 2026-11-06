@@ -22,6 +22,7 @@ extension SelfTest {
         licenceLink(c)
         onboardingCopy(c)
         reviewFixes(c)
+        try roundThree(c)
     }
 
     /// Health's alert policy, on a clock the steps move by hand.
@@ -310,8 +311,16 @@ extension SelfTest {
         }
         c.expect(Hotkey.recorded(keyCode: 56, flags: .maskShift).map { kind($0.fit) }, "warning",
                  "left Shift is warned about too")
-        c.expect(["fn", "right-command", "right-shift", "left-option"].compactMap(Hotkey.named).map { kind($0.fit) },
-                 ["fine", "fine", "fine", "fine"], "Fn, right ⌘, right Shift and left Option are fine")
+        c.expect(["fn", "right-command", "right-shift"].compactMap(Hotkey.named).map { kind($0.fit) },
+                 ["fine", "fine", "fine"], "Fn, right ⌘ and right Shift are fine")
+        for name in ["left-option", "right-option"] {
+            guard case .warning(let why)? = Hotkey.named(name)?.fit else {
+                c.expect(false, true, "\(name) is warned about")
+                continue
+            }
+            c.expect(why.hasPrefix("Option types @, € and brackets on many layouts"), true,
+                     "\(name) is warned about: Option types @, € and brackets")
+        }
 
         let f13 = Hotkey.recorded(keyCode: 105, flags: .maskCommand)
         c.expect(f13?.name, "f13", "F13 remapped to a modifier is recorded by its name")
@@ -442,9 +451,9 @@ extension SelfTest {
     /// The welcome window's last screens: the take as it happens, and hands-free.
     private func onboardingCopy(_ c: Checks) {
         print("\nTryItStage, HandsFreeTip")
-        c.expect(TryItStage.line(.listening, key: "Fn").text, "Listening — let go of Fn when you are done",
+        c.expect(TryItStage.line(.listening, key: "Fn")?.text, "Listening — let go of Fn when you are done",
                  "listening names the key to let go of")
-        c.expect(TryItStage.line(.copied, key: "Fn").text.contains("⌘V"), true, "a copied take says how to paste it")
+        c.expect(TryItStage.line(.copied, key: "Fn")?.text.contains("⌘V"), true, "a copied take says how to paste it")
         c.expect(HandsFreeTip.text(key: .default, latch: .default, phrase: "over and out"),
                  "Hold Fn, tap Shift, then let go: HoldFn keeps listening. Tap Fn again, or say “over and out”, to finish.",
                  "hands-free, with the stop phrase")
@@ -482,5 +491,332 @@ extension SelfTest {
             return [ClipboardKey.takeRequest(), ClipboardKey.takeRequest()]
         }
         c.expect(asks, [true, false], "a link asks the Licence pane to look at the clipboard once, not every time it opens")
+    }
+}
+
+// MARK: - Round 3
+
+extension SelfTest {
+    func roundThree(_ c: Checks) throws {
+        print("\nUX · shell, round 3")
+        absence(c)
+        chords(c)
+        fnUsageRow(c)
+        licenceGate(c)
+        try multiWordVocabulary(c)
+        headerLine(c)
+        headerWrap(c)
+        menuToggles(c)
+        pasteAccess(c)
+        try downloadProgress(c)
+        relaunchWait(c)
+    }
+
+    /// Sleep, a lock or another user end the take; coming back resyncs.
+    private func absence(_ c: Checks) {
+        print("\nAbsence, HotkeyMonitor.reset/resync")
+        c.expect([NSWorkspace.willSleepNotification, Absence.screenLocked, NSWorkspace.sessionDidResignActiveNotification]
+                    .map(Absence.init),
+                 [.sleep, .lock, .userSwitch], "sleep, a locked screen and a user switch are absences")
+        c.expect([NSWorkspace.didWakeNotification, Absence.screenUnlocked, NSWorkspace.sessionDidBecomeActiveNotification]
+                    .map(Absence.init),
+                 [.back, .back, .back], "waking, unlocking and this user's session again are coming back")
+        c.expect(Absence(NSWorkspace.didLaunchApplicationNotification), nil, "nothing else is")
+        c.expect([Absence.sleep, .lock, .userSwitch].map { $0.interrupts(busy: false, released: false) },
+                 [true, true, true], "going away always interrupts and forgets the key")
+        c.expect(Absence.back.interrupts(busy: false, released: false), false, "coming back to nothing in flight does nothing")
+        c.expect(Absence.back.interrupts(busy: true, released: false), true, "a take that ran through the absence is interrupted")
+        c.expect(Absence.back.interrupts(busy: false, released: true), true,
+                 "and so is a hold whose release went unseen, rather than being finished and typed")
+
+        let fn = Hotkey.default
+        let noncoalesced = CGEventFlags(rawValue: 0x100)
+        let down: CGEventFlags = [fn.flag, noncoalesced]
+        // The bug: a press, the lid closed, the release never heard.
+        var st = HotkeyMonitor.State()
+        _ = HotkeyMonitor.step(state: &st, hotkey: fn, keyCode: 63, flags: down)
+        c.expect(HotkeyMonitor.step(state: &st, hotkey: fn, keyCode: 63, flags: down), nil,
+                 "without a reset, the next press after a missed release is swallowed")
+        st = HotkeyMonitor.State()  // what `reset` leaves
+        c.expect(HotkeyMonitor.step(state: &st, hotkey: fn, keyCode: 63, flags: down), .pressed,
+                 "after the reset an absence makes, the next press starts a take")
+
+        st = HotkeyMonitor.State()
+        _ = HotkeyMonitor.step(state: &st, hotkey: fn, keyCode: 63, flags: down)
+        c.expect(HotkeyMonitor.resync(state: &st, hotkey: fn, flags: down), nil, "the key still down: nothing to resync")
+        c.expect(HotkeyMonitor.resync(state: &st, hotkey: fn, flags: noncoalesced), .released,
+                 "the keyboard says it is up: the held take is released")
+        c.expect([st.isPressed, st.mode == .idle], [false, true], "and the key is idle again")
+        c.expect(HotkeyMonitor.step(state: &st, hotkey: fn, keyCode: 63, flags: down), .pressed, "so the next press is a take")
+
+        st = HotkeyMonitor.State()
+        _ = HotkeyMonitor.step(state: &st, hotkey: fn, latch: .default, keyCode: 63, flags: down)
+        st.mode = .locked
+        c.expect(HotkeyMonitor.resync(state: &st, hotkey: fn, flags: noncoalesced), nil,
+                 "a hands-free take is not ended by letting go")
+        c.expect(st.mode, .locked, "and stays latched")
+    }
+
+    /// Fn+Delete, Option+L: a chord while held drops the take; hands-free, it does not.
+    private func chords(_ c: Checks) {
+        print("\nHotkeyMonitor.chord")
+        let fn = Hotkey.default
+        let down: CGEventFlags = [fn.flag]
+        var st = HotkeyMonitor.State()
+        _ = HotkeyMonitor.step(state: &st, hotkey: fn, keyCode: 63, flags: down)
+        c.expect(HotkeyMonitor.chord(state: &st), true, "a key pressed while Fn is held makes it a chord: abandoned")
+        c.expect(HotkeyMonitor.step(state: &st, hotkey: fn, keyCode: 63, flags: []), nil,
+                 "and letting go of Fn then ends nothing")
+        c.expect(HotkeyMonitor.step(state: &st, hotkey: fn, keyCode: 63, flags: down), .pressed,
+                 "the next press is a take of its own")
+        c.expect(HotkeyMonitor.chord(state: &st), true, "a second key while held is a chord too")
+        c.expect(HotkeyMonitor.chord(state: &st), false, "once: the take is already dropped")
+
+        st = HotkeyMonitor.State()
+        st.mode = .locked
+        c.expect(HotkeyMonitor.chord(state: &st), false, "typing during a hands-free take is not a chord")
+        c.expect(st.mode, .locked, "and it goes on")
+        var idle = HotkeyMonitor.State()
+        c.expect(HotkeyMonitor.chord(state: &idle), false, "nor is a key pressed with nothing held")
+    }
+
+    /// Skipping "Give Fn to HoldFn" is said in the menu while it matters.
+    private func fnUsageRow(_ c: Checks) {
+        print("\nMenuProblem.fnUsage, DoctorReport.fnConflict")
+        let fn = Hotkey.default
+        c.expect(MenuProblem.fnUsage(hotkey: fn, usage: 0), nil, "Do Nothing: no row")
+        c.expect(MenuProblem.fnUsage(hotkey: fn, usage: 2)?.title, "Fn also opens Emoji & Symbols",
+                 "Show Emoji & Symbols, said as what holding Fn also does")
+        c.expect(MenuProblem.fnUsage(hotkey: fn, usage: 1)?.title, "Fn also switches the input source", "Change Input Source")
+        c.expect(MenuProblem.fnUsage(hotkey: fn, usage: 3)?.title, "Fn also starts macOS dictation", "Start Dictation")
+        c.expect(MenuProblem.fnUsage(hotkey: fn, usage: nil)?.title, "Fn may also open emoji or switch keyboards",
+                 "never set is the system default, which does something")
+        c.expect(MenuProblem.fnUsage(hotkey: fn, usage: 2)?.action, .keyboardSettings, "the row opens Keyboard settings")
+        c.expect(MenuProblem.fnUsage(hotkey: fn, usage: 2)?.detail?.contains("Do Nothing"), true, "and says what to set")
+        c.expect(MenuProblem.fnUsage(hotkey: Hotkey.named("right-command")!, usage: 2), nil,
+                 "on any other key Fn's setting is none of HoldFn's business")
+        c.expect(MenuProblem.fnUsage(hotkey: Hotkey(captured: 63, flag: .maskSecondaryFn), usage: 2) != nil, true,
+                 "a recorded Fn is Fn")
+        let ordered = MenuProblem.ordered([
+            MenuProblem.fnUsage(hotkey: fn, usage: 2)!,
+            MenuProblem(id: "doctor.microphone", title: "Microphone access is off", detail: nil, action: .permission(.microphone)),
+        ])
+        c.expect(ordered.map(\.id), ["doctor.microphone", "fn.usage"], "after anything that stops dictation")
+        c.expect(MenuProblem.fnUsage(hotkey: fn, usage: 2)?.blocksDictation, false, "which it does not")
+        let usage = DoctorReport.fnUsage()
+        c.expect(usage == nil || (0...3).contains(usage!), true, "AppleFnUsageType reads through CFPreferences")
+    }
+
+    /// Pro as the run started, everywhere a take is concerned.
+    private func licenceGate(_ c: Checks) {
+        print("\nRelaunch.runsPro gates the latch, the hint, Add Selection and the menu switches")
+        let was: Bool? = MainActor.assumeIsolated { Relaunch.launchedWithPro }
+        defer { MainActor.assumeIsolated { Relaunch.launchedWithPro = was } }
+        let gates: [Bool] = MainActor.assumeIsolated {
+            [true, false, nil].map { (launched: Bool?) in
+                Relaunch.launchedWithPro = launched
+                return Relaunch.runsPro
+            }
+        }
+        c.expect(gates, [true, false, false], "launched with Pro, without, and not the daemon")
+        c.expect(MenuToggle.fillers(pro: false, proAfterRestart: true, on: true),
+                 MenuToggle(on: false, enabled: false, note: MenuToggle.restartNote),
+                 "a licence that arrived mid-run waits for the restart, and says so")
+    }
+
+    /// "Claude Weidhaus" and "New York Times" correct at last.
+    private func multiWordVocabulary(_ c: Checks) throws {
+        print("\nVocabularyCorrector, several words")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("holdfn-vocab-\(UUID().uuidString).txt")
+        try """
+            Claude Weidhaus
+            New York
+            New York Times: the times
+            Wi-Fi
+            Node.js
+            Weidhaus: Wide House, Vidhaus
+            Canton
+            """.write(to: url, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: url) }
+        guard let vocab = VocabularyCorrector(url: url) else { return c.expect(false, true, "the file loads") }
+        c.expect(vocab.correct("ask claude weidhaus about it"), "ask Claude Weidhaus about it", "a two-word name, cased")
+        c.expect(vocab.correct("I read the new york times today"), "I read the New York Times today",
+                 "the longest term wins")
+        c.expect(vocab.correct("flying to new york city"), "flying to New York city", "a shorter one where it fits")
+        c.expect(vocab.correct("subscribe to the times"), "subscribe to New York Times", "an alias of two words")
+        c.expect(vocab.correct("the wi-fi is down"), "the Wi-Fi is down", "a hyphenated term")
+        c.expect(vocab.correct("written in node.js"), "written in Node.js", "a term with a dot is two words, as the text is")
+        c.expect(vocab.correct("weithaus and wide house"), "Weidhaus and Weidhaus", "the pane's own example holds")
+        c.expect(vocab.correct("kanton"), "kanton", "and the old one was false: a different first letter is left alone")
+        c.expect(vocab.correct("claude said"), "claude said", "half a name is not the name")
+        c.expect(VocabularyAddition.adding("New York Times", to: ""), .added("New York Times", text: "New York Times\n"),
+                 "Add Selection takes a few words")
+        c.expect(VocabularyAddition.adding("Node.js and Deno", to: ""), .added("Node.js and Deno", text: "Node.js and Deno\n"),
+                 "counted as the corrector reads them: four")
+        c.expect(VocabularyAddition.adding("Node.js and Deno too", to: ""), .notATerm, "five is a passage")
+    }
+
+    /// The state line never says Ready over a row that says it cannot be.
+    private func headerLine(_ c: Checks) {
+        print("\nHeaderLine")
+        func line(blocker: String? = nil, message: String? = nil, model: HeaderLine.Model = .ready,
+                  recording: Bool = false) -> String {
+            HeaderLine.line(key: "Fn", recording: recording, transcribing: false, handsFree: false, message: message,
+                            waitingForPermission: false, blocker: blocker, model: model).text
+        }
+        c.expect(line(), "Ready · hold Fn to dictate", "ready")
+        c.expect(line(blocker: "Microphone access is off"), "Not ready · Microphone access is off",
+                 "a permission problem is not Ready")
+        c.expect(HeaderLine.line(key: "Fn", recording: false, transcribing: false, handsFree: false, message: nil,
+                                 waitingForPermission: false, blocker: "Accessibility is off", model: .ready).attention,
+                 true, "and is in the error ink")
+        c.expect(line(blocker: "Accessibility is off", recording: true), "Listening · release Fn to finish", "a take outranks it")
+        c.expect(line(model: .downloading(0.42)), "Downloading the speech model · 42 %", "the first download, measured")
+        c.expect(line(model: .downloading(nil)), "Downloading the speech model · hold Fn to dictate", "and before it can be")
+        c.expect(line(model: .failed), "Not ready · the model did not load", "no model at all")
+        let problems = [
+            MenuProblem(id: "mic.missing", title: "Yeti is not connected", detail: nil, action: .micCheck),
+            MenuProblem(id: "doctor.secure input", title: "Secure input is on in 1Password", detail: nil, action: .secureInput),
+            MenuProblem(id: "doctor.microphone", title: "Microphone access is off", detail: nil, action: .permission(.microphone)),
+        ]
+        c.expect(MenuProblem.ordered(problems).first(where: \.blocksDictation)?.title, "Microphone access is off",
+                 "the blocker named is the first that stops dictation")
+        c.expect(problems[0].blocksDictation, false, "a missing mic does not: the default records")
+
+        let failedSwap = HeaderLine.modelRow(active: "parakeet-tdt-0.6b", loading: nil, failed: "whisper-large-v3-turbo",
+                                             chosen: "parakeet-tdt-0.6b", downloading: false, fraction: nil)
+        c.expect(failedSwap.id, "parakeet-tdt-0.6b", "after a failed swap the row names the model that transcribes")
+        c.expect(failedSwap.note, nil, "without a Did not load beside it")
+        let firstFailed = HeaderLine.modelRow(active: nil, loading: nil, failed: "parakeet-tdt-0.6b",
+                                              chosen: "parakeet-tdt-0.6b", downloading: false, fraction: nil)
+        c.expect([firstFailed.id, firstFailed.note], ["parakeet-tdt-0.6b", ModelNote.failed], "a failed first load says so")
+        let downloading = HeaderLine.modelRow(active: nil, loading: "parakeet-tdt-0.6b", failed: nil,
+                                              chosen: "parakeet-tdt-0.6b", downloading: true, fraction: 0.425)
+        c.expect(downloading.note, "42 %", "a download, by how much has arrived")
+        c.expect(HeaderLine.silence(device: "MacBook Pro Microphone"),
+                 "No audio from MacBook Pro Microphone · check the mic and mute", "silence names the device")
+        c.expect(HeaderLine.silence(device: "Jabra Evolve2 65 Flex USB-C Headset Microphone").hasSuffix("… · check the mic and mute"),
+                 true, "a long name is shortened, never the fix")
+        c.expect([LastTakeRow.copyNotice(copied: true), LastTakeRow.copyNotice(copied: false)],
+                 ["Last transcript copied · ⌘V to paste", "Couldn’t copy the last transcript"],
+                 "copied only when the pasteboard took it")
+    }
+
+    /// Every state line fits the header's two lines.
+    private func headerWrap(_ c: Checks) {
+        print("\nMenuHeaderView state line")
+        let font = NSFont.systemFont(ofSize: 13)
+        let lineHeight = NSLayoutManager().defaultLineHeight(for: font)
+        func lines(_ text: String) -> Int {
+            let box = NSAttributedString(string: text, attributes: [.font: font]).boundingRect(
+                with: NSSize(width: MenuHeaderView.stateWidth, height: .greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading])
+            return Int((box.height / lineHeight).rounded())
+        }
+        c.expect(lines("Ready · hold Fn to dictate"), 1, "the ordinary line is one line")
+        let longest = [
+            "Getting ready · hold Right Command to dictate",
+            "Downloading the speech model · hold Right Command to dictate",
+            HeaderLine.silence(device: "Jabra Evolve2 65 Flex USB-C Headset Microphone"),
+            "Hands-free · tap Right Command to finish",
+            "Not ready · Secure input is on in Microsoft Remote Desktop",
+            "Last transcript copied · ⌘V to paste",
+        ]
+        c.expect(longest.filter { lines($0) > MenuHeaderView.stateLines }, [],
+                 "the longest lines fit two lines, so the fix after the · is never cut")
+    }
+
+    private func menuToggles(_ c: Checks) {
+        print("\nMenuToggle")
+        c.expect(MenuToggle.preview(pro: true, proAfterRestart: false, overlay: true, on: true),
+                 MenuToggle(on: true, enabled: true, note: nil), "Pro: Live Preview as the file says")
+        c.expect(MenuToggle.preview(pro: false, proAfterRestart: false, overlay: true, on: true),
+                 MenuToggle(on: false, enabled: false, note: MenuToggle.proNote), "free: off, locked, with the Pro hint")
+        c.expect(MenuToggle.preview(pro: true, proAfterRestart: false, overlay: false, on: true).enabled, false,
+                 "with the overlay off, the preview has nowhere to show")
+        c.expect(MenuToggle.fillers(pro: true, proAfterRestart: false, on: false),
+                 MenuToggle(on: false, enabled: true, note: nil), "Clean Up Fillers as the file says")
+        c.expect(MenuToggle.fillers(pro: false, proAfterRestart: false, on: true).note, MenuToggle.proNote,
+                 "and locked on free")
+    }
+
+    /// Settings › Dictation says how paste access is set, and how to change it.
+    private func pasteAccess(_ c: Checks) {
+        print("\nPasteAccess")
+        func named(_ behavior: NSPasteboard.AccessBehavior) -> String {
+            switch behavior {
+            case .alwaysAllow: return "Allow"
+            case .alwaysDeny: return "Deny"
+            case .ask: return "Ask"
+            default: return "never asked"
+            }
+        }
+        let allowed = PasteAccess.row(.alwaysAllow, clipboard: false)
+        c.expect([allowed.pastes, allowed.notListed], [true, false], "Always Allow: it pastes")
+        c.expect(allowed.title, "Pastes instead of typing in Chrome, Slack, VS Code and Notion", "and says where")
+        c.expect(allowed.steps, nil, "with nothing to do about it")
+        for behavior in [NSPasteboard.AccessBehavior.ask, .alwaysDeny, .default] {
+            let row = PasteAccess.row(behavior, clipboard: false)
+            c.expect(row.pastes, false, "\(named(behavior)): it types")
+            c.expect(row.title.hasPrefix("Paste instead"), true,
+                     "\(named(behavior)): findable from the pill's \u{201C}to paste instead, see Settings › Dictation\u{201D}")
+            c.expect(row.steps?.contains("Privacy & Security › Paste from Other Apps, turn on HoldFn"), true,
+                     "\(named(behavior)): the way to allow it, by the System Settings path")
+            c.expect(row.steps?.contains("Also copy each transcript to the clipboard"), true,
+                     "\(named(behavior)): and the clipboard alternative")
+        }
+        c.expect(PasteAccess.row(.default, clipboard: false).notListed, true,
+                 "never asked: HoldFn is not in the list yet, and the row says so")
+        c.expect(PasteAccess.row(.ask, clipboard: false).notListed, false, "asked once: it is")
+        c.expect(PasteAccess.row(.ask, clipboard: true).pastes, true, "with the clipboard on it pastes whatever the access")
+        c.expect(PasteAccess.settingsURL.absoluteString.hasSuffix("Privacy_Pasteboard"), true, "the deep link is the pane's")
+        for behavior in [NSPasteboard.AccessBehavior.default, .ask, .alwaysAllow, .alwaysDeny] {
+            for clipboard in [false, true] {
+                let pastes = TextInjector.insertion(bundleID: "com.google.Chrome", electron: false, keepCopy: clipboard,
+                                                    readsSilently: behavior == .alwaysAllow) == .paste
+                c.expect(PasteAccess.row(behavior, clipboard: clipboard).pastes, pastes,
+                         "row and paste path agree: \(named(behavior)), clipboard \(clipboard ? "on" : "off")")
+            }
+        }
+    }
+
+    /// How much of the first model has arrived, from the bytes on disk.
+    private func downloadProgress(_ c: Checks) throws {
+        print("\nTranscriptionModel.downloadedFraction")
+        typealias M = TranscriptionModel
+        c.expect(M.downloadedFraction(bytes: 205_000_000, expectedMB: 483, inFlight: true).map { Int($0 * 100) }, 42,
+                 "bytes against the registry's size")
+        c.expect(M.downloadedFraction(bytes: 205_000_000, expectedMB: 483, inFlight: false).map { Int($0 * 100) }, 42,
+                 "between two files, still a download")
+        c.expect(M.downloadedFraction(bytes: 483_307_520, expectedMB: 483, inFlight: false), nil,
+                 "a model on disk is not downloading")
+        c.expect(M.downloadedFraction(bytes: 600_000_000, expectedMB: 483, inFlight: true), 0.99,
+                 "never 100 % while a file is in transit")
+        c.expect(M.downloadedFraction(bytes: 0, expectedMB: 483, inFlight: true), nil, "nothing yet, nothing to say")
+        c.expect(M.downloadedFraction(bytes: 10, expectedMB: 0, inFlight: true), nil, "and nothing for an unknown size")
+        c.expect(ModelStatus.percent(0.999), "99 %", "said as a percentage, below 100")
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("holdfn-weights-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let nested = dir.appendingPathComponent("Encoder.mlmodelc/weights")
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        try Data(count: 3000).write(to: dir.appendingPathComponent("config.json"))
+        let landed = M.arriving(in: [dir])
+        c.expect([landed.bytes, landed.inFlight ? 1 : 0], [3000, 0], "files that landed count, none in transit")
+        try Data(count: 7000).write(to: nested.appendingPathComponent("weight.bin.partial"))
+        let arriving = M.arriving(in: [dir, dir.appendingPathComponent("absent")])
+        c.expect([arriving.bytes, arriving.inFlight ? 1 : 0], [10_000, 1], "a .partial counts, and is in transit")
+        c.expect(ModelRegistry.find("omlx:whatever")?.downloadedFraction, nil, "a served model downloads nothing")
+    }
+
+    /// An update's relaunch waits for the take, not for ever.
+    private func relaunchWait(_ c: Checks) {
+        print("\nUpdater.relaunchMayGo")
+        c.expect(Updater.relaunchMayGo(busy: false, waited: 0), true, "no take: relaunch now")
+        c.expect(Updater.relaunchMayGo(busy: true, waited: 5), false, "a take in flight: wait")
+        c.expect(Updater.relaunchMayGo(busy: true, waited: Updater.longestWait), true, "for 30 seconds at most")
+        c.expect(Updater.instancesRespond(
+                    to: NSSelectorFromString("updater:shouldPostponeRelaunchForUpdate:untilInvokingBlock:")), true,
+                 "Sparkle asks Updater before it relaunches")
     }
 }

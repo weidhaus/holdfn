@@ -171,7 +171,7 @@ struct Run: ParsableCommand {
         // than being checked at each of the places that could reach it.
         let monitor = HotkeyMonitor(
             hotkey: settings.key,
-            latch: LicenceStore.allowsPro ? Config.latch(for: settings.key) : nil,
+            latch: settings.take.pro ? Config.latch(for: settings.key) : nil,
             debug: debugHotkey)
         let capture = AudioCapture()
         capture.debug = debugHotkey
@@ -301,6 +301,13 @@ struct Run: ParsableCommand {
                 session?.enterHandsFree()
             }
         }
+        // An update's relaunch waits for the take in flight.
+        Updater.shared.isBusy = { [weak session] in session?.isBusy ?? false }
+        // Fn+Delete, Option+L for @: a chord, not a take.
+        monitor.onChord = { [weak session] in
+            MainActor.assumeIsolated { session?.abandon() }
+        }
+        Self.watchAbsence(monitor, session)
 
         // Stay up rather than exiting. As a LaunchAgent the only evidence of an
         // exit is a log file nobody reads — the icon simply never appears and
@@ -310,8 +317,17 @@ struct Run: ParsableCommand {
         // Guarded, because the welcome window, the menu's recheck and this
         // startup path can each ask, and a second success would register a
         // second tap for the same key.
+        //
+        // A permission taken away leaves the tap registered and deaf, and
+        // giving it back does not wake it: it has to be made again.
         var hotkeyLive = false
+        var tapDeaf = false
         let bringUpHotkey = { [self] () -> Bool in
+            if tapDeaf, Self.tapPermitted {
+                monitor.stop()
+                hotkeyLive = false
+                tapDeaf = false
+            }
             if !hotkeyLive { hotkeyLive = startHotkey(monitor, session) }
             return hotkeyLive
         }
@@ -356,6 +372,12 @@ struct Run: ParsableCommand {
         let modelRetry = ModelRetry()
         startHealthChecks(health, hotkey: settings.key) { [weak menuBar] in
             modelRetry.tick(transcribers, menuBar: menuBar)
+            menuBar?.refreshFnUsage()
+            if hotkeyLive, !Self.tapPermitted { tapDeaf = true }
+            if tapDeaf, Self.tapPermitted, bringUpHotkey() {
+                logStamped("permission back — the hotkey tap is made again")
+                menuBar?.clearBlocked()
+            }
         }
 
         // Every way out, not just ^C.
@@ -528,7 +550,9 @@ struct Run: ParsableCommand {
     ) {
         monitor?.hotkey = updated.hotkey
         // After the hotkey, because the latch depends on which key it is.
-        monitor?.latch = LicenceStore.allowsPro
+        // Pro as this run started: a licence that changes mid-run applies
+        // from the restart, all of it at once.
+        monitor?.latch = Relaunch.runsPro
             ? Config.latch(for: updated.hotkey) : nil
         guard let capture else { return }
         let deviceChanged = capture.preferredDeviceUID != updated.deviceUID
@@ -545,6 +569,39 @@ struct Run: ParsableCommand {
         }
         if updated.alwaysOn {
             try? capture.warmUp()
+        }
+    }
+
+    /// Accessibility and Input Monitoring, the two the tap needs.
+    private static var tapPermitted: Bool {
+        AXIsProcessTrusted() && IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted
+    }
+
+    /// Sleep, a locked screen and a switch to another user end the take in
+    /// flight (`Absence`); coming back puts the key state right.
+    @MainActor
+    private static func watchAbsence(_ monitor: HotkeyMonitor, _ session: TakeSession) {
+        let absent: @MainActor (Absence) -> Void = { [weak monitor, weak session] absence in
+            guard let monitor, let session else { return }
+            let released = absence == .back && monitor.resync() != nil
+            guard absence.interrupts(busy: session.isBusy || monitor.isLocked, released: released) else { return }
+            if session.isBusy { logStamped("\(absence): the take in flight is interrupted") }
+            session.interrupt()
+            monitor.reset()
+        }
+        let workspace = NSWorkspace.shared.notificationCenter
+        let distributed = DistributedNotificationCenter.default()
+        for name in Absence.workspaceNames {
+            workspace.addObserver(forName: name, object: nil, queue: .main) { note in
+                let name = note.name
+                MainActor.assumeIsolated { Absence(name).map(absent) }
+            }
+        }
+        for name in Absence.distributedNames {
+            distributed.addObserver(forName: name, object: nil, queue: .main) { note in
+                let name = note.name
+                MainActor.assumeIsolated { Absence(name).map(absent) }
+            }
         }
     }
 

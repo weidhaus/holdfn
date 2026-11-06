@@ -15,19 +15,38 @@ final class MenuHeaderModel {
     var key = ""
     var microphone = ""
     var model = ""
-    /// "Loading…", "Did not load": beside the model's name, while it is so.
+    /// "Loading…", "42 %", "Did not load": beside the model's name, while it is so.
     var modelNote: String?
+    /// A row was clicked: the menu opens the place that changes it.
+    @ObservationIgnored var onRow: ((MenuHeaderRow) -> Void)?
+}
+
+/// The header's rows, each a way to the place that changes it.
+enum MenuHeaderRow {
+    /// Settings › Dictation, where the key is recorded.
+    case key
+    /// Mic Check, with the microphones beside it.
+    case microphone
+    /// Settings › Model.
+    case model
 }
 
 struct MenuHeaderView: View {
     let header: MenuHeaderModel
 
-    static let width: CGFloat = 344
+    nonisolated static let width: CGFloat = 344
+    nonisolated static let inset: CGFloat = 14
+    nonisolated static let icon: CGFloat = 40
+    nonisolated static let gap: CGFloat = 12
+    /// What the state line has to fit in, in up to `stateLines` lines: its
+    /// second half is the fix, and a cut one lost it.
+    nonisolated static let stateWidth = width - 2 * inset - icon - gap
+    nonisolated static let stateLines = 2
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
-                Image(nsImage: BrandMark.iconImage(points: 40))
+            HStack(alignment: .top, spacing: Self.gap) {
+                Image(nsImage: BrandMark.iconImage(points: Self.icon))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("HoldFn")
@@ -36,45 +55,171 @@ struct MenuHeaderView: View {
                     Text(header.state)
                         .font(.system(size: 13))
                         .foregroundStyle(header.attention ? AnyShapeStyle(Studio.errorInk) : AnyShapeStyle(.secondary))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.9)
+                        .lineLimit(Self.stateLines)
                         .truncationMode(.tail)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
             }
             .padding(.bottom, 8)
-            row("Shortcut", header.key)
-            row("Microphone", header.microphone)
-            row("Model", header.model, note: header.modelNote)
+            .accessibilityElement(children: .combine)
+            row(.key, "Shortcut", header.key, hint: "Opens Settings, Dictation")
+            row(.microphone, "Microphone", header.microphone, hint: "Opens Mic Check and the microphone choice")
+            row(.model, "Model", header.model, note: header.modelNote, hint: "Opens Settings, Model")
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, Self.inset)
         .padding(.top, 8)
         .padding(.bottom, 4)
         .frame(width: Self.width, alignment: .leading)
-        .accessibilityElement(children: .combine)
     }
 
-    private func row(_ label: String, _ value: String, note: String? = nil) -> some View {
+    private func row(
+        _ which: MenuHeaderRow, _ label: String, _ value: String, note: String? = nil, hint: String
+    ) -> some View {
         VStack(spacing: 0) {
             Divider()
-            HStack(spacing: 8) {
-                Text(label)
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 8)
-                Text(value)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                if let note {
-                    Text(note)
-                        .foregroundStyle(note == ModelNote.failed ? AnyShapeStyle(Studio.errorInk) : AnyShapeStyle(.secondary))
+            Button { header.onRow?(which) } label: {
+                HStack(spacing: 8) {
+                    Text(label)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    Text(value)
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
-                        .fixedSize()
+                        .truncationMode(.middle)
+                    if let note {
+                        Text(note)
+                            .foregroundStyle(note == ModelNote.failed ? AnyShapeStyle(Studio.errorInk) : AnyShapeStyle(.secondary))
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                    // It opens something: said by the shape, as a menu's
+                    // submenu arrow says it.
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
                 }
+                .font(.system(size: 13))
+                .padding(.vertical, 6)
+                .padding(.horizontal, 6)
+                .contentShape(Rectangle())
             }
-            .font(.system(size: 13))
-            .padding(.vertical, 6)
+            .buttonStyle(HeaderRowStyle())
+            // The highlight overhangs; the text lines up with the title.
+            .padding(.horizontal, -6)
+            .accessibilityLabel([label, value, note].compactMap { $0 }.joined(separator: ", "))
+            .accessibilityHint(hint)
         }
+    }
+}
+
+/// A header row as a menu item is: highlighted under the pointer.
+private struct HeaderRowStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HeaderRowBody(configuration: configuration)
+    }
+}
+
+private struct HeaderRowBody: View {
+    let configuration: ButtonStyle.Configuration
+    @State private var hovering = false
+
+    var body: some View {
+        configuration.label
+            .background(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(Color.primary.opacity(configuration.isPressed ? 0.12 : hovering ? 0.07 : 0)))
+            .onHover { hovering = $0 }
+    }
+}
+
+/// What the header's state line says, and whether it is something wrong.
+/// A take first, then a passing message, then what stops dictation, then
+/// the model. Never "Ready" over a row that says dictation cannot work.
+enum HeaderLine {
+    /// The model, as far as the state line is concerned: only its absence.
+    enum Model: Equatable {
+        case ready
+        /// No model yet, its first load under way.
+        case loading
+        /// No model yet, its weights arriving; how much of them, when known.
+        case downloading(Double?)
+        /// No model at all: the first load failed.
+        case failed
+    }
+
+    /// Pure. `blocker` is the title of a problem that stops dictation.
+    static func line(
+        key: String, recording: Bool, transcribing: Bool, handsFree: Bool, message: String?,
+        waitingForPermission: Bool, blocker: String?, model: Model
+    ) -> (text: String, attention: Bool) {
+        if transcribing { return ("Transcribing…", false) }
+        if recording {
+            return (handsFree ? "Hands-free · tap \(key) to finish" : "Listening · release \(key) to finish", false)
+        }
+        if let message { return (message, false) }
+        if waitingForPermission { return ("Waiting for permission…", false) }
+        if let blocker { return ("Not ready · \(blocker)", true) }
+        switch model {
+        case .failed: return ("Not ready · the model did not load", true)
+        case .downloading(let fraction?): return ("Downloading the speech model · \(ModelStatus.percent(fraction))", false)
+        case .downloading(nil): return ("Downloading the speech model · hold \(key) to dictate", false)
+        case .loading: return ("Getting ready · hold \(key) to dictate", false)
+        case .ready: return ("Ready · hold \(key) to dictate", false)
+        }
+    }
+
+    /// The Model row: which model it names, and the note beside it. The
+    /// one loading while it loads; then the one that transcribes — after a
+    /// failed swap that is the old one, and the failure is the row under
+    /// the header, not this one. Pure.
+    static func modelRow(
+        active: String?, loading: String?, failed: String?, chosen: String, downloading: Bool, fraction: Double?
+    ) -> (id: String, note: String?) {
+        if let loading {
+            return (loading, downloading ? fraction.map(ModelStatus.percent) ?? "Downloading…" : "Loading…")
+        }
+        if let active { return (active, nil) }
+        if let failed { return (failed, ModelNote.failed) }
+        return (chosen, nil)
+    }
+
+    /// A device name short enough that the line still ends in its fix.
+    static let longestDevice = 28
+
+    /// A take that heard nothing, by the device it ran on.
+    static func silence(device: String) -> String {
+        let name = device.count > longestDevice ? device.prefix(longestDevice - 1) + "…" : device
+        return "No audio from \(name) · check the mic and mute"
+    }
+}
+
+/// A switch in the menu: on or off, and why it cannot move when it cannot.
+struct MenuToggle: Equatable {
+    let on: Bool
+    let enabled: Bool
+    let note: String?
+
+    static let proNote = "A Pro feature"
+    static let restartNote = "Pro turns on when HoldFn restarts"
+
+    /// Off and locked, saying why, when this run is not Pro: what a take
+    /// does, not what the licence now says.
+    private static func locked(_ proAfterRestart: Bool) -> MenuToggle {
+        MenuToggle(on: false, enabled: false, note: proAfterRestart ? restartNote : proNote)
+    }
+
+    /// Pure.
+    static func preview(pro: Bool, proAfterRestart: Bool, overlay: Bool, on: Bool) -> MenuToggle {
+        guard pro else { return locked(proAfterRestart) }
+        guard overlay else { return MenuToggle(on: on, enabled: false, note: "Shown in the recording overlay, which is off") }
+        return MenuToggle(on: on, enabled: true, note: nil)
+    }
+
+    /// Pure.
+    static func fillers(pro: Bool, proAfterRestart: Bool, on: Bool) -> MenuToggle {
+        pro ? MenuToggle(on: on, enabled: true, note: nil) : locked(proAfterRestart)
     }
 }
 
@@ -108,5 +253,11 @@ enum LastTakeRow {
 
     static func subtitle(_ outcome: TakeOutcome?) -> String {
         "\(Self.outcome(outcome)) · Click to copy"
+    }
+
+    /// Copy Last Transcript's word in the pill: "copied" only when the
+    /// pasteboard took it.
+    static func copyNotice(copied: Bool) -> String {
+        copied ? "Last transcript copied · ⌘V to paste" : "Couldn’t copy the last transcript"
     }
 }
