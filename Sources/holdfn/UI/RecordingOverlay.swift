@@ -103,6 +103,10 @@ final class RecordingOverlay {
         model.warning = text
     }
 
+    /// A short notice in the pill outside a take, e.g. after Copy Last
+    /// Transcript from the menu.
+    func showNotice(_ text: String) {}
+
     /// Push a new audio level (0…~1). Safe to call from any thread.
     nonisolated func pushLevel(_ level: Float) {
         Task { @MainActor in
