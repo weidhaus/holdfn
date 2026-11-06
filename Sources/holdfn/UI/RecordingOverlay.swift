@@ -19,10 +19,13 @@ final class RecordingOverlay {
         case waitingForModel
         /// Nothing was typed, and why. Shown briefly, then the pill goes.
         case failed(String)
-        /// Where the transcript went instead of the cursor ("Copied · ⌘V").
+        /// Why the transcript was not typed, and where it went instead
+        /// ("Focus moved · copied, ⌘V").
         case ready(String)
         /// A word outside a take: what Copy Last Transcript did.
         case notice(String)
+        /// Something worth knowing once, after a take that worked.
+        case tip(String)
     }
 
     /// The panel: wider and taller than the pill ever gets, so the pill can
@@ -47,6 +50,12 @@ final class RecordingOverlay {
     /// `show()`: a quick re-press used to lose the pill for a whole take to an
     /// `orderOut` scheduled by the previous one.
     private var leaving: DispatchWorkItem?
+    /// Last words that arrived while the pill held a take, oldest first,
+    /// each made when it is shown (`showWhenFree`).
+    private var waiting: [@MainActor () -> State?] = []
+
+    /// What the pill shows, or last showed.
+    var state: State { model.state }
 
     func show(_ state: State) {
         appearing?.cancel()
@@ -87,9 +96,15 @@ final class RecordingOverlay {
     func hide() {
         appearing?.cancel()
         leaving?.cancel()
-        guard let window, window.isVisible else { return }
+        guard let window, window.isVisible else {
+            showWaiting()
+            return
+        }
         withAnimation(Self.exit) { model.shown = false }
-        let orderOut = DispatchWorkItem { [weak window] in window?.orderOut(nil) }
+        let orderOut = DispatchWorkItem { [weak self, weak window] in
+            window?.orderOut(nil)
+            self?.showWaiting()
+        }
         leaving = orderOut
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.14, execute: orderOut)
     }
@@ -116,14 +131,45 @@ final class RecordingOverlay {
     }
 
     /// A short notice in the pill outside a take, e.g. after Copy Last
-    /// Transcript from the menu. Never over a take that is still going — a
-    /// hands-free one leaves the menu free to click — and not at all when
-    /// the pill is switched off.
+    /// Transcript from the menu. Shown with the pill switched off too: it is
+    /// rare, and the only sign that what was asked for happened.
     func showNotice(_ text: String) {
-        if let window, window.isVisible, model.shown, model.state.isTake { return }
-        let state = State.notice(text)
-        if Config.bool("overlay") ?? true, let seconds = state.lingers { flash(state, for: seconds) }
+        showWhenFree { .notice(text) }
+    }
+
+    /// A last word — a notice, or an earlier take's outcome — now, or, while
+    /// the pill holds a take that is still going, as soon as that take is
+    /// done: never over it, and never lost. `make` runs when it is shown, so
+    /// it can say what is true then; nil shows nothing. With the pill
+    /// switched off it is shown all the same, briefly.
+    func showWhenFree(_ make: @escaping @MainActor () -> State?) {
+        if let window, window.isVisible, model.shown, model.state.isTake {
+            waiting.append(make)
+            return
+        }
+        if let state = make() { say(state) }
+    }
+
+    private func say(_ state: State) {
+        if let seconds = state.lingers { flash(state, for: seconds) }
         if let spoken = state.spoken { Self.announce(spoken) }
+    }
+
+    /// The pill is free: the oldest waiting word that still has something to
+    /// say. The rest follow as each one goes.
+    private func showWaiting() {
+        while !waiting.isEmpty {
+            if let state = waiting.removeFirst()() {
+                say(state)
+                return
+            }
+        }
+    }
+
+    /// While waiting for the model: how much of it is on disk, 0...1, or nil
+    /// when that is not known.
+    func showProgress(_ fraction: Double?) {
+        if model.downloaded != fraction { model.downloaded = fraction }
     }
 
     /// Push a new audio level (0…~1). Safe to call from any thread.
@@ -306,7 +352,7 @@ extension RecordingOverlay.State {
     /// What the pill says: a main line — the live words once there are any —
     /// and a helper under it. `hint`, while listening, takes the place of
     /// how to finish.
-    func lines(preview: String, hint: String? = nil) -> (main: String?, helper: String?) {
+    func lines(preview: String, hint: String? = nil, downloaded: Double? = nil) -> (main: String?, helper: String?) {
         let words = preview.isEmpty ? nil : preview
         switch self {
         case .hidden:
@@ -321,9 +367,13 @@ extension RecordingOverlay.State {
         case .transcribing:
             return words.map { ($0, "Transcribing") } ?? ("Transcribing", nil)
         case .waitingForModel:
-            let waiting = "Waiting for the speech model…"
+            // A percentage only while it is measured: the spec's "no
+            // percentage without measurable progress".
+            let waiting = downloaded.map {
+                "Downloading the speech model · \(Int((min(1, max(0, $0)) * 100).rounded(.down)))%"
+            } ?? "Waiting for the speech model…"
             return words.map { ($0, waiting) } ?? (waiting, nil)
-        case .failed(let text), .ready(let text), .notice(let text):
+        case .failed(let text), .ready(let text), .notice(let text), .tip(let text):
             return (text, nil)
         }
     }
@@ -346,14 +396,16 @@ extension RecordingOverlay.State {
     }
 
     /// How long a last word stays before the pill goes on its own; nil for
-    /// a state that lasts until the take moves on. "Transcript ready · ⌘V"
-    /// is the only sign the text was not typed, so it stays long enough to
-    /// be read after looking back from the keyboard.
+    /// a state that lasts until the take moves on. "Focus moved · copied,
+    /// ⌘V" is the only sign the text was not typed, so it stays long enough
+    /// to be read after looking back from the keyboard.
     var lingers: Double? {
         switch self {
         case .ready: return 4
         case .failed: return 3
         case .notice: return 2.5
+        // Two lines, read once ever: long enough to read them.
+        case .tip: return 5
         default: return nil
         }
     }
@@ -375,7 +427,7 @@ extension RecordingOverlay.State {
         case .waitingForModel: return .waitingForModel
         case .ready: return .copied
         case .failed: return .failed
-        case .hidden, .notice: return nil
+        case .hidden, .notice, .tip: return nil
         }
     }
 }
@@ -398,6 +450,8 @@ final class OverlayModel: ObservableObject {
     @Published private(set) var previewTextWidth: CGFloat = 0
     @Published var warning: String?
     @Published var hint: String?
+    /// Waiting for the model: how much of it is downloaded, if known.
+    @Published var downloaded: Double?
     /// The system's Increase Contrast, read at each show: the environment's
     /// value follows the appearance, and this panel pins its own.
     @Published var increaseContrast = false
@@ -434,6 +488,7 @@ final class OverlayModel: ObservableObject {
         previewTextWidth = 0
         warning = nil
         hint = nil
+        downloaded = nil
     }
 
     static func measure(_ text: String) -> CGFloat {
@@ -478,7 +533,7 @@ struct OverlayPill: View {
     }
 
     private var capsule: some View {
-        let (main, helper) = model.state.lines(preview: model.preview, hint: model.hint)
+        let (main, helper) = model.state.lines(preview: model.preview, hint: model.hint, downloaded: model.downloaded)
         return HStack(spacing: 12) {
             glyph.frame(width: 44, height: 22)
             Rectangle()
@@ -574,6 +629,10 @@ struct OverlayPill: View {
             Image(systemName: "exclamationmark.circle")
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(Studio.errorInk)
+        case .tip:
+            Image(systemName: "info.circle")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(Self.ink)
         case .ready, .notice:
             Image(systemName: "doc.on.clipboard")
                 .font(.system(size: 15, weight: .medium))
