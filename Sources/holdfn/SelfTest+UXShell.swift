@@ -886,6 +886,7 @@ extension SelfTest {
         voiceOverKeys(c)
         spokenWords(c)
         glyphBadge(c)
+        tapRemake(c)
     }
 
     /// Recording takes a key from the event that put it down, once it is let
@@ -1003,5 +1004,32 @@ extension SelfTest {
         c.expect(BrandMark.State.attention.badge, "exclamationmark.triangle.fill", "a warning sign, as the lock and the arrow")
         c.expect(BrandMark.State.allCases.map { BrandMark.glyphImage($0).size.width.truncatingRemainder(dividingBy: 2) },
                  BrandMark.State.allCases.map { _ in 0 }, "every glyph an even width: centred, it stays on whole pixels")
+    }
+
+    /// Input Monitoring off and on between two checks left the tap deaf, and
+    /// no check saw it go: a live tap is made again at each idle check.
+    private func tapRemake(_ c: Checks) {
+        print("\nTapLife.checked(idle:)")
+        var tap = TapLife()
+        var starts = 0, stops = 0
+        func bringUp(permitted: Bool = true) -> Bool {
+            tap.bringUp(permitted: permitted, stop: { stops += 1 }) {
+                starts += 1
+                return true
+            }
+        }
+        c.expect(tap.checked(permitted: true, idle: true), true, "never made, permitted and idle: made at the check")
+        _ = bringUp()
+        c.expect(tap.checked(permitted: true, idle: false), false, "a take in flight: left alone")
+        c.expect([starts, stops], [1, 0], "so the take keeps its key")
+        c.expect(tap.checked(permitted: true, idle: true), true,
+                 "idle, all permitted: made again, as a toggle between checks leaves no trace")
+        c.expect(bringUp(), true, "and it listens")
+        c.expect([starts, stops], [2, 1], "taken down and made once")
+        c.expect(tap.checked(permitted: false, idle: true), false, "a permission gone: nothing to make")
+        c.expect(tap.deaf, true, "deaf")
+        c.expect(tap.checked(permitted: true, idle: false), false, "back mid-take: still waits for the take")
+        c.expect(tap.checked(permitted: true, idle: true), true, "back and idle: made again")
+        c.expect(tap.checked(permitted: false), false, "the old one-argument check never remakes")
     }
 }

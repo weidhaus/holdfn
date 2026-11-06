@@ -364,9 +364,12 @@ struct Run: ParsableCommand {
         startHealthChecks(health, hotkey: settings.key) { [weak menuBar] in
             modelRetry.tick(transcribers, menuBar: menuBar)
             menuBar?.refreshFnUsage()
-            tap.checked(permitted: Self.tapPermitted)
-            guard tap.deaf, Self.tapPermitted else { return }
+            // A live tap is made again at every check with no take in flight
+            // (`TapLife.checked`); that one says nothing.
+            let healthy = tap.live && !tap.deaf
+            guard tap.checked(permitted: Self.tapPermitted, idle: !session.isBusy && !monitor.isLocked) else { return }
             if bringUpHotkey() {
+                guard !healthy else { return }
                 logStamped("permission back — the hotkey tap is made again")
                 menuBar?.clearBlocked()
             } else {
@@ -1080,9 +1083,21 @@ struct TapLife {
     private(set) var live = false
     private(set) var deaf = false
 
-    /// A check found the permissions: a tap made without them hears nothing.
-    mutating func checked(permitted: Bool) {
-        if live, !permitted { deaf = true }
+    /// A check found the permissions, `idle` when no take is in flight:
+    /// whether to make the tap now.
+    ///
+    /// A tap made without the permissions hears nothing. Neither does one
+    /// whose Input Monitoring was switched off and back on between two
+    /// checks — and then no check saw it go, and nothing else can tell. So a
+    /// live tap is made again at every idle check: cheaper than polling the
+    /// permission every couple of seconds, which still misses a toggle
+    /// faster than that, and it mends any other way of going deaf too. A
+    /// tap not made at all is made once permitted. Never mid-take: making
+    /// it again forgets the key state the take's end depends on.
+    @discardableResult
+    mutating func checked(permitted: Bool, idle: Bool = false) -> Bool {
+        if live, !permitted || idle { deaf = true }
+        return permitted && idle && (deaf || !live)
     }
 
     /// Make the tap if it is not listening: true once it is. A deaf one is
