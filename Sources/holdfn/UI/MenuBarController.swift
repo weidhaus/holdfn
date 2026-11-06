@@ -648,7 +648,7 @@ final class MenuBarController: NSObject {
 
     /// The last take's row and the copy command follow what is stored.
     private func refreshLastTake() {
-        let stored = TranscriptRecall.load()  // `hasStored` once the take side has it
+        let stored = TranscriptRecall.load()
         copyLastItem.isEnabled = stored != nil
         lastTakeItem.isHidden = stored == nil
         guard let stored else { return }

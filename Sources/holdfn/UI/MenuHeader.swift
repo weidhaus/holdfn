@@ -102,6 +102,7 @@ enum LastTakeRow {
         case .copiedFocusMoved: return "Copied because focus moved"
         case .copiedBlocked(let app): return "Copied, \(app) was blocking typing"
         case .copiedFailed: return "Copied, typing failed"
+        case .copiedNotEditable: return "Copied, no text field was focused"
         }
     }
 
