@@ -105,6 +105,9 @@ final class TakeSession {
     /// still waiting from before compares against this title, not the one
     /// its key went down to (`baseline`).
     private var landedIn: (target: FocusTarget, through: Int)?
+    /// The current take is locked open — by the latch, by Sticky Keys, or
+    /// from the menu, where the hotkey monitor may know nothing of it.
+    private var handsFree = false
     /// The last take typed, for the space in front of the next where
     /// Accessibility cannot read the caret (`typedBefore`).
     private var lastTyped: Typed?
@@ -185,6 +188,7 @@ final class TakeSession {
             live = Live.resolve(launch: launchLive, fileAtLaunch: fileAtLaunch, fileNow: .fromFile(pro: options.pro))
             try capture.start()
             generation.advance()
+            handsFree = false
             focus = FocusTarget.current()
             key = Self.keyName(monitor.hotkey)
             posted = false
@@ -204,8 +208,17 @@ final class TakeSession {
     /// stop phrase. With Live preview off the preview starts now, because it
     /// is what hears that phrase — turning the words off must not quietly
     /// turn spoken stopping off with them.
+    ///
+    /// It can come straight after `begin`, before the pill's delay — Start
+    /// Dictation in the menu, Sticky Keys — and then the menu bar has not
+    /// said it is listening yet.
     func enterHandsFree() {
         guard capture.isRecording else { return }
+        handsFree = true
+        if !posted {
+            menuBar.setRecording(true)
+            menuBar.setHandsFree()
+        }
         posted = true
         present(.handsFree(key: key, stopPhrase: live.stopPhrase))
         if live.stopPhrase != nil { startPreview() }
@@ -243,9 +256,9 @@ final class TakeSession {
             // Deferred to a later main-actor turn on purpose: finishing a
             // take stops the preview, and this is the preview calling us.
             Task { @MainActor in
-                guard let monitor = self.monitor, monitor.isLocked else { return }
+                guard self.generation.isCurrent(take), self.capture.isRecording, self.handsFree else { return }
                 FileHandle.standardError.write(Data("stop phrase heard — finishing take\n".utf8))
-                monitor.endLock()
+                self.monitor?.endLock()
                 self.finish()
             }
         }
@@ -307,7 +320,7 @@ final class TakeSession {
             try? await Task.sleep(for: .seconds(Self.teachAfter), clock: .suspending)
             guard let self, generation.isCurrent(take), capture.isRecording, live.overlay, let overlay,
                 let hint = Self.handsFreeHint(
-                    latch: monitor?.latch, locked: monitor?.isLocked ?? true, taught: taughtHandsFree)
+                    latch: monitor?.latch, locked: handsFree || monitor?.isLocked ?? true, taught: taughtHandsFree)
             else { return }
             taughtHandsFree = true
             overlay.showHint(hint)

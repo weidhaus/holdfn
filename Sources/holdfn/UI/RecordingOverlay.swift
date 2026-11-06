@@ -67,7 +67,9 @@ final class RecordingOverlay {
         leaving?.cancel()
         ensureWindow()
         guard let window else { return }
-        if case .recording = state { model.reset() }
+        // A new take starts clean, whether it opens listening or locked
+        // hands-free from the menu; listening to hands-free is the same take.
+        if state.isListening, !(window.isVisible && model.shown && model.state.isListening) { model.reset() }
         model.increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         place(window)
         guard !window.isVisible else {
