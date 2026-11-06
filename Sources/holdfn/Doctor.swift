@@ -273,6 +273,30 @@ enum DoctorReport {
         }
     }
 
+    /// What the minute check makes of secure input.
+    enum SecureInputVerdict: Equatable {
+        /// The screen is locked or the session is not on the console:
+        /// loginwindow holds secure input then by design, so say nothing and
+        /// change nothing until the person is back.
+        case skip
+        case clear
+        case held(by: String)
+    }
+
+    /// `session` is `CGSessionCopyCurrentDictionary()`. Pure, so the lock
+    /// screen can be checked without locking one.
+    static func secureInputVerdict(holder: String?, session: [String: Any]?) -> SecureInputVerdict {
+        if session?["CGSSessionScreenIsLocked"] as? Bool == true
+            || session?[kCGSessionOnConsoleKey as String] as? Bool == false
+        {
+            return .skip
+        }
+        // loginwindow on an unlocked screen is the lock or login screen on
+        // its way in or out, never something the person can click away from.
+        guard let holder, holder.lowercased() != "loginwindow" else { return .clear }
+        return .held(by: holder)
+    }
+
     /// Secure input, which belongs to another app rather than to a setting.
     static func secureInputWording(holder: String) -> AppWording {
         AppWording(

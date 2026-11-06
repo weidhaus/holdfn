@@ -149,10 +149,10 @@ struct Run: ParsableCommand {
         health.notificationsUndecided = { Notifications.isUndecided }
         // The unanswered prompt holds alerts for two minutes at most; then
         // what is held goes out, to the push and the menu if not the banner.
-        DispatchQueue.main.asyncAfter(deadline: .now() + Health.undecidedCap + 1) { health.releaseHeld() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Health.undecidedCap + 1) { health.releaseDeferred() }
         // Needed before anything can post: without a delegate in place a banner
         // is accepted and silently never shown.
-        Notifications.prepare(onDecided: { health.releaseHeld() })
+        Notifications.prepare(onDecided: { health.releaseDeferred() })
         // Checks the feed on its own schedule; Sparkle asks permission before
         // the first one, so nothing reaches the network unannounced.
         Updater.shared.start()
@@ -322,7 +322,7 @@ struct Run: ParsableCommand {
                 menuBar: menuBar, startHotkey: bringUpHotkey,
                 onClose: {
                     checkPermissions()
-                    health.releaseHeld()
+                    health.releaseDeferred()
                 })
         } else {
             checkPermissions()
@@ -594,12 +594,13 @@ struct Run: ParsableCommand {
         }
         // Secure input counts once it has lasted from one check to the next:
         // a password being typed at the minute is not a problem, a field left
-        // focused or an app that never lets go is.
+        // focused or an app that never lets go is. Not at all while the
+        // screen is locked, when loginwindow holds it by design.
         nonisolated(unsafe) var secureHolder: String?
         let check: @MainActor @Sendable () -> Void = {
             // Permission answered in System Settings rather than in the
             // prompt: the held alerts can go now.
-            Notifications.refresh(onDecided: { health.releaseHeld() })
+            Notifications.refresh(onDecided: { health.releaseDeferred() })
             for result in [
                 DoctorReport.checkMicrophone(hotkey: hotkey), DoctorReport.checkAccessibility(),
                 DoctorReport.checkInputMonitoring(),
@@ -611,14 +612,23 @@ struct Run: ParsableCommand {
                     health.clear("doctor.\(result.name)", resolved: wording.resolved)
                 }
             }
-            let holder = SecureInput.holderName()
-            if let holder, holder == secureHolder {
-                let wording = DoctorReport.secureInputWording(holder: holder)
-                health.report("doctor.secure input", wording.title, detail: wording.detail)
-            } else if holder == nil {
+            switch DoctorReport.secureInputVerdict(
+                holder: SecureInput.holderName(), session: CGSessionCopyCurrentDictionary() as? [String: Any])
+            {
+            case .skip:
+                secureHolder = nil
+            case .clear:
+                secureHolder = nil
                 health.clear("doctor.secure input", resolved: "secure input is off again")
+            case .held(let holder):
+                if holder == secureHolder {
+                    let wording = DoctorReport.secureInputWording(holder: holder)
+                    health.report("doctor.secure input", wording.title, detail: wording.detail)
+                }
+                secureHolder = holder
             }
-            secureHolder = holder
+            // A quiet return that has lasted a minute is news after all.
+            health.releaseDeferred()
             Heartbeat.write(.init(at: Date(), clean: false))
             alsoEveryMinute()
         }
@@ -689,7 +699,7 @@ struct ConfigCommand: ParsableCommand {
         row("mic_always_on", "\(Config.bool("mic_always_on") ?? false)", Config.bool("mic_always_on") != nil)
         row("overlay", "\(Config.bool("overlay") ?? true)", Config.bool("overlay") != nil)
         row("preview", "\(Config.bool("preview") ?? true)", Config.bool("preview") != nil)
-        row("stop_phrase", Config.string("stop_phrase") ?? "over and out", Config.string("stop_phrase") != nil)
+        row("stop_phrase", Config.stopPhrase() ?? "off", Config.load()?["stop_phrase"] != nil)
         row("keep_fillers", "\(Config.bool("keep_fillers") ?? false)", Config.bool("keep_fillers") != nil)
         row("log_transcripts", "\(Config.bool("log_transcripts") ?? false)", Config.bool("log_transcripts") != nil)
         row("clipboard", "\(Config.bool("clipboard") ?? false)", Config.bool("clipboard") != nil)
