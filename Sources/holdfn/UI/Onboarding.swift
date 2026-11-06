@@ -19,6 +19,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
     static let shared = OnboardingWindowController()
     private var window: NSWindow?
     private var onClose: (() -> Void)?
+    private weak var menuBar: MenuBarController?
 
     /// Never finished, and something it walks through is still missing. An
     /// existing install that already works is left alone after an update.
@@ -38,6 +39,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         preview: OnboardingView.Step? = nil, onClose: @escaping () -> Void
     ) {
         self.onClose = onClose
+        self.menuBar = menuBar
         self.window?.close()
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 560, height: 520),
@@ -76,6 +78,9 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        // A key being recorded is abandoned with the window, as the hub's is;
+        // SwiftUI's onDisappear is not a promise for a window managed by hand.
+        menuBar?.cancelRecordHotkey()
         try? Config.set("onboarded", to: true)
         NSApp.setActivationPolicy(.accessory)
         window = nil
@@ -181,7 +186,11 @@ struct OnboardingView: View {
         .onChange(of: step) { old, new in
             if old == .micCheck { stopMicCheck() }
             if new == .micCheck { startMicCheck() }
-            if new == .tryIt { tryFocused = true }
+            if new == .tryIt {
+                tryFocused = true
+                // A take from an earlier step is not this step's to report.
+                stage = nil
+            }
             if recordingKey { cancelKey() }
         }
         // Closing the window mid-check must close the mic with it, and a
