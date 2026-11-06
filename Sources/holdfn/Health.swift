@@ -1,62 +1,176 @@
 import Foundation
 
-/// What is wrong with holdfn right now, and the one way the person hears of it.
+/// What is wrong with HoldFn right now, and the one way the person hears of it.
 ///
 /// Finding out much later that dictation has been typing nothing is the
 /// failure this exists to prevent, so nothing here waits for the menu to be
 /// opened. Each problem, keyed by id ("take.failed", "doctor.accessibility",
-/// …), alerts once when it appears — a notification, a push to the phone when
-/// `alerts_ntfy_url` is set, and the menu bar's attention glyph and state line
-/// until it clears — and, when the caller says so, once more when it clears.
+/// …), is in the menu from the moment it is raised until it clears. The alert
+/// — a notification, and a push to the phone when `alerts_ntfy_url` is set —
+/// follows a policy, because an alert for every flicker is how people learn to
+/// ignore them:
+///
+/// - A problem alerts once, when raised. Not while the welcome window is up,
+///   nor while macOS has not answered whether HoldFn may post — for at most
+///   `undecidedCap` after launch, because somebody who never answers that
+///   prompt must still get the push. Held, it alerts when `releaseHeld` runs,
+///   if it is still there.
+/// - An id that cleared less than `cooldown` ago comes back quietly.
+/// - "Resolved" goes out only for a problem the person was told about that
+///   lasted `resolvedAfter` or more. One bad take is not an outage, and its end
+///   is not news.
 @MainActor
 final class Health {
     struct Problem: Equatable {
         let id: String
         var text: String
+        var detail: String?
+        /// The alert's title, which a raise may word differently from the menu.
+        var title: String
+        let since: Date
     }
 
-    /// Active problems, oldest first; the menu shows the first.
+    /// One notification, and its push.
+    struct Alert: Equatable {
+        let title: String
+        let body: String
+        let urgent: Bool
+        /// The notification category, which carries the action buttons.
+        var category: String?
+    }
+
+    static let resolvedAfter: TimeInterval = 60
+    static let cooldown: TimeInterval = 10 * 60
+    /// How long an unanswered notification prompt holds alerts, from launch.
+    /// After it the banner may be dropped by macOS; the menu and ntfy carry it.
+    static let undecidedCap: TimeInterval = 2 * 60
+    /// A failed take's notification carries "Open Mic Check"
+    /// (Notifications.prepare): every `take.` problem but secure input, which
+    /// is another app blocking the typing and nothing a microphone fixes.
+    nonisolated static let takeFailedCategory = "holdfn.take-failed"
+
+    nonisolated static func category(for id: String) -> String? {
+        id.hasPrefix("take.") && id != "take.secureInput" ? takeFailedCategory : nil
+    }
+
+    /// Active problems, oldest first.
     private(set) var problems: [Problem] = []
     var onChange: (() -> Void)?
-    private let alert: (_ title: String, _ body: String, _ urgent: Bool) -> Void
+    /// The welcome window is on screen.
+    var onboardingVisible: () -> Bool = { false }
+    /// macOS has not answered whether HoldFn may post notifications.
+    var notificationsUndecided: () -> Bool = { false }
 
-    init(alert: @escaping (String, String, Bool) -> Void = alertUser) {
+    private let alert: (Alert) -> Void
+    private let now: () -> Date
+    /// Launch, for `undecidedCap`.
+    private let started: Date
+    /// Raised while alerts were held, and not yet announced.
+    private var held: Set<String> = []
+    /// Active ids the person has heard of in this stretch — announced, or
+    /// back inside the cooldown of one that was.
+    private var heard: Set<String> = []
+    /// Announced, and not yet said to be over.
+    private var owed: Set<String> = []
+    /// When each heard-of id last cleared, for the cooldown.
+    private var cleared: [String: Date] = [:]
+    /// One-off notices (not problems) that arrived while alerts were held.
+    private var notices: [Alert] = []
+
+    init(now: @escaping () -> Date = { Date() }, alert: @escaping (Alert) -> Void = { Health.deliver($0) }) {
+        self.now = now
         self.alert = alert
+        started = now()
     }
 
-    /// Raise `id`, or update its text without alerting again.
+    /// Alerts wait; see the type's note.
+    var isHolding: Bool {
+        onboardingVisible()
+            || (notificationsUndecided() && now().timeIntervalSince(started) < Self.undecidedCap)
+    }
+
+    /// Raise `id`, or update its wording without alerting again.
     func report(_ id: String, _ text: String, title: String? = nil, detail: String? = nil) {
         if let i = problems.firstIndex(where: { $0.id == id }) {
-            guard problems[i].text != text else { return }
+            guard problems[i].text != text || problems[i].detail != detail else { return }
             problems[i].text = text
+            problems[i].detail = detail
+            onChange?()
+            return
+        }
+        let at = now()
+        let problem = Problem(id: id, text: text, detail: detail, title: title ?? "HoldFn — \(text)", since: at)
+        problems.append(problem)
+        logStamped("problem: \(text)")
+        if let last = cleared[id], at.timeIntervalSince(last) < Self.cooldown {
+            heard.insert(id)
+        } else if isHolding {
+            held.insert(id)
         } else {
-            problems.append(Problem(id: id, text: text))
-            logStamped("problem: \(text)")
-            alert(title ?? "holdfn — \(text)", detail ?? text, true)
+            announce(problem)
         }
         onChange?()
     }
 
-    /// Drop `id`. `resolved`, when given, tells the person it is over.
+    /// Drop `id`. `resolved`, when given, tells the person it is over — if
+    /// they were told it started and it lasted long enough to matter.
     func clear(_ id: String, resolved: String? = nil) {
         guard let i = problems.firstIndex(where: { $0.id == id }) else { return }
         let gone = problems.remove(at: i)
+        let at = now()
+        held.remove(id)
+        if heard.remove(id) != nil { cleared[id] = at }
         logStamped("resolved: \(gone.text)")
-        if let resolved { alert("holdfn — \(resolved)", "Was: \(gone.text)", false) }
+        if let resolved, owed.contains(id), at.timeIntervalSince(gone.since) >= Self.resolvedAfter,
+            !isHolding
+        {
+            owed.remove(id)
+            alert(Alert(title: "HoldFn — \(resolved)", body: "Was: \(gone.text)", urgent: false))
+        }
         onChange?()
     }
 
-    /// What the menu says: the oldest problem, and how many more.
+    /// The hold is over: announce what is still wrong, once.
+    func releaseHeld() {
+        guard !isHolding else { return }
+        for problem in problems where held.contains(problem.id) { announce(problem) }
+        held.removeAll()
+        notices.forEach(alert)
+        notices.removeAll()
+    }
+
+    /// Something that happened rather than something wrong — a crash before
+    /// this launch — under the same hold.
+    func notify(title: String, body: String) {
+        let notice = Alert(title: title, body: body, urgent: true)
+        if isHolding { notices.append(notice) } else { alert(notice) }
+    }
+
+    private func announce(_ problem: Problem) {
+        heard.insert(problem.id)
+        owed.insert(problem.id)
+        alert(Alert(
+            title: problem.title, body: problem.detail ?? problem.text, urgent: true,
+            category: Self.category(for: problem.id)))
+    }
+
+    /// What the menu bar's tooltip says: the oldest problem, and how many more.
     var summary: String? {
         guard let first = problems.first else { return nil }
         return problems.count > 1 ? "\(first.text) (+\(problems.count - 1) more)" : first.text
+    }
+
+    static func deliver(_ alert: Alert) {
+        alertUser(title: alert.title, body: alert.body, urgent: alert.urgent, category: alert.category)
     }
 }
 
 /// A notification on the Mac and, when `alerts_ntfy_url` is configured, a
 /// push to the phone — for the moments the person is not looking at the Mac.
-func alertUser(title: String, body: String, urgent: Bool = true) {
-    notifyUser(title: title, body: body)
+/// The push goes out whether or not notifications are allowed: refusing
+/// banners on the Mac is not refusing the phone, which was set up on purpose.
+func alertUser(title: String, body: String, urgent: Bool = true, category: String? = nil) {
+    notifyUser(title: title, body: body, category: category)
     Push.send(title: title, body: body, urgent: urgent)
 }
 
