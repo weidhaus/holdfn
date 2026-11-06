@@ -301,6 +301,8 @@ struct Run: ParsableCommand {
                 session?.enterHandsFree()
             }
         }
+        // An update's relaunch waits for the take in flight.
+        Updater.shared.isBusy = { [weak session] in session?.isBusy ?? false }
         // Fn+Delete, Option+L for @: a chord, not a take.
         monitor.onChord = { [weak session] in
             MainActor.assumeIsolated { session?.abandon() }
