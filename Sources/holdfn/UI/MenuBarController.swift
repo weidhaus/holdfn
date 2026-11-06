@@ -110,15 +110,14 @@ final class MenuBarController: NSObject {
         super.init()
 
         menu.autoenablesItems = false
-        let hosting = NSHostingView(rootView: MenuHeaderView(header: header))
-        hosting.frame = NSRect(origin: .zero, size: hosting.fittingSize)
-        headerItem.view = hosting
+        headerItem.view = NSHostingView(rootView: MenuHeaderView(header: header))
         menu.addItem(headerItem)
         // Problems are inserted here, under the header (`refreshProblems`).
 
         lastTakeItem.action = #selector(copyLastClicked)
         lastTakeItem.target = self
         lastTakeItem.image = NSImage(systemSymbolName: "text.quote", accessibilityDescription: nil)
+        lastTakeItem.isHidden = true
         menu.addItem(lastTakeItem)
 
         // The model line opens the pane that can do something about it.
@@ -205,6 +204,13 @@ final class MenuBarController: NSObject {
         menu.delegate = self
         rebuildSubmenus()
         refresh()
+        sizeHeader()
+    }
+
+    /// The header's view, sized to what it says. Every line is one line, so
+    /// this only changes from the empty header the menu was built with.
+    private func sizeHeader() {
+        if let view = headerItem.view { view.frame = NSRect(origin: .zero, size: view.fittingSize) }
     }
 
     // MARK: - What the hub window changes
@@ -921,6 +927,7 @@ extension MenuBarController: NSMenuDelegate {
         rebuildSubmenus()
         refresh()
         refreshLastTake()
+        sizeHeader()
     }
 
     /// The meter stops reading — and a mic it opened closes — the moment the
