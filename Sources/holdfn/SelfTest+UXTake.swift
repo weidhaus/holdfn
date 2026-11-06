@@ -77,6 +77,23 @@ extension SelfTest {
         c.expect(classify(zeros, held: 2), .failed(.noSignal), "and exact zeros on a held take are a dead mic")
         c.expect(classify(Signal(), held: 2), .failed(.noBuffers), "as is no audio at all")
         c.expect(TakeSession.Outcome.tap.verdict, .inconclusive, "a short hold says nothing about the device")
+
+        print("\nTakeSession.classify, a Bluetooth headset coming up")
+        func settling(_ signal: Signal, held: Double) -> TakeSession.Outcome {
+            TakeSession.classify(signal: signal, seconds: held, held: held, settling: true)
+        }
+        c.expect(settling(zeros, held: 2), .failed(.connecting), "zeros while the headset switches to its mic: still connecting")
+        c.expect(settling(Signal(), held: 2), .failed(.connecting), "and so is no audio yet")
+        c.expect(TakeSession.Outcome.failed(.connecting).verdict, .inconclusive, "so the pinned headset is not skipped next take")
+        c.expect(TakeSession.reportsToHealth(.connecting, streak: 5), false, "and nothing is alerted")
+        c.expect(settling(speech, held: 2), .transcribe(realAudio: true), "a headset that came up in time is transcribed")
+        c.expect(classify(zeros, held: 4), .failed(.noSignal), "past the switch, zeros are a dead headset again")
+        c.expect(
+            TakeSession.pillLine(for: .connecting, device: "AirPods Pro", micGranted: true),
+            "AirPods Pro is still connecting · nothing typed", "the pill says why nothing was typed")
+        c.expect(
+            (2...3).contains(AudioCapture.headsetSwitch), true,
+            "the switch gets \(AudioCapture.headsetSwitch) s: room for HFP to come up, short of hiding a dead headset")
     }
 
     private func focusLock(_ c: Checks) {

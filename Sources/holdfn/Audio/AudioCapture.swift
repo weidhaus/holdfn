@@ -119,8 +119,9 @@ final class AudioCapture: @unchecked Sendable {
     private var skipPinnedUID: String?
     /// The default input holdfn borrowed for a Bluetooth headset: what to put
     /// back, and what holdfn set — the latter is how a change made since by
-    /// anyone else is recognised and left alone.
-    private var borrowed: (restore: AudioDeviceID?, set: AudioDeviceID)?
+    /// anyone else is recognised and left alone — and when, on the uptime
+    /// clock (`headsetSettling`).
+    private var borrowed: (restore: AudioDeviceID?, set: AudioDeviceID, at: TimeInterval)?
     /// So the "not connected" warning is logged once per disappearance.
     private var warnedMissingUID: String?
     /// Same: one line when macOS promotes a headset to default input.
@@ -191,6 +192,22 @@ final class AudioCapture: @unchecked Sendable {
     var inWakeGrace: Bool {
         guard let wokeAt else { return false }
         return ProcessInfo.processInfo.systemUptime - wokeAt < Self.wakeGrace
+    }
+
+    /// How long a borrowed Bluetooth headset is given to come up. Becoming
+    /// the default input moves it from its listening profile (A2DP) to the
+    /// call profile (HFP), and until that is done it sends nothing or exact
+    /// zeros. The switch is commonly put at one to two seconds; 2.5 covers a
+    /// slow one, and is still short enough that a headset that is really
+    /// dead shows as dead on any take held past it. Every Bluetooth take
+    /// pays it, because the borrowed default goes back at each take's end.
+    static let headsetSwitch: TimeInterval = 2.5
+
+    /// A borrowed headset is still switching to its microphone: nothing it
+    /// sends yet says the device is dead.
+    var headsetSettling: Bool {
+        guard let borrowed else { return false }
+        return ProcessInfo.processInfo.systemUptime - borrowed.at < Self.headsetSwitch
     }
 
     // MARK: - What a take received
@@ -575,7 +592,7 @@ final class AudioCapture: @unchecked Sendable {
         }
         // The earliest default is the one to give back: the person's own, not
         // one holdfn set for an earlier headset.
-        borrowed = (restore: borrowed?.restore ?? current, set: device.id)
+        borrowed = (restore: borrowed?.restore ?? current, set: device.id, at: ProcessInfo.processInfo.systemUptime)
         logStamped("[audio] borrowed the default input for \(device.name)")
     }
 

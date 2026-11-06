@@ -320,8 +320,9 @@ final class TakeSession {
     /// has sent nothing gets one reopen; at 1.5 s one that still has not, or
     /// has sent only exact zeros, is named in the pill — while there is still
     /// time to let go and fix it, rather than after the whole thing was spoken.
-    /// Not in the seconds after wake, when the HAL is still settling. On the
-    /// suspending clock, so a lid closed mid-take does not count.
+    /// Not in the seconds after wake, when the HAL is still settling, nor
+    /// while a Bluetooth headset is still switching to its microphone. On
+    /// the suspending clock, so a lid closed mid-take does not count.
     private func watchLiveness(take: Int) {
         for (delay, last) in [(0.6, false), (1.5, true)] {
             Task { [weak self] in
@@ -332,7 +333,8 @@ final class TakeSession {
     }
 
     private func checkLiveness(take: Int, last: Bool) {
-        guard generation.isCurrent(take), capture.isRecording, !capture.inWakeGrace else { return }
+        guard generation.isCurrent(take), capture.isRecording, !capture.inWakeGrace, !capture.headsetSettling
+        else { return }
         let liveness = AudioCapture.liveness(capture.takeSignal)
         guard last else {
             if liveness == .noBuffers { capture.reopenForLiveness() }
@@ -350,6 +352,8 @@ final class TakeSession {
         preview.stop()
         previewRunning = false
         guard capture.isRecording else { return }
+        // Before `stop`, which gives a borrowed headset's default back.
+        let settling = capture.headsetSettling
         let samples = capture.stop()
         let seconds = Double(samples.count) / AudioCapture.targetSampleRate
         let rms = computeRMS(samples)
@@ -359,7 +363,7 @@ final class TakeSession {
         ))
         dumpIfRequested(samples)
         let held = ProcessInfo.processInfo.systemUptime - pressBegan
-        let outcome = Self.classify(signal: signal, seconds: seconds, held: held)
+        let outcome = Self.classify(signal: signal, seconds: seconds, held: held, settling: settling)
         let device = capture.deviceName
         let standIn = capture.noteTake(outcome.verdict)
         switch outcome {
@@ -468,6 +472,9 @@ final class TakeSession {
         case noBuffers
         /// It delivered buffers of exact 0.0: no device noise floor does that.
         case noSignal
+        /// Nothing yet, from a Bluetooth headset still switching to its
+        /// microphone (`AudioCapture.headsetSwitch`): no verdict on it.
+        case connecting
         /// Real signal, but below the noise floor of a working microphone.
         case silence(peak: Float)
         /// The input kept reconfiguring, or would not reopen after it did.
@@ -504,13 +511,17 @@ final class TakeSession {
     /// used to raise an urgent "heard nothing" alert.
     nonisolated static let shortestHold: Double = 1.0
 
-    /// Pure, so `selftest` can drive it.
+    /// `settling` when the take ended inside a borrowed headset's switch to
+    /// its microphone: nothing or zeros then are the switch, not a dead
+    /// device — no stand-in for the next take, and no alert. Pure, so
+    /// `selftest` can drive it.
     nonisolated static func classify(
-        signal: AudioCapture.TakeSignal, seconds: Double, held: Double
+        signal: AudioCapture.TakeSignal, seconds: Double, held: Double, settling: Bool = false
     ) -> Outcome {
         let liveness = AudioCapture.liveness(signal)
         let level = MicLevel.of(peak: signal.peak)
         if held < shortestHold, liveness != .ok || level == .silent { return .tap }
+        if settling, liveness != .ok { return .failed(.connecting) }
         switch liveness {
         case .noBuffers: return .failed(.noBuffers)
         case .noSignal: return .failed(.noSignal)
@@ -540,6 +551,9 @@ final class TakeSession {
                 (micGranted
                     ? "\(device) is sending no signal — a headset that is off, asleep or muted behind its dongle, or a muted input."
                     : permission) + next)
+        case .connecting:
+            return ("HoldFn heard nothing yet",
+                "\(device) was still switching to its microphone. Hold the key a moment longer before you speak.")
         case .silence:
             return ("HoldFn heard only silence",
                 "\(device) picked up nothing but silence. Is the microphone on and unmuted?")
@@ -565,6 +579,7 @@ final class TakeSession {
         case .noBuffers where !micGranted, .noSignal where !micGranted: return "Microphone access is off · nothing typed"
         case .noBuffers: return "No audio from \(device) · nothing typed"
         case .noSignal: return "No signal from \(device) · nothing typed"
+        case .connecting: return "\(device) is still connecting · nothing typed"
         case .silence: return "Only silence from \(device) · nothing typed"
         case .unstable: return "\(device) dropped out"
         case .nothingRecognised: return "No words recognised · nothing typed"
@@ -582,7 +597,9 @@ final class TakeSession {
         _ failure: TakeFailure, device: String, standIn: AudioDevices.Device? = nil, inPill: Bool = true,
         earlier: Bool = false
     ) {
-        failureStreak += 1
+        // A headset still connecting says nothing about it, so it is no
+        // step towards an alert either.
+        if failure != .connecting { failureStreak += 1 }
         // Re-read every time: a missing grant delivers zeros, not an error, so
         // the permission is a suspect for every silent take.
         let granted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
@@ -616,6 +633,7 @@ final class TakeSession {
     /// is news at once. Pure, so `selftest` can drive it.
     nonisolated static func reportsToHealth(_ failure: TakeFailure, streak: Int) -> Bool {
         switch failure {
+        case .connecting: return false
         case .silence, .nothingRecognised: return streak >= 2
         case .noBuffers, .noSignal, .captureFailed, .unstable, .transcriptionFailed: return true
         }
