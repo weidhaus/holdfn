@@ -1180,7 +1180,7 @@ struct SelfTest: ParsableCommand {
         // at t0 nothing about the old record moves, and "only write when changed"
         // would mask the race rather than the guard fixing it.
         let after = try? runBlocking {
-            await LicenceStore.refreshIfDue(transport: racing, vault: raced, now: t0 + day)
+            await LicenceStore.refreshIfDue(transport: racing, vault: raced, now: t0 + day, trialStarted: nil)
         }
         c.expect(
             raced.read()?.activationID, "ACT-0002",
@@ -1191,7 +1191,8 @@ struct SelfTest: ParsableCommand {
         let quiet = Recorder()
         _ = try? runBlocking {
             await LicenceStore.refreshIfDue(
-                transport: Stub(answers: [:], recorder: quiet), vault: MemoryVault(), now: t0)
+                transport: Stub(answers: [:], recorder: quiet), vault: MemoryVault(), now: t0,
+                trialStarted: nil)
         }
         c.expect(
             quiet.endpoints, [],
