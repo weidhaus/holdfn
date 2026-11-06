@@ -340,7 +340,8 @@ struct OnboardingView: View {
     /// The last screen names what the first sentence did not show.
     @ViewBuilder
     private var handsFreeTip: some View {
-        let latch = LicenceStore.allowsPro ? Config.latch(for: key) : nil
+        // What this run can do: Pro as it started (`Relaunch`).
+        let latch = Relaunch.runsPro ? Config.latch(for: key) : nil
         if let tip = HandsFreeTip.text(key: key, latch: latch, phrase: Config.stopPhrase()) {
             HStack(alignment: .firstTextBaseline, spacing: Studio.Space.s) {
                 Image(systemName: "lock.fill")

@@ -171,7 +171,7 @@ struct Run: ParsableCommand {
         // than being checked at each of the places that could reach it.
         let monitor = HotkeyMonitor(
             hotkey: settings.key,
-            latch: LicenceStore.allowsPro ? Config.latch(for: settings.key) : nil,
+            latch: settings.take.pro ? Config.latch(for: settings.key) : nil,
             debug: debugHotkey)
         let capture = AudioCapture()
         capture.debug = debugHotkey
@@ -549,7 +549,9 @@ struct Run: ParsableCommand {
     ) {
         monitor?.hotkey = updated.hotkey
         // After the hotkey, because the latch depends on which key it is.
-        monitor?.latch = LicenceStore.allowsPro
+        // Pro as this run started: a licence that changes mid-run applies
+        // from the restart, all of it at once.
+        monitor?.latch = Relaunch.runsPro
             ? Config.latch(for: updated.hotkey) : nil
         guard let capture else { return }
         let deviceChanged = capture.preferredDeviceUID != updated.deviceUID

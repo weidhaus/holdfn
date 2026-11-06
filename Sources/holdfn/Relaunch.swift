@@ -11,6 +11,11 @@ enum Relaunch {
     /// which has nothing to restart.
     static var launchedWithPro: Bool?
 
+    /// What a take may do: Pro as this run started. A licence that arrives
+    /// or ends mid-run applies from the restart, all of it at once. False
+    /// in a process that is not the daemon.
+    static var runsPro: Bool { launchedWithPro == true }
+
     /// The licence now says something different from what this run is doing.
     static var proChanged: Bool {
         guard let launchedWithPro else { return false }

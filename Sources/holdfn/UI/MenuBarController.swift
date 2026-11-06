@@ -280,7 +280,8 @@ final class MenuBarController: NSObject {
 
     /// Say what latches a take, or say nothing at all when it cannot.
     private func refreshStickyHint() {
-        guard LicenceStore.allowsPro, let latch = Config.latch(for: settings.hotkey) else {
+        // Pro as this run started, as the latch itself is (`Run.apply`).
+        guard Relaunch.runsPro, let latch = Config.latch(for: settings.hotkey) else {
             stickyHint.isHidden = true
             return
         }
@@ -644,8 +645,9 @@ final class MenuBarController: NSObject {
     }
 
     @objc private func addSelectionClicked() {
-        // The pane says what Vocabulary is and how to get it.
-        guard LicenceStore.allowsPro else { return openHub(.vocabulary) }
+        // The pane says what Vocabulary is and how to get it. Pro as this
+        // run started: a licence that arrived since applies from the restart.
+        guard Relaunch.runsPro else { return openHub(.vocabulary) }
         VocabularyAddition.addSelection { [weak self] said in self?.notice(said) }
     }
 
