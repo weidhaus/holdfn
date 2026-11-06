@@ -34,12 +34,17 @@ struct HubView: View {
         }
     }
 
-    @State private var pane: Pane = .general
+    @State private var pane: Pane
     @State private var appearance = AppearanceMode.named(Config.string("appearance"))
     /// Bumped when the theme changes. Studio's colours are static lookups
     /// rather than observable state, so nothing else would tell SwiftUI that
     /// every accent in the window is now a different colour.
     @State private var themeGeneration = 0
+
+    init(menuBar: MenuBarController?, initialPane: Pane = .general) {
+        self.menuBar = menuBar
+        _pane = State(initialValue: initialPane)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -57,8 +62,11 @@ struct HubView: View {
         .id(themeGeneration)
     }
 
+    /// A real list, so the arrow keys move through it and VoiceOver hears
+    /// which row is selected — the column of plain buttons it replaced had
+    /// neither.
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: Studio.Space.s) {
                 // The lockup: the icon tile, then the name (Branding/brand.md).
                 Image(nsImage: BrandMark.iconImage(points: 32))
@@ -67,38 +75,27 @@ struct HubView: View {
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(Studio.textPrimary)
             }
-            .padding(.horizontal, Studio.Space.s)
-            .padding(.bottom, Studio.Space.m)
+            .padding(.horizontal, Studio.Space.l)
+            .padding(.top, Studio.Space.l)
+            .padding(.bottom, Studio.Space.s)
 
-            ForEach(Pane.allCases) { item in
-                Button {
-                    pane = item
-                } label: {
-                    HStack(spacing: Studio.Space.s) {
-                        Image(systemName: item.symbol)
-                            .frame(width: 18)
-                            .foregroundStyle(
-                                pane == item ? Studio.accentInk : Studio.textSecondary)
-                        Text(item.rawValue)
-                            .font(.system(size: 13, weight: pane == item ? .semibold : .regular))
-                            .foregroundStyle(Studio.textPrimary)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, Studio.Space.s)
-                    .padding(.vertical, 6)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6)
-                            .fill(pane == item ? Studio.accentInk.opacity(0.12) : .clear))
-                    .contentShape(Rectangle())
+            List(selection: selection) {
+                ForEach(Pane.allCases) { item in
+                    SidebarRow(item: item, selected: pane == item).tag(item)
                 }
-                .buttonStyle(.plain)
             }
-            Spacer(minLength: 0)
+            .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
+            .accessibilityLabel("Settings")
         }
-        .padding(Studio.Space.s)
-        .frame(width: 176)
+        .frame(width: 184)
         .frame(maxHeight: .infinity)
         .background(Studio.sidebar)
+    }
+
+    /// The list's optional selection, onto a pane that always has one.
+    private var selection: Binding<Pane?> {
+        Binding(get: { pane }, set: { if let chosen = $0 { pane = chosen } })
     }
 
     @ViewBuilder
@@ -110,6 +107,8 @@ struct HubView: View {
                         .font(.system(size: 20, weight: .semibold))
                         .foregroundStyle(Studio.textPrimary)
                 }
+                // The licence pane says it beside the licence.
+                if pane != .licence { RestartForPro() }
                 switch pane {
                 case .general:
                     GeneralPane(appearance: $appearance) { themeGeneration += 1 }
@@ -124,11 +123,16 @@ struct HubView: View {
             .padding(Studio.Space.xl)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // The page a step down from the cards, so a card is a surface rather
+        // than a hairline.
+        .background(Studio.canvas)
     }
 
     private var footer: some View {
         HStack {
-            Text("Nothing leaves this Mac")
+            // Not "nothing leaves this Mac": licences, updates and model
+            // downloads use the network, and About says exactly when.
+            Text("Dictation and audio stay on this Mac")
                 .font(.system(size: 12))
                 .foregroundStyle(Studio.textSecondary)
             Spacer()
@@ -136,6 +140,29 @@ struct HubView: View {
                 .keyboardShortcut(.cancelAction)
         }
         .padding(Studio.Space.l)
+    }
+}
+
+/// One row of the sidebar. Selection is a quiet accent tint, a 3 pt bar at
+/// the leading edge and a heavier label (the art direction's selected row), so
+/// it does not depend on the tint alone.
+private struct SidebarRow: View {
+    let item: HubView.Pane
+    let selected: Bool
+
+    var body: some View {
+        HStack(spacing: Studio.Space.s) {
+            Capsule()
+                .fill(selected ? Studio.accentInk : .clear)
+                .frame(width: 3, height: 16)
+            Image(systemName: item.symbol)
+                .frame(width: 18)
+                .foregroundStyle(selected ? Studio.accentInk : Studio.textSecondary)
+            Text(item.rawValue)
+                .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                .foregroundStyle(Studio.textPrimary)
+        }
+        .padding(.vertical, 2)
     }
 }
 
@@ -155,6 +182,7 @@ struct HubSection<Content: View>: View {
     let title: String
     var note: String?
     @ViewBuilder var content: Content
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         VStack(alignment: .leading, spacing: Studio.Space.s) {
@@ -172,7 +200,11 @@ struct HubSection<Content: View>: View {
             }
             .padding(Studio.Space.m)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Studio.raised, in: RoundedRectangle(cornerRadius: 8))
+            .background(Studio.raised, in: RoundedRectangle(cornerRadius: 10))
+            // One quiet shadow, in light only: white on near-white is 1.06:1,
+            // and a soft lift reads as a surface where a hairline reads as a
+            // form. On graphite the raised tone already separates it.
+            .shadow(color: .black.opacity(colorScheme == .dark ? 0 : 0.07), radius: 6, y: 1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

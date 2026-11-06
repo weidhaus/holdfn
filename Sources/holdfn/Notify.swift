@@ -32,14 +32,39 @@ enum Notifications {
         ) async -> UNNotificationPresentationOptions {
             [.banner, .sound]
         }
+
+        /// A button on a notification. The handler is the app's, on the main actor.
+        func userNotificationCenter(
+            _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
+        ) async {
+            let action = response.actionIdentifier
+            await MainActor.run { Notifications.onAction?(action) }
+        }
     }
 
     private static let presenter = Presenter()
+
+    /// "Open Mic Check", on every failed-take notification (`Health.takeFailedCategory`).
+    static let openMicCheckAction = "holdfn.open-mic-check"
+
+    /// Set by the daemon: what a notification's button does.
+    @MainActor static var onAction: ((String) -> Void)?
+
+    private static var categories: Set<UNNotificationCategory> {
+        [UNNotificationCategory(
+            identifier: Health.takeFailedCategory,
+            actions: [UNNotificationAction(
+                identifier: openMicCheckAction, title: "Open Mic Check", options: [.foreground])],
+            intentIdentifiers: [])]
+    }
 
     /// Whether the system actually let us in. Read on every post, written from
     /// the authorization callback, so it lives behind a lock.
     private static let lock = NSLock()
     nonisolated(unsafe) private static var granted = false
+    /// Whether macOS has answered at all. Until it has, an alert is held
+    /// rather than posted into nothing (`Health.holdAlerts`).
+    nonisolated(unsafe) private static var decided = false
 
     static var isAuthorized: Bool {
         lock.lock()
@@ -47,9 +72,18 @@ enum Notifications {
         return granted
     }
 
-    private static func setAuthorized(_ value: Bool) {
+    /// The app bundle is waiting on the person's answer. Never true for the
+    /// bare binary, which has nobody to ask.
+    static var isUndecided: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isBundled && !decided
+    }
+
+    private static func setAuthorized(_ value: Bool, decided answered: Bool = true) {
         lock.lock()
         granted = value
+        decided = answered
         lock.unlock()
     }
 
@@ -60,7 +94,10 @@ enum Notifications {
     /// anything but yes. An unanswered request is not a denial — but it took
     /// the same branch, so every notification came out wearing Script Editor's
     /// icon and nothing ever said why.
-    static func prepare() {
+    ///
+    /// `onDecided` runs on the main actor once the answer is in, which is when
+    /// held alerts can go out.
+    static func prepare(onDecided: @escaping @MainActor @Sendable () -> Void = {}) {
         guard isBundled else {
             FileHandle.standardError.write(Data(
                 "notifications: running outside the app bundle — alerts will use the generic script icon\n"
@@ -75,19 +112,21 @@ enum Notifications {
         DispatchQueue.main.async {
             let center = UNUserNotificationCenter.current()
             center.delegate = presenter
+            center.setNotificationCategories(categories)
             center.requestAuthorization(options: [.alert, .sound]) { ok, error in
                 setAuthorized(ok)
+                Task { @MainActor in onDecided() }
                 if let error {
                     // "Notifications are not allowed for this application" is
                     // what a refusal looks like from here, and it is the
                     // common case — so say where to change it rather than
                     // leaving a sentence nobody can act on.
                     FileHandle.standardError.write(Data(
-                        "notifications: \(error.localizedDescription) — System Settings → Notifications → holdfn. Alerts still appear, wearing the generic script icon.\n"
+                        "notifications: \(error.localizedDescription) — System Settings → Notifications → HoldFn. The menu and any ntfy push still carry alerts.\n"
                             .utf8))
                 } else if !ok {
                     FileHandle.standardError.write(Data(
-                        "notifications: not allowed — System Settings → Notifications → holdfn\n".utf8
+                        "notifications: not allowed — System Settings → Notifications → HoldFn\n".utf8
                     ))
                 }
             }
@@ -154,10 +193,15 @@ enum Notifications {
 
     /// Re-read the system's answer. Authorization can be switched on or off
     /// in System Settings at any time, so the startup result goes stale.
-    static func refresh() {
+    /// `onDecided` runs on the main actor when this read is what settled it —
+    /// the answer given in System Settings rather than in the prompt.
+    static func refresh(onDecided: @escaping @MainActor @Sendable () -> Void = {}) {
         guard isBundled else { return }
         UNUserNotificationCenter.current().getNotificationSettings { settings in
-            setAuthorized(settings.authorizationStatus == .authorized)
+            let wasUndecided = isUndecided
+            let status = settings.authorizationStatus
+            setAuthorized(status == .authorized, decided: status != .notDetermined)
+            if wasUndecided, status != .notDetermined { Task { @MainActor in onDecided() } }
         }
     }
 
@@ -181,28 +225,30 @@ enum Notifications {
     }
 }
 
-func notifyUser(title: String, body: String) {
-    // Both conditions, not just the bundle. Posting through
-    // UserNotifications without authorization does not fail — the request is
-    // accepted and silently never shown, so the previous version traded a
-    // notification with the wrong icon for no notification at all.
-    guard Notifications.isBundled, Notifications.isAuthorized else {
+func notifyUser(title: String, body: String, category: String? = nil) {
+    // The bare binary has no identity to ask permission for, so it borrows
+    // osascript's. The app never does: an undecided or refused permission is
+    // an answer to respect, not a reason to post as Script Editor — which is
+    // what put blank-icon banners over the welcome window before anyone had
+    // been asked anything. Health holds alerts until the answer is in, and
+    // the menu and the ntfy push carry them either way.
+    guard Notifications.isBundled else {
         notifyViaAppleScript(title: title, body: body)
+        return
+    }
+    guard Notifications.isAuthorized else {
+        logStamped("notification not posted (notifications are off for HoldFn): \(title)")
         return
     }
     let content = UNMutableNotificationContent()
     content.title = title
     content.body = body
+    if let category { content.categoryIdentifier = category }
     UNUserNotificationCenter.current().add(
         UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
     ) { error in
-        // Only on a real failure to post. Falling back merely because
-        // authorization had not been granted *yet* is what made the icon
-        // wrong every time.
         if let error {
-            FileHandle.standardError.write(Data(
-                "notification failed (\(error.localizedDescription)) — falling back\n".utf8))
-            notifyViaAppleScript(title: title, body: body)
+            logStamped("notification failed (\(error.localizedDescription)): \(title)")
         }
     }
 }

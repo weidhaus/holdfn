@@ -1180,7 +1180,7 @@ struct SelfTest: ParsableCommand {
         // at t0 nothing about the old record moves, and "only write when changed"
         // would mask the race rather than the guard fixing it.
         let after = try? runBlocking {
-            await LicenceStore.refreshIfDue(transport: racing, vault: raced, now: t0 + day)
+            await LicenceStore.refreshIfDue(transport: racing, vault: raced, now: t0 + day, trialStarted: nil)
         }
         c.expect(
             raced.read()?.activationID, "ACT-0002",
@@ -1191,7 +1191,8 @@ struct SelfTest: ParsableCommand {
         let quiet = Recorder()
         _ = try? runBlocking {
             await LicenceStore.refreshIfDue(
-                transport: Stub(answers: [:], recorder: quiet), vault: MemoryVault(), now: t0)
+                transport: Stub(answers: [:], recorder: quiet), vault: MemoryVault(), now: t0,
+                trialStarted: nil)
         }
         c.expect(
             quiet.endpoints, [],
@@ -2149,7 +2150,10 @@ struct SelfTest: ParsableCommand {
             func note(_ actual: Any?, _ expected: Any?, _ label: String) {
                 out.append(("\(actual.map { "\($0)" } ?? "nil")", "\(expected.map { "\($0)" } ?? "nil")", label))
             }
-            let health = Health { title, _, urgent in alerts.append((urgent ? "!" : "✓") + title) }
+            // A clock the steps move by hand: "resolved" only follows a
+            // problem that lasted a minute (SelfTest+UXShell covers the rest).
+            nonisolated(unsafe) var clock = Date(timeIntervalSince1970: 1_793_900_000)
+            let health = Health(now: { clock }) { alerts.append(($0.urgent ? "!" : "✓") + $0.title) }
             health.report("take.failed", "holdfn heard nothing", title: "holdfn heard nothing")
             note(alerts, ["!holdfn heard nothing"], "the first failed take alerts, under its own title")
             health.report("take.failed", "holdfn heard nothing", title: "holdfn heard nothing")
@@ -2158,8 +2162,9 @@ struct SelfTest: ParsableCommand {
             note(health.summary, "holdfn caught no words", "and the menu shows the latest")
             health.report("doctor.accessibility", "accessibility: not granted")
             note(health.summary, "holdfn caught no words (+1 more)", "the menu counts the rest")
+            clock += 61
             health.clear("take.failed", resolved: "dictation is working again")
-            note(alerts.last, "✓holdfn — dictation is working again", "a working take says it is over")
+            note(alerts.last, "✓HoldFn — dictation is working again", "a working take says it is over")
             health.clear("take.failed", resolved: "again")
             note(alerts.count, 3, "and only once")
             return out

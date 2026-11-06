@@ -35,9 +35,11 @@ final class HubWindowController: NSObject, NSWindowDelegate {
         NSApp.setActivationPolicy(.accessory)
     }
 
-    func show() {
+    /// Open on `pane`, or on the first one.
+    func show(pane: HubView.Pane? = nil) {
+        let root = HubView(menuBar: menuBar, initialPane: pane ?? .general)
         if let window {
-            window.contentView = NSHostingView(rootView: HubView(menuBar: menuBar))
+            window.contentView = NSHostingView(rootView: root)
             present(window)
             return
         }
@@ -48,7 +50,7 @@ final class HubWindowController: NSObject, NSWindowDelegate {
             backing: .buffered,
             defer: false)
         window.title = "HoldFn"
-        window.contentView = NSHostingView(rootView: HubView(menuBar: menuBar))
+        window.contentView = NSHostingView(rootView: root)
         window.setFrameAutosaveName("holdfn.hub")
         window.isReleasedWhenClosed = false
         window.delegate = self

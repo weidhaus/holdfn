@@ -51,7 +51,7 @@ struct LicencePane: View {
             Button("Cancel", role: .cancel) { removing = false }
         } message: {
             Text(
-                "Nothing you have recorded changes. Pro features stop until a key is activated "
+                "Dictation keeps working. Pro features stop until a key is activated "
                     + "again. This Mac also has an activation in your Polar customer portal — "
                     + "remove it there too if you are moving the licence to another Mac.")
         }
@@ -69,6 +69,14 @@ struct LicencePane: View {
                     .foregroundStyle(Studio.textPrimary)
             }
             hubNote(detail)
+            if record == nil {
+                // Before the key field: the person reading "Free" or "Trial"
+                // has no key yet, and this is where one comes from.
+                BuyPro(offerBundle: true)
+                    .padding(.leading, 20)
+                hubNote("Polar's checkout opens in your browser. The key arrives by email; paste it below.")
+            }
+            RestartForPro()
             ForEach(diagnostics, id: \.self) { line in
                 Label(line, systemImage: "info.circle")
                     .font(.system(size: 12))
@@ -107,9 +115,9 @@ struct LicencePane: View {
             // refund requests when it is not said out loud.
             return "Everything you bought keeps working, forever. Only new releases stop — security fixes still arrive."
         case .trial:
-            return "Every Pro feature, with nothing to sign up for. When it ends the free tier keeps working and nothing you made is locked away."
+            return "Every Pro feature, with nothing to sign up for. When it ends, dictation keeps working and the features below switch off."
         case .free:
-            return "Everything already recorded stays yours and stays readable. Pro adds the work below."
+            return "Dictation works without Pro. Pro adds the features below."
         }
     }
 

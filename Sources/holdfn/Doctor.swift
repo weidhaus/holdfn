@@ -238,6 +238,50 @@ enum DoctorReport {
         }
     }
 
+    /// A failed check in the words the menu and a notification use.
+    ///
+    /// The checks above are written for a terminal: they name `holdfn setup`
+    /// and allow for "your terminal" holding the grant. Neither is true of the
+    /// app in the menu bar, which is what reads these.
+    struct AppWording: Equatable {
+        let title: String
+        let detail: String
+        /// The notice when it clears.
+        let resolved: String
+    }
+
+    static func appWording(_ name: String) -> AppWording? {
+        func pane(_ pane: String) -> String { "System Settings → Privacy & Security → \(pane) → HoldFn" }
+        switch name {
+        case "microphone":
+            return AppWording(
+                title: "Microphone access is off",
+                detail: "Every take records silence until it is on: \(pane("Microphone")).",
+                resolved: "microphone access is on again")
+        case "accessibility":
+            return AppWording(
+                title: "Accessibility is off",
+                detail: "HoldFn cannot type your words until it is on: \(pane("Accessibility")).",
+                resolved: "Accessibility is on again")
+        case "input monitoring":
+            return AppWording(
+                title: "Input Monitoring is off",
+                detail: "HoldFn cannot hear the push-to-talk key until it is on: \(pane("Input Monitoring")).",
+                resolved: "Input Monitoring is on again")
+        default:
+            return nil
+        }
+    }
+
+    /// Secure input, which belongs to another app rather than to a setting.
+    static func secureInputWording(holder: String) -> AppWording {
+        AppWording(
+            title: "Secure input is on in \(holder)",
+            detail: "While it is on, HoldFn cannot hear the push-to-talk key or type. It is usually a "
+                + "password field left focused: click away from it, or quit \(holder).",
+            resolved: "secure input is off again")
+    }
+
     /// True if no checks are in a hard-fail state. Warnings don't block.
     static func allOK(_ checks: [Check]) -> Bool {
         checks.allSatisfy {
