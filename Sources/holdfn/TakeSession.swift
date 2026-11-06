@@ -825,7 +825,7 @@ final class TakeSession {
             : options.useRecall ? "Copy Last Transcript in the HoldFn menu has it." : "It could not be kept."
         notifyUser(
             title: "HoldFn didn’t type your last take",
-            body: "The Mac locked or went to sleep while you were dictating. " + body)
+            body: "The Mac locked, went to sleep or HoldFn restarted to update while you were dictating. " + body)
     }
 
     /// A take does not land while the push-to-talk key is down — for a newer

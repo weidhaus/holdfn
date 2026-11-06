@@ -161,7 +161,8 @@ final class HotkeyMonitor {
     /// A key went down somewhere. Only that, and its keycode: the event
     /// itself never gets here.
     fileprivate func keyWentDown(_ keyCode: Int64) {
-        guard onCapture == nil, Self.isChordKey(keyCode, hotkey: hotkey), Self.chord(state: &state) else { return }
+        guard onCapture == nil, Self.isChordKey(keyCode, hotkey: hotkey), Self.chord(state: &state, now: Date())
+        else { return }
         if debug { FileHandle.standardError.write(Data("  [chord] a key went down while held — not a take\n".utf8)) }
         onChord?()
     }
@@ -255,11 +256,16 @@ final class HotkeyMonitor {
         keyCode != hotkey.keyCode && keyCode != globeKeyCode && keyCode != Hotkey.default.keyCode
     }
 
-    /// A key pressed while the hotkey is held for a take — not latched, when
-    /// typing alongside a hands-free take is fine — makes it a chord. The
-    /// take is dropped, and the hotkey's own release then ends nothing. Pure.
-    static func chord(state: inout State) -> Bool {
-        guard state.mode == .holding else { return false }
+    /// A key pressed just after the hotkey went down for a take — not
+    /// latched, when typing alongside a hands-free take is fine — makes it a
+    /// chord. The take is dropped, and the hotkey's own release then ends
+    /// nothing. Only within `latchDwell` of the press: a chord's second key
+    /// follows at once, while a key pressed seconds into a take (Return,
+    /// ⌘Tab) is no reason to throw away what was said. Pure.
+    static func chord(state: inout State, now: Date = Date()) -> Bool {
+        guard state.mode == .holding,
+            let pressedAt = state.pressedAt, now.timeIntervalSince(pressedAt) < latchDwell
+        else { return false }
         state.mode = .idle
         return true
     }
