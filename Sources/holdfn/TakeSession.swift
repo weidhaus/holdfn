@@ -104,7 +104,7 @@ final class TakeSession {
             try capture.start()
             generation.advance()
             FileHandle.standardError.write(Data("● recording\n".utf8))
-            overlay?.show(.recording)
+            overlay?.show(.recording(key: Self.keyName(monitor.hotkey)))
             menuBar.setRecording(true)
             watchLiveness(take: generation.current)
             // Bound out of `self` first: the snapshot closure is `@Sendable`, so
@@ -128,6 +128,11 @@ final class TakeSession {
             FileHandle.standardError.write(Data("capture failed: \(error)\n".utf8))
             takeFailed(.captureFailed("\(error)"), device: capture.deviceName)
         }
+    }
+
+    /// "fn" → "Fn", "right-option" → "Right Option".
+    nonisolated static func keyName(_ hotkey: Hotkey) -> String {
+        hotkey.name.split(separator: "-").map(\.capitalized).joined(separator: " ")
     }
 
     /// Two looks at the take while the key is still held. At 0.6 s a mic that

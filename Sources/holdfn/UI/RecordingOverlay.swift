@@ -1,49 +1,100 @@
 import AppKit
 import SwiftUI
 
-/// Borderless, click-through pill near the bottom of the active screen.
-/// Driven by the daemon's hotkey + transcription lifecycle.
+/// The pill: a borderless, click-through panel just under the caret, or at the
+/// bottom of the screen holding the focused window when the app does not say
+/// where its caret is. Driven by `TakeSession`.
+///
+/// It never takes focus, never accepts a click, and is never the target of the
+/// text: everything it says is about the take, and recovery lives in the menu.
 @MainActor
 final class RecordingOverlay {
     enum State: Equatable {
         case hidden
-        case recording
+        case recording(key: String)
+        case handsFree(key: String, stopPhrase: String?)
         case transcribing
+        /// Nothing was typed, and why. Shown briefly, then the pill goes.
+        case failed(String)
+        /// Where the transcript went instead of the cursor ("Copied · ⌘V").
+        case ready(String)
     }
+
+    /// The panel: wider and taller than the pill ever gets, so the pill can
+    /// grow and cast its shadow inside it without the window resizing.
+    nonisolated static let stage = CGSize(width: 600, height: 132)
+    /// From the stage's edge to the pill: room for the shadow.
+    nonisolated static let inset: CGFloat = 26
+    /// The tallest the pill gets: two lines of preview over the helper.
+    nonisolated static let tallest: CGFloat = 80
+    /// One spring for appearing, resizing and changing state; no bounce, so
+    /// nothing overshoots while words are arriving.
+    static let spring = Animation.spring(duration: 0.2, bounce: 0)
+    /// Exit is faster than entry, and only a fade.
+    static let exit = Animation.easeOut(duration: 0.12)
 
     private var window: NSPanel?
     private let model = OverlayModel()
+    /// The next-runloop hop that animates the pill in. Cancelled by `hide()`,
+    /// so a release inside the same turn cannot bring it back.
+    private var appearing: DispatchWorkItem?
+    /// The pending `orderOut`, or the auto-hide of a brief state. Cancelled by
+    /// `show()`: a quick re-press used to lose the pill for a whole take to an
+    /// `orderOut` scheduled by the previous one.
+    private var leaving: DispatchWorkItem?
 
     func show(_ state: State) {
+        appearing?.cancel()
+        leaving?.cancel()
         ensureWindow()
-        if state == .recording {
-            model.resetLevels()
-            model.liveText = ""
-            model.warning = nil
-        }
         guard let window else { return }
-        let needsAppear = !window.isVisible
-        if needsAppear {
-            positionAtBottomCenter(window)
-            window.orderFrontRegardless()
-            // Defer the state change so SwiftUI lays out in the .hidden style
-            // first, then animates to the visible style on the next runloop tick.
-            DispatchQueue.main.async { [model] in
-                model.state = state
-            }
-        } else {
+        if case .recording = state { model.reset() }
+        place(window)
+        guard !window.isVisible else {
+            // Already up, or fading out: retarget from wherever it is.
             model.state = state
+            if !model.shown { withAnimation(Self.spring) { model.shown = true } }
+            return
         }
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) {
+            model.state = state
+            model.shown = false
+            model.rise = 4
+        }
+        window.orderFrontRegardless()
+        // On the next turn, so SwiftUI has laid the pill out invisible first
+        // and has something to animate from.
+        let appear = DispatchWorkItem { [model] in
+            withAnimation(Self.spring) {
+                model.shown = true
+                model.rise = 0
+            }
+        }
+        appearing = appear
+        DispatchQueue.main.async(execute: appear)
     }
 
+    /// Fade out, then take the window down. The content stays as it was: the
+    /// exit used to flip the spinner back to the bars while it faded.
     func hide() {
-        model.state = .hidden
-        // Let the SwiftUI scale+fade animation play out before yanking the
-        // window — otherwise it just pops away.
-        let window = self.window
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
-            window?.orderOut(nil)
-        }
+        appearing?.cancel()
+        leaving?.cancel()
+        guard let window, window.isVisible else { return }
+        withAnimation(Self.exit) { model.shown = false }
+        let orderOut = DispatchWorkItem { [weak window] in window?.orderOut(nil) }
+        leaving = orderOut
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14, execute: orderOut)
+    }
+
+    /// A last word — a failure, or where the transcript went — then the pill
+    /// goes on its own. A new take's `show` cancels the countdown.
+    func flash(_ state: State, for seconds: Double) {
+        show(state)
+        let done = DispatchWorkItem { [weak self] in self?.hide() }
+        leaving = done
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: done)
     }
 
     /// Say, in the pill and while the key is still held, that the mic is not
@@ -60,13 +111,21 @@ final class RecordingOverlay {
     }
 
     /// Push a live transcript hypothesis. Safe to call from any thread. The
-    /// pill capsule grows to show the words; the window is already wide and
-    /// transparent, so only the shadow needs recomputing.
+    /// pill keeps the newest words and grows to fit them.
     nonisolated func pushLiveText(_ text: String) {
         Task { @MainActor in
-            self.model.liveText = text
-            self.window?.invalidateShadow()
+            self.model.setPreview(text)
         }
+    }
+
+    /// Say it to VoiceOver. Called for every take, pill or no pill.
+    static func announce(_ text: String) {
+        guard NSWorkspace.shared.isVoiceOverEnabled else { return }
+        NSAccessibility.post(
+            element: NSApp as Any, notification: .announcementRequested,
+            userInfo: [
+                .announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue,
+            ])
     }
 
     /// Debug: print render diagnostics and cache the pill's content view to a
@@ -77,7 +136,7 @@ final class RecordingOverlay {
             return
         }
         let d = "overlay: visible=\(window.isVisible) frame=\(window.frame) "
-            + "state=\(model.state) liveText=\(model.liveText.count) chars\n"
+            + "state=\(model.state) preview=\(model.preview.count) chars\n"
         FileHandle.standardError.write(Data(d.utf8))
         guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: rep)
@@ -86,12 +145,19 @@ final class RecordingOverlay {
         }
     }
 
+    /// The pill's view, at stage size. Forced dark: the capsule is graphite in
+    /// both appearances, and in light mode the system spinner drew dark on it.
+    static func host(for model: OverlayModel) -> NSView {
+        let host = NSHostingView(rootView: OverlayPill(model: model))
+        host.appearance = NSAppearance(named: .darkAqua)
+        host.frame = CGRect(origin: .zero, size: stage)
+        return host
+    }
+
     private func ensureWindow() {
         if window != nil { return }
-        // Wide transparent window; the capsule sizes to its content and sits
-        // centered inside, so showing live text needs no frame juggling.
         let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 560, height: 64),
+            contentRect: CGRect(origin: .zero, size: Self.stage),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -100,30 +166,149 @@ final class RecordingOverlay {
         panel.level = .statusBar
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = true
+        // The pill draws its own single shadow; a window shadow would trace
+        // the transparent stage.
+        panel.hasShadow = false
         panel.ignoresMouseEvents = true
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
         panel.hidesOnDeactivate = false
+        panel.appearance = NSAppearance(named: .darkAqua)
 
-        // Fix the root view's size: NSHostingView imposes its content's ideal
-        // size on the window, so an unconstrained pill collapses the panel to
-        // waveform-only width and later live text gets squeezed to nothing.
-        // With an explicit 560x64 stage, the capsule grows freely inside it.
-        let host = NSHostingView(rootView: OverlayPill(model: model).frame(width: 560, height: 64))
-        host.frame = panel.contentView?.bounds ?? .zero
+        let host = Self.host(for: model)
         host.autoresizingMask = [.width, .height]
         panel.contentView = host
-
         window = panel
     }
 
-    private func positionAtBottomCenter(_ window: NSPanel) {
-        guard let screen = NSScreen.main else { return }
-        let frame = window.frame
-        let visible = screen.visibleFrame
-        let x = visible.midX - frame.width / 2
-        let y = visible.minY + 32
-        window.setFrameOrigin(NSPoint(x: x, y: y))
+    /// Asked at each state change, never per frame.
+    private func place(_ window: NSPanel) {
+        let screens = NSScreen.screens.map(\.visibleFrame)
+        let fallback = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? .zero
+        let spot = Self.placement(anchors: FocusTarget.anchors(), screens: screens, fallback: fallback)
+        window.setFrameOrigin(spot.origin)
+        if model.hangsFromTop != spot.hangsFromTop { model.hangsFromTop = spot.hangsFromTop }
+    }
+
+    // MARK: - Geometry, pure so `selftest` can drive it
+
+    struct Placement: Equatable {
+        /// The panel's origin, screen coordinates.
+        var origin: CGPoint
+        /// The pill hangs from the stage's top edge and grows downward, away
+        /// from the line above it; otherwise it stands on the bottom edge.
+        var hangsFromTop: Bool
+    }
+
+    /// Just below the caret's line, on the caret's screen; above the line
+    /// when there is no room below; never over it. Without a caret, the
+    /// bottom centre of the screen holding the focused window — not the main
+    /// screen, which on a wide desk can be a whole display away.
+    nonisolated static func placement(
+        anchors: FocusTarget.Anchors, screens: [CGRect], fallback: CGRect
+    ) -> Placement {
+        let gap: CGFloat = 6
+        let margin: CGFloat = 8
+        if let caret = anchors.caret, let visible = screen(holding: caret, in: screens) {
+            let x = stageX(centredOn: caret.midX, in: visible)
+            let top = caret.minY - gap
+            if top - tallest >= visible.minY + margin {
+                return Placement(origin: CGPoint(x: x, y: top + inset - stage.height), hangsFromTop: true)
+            }
+            let bottom = caret.maxY + gap
+            if bottom + tallest <= visible.maxY - margin {
+                return Placement(origin: CGPoint(x: x, y: bottom - inset), hangsFromTop: false)
+            }
+        }
+        let visible = anchors.window.flatMap { screen(holding: $0, in: screens) } ?? fallback
+        return Placement(
+            origin: CGPoint(x: stageX(centredOn: visible.midX, in: visible), y: visible.minY + 32 - inset),
+            hangsFromTop: false)
+    }
+
+    /// The stage's x when centred on `x`, slid back onto the screen.
+    private nonisolated static func stageX(centredOn x: CGFloat, in visible: CGRect) -> CGFloat {
+        let half = stage.width / 2
+        guard visible.width > stage.width else { return visible.midX - half }
+        return min(max(x, visible.minX + half), visible.maxX - half) - half
+    }
+
+    private nonisolated static func screen(holding rect: CGRect, in screens: [CGRect]) -> CGRect? {
+        let centre = CGPoint(x: rect.midX, y: rect.midY)
+        if let hit = screens.first(where: { $0.contains(centre) }) { return hit }
+        func overlap(_ screen: CGRect) -> CGFloat {
+            let shared = screen.intersection(rect)
+            return shared.isNull ? 0 : shared.width * shared.height
+        }
+        return screens.filter { overlap($0) > 0 }.max { overlap($0) < overlap($1) }
+    }
+
+    /// The newest words of a hypothesis that fit `lines` lines of `width`:
+    /// whole words only, with "…" in front once older ones are dropped. Done
+    /// here because SwiftUI's head truncation does not apply across lines.
+    nonisolated static func trimPreview(
+        _ text: String, width: CGFloat, lines: Int = 2, measure: (String) -> CGFloat
+    ) -> String {
+        let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
+        func fits(_ candidate: [String]) -> Bool {
+            lineCount(candidate, width: width, limit: lines, measure: measure) <= lines
+        }
+        if fits(words) { return words.joined(separator: " ") }
+        var kept = 1
+        while kept + 1 < words.count, fits(["…"] + words.suffix(kept + 1)) { kept += 1 }
+        return (["…"] + words.suffix(kept)).joined(separator: " ")
+    }
+
+    /// How many lines a greedy wrap takes — the way the text will be set —
+    /// counting no further than one past `limit`.
+    nonisolated static func lineCount(
+        _ words: [String], width: CGFloat, limit: Int = .max, measure: (String) -> CGFloat
+    ) -> Int {
+        var lines = words.isEmpty ? 0 : 1
+        var line = ""
+        for word in words {
+            let candidate = line.isEmpty ? word : line + " " + word
+            if line.isEmpty || measure(candidate) <= width {
+                line = candidate
+                continue
+            }
+            lines += 1
+            if lines > limit { return lines }
+            line = word
+        }
+        return lines
+    }
+}
+
+extension RecordingOverlay.State {
+    /// What the pill says: a main line — the live words once there are any —
+    /// and a helper under it.
+    func lines(preview: String) -> (main: String?, helper: String?) {
+        let words = preview.isEmpty ? nil : preview
+        switch self {
+        case .hidden:
+            return (nil, nil)
+        case .recording(let key):
+            return words.map { ($0, "Listening · release \(key) to finish") }
+                ?? ("Listening", "Release \(key) to finish")
+        case .handsFree(let key, let phrase):
+            let finish = "tap \(key) to finish" + (phrase.map { " or say “\($0)”" } ?? "")
+            return words.map { ($0, "Hands-free · \(finish)") }
+                ?? ("Hands-free", finish.prefix(1).uppercased() + finish.dropFirst())
+        case .transcribing:
+            return words.map { ($0, "Transcribing") } ?? ("Transcribing", nil)
+        case .failed(let text), .ready(let text):
+            return (text, nil)
+        }
+    }
+
+    /// For VoiceOver: the state, not the live words.
+    var spoken: String? {
+        let (main, helper) = lines(preview: "")
+        guard let main else { return nil }
+        return ([main] + (helper.map { [$0] } ?? []))
+            .joined(separator: ". ")
+            .replacingOccurrences(of: " · ", with: ". ")
+            .replacingOccurrences(of: "⌘V", with: "Command V")
     }
 }
 
@@ -133,11 +318,20 @@ final class OverlayModel: ObservableObject {
     static let barCount = 6
     /// Per-bar height multiplier — center bars peak higher than edge bars.
     private static let envelope: [Float] = [0.55, 0.85, 1.0, 1.0, 0.85, 0.55]
+    /// The widest the live words get, and the font they are set and measured in.
+    nonisolated static let previewWidth: CGFloat = 420
+    static let previewFont = NSFont.systemFont(ofSize: 14, weight: .medium)
 
     @Published var state: RecordingOverlay.State = .hidden
     @Published var levels: [Float] = Array(repeating: 0, count: barCount)
-    @Published var liveText: String = ""
+    @Published private(set) var preview = ""
+    /// The width the live words are set in: their own, up to `previewWidth`.
+    /// A flexible frame used to take the full width on the first word.
+    @Published private(set) var previewTextWidth: CGFloat = 0
     @Published var warning: String?
+    @Published var shown = false
+    @Published var rise: CGFloat = 0
+    @Published var hangsFromTop = false
 
     func pushLevel(_ level: Float) {
         if level > 0, warning != nil { warning = nil }
@@ -152,89 +346,174 @@ final class OverlayModel: ObservableObject {
         levels = next
     }
 
-    func resetLevels() {
+    func setPreview(_ raw: String) {
+        // Measured a little narrower than it is set, so a rounding difference
+        // between this measure and SwiftUI's never adds a third line.
+        let text = RecordingOverlay.trimPreview(raw, width: Self.previewWidth - 4, measure: Self.measure)
+        let words = text.split(separator: " ").map(String.init)
+        let oneLine = RecordingOverlay.lineCount(words, width: Self.previewWidth - 4, measure: Self.measure) <= 1
+        preview = text
+        previewTextWidth = oneLine ? min(Self.previewWidth, ceil(Self.measure(text)) + 2) : Self.previewWidth
+    }
+
+    func reset() {
         levels = Array(repeating: 0, count: Self.barCount)
+        preview = ""
+        previewTextWidth = 0
+        warning = nil
+    }
+
+    static func measure(_ text: String) -> CGFloat {
+        NSAttributedString(string: text, attributes: [.font: previewFont]).size().width
     }
 }
 
-private struct OverlayPill: View {
+struct OverlayPill: View {
     @ObservedObject var model: OverlayModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        content
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
-            .background(
-                Capsule()
-                    .fill(Color(red: 16/255, green: 18/255, blue: 18/255))
-            )
-            .scaleEffect(model.state == .hidden ? 0 : 1)
-            .animation(
-                .timingCurve(0.16, 1, 0.3, 1, duration: 0.3),
-                value: model.state
-            )
+        capsule
+            .opacity(model.shown ? 1 : 0)
+            .offset(y: reduceMotion ? 0 : model.rise)
+            .padding(.vertical, RecordingOverlay.inset)
+            .frame(
+                width: RecordingOverlay.stage.width, height: RecordingOverlay.stage.height,
+                alignment: model.hangsFromTop ? .top : .bottom)
+            .environment(\.colorScheme, .dark)
     }
 
-    @ViewBuilder
-    private var content: some View {
+    private var capsule: some View {
+        let (main, helper) = model.state.lines(preview: model.preview)
+        return HStack(spacing: 12) {
+            glyph.frame(width: 44, height: 22)
+            Rectangle()
+                .fill(Color.white.opacity(0.14))
+                .frame(width: 0.5, height: 22)
+            VStack(alignment: .leading, spacing: 2) {
+                if let main { mainLine(main) }
+                if let warning = model.warning, isListening {
+                    Text(warning)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Studio.errorInk)
+                } else if let helper {
+                    Text(helper)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Studio.textSecondary)
+                }
+            }
+            .lineLimit(2)
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 18)
+        .padding(.vertical, 11)
+        .frame(minHeight: 44)
+        .background(Machined())
+        .fixedSize()
+        .animation(reduceMotion ? nil : RecordingOverlay.spring, value: model.state)
+        .animation(reduceMotion ? nil : RecordingOverlay.spring, value: model.previewTextWidth)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(model.state.spoken ?? "")
+    }
+
+    private var isListening: Bool {
         switch model.state {
-        case .hidden, .recording:
-            HStack(spacing: 10) {
-                Waveform(levels: model.levels)
-                    .frame(width: 54, height: 22)
-                liveWords(dimmed: false)
-            }
-        case .transcribing:
-            HStack(spacing: 10) {
-                ProgressView()
-                    .controlSize(.small)
-                    .scaleEffect(0.8)
-                    .frame(width: 54, height: 22)
-                liveWords(dimmed: true)
-            }
+        case .recording, .handsFree: return true
+        default: return false
         }
     }
 
-    /// The last stretch of the live hypothesis, tail kept visible. Until the
-    /// first pass lands, a grey hint stands in while recording.
     @ViewBuilder
-    private func liveWords(dimmed: Bool) -> some View {
-        if model.liveText.isEmpty {
-            if model.state == .recording, let warning = model.warning {
-                Text(warning)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color.orange)
-            } else if model.state == .recording {
-                Text("What's on your mind?")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.4))
+    private func mainLine(_ text: String) -> some View {
+        let isWords = !model.preview.isEmpty && text == model.preview
+        HStack(spacing: 5) {
+            if case .handsFree = model.state, !isWords {
+                Image(systemName: "lock.fill").font(.system(size: 11, weight: .semibold))
             }
-        } else {
-            Text(model.liveText)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.white.opacity(dimmed ? 0.55 : 0.92))
-                .lineLimit(2)
-                .truncationMode(.head)
-                .frame(maxWidth: 440, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
+            Text(text)
+                .font(Font(OverlayModel.previewFont))
+                .lineSpacing(3)
+                .frame(width: isWords ? model.previewTextWidth : nil, alignment: .leading)
         }
+        .foregroundStyle(model.state == .transcribing && isWords ? Studio.textSecondary : Studio.textPrimary)
+        .frame(minHeight: 20)
+    }
+
+    @ViewBuilder
+    private var glyph: some View {
+        switch model.state {
+        case .hidden, .recording, .handsFree:
+            Waveform(levels: model.levels)
+        case .transcribing:
+            Spinner()
+        case .failed:
+            Image(systemName: "exclamationmark.circle")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(Studio.errorInk)
+        case .ready:
+            Image(systemName: "doc.on.clipboard")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(Studio.accentInk)
+        }
+    }
+}
+
+/// The capsule as a machined part: the Studio surface, a faint light from
+/// above, a dark outer edge that holds the shape on a light page, a hairline
+/// white ring just inside it that holds it on a dark one, and one soft
+/// shadow. Circular corners: a continuous corner at half the height strokes
+/// a stray straight sliver at each end of the capsule.
+private struct Machined: View {
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .circular)
+        shape.fill(Studio.surface)
+            .shadow(color: .black.opacity(0.28), radius: 16, x: 0, y: 6)
+            .overlay(
+                shape.fill(
+                    LinearGradient(
+                        colors: [.white.opacity(0.06), .white.opacity(0)], startPoint: .top, endPoint: .center)))
+            .overlay(shape.strokeBorder(Color.black.opacity(0.5), lineWidth: 0.5))
+            .overlay(shape.inset(by: 0.5).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5))
     }
 }
 
 private struct Waveform: View {
     let levels: [Float]
-    private let color = Color(red: 181/255.0, green: 209/255.0, blue: 255/255.0)
 
     var body: some View {
         HStack(alignment: .center, spacing: 4) {
             ForEach(Array(levels.enumerated()), id: \.offset) { _, level in
                 Capsule()
-                    .fill(color)
+                    .fill(Studio.accentInk)
                     .frame(width: 2.5)
                     .frame(maxHeight: .infinity)
                     .scaleEffect(y: max(0.10, CGFloat(level)), anchor: .center)
                     .animation(.easeOut(duration: 0.09), value: level)
             }
         }
+    }
+}
+
+/// Eight dots, the brightest one stepping round ten times a second. Drawn
+/// rather than a system `ProgressView`, whose colour follows an appearance
+/// this capsule does not have. It exists only while transcribing, so nothing
+/// keeps drawing once the take is over.
+private struct Spinner: View {
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.1)) { context in
+            let step = Int(context.date.timeIntervalSinceReferenceDate * 10) % 8
+            Canvas { ctx, size in
+                let radius = min(size.width, size.height) / 2 - 2
+                for i in 0..<8 {
+                    let angle = Double(i) / 8 * 2 * .pi - .pi / 2
+                    let behind = Double((step - i + 8) % 8)
+                    let dot = CGRect(
+                        x: size.width / 2 + cos(angle) * radius - 1.6,
+                        y: size.height / 2 + sin(angle) * radius - 1.6, width: 3.2, height: 3.2)
+                    ctx.fill(Path(ellipseIn: dot), with: .color(.white.opacity(0.95 - behind * 0.1)))
+                }
+            }
+        }
+        .frame(width: 20, height: 20)
     }
 }
