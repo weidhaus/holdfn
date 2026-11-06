@@ -26,6 +26,9 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         Config.bool("onboarded") != true && !OnboardingView.allGranted
     }
 
+    /// On screen now. Alerts wait until it is not (`Health.holdAlerts`).
+    var isShowing: Bool { window?.isVisible == true }
+
     /// `startHotkey` registers the event tap and is safe to call repeatedly.
     /// `onClose` runs however the window goes away — finished or closed
     /// early — and is where the daemon's ordinary startup checks pick up.
@@ -99,6 +102,7 @@ struct OnboardingView: View {
     @State private var modelReady = false
     @State private var tried = ""
     @FocusState private var tryFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
     private let meterTick = Timer.publish(every: 1.0 / 20, on: .main, in: .common).autoconnect()
@@ -115,9 +119,7 @@ struct OnboardingView: View {
     private var step: Step { steps.indices.contains(index) ? steps[index] : .welcome }
 
     /// "right-command" reads as "Right Command"; fn is written Fn on the key.
-    private var keyName: String {
-        menuBar.current.hotkey.name.split(separator: "-").map(\.capitalized).joined(separator: " ")
-    }
+    private var keyName: String { menuBar.current.hotkey.label }
 
     private var usesFn: Bool { menuBar.current.hotkey == .default }
 
@@ -132,7 +134,8 @@ struct OnboardingView: View {
             page
                 .id(step)
                 // The same slide as Meetfacts' welcome: the two are siblings.
-                .transition(.push(from: .trailing))
+                // With Reduce Motion, a crossfade: the screen changes in place.
+                .transition(reduceMotion ? .opacity : .push(from: .trailing))
             Spacer(minLength: Studio.Space.l)
             dots
                 .padding(.bottom, Studio.Space.l)
@@ -171,11 +174,11 @@ struct OnboardingView: View {
             screen(
                 hero: AnyView(Image(nsImage: BrandMark.iconImage(points: 96))),
                 title: "Hold \(keyName). Talk. Let go.",
-                text: "Your words appear wherever you are typing. Transcribed on this Mac, so your voice never leaves it.")
+                text: "Your words appear wherever you are typing. Your speech is transcribed on this Mac.")
         case .microphone:
             screen(
                 symbol: "mic.fill", title: "Let HoldFn hear you",
-                text: "It listens only while you hold \(keyName), and nothing is recorded otherwise.")
+                text: "It transcribes only while you hold \(keyName). Between takes, nothing it hears is kept.")
         case .accessibility:
             screen(
                 symbol: "character.cursor.ibeam", title: "Let HoldFn type for you",
@@ -210,7 +213,7 @@ struct OnboardingView: View {
                     .padding(Studio.Space.m)
                     .frame(height: 72)
                     .background(Studio.raised, in: RoundedRectangle(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Studio.lineSubtle))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Studio.controlBorder))
             }
         }
     }
@@ -344,7 +347,7 @@ struct OnboardingView: View {
 
     private func advance() {
         if step == .tryIt || index + 1 >= steps.count { return finish() }
-        withAnimation(.easeInOut(duration: 0.35)) { index += 1 }
+        withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .easeInOut(duration: 0.35)) { index += 1 }
     }
 
     private func primary() {

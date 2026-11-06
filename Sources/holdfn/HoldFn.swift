@@ -107,7 +107,6 @@ struct Run: ParsableCommand {
         let modelID: String?
         let idleSeconds: Double
         let alwaysOn: Bool
-        let wantOverlay: Bool
         let take: TakeSession.Options
     }
 
@@ -142,9 +141,17 @@ struct Run: ParsableCommand {
 
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
+        // Problems are held while the welcome window is up or macOS has not
+        // answered whether HoldFn may post, and go out once both are over.
+        let health = Health()
+        health.onboardingVisible = { OnboardingWindowController.shared.isShowing }
+        health.notificationsUndecided = { Notifications.isUndecided }
+        // The unanswered prompt holds alerts for two minutes at most; then
+        // what is held goes out, to the push and the menu if not the banner.
+        DispatchQueue.main.asyncAfter(deadline: .now() + Health.undecidedCap + 1) { health.releaseHeld() }
         // Needed before anything can post: without a delegate in place a banner
         // is accepted and silently never shown.
-        Notifications.prepare()
+        Notifications.prepare(onDecided: { health.releaseHeld() })
         // Checks the feed on its own schedule; Sparkle asks permission before
         // the first one, so nothing reaches the network unannounced.
         Updater.shared.start()
@@ -169,7 +176,9 @@ struct Run: ParsableCommand {
             // would take the whole menu bar with it.
             FileHandle.standardError.write(Data("could not open the microphone: \(error)\n".utf8))
         }
-        let overlay: RecordingOverlay? = settings.wantOverlay ? RecordingOverlay() : nil
+        // Made whenever the flag allows it, so the hub's "Show recording
+        // overlay" switch works live: each take reads the `overlay` setting.
+        let overlay: RecordingOverlay? = noOverlay ? nil : RecordingOverlay()
         if let overlay {
             capture.onLevel = { level in overlay.pushLevel(level) }
         }
@@ -190,12 +199,12 @@ struct Run: ParsableCommand {
         Updater.shared.onUpdateFound = { [weak menuBar] version in
             menuBar?.setUpdateAvailable(version)
             notifyUser(
-                title: "holdfn \(version) is available",
-                body: "Choose “Update to \(version)” from the holdfn menu to install it.")
+                title: "HoldFn \(version) is available",
+                body: "Choose “Update to \(version)” from the HoldFn menu to install it.")
         }
 
         let warmingID = chosenModel.id
-        menuBar.setModelLoading(chosenModel.displayName)
+        menuBar.setModelLoading(chosenModel)
         Task.detached { [weak menuBar] in
             do {
                 try await transcriber.warmUp()
@@ -203,7 +212,8 @@ struct Run: ParsableCommand {
             } catch {
                 FileHandle.standardError.write(Data(
                     "model \(warmingID) failed to load: \(error.localizedDescription)\n".utf8))
-                await MainActor.run { menuBar?.setModel(warmingID, failed: true) }
+                let why = error.localizedDescription
+                await MainActor.run { menuBar?.setModel(warmingID, failure: why) }
             }
         }
 
@@ -233,8 +243,9 @@ struct Run: ParsableCommand {
                 } catch {
                     FileHandle.standardError.write(Data(
                         "model \(model.id) failed to load: \(error.localizedDescription)\n".utf8))
+                    let why = error.localizedDescription
                     await MainActor.run {
-                        menuBar?.setModel(transcribers.modelID, failed: true)
+                        menuBar?.setModel(transcribers.modelID, failure: why)
                     }
                 }
             }
@@ -254,9 +265,11 @@ struct Run: ParsableCommand {
         menuBar.onSoundCheckStop = { [weak capture] in capture?.stopMonitoring() }
         menuBar.soundCheckLevel = { [weak capture] in capture?.monitorLevel ?? 0 }
 
-        let health = Health()
-        health.onChange = { [weak menuBar] in menuBar?.setHealthProblem(health.summary) }
-        startHealthChecks(health, hotkey: settings.key)
+        health.onChange = { [weak menuBar] in menuBar?.setHealthProblems(health.problems) }
+        // A failed take's notification offers Mic Check.
+        Notifications.onAction = { [weak menuBar] action in
+            if action == Notifications.openMicCheckAction { menuBar?.openMicCheck() }
+        }
 
         let session = TakeSession(
             capture: capture, transcribers: transcribers, menuBar: menuBar, overlay: overlay,
@@ -302,9 +315,18 @@ struct Run: ParsableCommand {
         // finished or not, runs the same checks an ordinary start does.
         if OnboardingWindowController.isNeeded {
             OnboardingWindowController.shared.show(
-                menuBar: menuBar, startHotkey: bringUpHotkey, onClose: checkPermissions)
+                menuBar: menuBar, startHotkey: bringUpHotkey,
+                onClose: {
+                    checkPermissions()
+                    health.releaseHeld()
+                })
         } else {
             checkPermissions()
+        }
+        // After the welcome window is up, so its first round is held rather
+        // than posted over it.
+        startHealthChecks(health, hotkey: settings.key) { [weak menuBar] in
+            Self.retryFailedModel(transcribers, menuBar: menuBar)
         }
 
         // Every way out, not just ^C.
@@ -368,7 +390,6 @@ struct Run: ParsableCommand {
         let modelID = model ?? Config.string("model")
         let idleSeconds = micIdle ?? Config.double("mic_idle") ?? 30
         let alwaysOn = micAlwaysOn || (Config.bool("mic_always_on") ?? false)
-        let wantOverlay = !noOverlay && (Config.bool("overlay") ?? true)
         // Ask Polar whether the stored licence is still good, if it has been
         // a week. Detached and unawaited: the answer lands in the keychain
         // and is read on the next launch or the next time the licence pane
@@ -383,6 +404,7 @@ struct Run: ParsableCommand {
         // dictation apart underneath somebody would be worse than a day's
         // grace we already give thirty of.
         let pro = LicenceStore.allowsPro
+        Relaunch.launchedWithPro = pro
         let wantPreview = pro && !noPreview && (Config.bool("preview") ?? true)
         // Free keeps the fillers, because removing them is the Pro half.
         // Inverted deliberately: `keepFillers` is the opt-out, so unlicensed
@@ -391,7 +413,8 @@ struct Run: ParsableCommand {
         let logTranscripts = self.logTranscripts || (Config.bool("log_transcripts") ?? false)
         let useClipboard = !noClipboard && (Config.bool("clipboard") ?? true)
         let useRecall = !noRecall && (Config.bool("transcript_recall") ?? true)
-        let phraseText = stopPhrase ?? Config.string("stop_phrase") ?? "over and out"
+        // "" in the file is the hub's switch turned off (`Config.stopPhrase`).
+        let phraseText = stopPhrase ?? Config.stopPhrase() ?? ""
         let wantStopPhrase = pro && !noStopPhrase && !phraseText.isEmpty
 
         if unknownFlagName, let name = hotkey {
@@ -420,7 +443,7 @@ struct Run: ParsableCommand {
 
         return Settings(
             key: key, deviceUID: deviceUID, modelID: modelID, idleSeconds: idleSeconds,
-            alwaysOn: alwaysOn, wantOverlay: wantOverlay,
+            alwaysOn: alwaysOn,
             take: .init(
                 pro: pro, wantPreview: wantPreview, phraseText: phraseText,
                 wantStopPhrase: wantStopPhrase, keepFillers: keepFillers, dumpWav: dumpWav,
@@ -547,29 +570,51 @@ struct Run: ParsableCommand {
     /// A permission can vanish while holdfn runs — an update that changes the
     /// signature resets Accessibility — and the hotkey then simply stops
     /// working. Checked from inside the agent, so it is the agent's own grant;
-    /// the microphone level probe is left out, it opens the mic.
+    /// the microphone level probe is left out, it opens the mic. Secure input
+    /// is in, because it blocks the hotkey and typing at once and says nothing.
+    /// `alsoEveryMinute` rides the same timer.
     @MainActor
-    private func startHealthChecks(_ health: Health, hotkey: Hotkey) {
+    private func startHealthChecks(
+        _ health: Health, hotkey: Hotkey, alsoEveryMinute: @escaping @MainActor () -> Void
+    ) {
         if let gone = Heartbeat.uncleanExit(Heartbeat.read()) {
             logStamped("previous run ended unexpectedly")
             // After Notifications.prepare has put its delegate in place, or
-            // the banner is never shown.
+            // the banner is never shown; held, like a problem, while the
+            // welcome window is up or the permission is unanswered.
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-                alertUser(title: "holdfn stopped unexpectedly", body: gone)
+                health.notify(title: "HoldFn stopped unexpectedly", body: gone)
             }
         }
+        // Secure input counts once it has lasted from one check to the next:
+        // a password being typed at the minute is not a problem, a field left
+        // focused or an app that never lets go is.
+        nonisolated(unsafe) var secureHolder: String?
         let check: @MainActor @Sendable () -> Void = {
+            // Permission answered in System Settings rather than in the
+            // prompt: the held alerts can go now.
+            Notifications.refresh(onDecided: { health.releaseHeld() })
             for result in [
                 DoctorReport.checkMicrophone(hotkey: hotkey), DoctorReport.checkAccessibility(),
                 DoctorReport.checkInputMonitoring(),
             ] {
-                if case .fail(let detail) = result.status {
-                    health.report("doctor.\(result.name)", "\(result.name): \(detail)", detail: result.remediation)
+                guard let wording = DoctorReport.appWording(result.name) else { continue }
+                if case .fail = result.status {
+                    health.report("doctor.\(result.name)", wording.title, detail: wording.detail)
                 } else {
-                    health.clear("doctor.\(result.name)", resolved: "\(result.name) is OK again")
+                    health.clear("doctor.\(result.name)", resolved: wording.resolved)
                 }
             }
+            let holder = SecureInput.holderName()
+            if let holder, holder == secureHolder {
+                let wording = DoctorReport.secureInputWording(holder: holder)
+                health.report("doctor.secure input", wording.title, detail: wording.detail)
+            } else if holder == nil {
+                health.clear("doctor.secure input", resolved: "secure input is off again")
+            }
+            secureHolder = holder
             Heartbeat.write(.init(at: Date(), clean: false))
+            alsoEveryMinute()
         }
         check()
         Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in MainActor.assumeIsolated { check() } }
@@ -581,6 +626,23 @@ struct Run: ParsableCommand {
         NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
         ) { _ in Heartbeat.write(.init(at: Date(), clean: true)) }
+    }
+
+    /// The first load failed, so the menu says the model did not load — but a
+    /// take loads it on demand, and may since have done so. Asked quietly once
+    /// a minute, and only for weights already on disk: a failed download is
+    /// not retried behind anyone's back.
+    @MainActor
+    private static func retryFailedModel(_ transcribers: TranscriberHolder, menuBar: MenuBarController?) {
+        guard let menuBar, menuBar.model.active == nil, menuBar.model.loading == nil,
+            menuBar.model.failed != nil, ModelRegistry.find(transcribers.modelID)?.isDownloaded == true
+        else { return }
+        let id = transcribers.modelID
+        let engine = transcribers.current
+        Task.detached { [weak menuBar] in
+            guard (try? await engine.warmUp()) != nil else { return }
+            await MainActor.run { menuBar?.setModel(id) }
+        }
     }
 
     /// The one line that says what this run will actually do.

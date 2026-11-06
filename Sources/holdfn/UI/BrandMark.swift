@@ -121,6 +121,13 @@ enum BrandMark {
             .withSymbolConfiguration(.init(pointSize: 7, weight: .heavy))
     }
 
+    /// The widest state's image: the glyph, and the widest badge 2 pt to its
+    /// right. The status item is given this much room in every state
+    /// (MenuBarController), because one sized to its image moved every
+    /// menu-bar item to the left of HoldFn's each time a take locked or a
+    /// model began loading.
+    static let widestGlyph: CGFloat = State.allCases.map { glyphImage($0).size.width }.max() ?? 18
+
     /// The glyph as one template image, its badge included, never tinted.
     /// The handler is `@Sendable` because AppKit calls it on whatever thread
     /// draws the image; otherwise Swift 6 pins it to the main actor and traps.
