@@ -310,8 +310,16 @@ extension SelfTest {
         }
         c.expect(Hotkey.recorded(keyCode: 56, flags: .maskShift).map { kind($0.fit) }, "warning",
                  "left Shift is warned about too")
-        c.expect(["fn", "right-command", "right-shift", "left-option"].compactMap(Hotkey.named).map { kind($0.fit) },
-                 ["fine", "fine", "fine", "fine"], "Fn, right ⌘, right Shift and left Option are fine")
+        c.expect(["fn", "right-command", "right-shift"].compactMap(Hotkey.named).map { kind($0.fit) },
+                 ["fine", "fine", "fine"], "Fn, right ⌘ and right Shift are fine")
+        for name in ["left-option", "right-option"] {
+            guard case .warning(let why)? = Hotkey.named(name)?.fit else {
+                c.expect(false, true, "\(name) is warned about")
+                continue
+            }
+            c.expect(why.hasPrefix("Option types @, € and brackets on many layouts"), true,
+                     "\(name) is warned about: Option types @, € and brackets")
+        }
 
         let f13 = Hotkey.recorded(keyCode: 105, flags: .maskCommand)
         c.expect(f13?.name, "f13", "F13 remapped to a modifier is recorded by its name")
