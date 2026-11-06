@@ -581,12 +581,17 @@ struct Run: ParsableCommand {
     /// flight (`Absence`); coming back puts the key state right.
     @MainActor
     private static func watchAbsence(_ monitor: HotkeyMonitor, _ session: TakeSession) {
+        var away: TimeInterval?
         let absent: @MainActor (Absence) -> Void = { [weak monitor, weak session] absence in
             guard let monitor, let session else { return }
+            // A take begun since the Mac came back owns the key: leave both be.
+            guard let cutoff = absence.cutoff(
+                takeBegan: session.takeBegan, away: &away, now: ProcessInfo.processInfo.systemUptime)
+            else { return }
             let released = absence == .back && monitor.resync() != nil
             guard absence.interrupts(busy: session.isBusy || monitor.isLocked, released: released) else { return }
             if session.isBusy { logStamped("\(absence): the take in flight is interrupted") }
-            session.interrupt()
+            session.interrupt(startedBefore: cutoff)
             monitor.reset()
         }
         let workspace = NSWorkspace.shared.notificationCenter

@@ -529,6 +529,17 @@ extension SelfTest {
         c.expect(Absence.back.interrupts(busy: false, released: true), true,
                  "and so is a hold whose release went unseen, rather than being finished and typed")
 
+        var away: TimeInterval?
+        c.expect(Absence.sleep.cutoff(takeBegan: 90, away: &away, now: 100), 100, "going to sleep ends every take begun so far")
+        c.expect(away, 100, "and remembers when")
+        c.expect(Absence.back.cutoff(takeBegan: 103, away: &away, now: 105), nil,
+                 "a take begun after waking is not interrupted by the unlock that follows")
+        c.expect(Absence.back.cutoff(takeBegan: 95, away: &away, now: 105), 100,
+                 "one begun before the Mac went away still is, and only those")
+        c.expect(away, 100, "coming back leaves the time it went away")
+        var none: TimeInterval?
+        c.expect(Absence.back.cutoff(takeBegan: 95, away: &none, now: 105), 105, "with no going away seen, as before")
+
         let fn = Hotkey.default
         let noncoalesced = CGEventFlags(rawValue: 0x100)
         let down: CGEventFlags = [fn.flag, noncoalesced]

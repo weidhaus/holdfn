@@ -440,7 +440,10 @@ final class TakeSession {
     /// The shell calls it at every sleep, lock and session switch, and again
     /// on wake: with no take in flight it does nothing, and a second call
     /// does nothing more. The shell resets the hotkey monitor after it.
-    func interrupt() {
+    /// `cutoff` is when the Mac went away, on the uptime clock: a take begun
+    /// after it — once the Mac was back — is not the absence's to end.
+    func interrupt(startedBefore cutoff: TimeInterval) {
+        guard takeBegan < cutoff else { return }
         interruptedThrough = generation.current
         guard capture.isRecording else { return }
         preview.stop()
@@ -458,6 +461,10 @@ final class TakeSession {
         presentTranscribing()
         transcribe(samples, seconds: seconds, realAudio: realAudio, device: capture.deviceName)
     }
+
+    /// When the newest take's key went down, on the uptime clock; 0 before
+    /// the first.
+    var takeBegan: TimeInterval { pressBegan }
 
     /// From the key going down until the take's text has landed or been
     /// copied — and a paste's clipboard put back. The shell holds a Sparkle
