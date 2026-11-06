@@ -19,7 +19,8 @@ import Foundation
 @MainActor
 final class TakeSession {
     /// What a take is allowed to do. Resolved once at startup, so no take
-    /// re-reads a flag, the config file or the licence.
+    /// re-reads a flag or the licence; the settings in `Live` are re-read
+    /// from the config file at each take.
     struct Options {
         let pro: Bool
         let wantPreview: Bool
@@ -36,10 +37,24 @@ final class TakeSession {
     private let transcribers: TranscriberHolder
     private let menuBar: MenuBarController
     private let overlay: RecordingOverlay?
-    private let preview: StreamingPreview?
-    private let phrase: StopPhrase?
-    private let vocabulary: VocabularyCorrector?
+    /// Shows the live words when Live preview is on, and is what hears the
+    /// stop phrase — so it runs for either.
+    private let preview = StreamingPreview()
+    private var previewRunning = false
+    private var vocabulary = VocabularyFile()
     private let options: Options
+
+    /// What the launch settings were, and what the file alone said then: the
+    /// difference is what command-line flags set. See `Live.resolve`.
+    private let launchLive: Live
+    private let fileAtLaunch: Live
+    /// This take's settings, resolved when its key went down.
+    private var live: Live
+    /// Where the text would have gone when the key went down.
+    private var focus: FocusTarget?
+    /// The push-to-talk key, as the pill names it.
+    private var key = "Fn"
+    private weak var monitor: HotkeyMonitor?
 
     /// When the current press began, on the uptime clock — sleep and clock
     /// changes must not count as time the key was held. The held duration is
@@ -85,14 +100,52 @@ final class TakeSession {
         self.overlay = overlay
         self.options = options
         self.health = health
-        preview = options.wantPreview ? StreamingPreview() : nil
-        phrase = options.wantStopPhrase ? StopPhrase(options.phraseText) : nil
-        vocabulary = options.pro ? VocabularyCorrector() : nil
-        if let vocabulary {
-            FileHandle.standardError.write(Data(
-                "vocabulary: \(vocabulary.count) term(s) from \(VocabularyCorrector.resolvedURL.path)\n"
-                    .utf8
-            ))
+        fileAtLaunch = Live.fromFile(pro: options.pro)
+        // The overlay has no flag to pin besides --no-overlay, which leaves it
+        // nil: it follows the file.
+        launchLive = Live(
+            preview: options.wantPreview, keepFillers: options.keepFillers,
+            stopPhrase: options.wantStopPhrase ? options.phraseText : nil,
+            clipboard: options.useClipboard, overlay: fileAtLaunch.overlay)
+        live = launchLive
+        if options.pro { refreshVocabulary() }
+    }
+
+    /// The settings that may change between takes, re-read from the config
+    /// file each time the key goes down, so the hub's switches apply to the
+    /// next take instead of the next launch.
+    struct Live: Equatable {
+        var preview: Bool
+        var keepFillers: Bool
+        /// nil when there is no spoken stop.
+        var stopPhrase: String?
+        /// Also leave each typed transcript on the clipboard. A take that
+        /// could not be typed is copied either way.
+        var clipboard: Bool
+        var overlay: Bool
+
+        /// The file alone, by the rules `run` applies at launch.
+        static func fromFile(pro: Bool) -> Live {
+            return Live(
+                preview: pro && (Config.bool("preview") ?? true),
+                keepFillers: !pro || (Config.bool("keep_fillers") ?? false),
+                // The same rule `run` applies at launch, or a phrase read
+                // differently here would look like a flag and stay pinned.
+                stopPhrase: pro ? Config.stopPhrase() : nil,
+                clipboard: Config.bool("clipboard") ?? false,
+                overlay: Config.bool("overlay") ?? true)
+        }
+
+        /// Each setting follows the file — unless a command-line flag set it,
+        /// which shows at launch as a value the file alone would not have
+        /// given. A flag is a decision for the whole run.
+        static func resolve(launch: Live, fileAtLaunch: Live, fileNow: Live) -> Live {
+            func pick<T: Equatable>(_ key: KeyPath<Live, T>) -> T {
+                launch[keyPath: key] != fileAtLaunch[keyPath: key] ? launch[keyPath: key] : fileNow[keyPath: key]
+            }
+            return Live(
+                preview: pick(\.preview), keepFillers: pick(\.keepFillers), stopPhrase: pick(\.stopPhrase),
+                clipboard: pick(\.clipboard), overlay: pick(\.overlay))
         }
     }
 
@@ -101,33 +154,77 @@ final class TakeSession {
     func begin(monitor: HotkeyMonitor) {
         do {
             pressBegan = ProcessInfo.processInfo.systemUptime
+            self.monitor = monitor
+            live = Live.resolve(launch: launchLive, fileAtLaunch: fileAtLaunch, fileNow: .fromFile(pro: options.pro))
             try capture.start()
             generation.advance()
+            focus = FocusTarget.current()
+            key = Self.keyName(monitor.hotkey)
             FileHandle.standardError.write(Data("● recording\n".utf8))
-            overlay?.show(.recording)
+            present(.recording(key: key))
             menuBar.setRecording(true)
             watchLiveness(take: generation.current)
-            // Bound out of `self` first: the snapshot closure is `@Sendable`, so
-            // it must not close over this (main-actor, non-Sendable) session.
-            let capture = self.capture
-            preview?.start(
-                snapshot: { capture.snapshot() }, transcriber: transcribers.current
-            ) { [self] text in
-                overlay?.pushLiveText(polish(text))
-                guard let phrase, phrase.matchesTail(of: text) else { return }
-                // Deferred to a later main-actor turn on purpose: finishing a
-                // take stops the preview, and this is the preview calling us.
-                Task { @MainActor in
-                    guard monitor.isLocked else { return }
-                    FileHandle.standardError.write(Data("stop phrase heard — finishing take\n".utf8))
-                    monitor.endLock()
-                    finish()
-                }
-            }
+            if options.pro { refreshVocabulary() }
+            if live.preview { startPreview() }
         } catch {
             FileHandle.standardError.write(Data("capture failed: \(error)\n".utf8))
             takeFailed(.captureFailed("\(error)"), device: capture.deviceName)
         }
+    }
+
+    /// The take locked open (sticky hold): the pill says so, and names the
+    /// stop phrase. With Live preview off the preview starts now, because it
+    /// is what hears that phrase — turning the words off must not quietly
+    /// turn spoken stopping off with them.
+    func enterHandsFree() {
+        guard capture.isRecording else { return }
+        present(.handsFree(key: key, stopPhrase: live.stopPhrase))
+        if live.stopPhrase != nil { startPreview() }
+    }
+
+    private func startPreview() {
+        guard !previewRunning else { return }
+        previewRunning = true
+        let take = generation.current
+        let phrase = live.stopPhrase.flatMap(StopPhrase.init)
+        // Bound out of `self` first: the snapshot closure is `@Sendable`, so
+        // it must not close over this (main-actor, non-Sendable) session.
+        let capture = self.capture
+        preview.start(
+            snapshot: { capture.snapshot() }, transcriber: transcribers.current
+        ) { [weak self] text in
+            guard let self, generation.isCurrent(take) else { return }
+            if live.preview { overlay?.pushLiveText(polish(text)) }
+            guard let phrase, phrase.matchesTail(of: text) else { return }
+            // Deferred to a later main-actor turn on purpose: finishing a
+            // take stops the preview, and this is the preview calling us.
+            Task { @MainActor in
+                guard let monitor = self.monitor, monitor.isLocked else { return }
+                FileHandle.standardError.write(Data("stop phrase heard — finishing take\n".utf8))
+                monitor.endLock()
+                self.finish()
+            }
+        }
+    }
+
+    private func refreshVocabulary() {
+        guard vocabulary.refresh() else { return }
+        let count = vocabulary.corrector?.count ?? 0
+        FileHandle.standardError.write(Data(
+            "vocabulary: \(count) term(s) from \(VocabularyCorrector.resolvedURL.path)\n".utf8))
+    }
+
+    /// The pill, when it is switched on, and VoiceOver either way.
+    private func present(_ state: RecordingOverlay.State, briefly seconds: Double? = nil) {
+        if live.overlay, let overlay {
+            if let seconds { overlay.flash(state, for: seconds) } else { overlay.show(state) }
+        }
+        if let spoken = state.spoken { RecordingOverlay.announce(spoken) }
+    }
+
+    /// "fn" → "Fn", "right-option" → "Right Option".
+    nonisolated static func keyName(_ hotkey: Hotkey) -> String {
+        hotkey.name.split(separator: "-").map(\.capitalized).joined(separator: " ")
     }
 
     /// Two looks at the take while the key is still held. At 0.6 s a mic that
@@ -155,17 +252,16 @@ final class TakeSession {
         guard liveness != .ok || capture.takeProblem != nil else { return }
         let device = capture.deviceName
         logStamped("  ⚠ \(device) is sending no signal 1.5s into the take (\(liveness))")
-        overlay?.showWarning("\(device) is sending no signal")
+        overlay?.showWarning("No signal from \(device)")
     }
 
     /// Single exit path for a take, shared by the fn edge and the spoken stop
     /// phrase.
     func finish() {
-        preview?.stop()
+        preview.stop()
+        previewRunning = false
         guard capture.isRecording else { return }
         let samples = capture.stop()
-        overlay?.show(.transcribing)
-        menuBar.setTranscribing()
         let seconds = Double(samples.count) / AudioCapture.targetSampleRate
         let rms = computeRMS(samples)
         let signal = capture.takeSignal
@@ -179,22 +275,23 @@ final class TakeSession {
         let standIn = capture.noteTake(outcome.verdict)
         switch outcome {
         case .tap:
-            FileHandle.standardError.write(Data(
-                "  no audio arrived — the mic needs a moment to spin up, so a quick tap captures nothing. Hold the key while you speak.\n"
-                    .utf8))
+            FileHandle.standardError.write(Data("  a short hold with nothing said — not a take, nothing to report\n".utf8))
+            // Zeros are no reason to keep the unit warm for the next take.
+            if AudioCapture.liveness(signal) != .ok { capture.shutdown() }
             overlay?.hide()
             menuBar.setRecording(false)
         case .failed(let failure):
-            overlay?.hide()
             menuBar.setRecording(false)
             // A unit that delivered zeros is not worth keeping warm for the
             // next take: reopen it fresh.
             capture.shutdown()
             takeFailed(failure, device: device, standIn: standIn)
         case .transcribe(let realAudio):
+            present(.transcribing)
+            menuBar.setTranscribing()
             // Audio arrived, but the input fell over part-way and could not be
             // brought back: transcribe what there is, and say what happened.
-            if let problem = capture.takeProblem { takeFailed(.unstable(problem), device: device) }
+            if let problem = capture.takeProblem { takeFailed(.unstable(problem), device: device, inPill: false) }
             transcribe(samples, seconds: seconds, realAudio: realAudio, device: device)
         }
     }
@@ -210,12 +307,15 @@ final class TakeSession {
         /// The input kept reconfiguring, or would not reopen after it did.
         case unstable(String)
         case nothingRecognised(seconds: Double)
+        /// The error, for the log only.
         case transcriptionFailed(String)
+        /// The error, for the log only.
         case captureFailed(String)
     }
 
     enum Outcome: Equatable {
-        /// Too quick for the mic to have spun up: a tap, not a take.
+        /// A hold too short to be a take that carried nothing: an accidental
+        /// tap, or a "never mind". Hidden quietly, never reported.
         case tap
         case failed(TakeFailure)
         /// Worth transcribing. `realAudio` is whether it carried signal above
@@ -232,16 +332,24 @@ final class TakeSession {
         }
     }
 
+    /// Under this, a hold that carried nothing is a tap or a change of mind,
+    /// not a failed take. The push-to-talk key is also a typing modifier, and
+    /// pressing it, thinking better of it and letting go is ordinary use: it
+    /// used to raise an urgent "heard nothing" alert.
+    nonisolated static let shortestHold: Double = 1.0
+
     /// Pure, so `selftest` can drive it.
     nonisolated static func classify(
         signal: AudioCapture.TakeSignal, seconds: Double, held: Double
     ) -> Outcome {
-        switch AudioCapture.liveness(signal) {
-        case .noBuffers: return held < 1.0 ? .tap : .failed(.noBuffers)
+        let liveness = AudioCapture.liveness(signal)
+        let level = MicLevel.of(peak: signal.peak)
+        if held < shortestHold, liveness != .ok || level == .silent { return .tap }
+        switch liveness {
+        case .noBuffers: return .failed(.noBuffers)
         case .noSignal: return .failed(.noSignal)
         case .ok: break
         }
-        let level = MicLevel.of(peak: signal.peak)
         if seconds >= shortestReportable, level == .silent {
             return .failed(.silence(peak: signal.peak))
         }
@@ -249,55 +357,79 @@ final class TakeSession {
     }
 
     /// What to tell the person. Always about the device, never "you were
-    /// silent": a person who spoke into a dead mic knows they spoke.
+    /// silent": a person who spoke into a dead mic knows they spoke. No error
+    /// text and no measurements — those are in the log.
     nonisolated static func message(
         for failure: TakeFailure, device: String, micGranted: Bool, standIn: String? = nil
     ) -> (title: String, body: String) {
         let next = standIn.map { " The next take uses \($0)." } ?? ""
         let permission =
-            "Microphone access is off for holdfn — System Settings → Privacy & Security → Microphone."
+            "Microphone access is off for HoldFn — System Settings → Privacy & Security → Microphone."
         switch failure {
         case .noBuffers:
-            return ("holdfn heard nothing",
+            return ("HoldFn heard nothing",
                 (micGranted ? "\(device) is sending no audio. Check that it is connected and switched on." : permission) + next)
         case .noSignal:
-            return ("holdfn heard nothing",
+            return ("HoldFn heard nothing",
                 (micGranted
                     ? "\(device) is sending no signal — a headset that is off, asleep or muted behind its dongle, or a muted input."
                     : permission) + next)
-        case .silence(let peak):
-            return ("holdfn heard nothing",
-                String(format: "%@ picked up only silence (peak %.3f). Is the microphone on and unmuted?", device, peak))
-        case .unstable(let why):
-            return ("holdfn lost the microphone", "\(why). Try the take again.")
-        case .nothingRecognised(let seconds):
-            return ("holdfn caught no words",
-                String(format: "%.1fs of audio from %@ held nothing recognisable. Speak closer, or check the input level.", seconds, device))
-        case .transcriptionFailed(let error):
-            return ("Transcription failed", error)
-        case .captureFailed(let error):
-            return ("holdfn could not open the microphone", "\(device): \(error)")
+        case .silence:
+            return ("HoldFn heard only silence",
+                "\(device) picked up nothing but silence. Is the microphone on and unmuted?")
+        case .unstable:
+            return ("HoldFn lost the microphone",
+                "\(device) dropped out during the take. What it heard before that is still typed; say the rest again.")
+        case .nothingRecognised:
+            return ("HoldFn caught no words",
+                "There was sound from \(device), but nothing recognisable. Speak closer, or check the input level.")
+        case .transcriptionFailed:
+            return ("HoldFn couldn’t transcribe that take",
+                "The speech model stopped with an error. Try again; if it keeps happening, choose another model in the HoldFn menu.")
+        case .captureFailed:
+            return ("HoldFn couldn’t open the microphone",
+                "\(device) would not start. Check that it is connected, or choose another microphone in the HoldFn menu.")
         }
     }
 
-    /// The one way a failed take reaches the person: logged, named in the menu,
-    /// posted once per streak. A stand-in device is news even mid-streak.
-    /// Deliberately small — it is where a health hook goes.
-    private func takeFailed(_ failure: TakeFailure, device: String, standIn: AudioDevices.Device? = nil) {
+    /// The pill's one line for a failed take: what happened, and that nothing
+    /// was typed.
+    nonisolated static func pillLine(for failure: TakeFailure, device: String, micGranted: Bool) -> String {
+        switch failure {
+        case .noBuffers where !micGranted, .noSignal where !micGranted: return "Microphone access is off · nothing typed"
+        case .noBuffers: return "No audio from \(device) · nothing typed"
+        case .noSignal: return "No signal from \(device) · nothing typed"
+        case .silence: return "Only silence from \(device) · nothing typed"
+        case .unstable: return "\(device) dropped out"
+        case .nothingRecognised: return "No words recognised · nothing typed"
+        case .transcriptionFailed: return "Couldn’t transcribe · nothing typed"
+        case .captureFailed: return "Couldn’t open \(device) · nothing typed"
+        }
+    }
+
+    /// The one way a failed take reaches the person: logged, in the pill for
+    /// a moment, named in the menu, and alerted through `Health`, whose policy
+    /// decides when. `inPill` is false when a newer take owns the pill.
+    private func takeFailed(
+        _ failure: TakeFailure, device: String, standIn: AudioDevices.Device? = nil, inPill: Bool = true
+    ) {
         failureStreak += 1
         // Re-read every time: a missing grant delivers zeros, not an error, so
         // the permission is a suspect for every silent take.
         let granted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
         let message = Self.message(for: failure, device: device, micGranted: granted, standIn: standIn?.name)
-        logStamped("  ✗ \(message.title) — \(message.body)")
+        logStamped("  ✗ \(failure) — \(message.title): \(message.body)")
         switch failure {
         case .noBuffers, .noSignal, .silence: menuBar.setMicSilence(device)
         default: break
         }
+        if inPill { present(.failed(Self.pillLine(for: failure, device: device, micGranted: granted)), briefly: 1.5) }
         // Health alerts once per streak and keeps it in the menu until a take
-        // works; a stand-in device is news even mid-streak.
+        // works. A stand-in device is news even mid-streak, so it has its own.
         health.report("take.failed", message.title, title: message.title, detail: message.body)
-        if failureStreak > 1, standIn != nil { alertUser(title: message.title, body: message.body) }
+        if failureStreak > 1, let standIn {
+            health.report("take.standIn", "Next take uses \(standIn.name)", title: message.title, detail: message.body)
+        }
     }
 
     /// `--dump-wav`, for inspecting what the microphone actually delivered.
@@ -315,72 +447,136 @@ final class TakeSession {
         }
     }
 
-    /// Transcribe, then put the text where this run was asked to put it.
+    /// Transcribe, then put the text where the take began.
     private func transcribe(_ samples: [Float], seconds: Double, realAudio: Bool, device: String) {
         let take = generation.current
         let reportable = realAudio && seconds >= Self.shortestReportable
+        // This take's, not whatever a take begun meanwhile set.
+        let focus = self.focus
+        let live = self.live
         Task {
             let started = Date()
             do {
                 let raw = try await transcribers.current.transcribe(samples)
                 var draft = raw
-                if let phrase { draft = phrase.strip(from: draft) }
-                let text = polish(draft)
+                if let phrase = live.stopPhrase.flatMap(StopPhrase.init) { draft = phrase.strip(from: draft) }
+                let text = polish(draft, keepFillers: live.keepFillers)
                 let elapsed = Date().timeIntervalSince(started)
                 FileHandle.standardError.write(Data(
                     options.logTranscripts
                         ? String(format: "→ %.2fs · %@\n", elapsed, text).utf8
                         : String(format: "→ %.2fs · %d chars\n", elapsed, text.count).utf8
                 ))
+                let current = generation.isCurrent(take)
                 // The model heard nothing in real audio. Checked on the raw
                 // output: a take that was only the stop phrase, or only
                 // fillers, did produce words.
                 if raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    await MainActor.run {
-                        if reportable { takeFailed(.nothingRecognised(seconds: seconds), device: device) }
-                        guard generation.isCurrent(take) else { return }
+                    if reportable {
+                        takeFailed(.nothingRecognised(seconds: seconds), device: device, inPill: current)
+                    } else if current {
                         overlay?.hide()
-                        menuBar.setRecording(false)
                     }
+                    if current { menuBar.setRecording(false) }
                     return
                 }
                 if options.useRecall { TranscriptRecall.save(text) }
-                await MainActor.run {
-                    failureStreak = 0
-                    health.clear("take.failed", resolved: "dictation is working again")
-                    // Clipboard first — injection is the step that can silently
-                    // drop the text, so the fallback has to be in place before
-                    // we attempt it.
-                    if options.useClipboard { TranscriptRecall.copyToClipboard(text) }
-                    if let holder = SecureInput.holderName() {
-                        FileHandle.standardError.write(Data(
-                            "  secure input is active (\(holder)) — injection will be dropped. The transcript is on the clipboard.\n"
-                                .utf8))
-                    }
-                    TextInjector.inject(text)
-                    guard generation.isCurrent(take) else { return }
-                    overlay?.hide()
-                    menuBar.setRecording(false)
-                }
+                failureStreak = 0
+                health.clear("take.failed", resolved: "dictation is working again")
+                health.clear("take.standIn")
+                let delivery = text.isEmpty ? .typed : deliver(text, focus: focus, keepCopy: live.clipboard)
+                guard generation.isCurrent(take) else { return }
+                menuBar.setRecording(false)
+                if let pill = delivery.pill { present(pill, briefly: 2.5) } else { overlay?.hide() }
             } catch {
                 FileHandle.standardError.write(Data("transcription failed: \(error)\n".utf8))
-                await MainActor.run {
-                    if reportable {
-                        takeFailed(.transcriptionFailed(error.localizedDescription), device: device)
-                    }
-                    guard generation.isCurrent(take) else { return }
+                let current = generation.isCurrent(take)
+                if reportable {
+                    takeFailed(.transcriptionFailed("\(error)"), device: device, inPill: current)
+                } else if current {
                     overlay?.hide()
-                    menuBar.setRecording(false)
                 }
+                if current { menuBar.setRecording(false) }
             }
+        }
+    }
+
+    /// Where a transcript went. Never "inserted": a posted key event has no
+    /// receipt, so `typed` only means nothing stopped it here.
+    enum Delivery: Equatable {
+        case typed
+        /// Secure input is on, so typing would be silently dropped.
+        case blocked(holder: String, copied: Bool)
+        /// Focus is no longer where the take began.
+        case focusMoved(copied: Bool)
+        /// The key events could not be posted.
+        case failed(copied: Bool)
+
+        /// What the pill says, if anything. "⌘V" only when the copy landed.
+        var pill: RecordingOverlay.State? {
+            switch self {
+            case .typed: return nil
+            case .blocked(let holder, let copied):
+                return copied
+                    ? .ready("\(holder) is blocking typing · copied, ⌘V")
+                    : .failed("\(holder) is blocking typing · nothing typed")
+            case .focusMoved(let copied):
+                return copied ? .ready("Transcript ready · ⌘V") : .failed("Focus moved · nothing typed")
+            case .failed(let copied):
+                return copied ? .ready("Copied · ⌘V") : .failed("Couldn’t type · nothing typed")
+            }
+        }
+    }
+
+    /// Whether to type at all, given where focus was when the key went down
+    /// and where it is now. Pure, so `selftest` can drive it.
+    nonisolated static func shouldType(from start: FocusTarget?, to end: FocusTarget?) -> Bool {
+        !FocusTarget.moved(from: start, to: end)
+    }
+
+    /// Type the transcript where the take began — or, when that cannot work,
+    /// put it on the clipboard, whatever the clipboard setting, because the
+    /// alternative is losing it. The clipboard is otherwise left alone unless
+    /// the person asked for a copy of each transcript.
+    private func deliver(_ text: String, focus: FocusTarget?, keepCopy: Bool) -> Delivery {
+        if let holder = SecureInput.holderName() {
+            let copied = TranscriptRecall.copy(text, recovery: true)
+            logStamped("  secure input is on (\(holder)) — nothing typed; "
+                + (copied ? "the transcript is on the clipboard" : "copying it failed too"))
+            health.report(
+                "take.secureInput", "\(holder) is blocking typing",
+                title: "\(holder) is blocking HoldFn’s typing",
+                detail: copied
+                    ? "Nothing was typed. The transcript is on the clipboard: press ⌘V."
+                    : "Nothing was typed. Copy the last transcript from the HoldFn menu.")
+            return .blocked(holder: holder, copied: copied)
+        }
+        health.clear("take.secureInput")
+        guard Self.shouldType(from: focus, to: FocusTarget.current()) else {
+            let copied = TranscriptRecall.copy(text, recovery: true)
+            logStamped("  focus moved since the key went down — not typed; "
+                + (copied ? "the transcript is on the clipboard" : "copying it failed too"))
+            return .focusMoved(copied: copied)
+        }
+        let typed = TextInjector.inject(text) && !SecureInput.isActive
+        switch TranscriptRecall.clipboardUse(typed: typed, keepCopy: keepCopy) {
+        case .none:
+            return .typed
+        case .keep:
+            TranscriptRecall.copyToClipboard(text)
+            return .typed
+        case .recover:
+            let copied = TranscriptRecall.copy(text, recovery: true)
+            logStamped("  typing failed — " + (copied ? "the transcript is on the clipboard" : "copying it failed too"))
+            return .failed(copied: copied)
         }
     }
 
     /// Free keeps the fillers, because removing them is the Pro half; the
     /// vocabulary pass only exists on Pro at all.
-    private func polish(_ raw: String) -> String {
-        var text = options.keepFillers ? raw : TextCleaner.removeFillers(raw)
-        if let vocabulary { text = vocabulary.correct(text) }
+    private func polish(_ raw: String, keepFillers: Bool? = nil) -> String {
+        var text = keepFillers ?? live.keepFillers ? raw : TextCleaner.removeFillers(raw)
+        if options.pro, let vocabulary = vocabulary.corrector { text = vocabulary.correct(text) }
         return text
     }
 }

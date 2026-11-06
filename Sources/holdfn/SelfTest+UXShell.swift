@@ -1,0 +1,269 @@
+import AppKit
+import Foundation
+
+/// Checks for the UX round's shell work. Kept in its own file so the two
+/// halves of the round never edit the same lines of SelfTest.swift.
+extension SelfTest {
+    func uxShell(_ c: Checks) throws {
+        print("\nUX · shell")
+        alertPolicy(c)
+        secureInputVerdict(c)
+        modelRetryBackoff(c)
+        messageSlot(c)
+        problemOrder(c)
+        buyLinks(c)
+        appWording(c)
+        try stopPhraseSetting(c)
+    }
+
+    /// Health's alert policy, on a clock the steps move by hand.
+    private func alertPolicy(_ c: Checks) {
+        print("\nHealth policy")
+        typealias Step = (actual: String, expected: String, label: String)
+        let steps: [Step] = MainActor.assumeIsolated {
+            nonisolated(unsafe) var sent: [Health.Alert] = []
+            nonisolated(unsafe) var clock = Date(timeIntervalSince1970: 1_793_900_000)
+            nonisolated(unsafe) var holding = false
+            var out: [Step] = []
+            func note(_ actual: Any?, _ expected: Any?, _ label: String) {
+                out.append(("\(actual.map { "\($0)" } ?? "nil")", "\(expected.map { "\($0)" } ?? "nil")", label))
+            }
+            let health = Health(now: { clock }) { sent.append($0) }
+            health.onboardingVisible = { holding }
+            let ok = "dictation is working again"
+
+            // One bad take is not an outage, and its end is not news.
+            let t0 = clock
+            health.report("take.failed", "HoldFn heard nothing")
+            note(sent.first?.category, Health.takeFailedCategory, "a failed take carries Open Mic Check")
+            clock += 30
+            health.clear("take.failed", resolved: ok)
+            note(sent.map(\.urgent), [true], "a take cleared within 60 s sends no resolved notice")
+
+            // A microphone flapping every 30 s: quiet until ten minutes after
+            // the announced clear, however many quiet returns come between.
+            var quietReturns = 0
+            while clock < t0 + 30 + Health.cooldown - 30 {
+                clock += 30
+                health.report("take.failed", "HoldFn heard nothing")
+                health.releaseDeferred()
+                clock += 30
+                health.clear("take.failed", resolved: ok)
+                quietReturns += 1
+            }
+            note(sent.count, 1, "\(quietReturns) returns inside ten minutes of the first clear stay quiet")
+            note(sent.map(\.title).contains("HoldFn — \(ok)"), false, "and none of them is said to be over")
+            clock = t0 + 30 + Health.cooldown
+            health.report("take.failed", "HoldFn heard nothing")
+            note(sent.count, 2, "ten minutes after the first clear, the next return alerts")
+
+            // That one lasts, ends with "resolved", and so its next return is news.
+            clock += 90
+            health.clear("take.failed", resolved: ok)
+            note(sent.last?.title, "HoldFn — \(ok)", "announced and over a minute long: resolved goes out")
+            note(sent.last?.urgent, false, "as a quiet notice")
+            clock += 30
+            health.report("take.failed", "HoldFn heard nothing")
+            note(sent.count, 4, "after a resolved notice, a return alerts at once")
+
+            // A quiet return that lasts is news after all, once.
+            clock += 10
+            health.clear("take.failed")
+            clock += 30
+            health.report("take.failed", "HoldFn heard nothing")
+            health.releaseDeferred()
+            note(sent.count, 4, "a quiet return is not announced before it has lasted a minute")
+            clock += 61
+            health.releaseDeferred()
+            health.releaseDeferred()
+            note(sent.count, 5, "the minute timer announces one that lasted, once")
+            clock += 600
+            health.clear("take.failed")
+            sent.removeAll()
+
+            // A quiet return that never lasted is never "working again".
+            clock += 30
+            health.report("take.failed", "HoldFn heard nothing")
+            clock += 70
+            health.clear("take.failed", resolved: ok)
+            note(sent.count, 0, "a quiet return that was never announced gets no resolved notice")
+
+            // Held while the welcome window is up, then said once, if still true.
+            holding = true
+            health.report("doctor.accessibility", "Accessibility is off", detail: "Turn it on.")
+            health.report("doctor.microphone", "Microphone access is off")
+            note(sent.count, 0, "nothing alerts while onboarding is on screen")
+            note(health.problems.count, 2, "though the menu has both")
+            health.clear("doctor.microphone", resolved: "microphone access is on again")
+            health.releaseDeferred()
+            note(sent.count, 0, "releasing while the hold lasts sends nothing")
+            holding = false
+            health.releaseDeferred()
+            note(sent.map(\.title), ["HoldFn — Accessibility is off"],
+                 "when the hold ends, what is still wrong alerts once; what cleared does not")
+            note(sent.first?.body, "Turn it on.", "with the detail as the body")
+            note(sent.first?.category, nil, "and no Mic Check on a permission")
+            health.releaseDeferred()
+            note(sent.count, 1, "and only once")
+            clock += 30
+            health.report("doctor.microphone", "Microphone access is off")
+            note(sent.count, 2, "a held problem that cleared unannounced alerts when it returns")
+
+            // A notice — the crash report — waits for the hold too.
+            sent.removeAll()
+            holding = true
+            health.notify(title: "HoldFn stopped unexpectedly", body: "…")
+            note(sent.count, 0, "a notice is held like a problem")
+            holding = false
+            health.releaseDeferred()
+            note(sent.map(\.title), ["HoldFn stopped unexpectedly"], "and goes out when the hold ends")
+
+            // An unanswered notification prompt holds alerts for two minutes
+            // after launch, and no longer: the push must still reach the phone.
+            sent.removeAll()
+            let launch = clock
+            let fresh = Health(now: { clock }) { sent.append($0) }
+            fresh.notificationsUndecided = { true }
+            fresh.report("take.failed", "HoldFn heard nothing")
+            clock = launch + Health.undecidedCap - 1
+            fresh.releaseDeferred()
+            note(sent.count, 0, "an undecided prompt holds alerts inside two minutes of launch")
+            clock = launch + Health.undecidedCap
+            fresh.releaseDeferred()
+            note(sent.map(\.title), ["HoldFn — HoldFn heard nothing"], "at two minutes what is held goes out")
+            fresh.report("doctor.accessibility", "Accessibility is off")
+            note(sent.count, 2, "and later problems alert at once, prompt answered or not")
+            fresh.onboardingVisible = { true }
+            fresh.report("doctor.microphone", "Microphone access is off")
+            note(sent.count, 2, "the welcome window still holds them, with no cap")
+            return out
+        }
+        for step in steps { c.expect(step.actual, step.expected, step.label) }
+        c.expect(
+            ["take.failed", "take.standIn", "take.secureInput", "take.transcription", "doctor.microphone"]
+                .map { Health.category(for: $0) ?? "none" },
+            [Health.takeFailedCategory, Health.takeFailedCategory, "none", "none", "none"],
+            "Open Mic Check on the take problems a microphone explains, and nothing else")
+    }
+
+    /// The lock screen holds secure input by design; that is no one's problem.
+    private func secureInputVerdict(_ c: Checks) {
+        print("\nDoctorReport.secureInputVerdict")
+        let unlocked: [String: Any] = [kCGSessionOnConsoleKey as String: true]
+        c.expect(DoctorReport.secureInputVerdict(holder: "1Password", session: unlocked), .held(by: "1Password"),
+                 "an app holding it on an unlocked screen is the problem, by name")
+        c.expect(DoctorReport.secureInputVerdict(holder: nil, session: unlocked), .clear, "nobody holding it clears")
+        c.expect(DoctorReport.secureInputVerdict(holder: "loginwindow", session: unlocked), .clear,
+                 "loginwindow is never the app to click away from")
+        c.expect(DoctorReport.secureInputVerdict(
+                    holder: "loginwindow", session: [kCGSessionOnConsoleKey as String: true, "CGSSessionScreenIsLocked": true]),
+                 .skip, "a locked screen is skipped, neither raised nor cleared")
+        c.expect(DoctorReport.secureInputVerdict(holder: "Terminal", session: [kCGSessionOnConsoleKey as String: false]),
+                 .skip, "and so is a session that is not on the console")
+        c.expect(DoctorReport.secureInputVerdict(holder: "Terminal", session: nil), .held(by: "Terminal"),
+                 "no session dictionary is judged on the holder alone")
+    }
+
+    /// A model that keeps failing is tried less and less often.
+    private func modelRetryBackoff(_ c: Checks) {
+        print("\nRetryBackoff")
+        let t0 = Date(timeIntervalSince1970: 1_793_900_000)
+        var backoff = RetryBackoff()
+        c.expect(backoff.isDue(t0), true, "the first retry is due at once")
+        var waits: [TimeInterval] = []
+        var at = t0
+        for _ in 0..<8 {
+            backoff.failed(at: at)
+            waits.append(backoff.next.timeIntervalSince(at))
+            at = backoff.next
+        }
+        c.expect(waits, [60, 120, 240, 480, 960, 1800, 1800, 1800], "1, 2, 4, 8, 16 minutes, then every half hour")
+        c.expect(backoff.isDue(at.addingTimeInterval(-1)), false, "not before its time")
+        c.expect(backoff.isDue(at), true, "and due at it")
+    }
+
+    private func messageSlot(_ c: Checks) {
+        print("\nMessageSlot")
+        let t0 = Date(timeIntervalSince1970: 1_793_900_000)
+        var slot = MessageSlot()
+        c.expect(slot.current(now: t0), nil, "empty until something is shown")
+        slot.show("No audio from AirPods", for: 6, now: t0)
+        c.expect(slot.current(now: t0.addingTimeInterval(5.9)), "No audio from AirPods", "a message lasts its time")
+        c.expect(slot.current(now: t0.addingTimeInterval(6)), nil, "and is gone at it")
+        slot.show("Copied 12 characters", for: 4, now: t0.addingTimeInterval(1))
+        c.expect(slot.current(now: t0.addingTimeInterval(4.5)), "Copied 12 characters", "a newer message replaces the older")
+        c.expect(slot.current(now: t0.addingTimeInterval(5.5)), nil, "on its own clock")
+    }
+
+    private func problemOrder(_ c: Checks) {
+        print("\nMenuProblem.ordered")
+        let problems = [
+            MenuProblem(id: "licence.offline", title: "Pro needs to reach Polar soon", detail: nil, action: .hub(.licence)),
+            MenuProblem(id: "mic.missing", title: "Yeti is not connected", detail: nil, action: .micCheck),
+            MenuProblem(id: "take.failed", title: "holdFn heard nothing", detail: nil, action: .micCheck),
+            MenuProblem(id: "doctor.secure input", title: "Secure input is on in 1Password", detail: nil, action: .secureInput),
+            MenuProblem(id: "doctor.accessibility", title: "Accessibility is off", detail: nil, action: .permission(.accessibility)),
+            MenuProblem(id: "doctor.accessibility", title: "Accessibility is off", detail: "again", action: .permission(.accessibility)),
+        ]
+        let ordered = MenuProblem.ordered(problems)
+        c.expect(ordered.map(\.id),
+                 ["doctor.accessibility", "take.failed", "doctor.secure input", "mic.missing", "licence.offline"],
+                 "permission, failed take, secure input, missing mic, licence; one row per id")
+        c.expect(ordered.first?.detail, nil, "the first report of an id is the one kept")
+        c.expect(ordered[1].title, "HoldFn heard nothing", "rows are in sentence case")
+        let health = MenuProblem(health: Health.Problem(
+            id: "take.standIn", text: "x", detail: nil, title: "x", since: Date()))
+        c.expect(health.action, .micCheck, "a stand-in microphone from Health offers Mic Check")
+        let permission = MenuProblem(health: Health.Problem(
+            id: "doctor.input monitoring", text: "x", detail: nil, title: "x", since: Date()))
+        c.expect(permission.action, .permission(.inputMonitoring), "a permission opens its settings pane")
+        let blockedTake = MenuProblem(health: Health.Problem(
+            id: "take.secureInput", text: "x", detail: nil, title: "x", since: Date()))
+        c.expect(blockedTake.action, .secureInput, "a take blocked by secure input offers the app, not Mic Check")
+        let minuteCheck = MenuProblem(health: Health.Problem(
+            id: "doctor.secure input", text: "x", detail: nil, title: "x", since: Date()))
+        c.expect(MenuProblem.ordered([blockedTake, minuteCheck]).count, 1,
+                 "and shares one row with the minute check's secure input")
+    }
+
+    private func buyLinks(_ c: Checks) {
+        print("\nPurchase.url")
+        c.expect(Purchase.url(Purchase.pro, languages: ["de-DE", "en-GB"]).absoluteString,
+                 Purchase.pro + "?locale=de", "German first: Polar's German checkout")
+        c.expect(Purchase.url(Purchase.pro, languages: ["de"]).absoluteString,
+                 Purchase.pro + "?locale=de", "bare de, the same")
+        c.expect(Purchase.url(Purchase.bundle, languages: ["en-GB", "de-DE"]).absoluteString,
+                 Purchase.bundle, "German second is not German preferred")
+        c.expect(Purchase.url(Purchase.pro, languages: []).absoluteString, Purchase.pro, "no preference, no locale")
+    }
+
+    /// The menu and notifications never send anyone to a terminal.
+    private func appWording(_ c: Checks) {
+        print("\nDoctorReport.appWording")
+        let words = ["microphone", "accessibility", "input monitoring"].compactMap(DoctorReport.appWording)
+            + [DoctorReport.secureInputWording(holder: "1Password")]
+        let text = words.map { "\($0.title) \($0.detail) \($0.resolved)" }.joined(separator: " ")
+        c.expect(words.count, 4, "every check the health timer runs has app wording")
+        c.expect(text.contains("holdfn setup") || text.contains("terminal") || text.contains("holdfn "), false,
+                 "no command line and no terminal in it")
+        c.expect(DoctorReport.secureInputWording(holder: "1Password").title, "Secure input is on in 1Password",
+                 "secure input names the app holding it")
+    }
+
+    /// "" in the file is the hub's switch turned off; absent is the default phrase.
+    private func stopPhraseSetting(_ c: Checks) throws {
+        print("\nConfig.stopPhrase")
+        let sandbox = FileManager.default.temporaryDirectory
+            .appendingPathComponent("holdfn-ux-\(UUID().uuidString)", isDirectory: true)
+        setenv("HOLDFN_CONFIG", sandbox.appendingPathComponent("config.json").path, 1)
+        defer {
+            unsetenv("HOLDFN_CONFIG")
+            try? FileManager.default.removeItem(at: sandbox)
+        }
+        c.expect(Config.stopPhrase(), "over and out", "no setting: the default phrase")
+        try Config.set("stop_phrase", to: "")
+        c.expect(Config.stopPhrase(), nil, "an empty phrase is off")
+        try Config.set("stop_phrase", to: "  that is all ")
+        c.expect(Config.stopPhrase(), "that is all", "a phrase is trimmed")
+    }
+}

@@ -13,7 +13,7 @@ import Foundation
 ///       "stop_phrase": "over and out",
 ///       "keep_fillers": false,
 ///       "log_transcripts": false,
-///       "clipboard": true,
+///       "clipboard": false,
 ///       "transcript_recall": true,
 ///       "omlx_host": "http://127.0.0.1:8000"
 ///     }
@@ -82,6 +82,15 @@ enum Config {
     static func omlxHost() -> URL? {
         guard let typed = string("omlx_host") else { return nil }
         return OMLX.address(typed)
+    }
+
+    /// The spoken phrase that finishes a hands-free take, or nil when it is
+    /// switched off. Off is stored as an empty string, which `string` cannot
+    /// tell from absent: absent means the default phrase.
+    static func stopPhrase() -> String? {
+        guard let stored = load()?["stop_phrase"] as? String else { return "over and out" }
+        let phrase = stored.trimmingCharacters(in: .whitespacesAndNewlines)
+        return phrase.isEmpty ? nil : phrase
     }
 
     /// What ⌘Q does while the hub window is open.

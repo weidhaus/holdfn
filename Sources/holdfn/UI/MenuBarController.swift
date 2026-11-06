@@ -2,10 +2,14 @@ import AVFoundation
 import AppKit
 import ApplicationServices
 import IOKit.hid
+import Observation
 
 /// Status bar item in the top-right of the menu bar. Shows recording state at
 /// a glance and provides the only persistent control surface for the daemon
 /// (since we run as `.accessory` — no dock icon, no main window).
+///
+/// The menu reads top down as: what HoldFn is doing (the state line), what is
+/// wrong (one item per problem, each a way to fix it), then the controls.
 @MainActor
 final class MenuBarController: NSObject {
     /// The settings the menu can change. Everything here applies live and is
@@ -27,31 +31,37 @@ final class MenuBarController: NSObject {
     /// the daemon reports back through `setModelLoading` / `setModel`.
     var onModelChange: ((TranscriptionModel) -> Void)?
 
+    /// Which model is serving takes, which is loading, and what last failed.
+    /// Observable, so the hub's Model pane follows it while it is open.
+    let model = ModelStatus()
+
     private let statusItem: NSStatusItem
-    private let stateLabel: NSMenuItem
-    private let modelLabel: NSMenuItem
-    private let updateItem: NSMenuItem
+    private let menu = NSMenu()
+    /// What HoldFn is doing. Enabled, so it reads as text rather than as a
+    /// greyed-out control; it has no action.
+    private let stateLabel = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private let modelLabel = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private let restartItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private let updateItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     /// Names the sticky-hold combination. Not a control — the place it is set
     /// is the window — but the shortcut is unguessable without being told,
     /// which is how this feature shipped for months with nobody using it.
     private let stickyHint = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    /// Says the offline grace window is running out, while there is still time
-    /// to do something about it. Hidden until it is — see
-    /// `LicenceStore.offlineWarning`. In the menu rather than only in the
-    /// licence pane because somebody whose Mac has been off the network for
-    /// three weeks has no reason to open the pane, and the alternative is Pro
-    /// going off with nothing having said it was going to.
-    private let licenceHint = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    /// The problem rows currently in the menu, and the separator under them.
+    private var problemItems: [NSMenuItem] = []
+    /// What `problems` last found. Kept, because finding it reads the
+    /// keychain and the device list, and the glyph changes on every take.
+    private var shownProblems: [MenuProblem] = []
     private var settings: Settings
     private var isRecording = false
     /// What the glyph shows besides recording (`refreshGlyph`).
     private var isTranscribing = false
     private var isHandsFree = false
-    private var isLoadingModel = false
     private var blocked: Blocked?
-    private var healthProblem: String?
-    private var fixItem: NSMenuItem?
+    private var healthProblems: [Health.Problem] = []
     private var recheckTimer: Timer?
+    /// Short-lived feedback on the state line: a silent take, a copy.
+    private var message = MessageSlot()
 
     /// Ask the daemon to retry registering the hotkey. Returns true if it
     /// worked — granting a permission should bring the hotkey up, not just
@@ -67,6 +77,8 @@ final class MenuBarController: NSObject {
     var onSoundCheckStop: (() -> Void)?
     var soundCheckLevel: (() -> Float)?
     private let soundCheckMenu = NSMenu()
+    /// Mic Check opened on its own (`openMicCheck`), while it is open.
+    private var micCheckPopup: NSMenu?
     private let soundCheckView = SoundCheckView(rows: 1)
     private var soundCheckTimer: Timer?
 
@@ -80,33 +92,31 @@ final class MenuBarController: NSObject {
 
     init(settings: Settings) {
         self.settings = settings
-        self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-
-        stateLabel = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-        stateLabel.isEnabled = false
-        menu.addItem(stateLabel)
-
-        modelLabel = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-
-        updateItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-        updateItem.isHidden = true
-
+        // A fixed length, wide enough for the widest state: sized to each
+        // image, a badge appearing shifted every item to HoldFn's left. The
+        // glyph is centred in it, as an item's image always is.
+        self.statusItem = NSStatusBar.system.statusItem(withLength: BrandMark.widestGlyph + 8)
         // Every stored property is set; the menu items below take `self` as
         // their target, which is only legal once super.init has run.
         super.init()
 
-        modelLabel.isEnabled = false
+        menu.autoenablesItems = false
+        menu.addItem(stateLabel)
+        // Problems are inserted here, under the state line (`refreshProblems`).
+
+        // The model line opens the pane that can do something about it.
+        modelLabel.action = #selector(modelClicked)
+        modelLabel.target = self
         menu.addItem(modelLabel)
 
-        licenceHint.isEnabled = false
-        licenceHint.isHidden = true
-        menu.addItem(licenceHint)
+        restartItem.action = #selector(restartClicked)
+        restartItem.target = self
+        restartItem.isHidden = true
+        menu.addItem(restartItem)
 
         updateItem.action = #selector(checkForUpdatesClicked)
         updateItem.target = self
+        updateItem.isHidden = true
 
         menu.addItem(.separator())
 
@@ -164,10 +174,8 @@ final class MenuBarController: NSObject {
 
         statusItem.menu = menu
         menu.delegate = self
-        refreshGlyph()
         rebuildSubmenus()
-        refreshStateLabel()
-        refreshModelLabel()
+        refresh()
     }
 
     // MARK: - What the hub window changes
@@ -235,17 +243,7 @@ final class MenuBarController: NSObject {
             return
         }
         stickyHint.isHidden = false
-        stickyHint.title = "Hold \(settings.hotkey.name) + \(latch.name) to keep talking"
-    }
-
-    /// Say the grace window is nearly up, or say nothing.
-    private func refreshLicenceHint() {
-        guard let warning = LicenceStore.offlineWarning() else {
-            licenceHint.isHidden = true
-            return
-        }
-        licenceHint.isHidden = false
-        licenceHint.title = "⚠ \(warning)"
+        stickyHint.title = "Hold \(settings.hotkey.label) + \(latch.label) to keep talking"
     }
 
     func choose(micPreset index: Int) {
@@ -259,12 +257,13 @@ final class MenuBarController: NSObject {
     }
 
     func choose(modelID id: String) {
-        guard id != settings.modelID, let model = ModelRegistry.find(id) else { return }
+        // The same id again is a retry, when it is not the one serving takes.
+        guard model.active != id, model.loading != id, let picked = ModelRegistry.find(id) else { return }
         settings.modelID = id
         persist("model", id)
         rebuildSubmenus()
-        setModelLoading(model.displayName)
-        onModelChange?(model)
+        setModelLoading(picked)
+        onModelChange?(picked)
     }
 
     // MARK: - Submenus
@@ -277,14 +276,22 @@ final class MenuBarController: NSObject {
     /// nothing at all.
     private var deviceMissing = false
 
+    /// The remembered microphone's name, for saying which one is missing.
+    /// Written beside the uid when it is chosen, because an absent device has
+    /// no name to look up.
+    private var rememberedName: String? {
+        settings.deviceUID.flatMap { AudioDevices.find($0)?.name } ?? Config.string("input_device_name")
+    }
+
     private func rebuildSubmenus() {
         // Runs on every menu open and after every change, which is exactly
-        // when the hints can have gone stale.
+        // when the hint can have gone stale.
         refreshStickyHint()
-        refreshLicenceHint()
         deviceMenu.removeAllItems()
+        let fallback = AudioDevices.defaultInput()?.name
         let systemDefault = NSMenuItem(
-            title: "System default", action: #selector(devicePicked(_:)), keyEquivalent: "")
+            title: fallback.map { "System Default (\($0))" } ?? "System Default",
+            action: #selector(devicePicked(_:)), keyEquivalent: "")
         systemDefault.target = self
         systemDefault.representedObject = ""
         systemDefault.state = settings.deviceUID == nil ? .on : .off
@@ -308,11 +315,14 @@ final class MenuBarController: NSObject {
         if deviceMissing {
             deviceMenu.addItem(.separator())
             let missing = NSMenuItem(
-                title: "⚠ remembered device not connected", action: nil, keyEquivalent: "")
+                title: "\(rememberedName ?? "Your chosen microphone") is not connected",
+                action: nil, keyEquivalent: "")
+            missing.image = NSImage(
+                systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: "Warning")
             missing.isEnabled = false
             deviceMenu.addItem(missing)
             let forget = NSMenuItem(
-                title: "Forget it, use system default", action: #selector(devicePicked(_:)),
+                title: "Forget It and Use System Default", action: #selector(devicePicked(_:)),
                 keyEquivalent: "")
             forget.target = self
             forget.representedObject = ""
@@ -321,8 +331,6 @@ final class MenuBarController: NSObject {
     }
 
     // MARK: - Actions
-
-
 
     /// Show that an update is waiting. The menu is where it stays visible —
     /// a notification is a moment, this is a state.
@@ -340,13 +348,16 @@ final class MenuBarController: NSObject {
         /// looks like it is listening while recording silence.
         case microphone
 
-        var label: String {
+        /// The doctor check this is, whose app wording the menu uses.
+        var checkName: String {
             switch self {
-            case .inputMonitoring: return "⚠ Input Monitoring not granted"
-            case .accessibility: return "⚠ Accessibility not granted"
-            case .microphone: return "⚠ Microphone not granted"
+            case .inputMonitoring: return "input monitoring"
+            case .accessibility: return "accessibility"
+            case .microphone: return "microphone"
             }
         }
+
+        var label: String { DoctorReport.appWording(checkName)?.title ?? checkName }
 
         /// Deep link straight to the relevant Privacy & Security pane.
         var settingsURL: URL {
@@ -374,23 +385,7 @@ final class MenuBarController: NSObject {
     /// the reason is visible in the menu bar instead of only in a log file.
     func setBlocked(_ reason: Blocked) {
         blocked = reason
-        stateLabel.title = reason.label
-        refreshGlyph()
-        if fixItem == nil, let menu = statusItem.menu {
-            let item = NSMenuItem(
-                title: "Grant Permission…", action: #selector(fixClicked), keyEquivalent: "")
-            item.target = self
-            menu.insertItem(item, at: 1)
-            menu.insertItem(.separator(), at: 2)
-            fixItem = item
-        }
-    }
-
-    @objc private func fixClicked() {
-        guard let blocked else { return }
-        NSWorkspace.shared.open(blocked.settingsURL)
-        stateLabel.title = "waiting for permission…"
-        startRecheckPolling()
+        refresh()
     }
 
     /// macOS does not tell an app when a permission is granted, so poll after
@@ -407,10 +402,11 @@ final class MenuBarController: NSObject {
                 if self.recheckNow() || Date() > deadline {
                     self.recheckTimer?.invalidate()
                     self.recheckTimer = nil
-                    if self.blocked != nil { self.refreshStateLabel() }
+                    self.refreshStateLabel()
                 }
             }
         }
+        refreshStateLabel()
     }
 
     /// Retry the hotkey if the permission it needs now looks granted.
@@ -437,58 +433,70 @@ final class MenuBarController: NSObject {
         }
     }
 
-    /// Drop the warning and the Grant Permission item once the hotkey is live.
+    /// Drop the problem once the hotkey is live.
     func clearBlocked() {
         guard blocked != nil else { return }
         blocked = nil
         recheckTimer?.invalidate()
         recheckTimer = nil
-        if let fixItem, let menu = statusItem.menu {
-            let index = menu.index(of: fixItem)
-            if index >= 0 {
-                menu.removeItem(at: index)
-                // The separator inserted directly beneath it.
-                if index < menu.numberOfItems, menu.item(at: index)?.isSeparatorItem == true {
-                    menu.removeItem(at: index)
-                }
-            }
-        }
-        fixItem = nil
-        refreshStateLabel()
-        refreshGlyph()
+        refresh()
     }
 
     /// Show that a model is being loaded. Also the first-run state: the
     /// initial download is several hundred megabytes and the menu bar is the
-    /// only place a user can see it is happening at all.
-    func setModelLoading(_ displayName: String) {
-        modelLabel.title = "model: loading \(displayName)…"
-        isLoadingModel = true
+    /// only place a user can see it is happening at all. "Downloading" only
+    /// when the weights are not on disk: no percentage, because the loaders
+    /// report none and an invented one is worse than an honest ellipsis.
+    func setModelLoading(_ loading: TranscriptionModel) {
+        model.loading = loading.id
+        model.downloading = loading.weightsURL != nil && !loading.isDownloaded
+        refreshModelLabel()
         refreshGlyph()
     }
 
-    /// Called by the daemon once a model swap finished (or failed).
-    func setModel(_ modelID: String, failed: Bool = false) {
+    /// Called by the daemon once a model load finished. `modelID` is the model
+    /// serving takes afterwards — on a failed swap, the one that was already
+    /// in use — and `failure` says why the attempt did not work.
+    func setModel(_ modelID: String, failure: String? = nil) {
+        let attempted = model.loading ?? modelID
         settings.modelID = modelID
-        isLoadingModel = false
-        refreshGlyph()
-        rebuildSubmenus()
-        if failed {
-            modelLabel.title = "model: \(modelID) (load failed)"
-            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
-                self?.refreshModelLabel()
-            }
+        model.loading = nil
+        model.downloading = false
+        if let failure {
+            let name = ModelRegistry.find(attempted)?.displayName ?? attempted
+            model.failed = attempted
+            model.failure = "\(name) could not load: \(failure)"
+            // `active` is left alone: a failed swap keeps the engine that
+            // works, and a failed first load has none, which nil says. The
+            // file follows the engine in use, so the next launch does not
+            // start on the one that just failed.
+            if attempted != modelID { persist("model", modelID) }
         } else {
-            refreshModelLabel()
+            model.active = modelID
+            model.failed = nil
+            model.failure = nil
         }
+        rebuildSubmenus()
+        refresh()
     }
 
     /// For the welcome window, which says so when the first take will wait.
-    var isModelReady: Bool { !isLoadingModel }
+    var isModelReady: Bool { model.loading == nil }
 
     private func refreshModelLabel() {
-        let name = ModelRegistry.find(settings.modelID)?.displayName ?? settings.modelID
-        modelLabel.title = "model: \(name)"
+        func name(_ id: String) -> String { ModelRegistry.find(id)?.displayName ?? id }
+        if let loading = model.loading {
+            let size = ModelRegistry.find(loading).map { " (\(ModelStatus.size($0)))" } ?? ""
+            modelLabel.title = model.downloading
+                ? "Model: downloading \(name(loading))\(size)…" : "Model: loading \(name(loading))…"
+        } else if let failed = model.failed {
+            // Lasting, until a load works: the line someone opens the menu
+            // to read an hour later must still say it.
+            modelLabel.title = model.active.map { "Model: \(name($0)) · \(name(failed)) did not load" }
+                ?? "Model: \(name(failed)) did not load"
+        } else {
+            modelLabel.title = "Model: \(name(model.active ?? settings.modelID))"
+        }
     }
 
     @objc private func devicePicked(_ sender: NSMenuItem) {
@@ -496,37 +504,71 @@ final class MenuBarController: NSObject {
         if uid.isEmpty {
             settings.deviceUID = nil
             persist("input_device", nil)
+            persist("input_device_name", nil)
         } else {
             guard let device = AudioDevices.find(uid) else { return }
             settings.deviceUID = device.uid
             // Store the uid: names are not unique and change with the port.
+            // The name goes beside it, for saying which one is missing.
             persist("input_device", device.uid)
+            persist("input_device_name", device.name)
         }
         applyChange()
     }
 
     @objc private func settingsClicked() {
+        openHub(nil)
+    }
+
+    @objc private func modelClicked() {
+        openHub(.model)
+    }
+
+    @objc private func restartClicked() {
+        if !Relaunch.restart() { flash(Relaunch.restartFailed, for: 30) }
+    }
+
+    /// The hub window, on `pane` when given.
+    func openHub(_ pane: HubView.Pane?) {
         let hub = HubWindowController.shared
         hub.menuBar = self
         // Same exit as the menu's own Quit, so ⌘Q in the window and Quit
         // HoldFn in the menu cannot come to mean different things.
         hub.onQuit = { NSApp.terminate(nil) }
-        hub.show()
+        hub.show(pane: pane)
+    }
+
+    /// Mic Check, dropped from the menu-bar icon on its own: the action a
+    /// failed take's notification and menu row offer.
+    ///
+    /// The meter is lent to a menu of its own and that menu clicked open from
+    /// the icon, so it hangs where the menu does. `NSMenu.popUp` placed it by
+    /// the pointer instead, in a corner of the screen, wherever that was.
+    func openMicCheck() {
+        // After the menu that asked has finished closing.
+        DispatchQueue.main.async { [self] in
+            guard let button = statusItem.button, let meter = soundCheckMenu.items.first else { return }
+            let popup = NSMenu()
+            popup.delegate = self
+            soundCheckMenu.removeItem(meter)
+            popup.addItem(meter)
+            micCheckPopup = popup
+            statusItem.menu = popup
+            button.performClick(nil)  // tracks until the menu closes
+            statusItem.menu = menu
+            popup.removeItem(meter)
+            soundCheckMenu.addItem(meter)
+            micCheckPopup = nil
+        }
     }
 
     @objc private func copyLastClicked() {
         guard let text = TranscriptRecall.load() else {
-            stateLabel.title = "no transcript stored"
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
-                self?.refreshStateLabel()
-            }
+            flash("No transcript stored yet", for: 4)
             return
         }
         TranscriptRecall.copyToClipboard(text)
-        stateLabel.title = "copied \(text.count) chars"
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
-            self?.refreshStateLabel()
-        }
+        flash(text.count == 1 ? "Copied 1 character" : "Copied \(text.count) characters", for: 4)
     }
 
     @objc private func checkForUpdatesClicked() {
@@ -547,21 +589,121 @@ final class MenuBarController: NSObject {
 
     private func applyChange() {
         rebuildSubmenus()
-        refreshStateLabel()
+        refresh()
         onApply?(settings)
     }
 
+    // MARK: - State line, problems, glyph
+
+    /// Everything that depends on state, in one place, so no caller can
+    /// update the glyph and forget the line under it.
+    private func refresh() {
+        refreshStateLabel()
+        refreshProblems()
+        refreshModelLabel()
+        refreshGlyph()
+        restartItem.isHidden = !(Relaunch.proChanged && LicenceStore.allowsPro)
+        if !restartItem.isHidden {
+            restartItem.title = Relaunch.canRestart ? "Restart HoldFn to Turn On Pro" : "Quit HoldFn to Turn On Pro"
+        }
+    }
+
+    /// Put `text` on the state line until `seconds` have passed. Reopening the
+    /// menu, or the take that caused it ending, leaves it there until then.
+    private func flash(_ text: String, for seconds: TimeInterval) {
+        message.show(text, for: seconds)
+        refreshStateLabel()
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds + 0.05) { [weak self] in
+            self?.refreshStateLabel()
+        }
+    }
+
     private func refreshStateLabel() {
-        if let blocked {
-            stateLabel.title = blocked.label
+        let key = settings.hotkey.label
+        let title: String
+        if isTranscribing {
+            title = "Transcribing…"
         } else if isRecording {
-            stateLabel.title = "● recording"
-        } else if deviceMissing {
-            stateLabel.title = "⚠ chosen mic not connected · using system default"
-        } else if let healthProblem {
-            stateLabel.title = "⚠ \(healthProblem)"
+            title = isHandsFree ? "Hands-free · tap \(key) to finish" : "Listening · release \(key) to finish"
+        } else if let text = message.current() {
+            title = text
+        } else if recheckTimer != nil {
+            title = "Waiting for permission…"
+        } else if blocked != nil {
+            title = "Dictation is blocked"
+        } else if model.active == nil, model.loading == nil, model.failure != nil {
+            title = "Not ready · the speech model did not load"
+        } else if model.active == nil, model.loading != nil {
+            title = "Getting ready · hold \(key) to dictate"
         } else {
-            stateLabel.title = "idle · hold \(settings.hotkey.name) to dictate"
+            title = "Ready · hold \(key) to dictate"
+        }
+        stateLabel.title = title
+        stateLabel.attributedTitle = NSAttributedString(
+            string: title,
+            attributes: [.font: NSFont.menuFont(ofSize: 0).withWeight(.medium), .foregroundColor: NSColor.labelColor])
+    }
+
+    /// What is wrong, in fixing order.
+    private var problems: [MenuProblem] {
+        var found: [MenuProblem] = []
+        if let blocked, let wording = DoctorReport.appWording(blocked.checkName) {
+            found.append(MenuProblem(
+                id: "doctor.\(blocked.checkName)", title: wording.title, detail: wording.detail,
+                action: .permission(blocked)))
+        }
+        found += healthProblems.map(MenuProblem.init(health:))
+        if deviceMissing {
+            let fallback = AudioDevices.defaultInput()?.name ?? "the system default"
+            found.append(MenuProblem(
+                id: "mic.missing", title: "\(rememberedName ?? "Your chosen microphone") is not connected",
+                detail: "Recording through \(fallback) until it is back.", action: .micCheck))
+        }
+        if let warning = LicenceStore.offlineWarning() {
+            found.append(MenuProblem(
+                id: "licence.offline", title: "Pro needs to reach Polar soon", detail: warning,
+                action: .hub(.licence)))
+        }
+        return MenuProblem.ordered(found)
+    }
+
+    private func refreshProblems() {
+        for item in problemItems { menu.removeItem(item) }
+        problemItems = []
+        shownProblems = problems
+        let current = shownProblems
+        guard !current.isEmpty else { return }
+        let symbol = NSImage(
+            systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: "Problem")
+        for problem in current {
+            let item = NSMenuItem(title: problem.title, action: #selector(problemClicked(_:)), keyEquivalent: "")
+            item.target = self
+            item.subtitle = problem.detail
+            item.image = symbol
+            item.representedObject = problem.action
+            item.toolTip = problem.detail
+            problemItems.append(item)
+        }
+        problemItems.append(.separator())
+        for (offset, item) in problemItems.enumerated() { menu.insertItem(item, at: 1 + offset) }
+    }
+
+    @objc private func problemClicked(_ sender: NSMenuItem) {
+        guard let action = sender.representedObject as? MenuProblem.Action else { return }
+        switch action {
+        case .permission(let blocked):
+            NSWorkspace.shared.open(blocked.settingsURL)
+            if self.blocked == blocked { startRecheckPolling() }
+        case .micCheck:
+            openMicCheck()
+        case .secureInput:
+            // The app holding it, brought forward, is where the focused
+            // password field can be clicked away from.
+            if let pid = SecureInput.holderPID() {
+                NSRunningApplication(processIdentifier: pid)?.activate()
+            }
+        case .hub(let pane):
+            openHub(pane)
         }
     }
 
@@ -574,46 +716,52 @@ final class MenuBarController: NSObject {
     }
 
     func setTranscribing() {
-        stateLabel.title = "transcribing…"
         isTranscribing = true
+        refreshStateLabel()
         refreshGlyph()
     }
 
     /// The latch locked the take open: the key can be let go.
     func setHandsFree() {
         isHandsFree = true
-        refreshGlyph()
-    }
-
-    /// A present-but-silent input passes every permission check; the menu is
-    /// where people look first when takes come back empty, so name the device
-    /// there. Reverts to the ordinary state line after a few seconds.
-    /// What Health says is wrong, kept in the state line and the glyph until
-    /// it clears — a notification is a moment, this is a state.
-    func setHealthProblem(_ text: String?) {
-        healthProblem = text
         refreshStateLabel()
         refreshGlyph()
     }
 
+    /// What Health says is wrong, kept in the menu and the glyph until it
+    /// clears — a notification is a moment, this is a state.
+    func setHealthProblems(_ problems: [Health.Problem]) {
+        healthProblems = problems
+        refresh()
+    }
+
+    /// A present-but-silent input passes every permission check; the menu is
+    /// where people look first when takes come back empty, so name the device
+    /// there, for six seconds.
     func setMicSilence(_ deviceName: String) {
-        stateLabel.title = "⚠ no audio from \(deviceName) · check mic and mute"
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
-            self?.refreshStateLabel()
-        }
+        flash("No audio from \(deviceName) · check the mic and mute", for: 6)
     }
 
     /// The menu-bar glyph, by shape and weight rather than colour
     /// (Branding/brand.md). A take outranks a problem, and a problem a model
-    /// that is still loading.
+    /// that is still loading. The tooltip and VoiceOver name the problem.
     private func refreshGlyph() {
+        let current = shownProblems
         let state: BrandMark.State =
             isTranscribing ? .transcribing
             : isRecording ? (isHandsFree ? .handsFree : .listening)
-            : blocked != nil || healthProblem != nil ? .attention
-            : isLoadingModel ? .loading
+            : !current.isEmpty ? .attention
+            : model.loading != nil ? .loading
             : .idle
-        statusItem.button?.image = BrandMark.glyphImage(state)
+        let image = BrandMark.glyphImage(state)
+        var description = image.accessibilityDescription ?? "HoldFn"
+        if let first = current.first {
+            description = "HoldFn, needs attention: \(first.title)"
+                + (current.count > 1 ? " (+\(current.count - 1) more)" : "")
+        }
+        image.accessibilityDescription = description
+        statusItem.button?.image = image
+        statusItem.button?.toolTip = description
     }
 
     @objc private func quitClicked() {
@@ -636,7 +784,7 @@ final class MenuBarController: NSObject {
             let name = try onSoundCheckStart?() ?? "microphone"
             soundCheckView.setLabel("Listening on \(name)", row: 0)
         } catch {
-            soundCheckView.setLabel("⚠ could not open the microphone", row: 0)
+            soundCheckView.setLabel("Could not open the microphone", row: 0)
             return
         }
         // Common modes: a menu being tracked runs the loop in event-tracking
@@ -663,7 +811,7 @@ extension MenuBarController: NSMenuDelegate {
     /// Someone opening the menu after granting a permission should see the
     /// warning gone, without waiting for a poll or restarting holdfn.
     func menuWillOpen(_ menu: NSMenu) {
-        if menu === soundCheckMenu {
+        if menu === soundCheckMenu || menu === micCheckPopup {
             startSoundCheck()
             return
         }
@@ -672,14 +820,132 @@ extension MenuBarController: NSMenuDelegate {
         // "not connected" warning are only true at the moment they are built.
         // Without this, `recheckNow` returns early whenever nothing is blocked
         // and the menu shows whatever was true when it was last rebuilt —
-        // which is what made the comment above the device list a lie.
+        // which is what made the comment above the device list a lie. The
+        // state line keeps an unexpired message (`MessageSlot`).
         rebuildSubmenus()
-        refreshStateLabel()
+        refresh()
     }
 
     /// The meter stops reading — and a mic it opened closes — the moment the
     /// submenu does.
     func menuDidClose(_ menu: NSMenu) {
-        if menu === soundCheckMenu { stopSoundCheck() }
+        if menu === soundCheckMenu || menu === micCheckPopup { stopSoundCheck() }
+    }
+}
+
+/// One thing that is wrong, as the menu shows it: a sentence, the detail
+/// under it, and what clicking it does.
+struct MenuProblem: Equatable {
+    enum Action: Equatable {
+        case permission(MenuBarController.Blocked)
+        case micCheck
+        case secureInput
+        case hub(HubView.Pane)
+    }
+
+    let id: String
+    let title: String
+    let detail: String?
+    let action: Action
+
+    init(id: String, title: String, detail: String?, action: Action) {
+        self.id = id
+        // Sentence case: whatever raised it, the row starts with a capital.
+        self.title = title.prefix(1).uppercased() + title.dropFirst()
+        self.detail = detail
+        self.action = action
+    }
+
+    init(health problem: Health.Problem) {
+        let blocked: [String: MenuBarController.Blocked] = [
+            "doctor.microphone": .microphone, "doctor.accessibility": .accessibility,
+            "doctor.input monitoring": .inputMonitoring,
+        ]
+        // A take that hit secure input and the minute check that found it
+        // are one problem, and get one row.
+        let secure = ["doctor.secure input", "take.secureInput"].contains(problem.id)
+        let action: Action =
+            blocked[problem.id].map { .permission($0) }
+            ?? (secure ? .secureInput
+                : Health.category(for: problem.id) != nil ? .micCheck : .hub(.general))
+        self.init(
+            id: secure ? "secure input" : problem.id, title: problem.text, detail: problem.detail,
+            action: action)
+    }
+
+    /// What has to be fixed before anything else can work comes first: a
+    /// permission, then a failing take, then secure input, then the rest.
+    /// Within a rank, oldest first. One row per id, the first one kept.
+    var rank: Int {
+        switch action {
+        case .permission: return 0
+        case .micCheck where id.hasPrefix("take."): return 1
+        case .secureInput: return 2
+        case .micCheck: return 3
+        case .hub: return 4
+        }
+    }
+
+    static func ordered(_ problems: [MenuProblem]) -> [MenuProblem] {
+        var seen = Set<String>()
+        let unique = problems.filter { seen.insert($0.id).inserted }
+        return unique.enumerated()
+            .sorted { ($0.element.rank, $0.offset) < ($1.element.rank, $1.offset) }
+            .map(\.element)
+    }
+}
+
+/// The state line's short-lived message: one at a time, gone at its time.
+struct MessageSlot {
+    private var text: String?
+    private var until = Date.distantPast
+
+    mutating func show(_ text: String, for seconds: TimeInterval, now: Date = Date()) {
+        self.text = text
+        until = now.addingTimeInterval(seconds)
+    }
+
+    func current(now: Date = Date()) -> String? {
+        now < until ? text : nil
+    }
+}
+
+/// The speech model as the menu and the Model pane show it.
+@MainActor
+@Observable
+final class ModelStatus {
+    /// Serving takes. nil until the first load has finished, and after it failed.
+    var active: String?
+    /// Being loaded, in the background, while `active` keeps working.
+    var loading: String?
+    /// The weights are being fetched, not just read from disk.
+    var downloading = false
+    /// The model whose load did not work, until one does.
+    var failed: String?
+    /// What went wrong with it, for the Model pane.
+    var failure: String?
+
+    static func size(_ model: TranscriptionModel) -> String {
+        model.sizeMB >= 1000
+            ? String(format: "%.1f GB", Double(model.sizeMB) / 1000)
+            : "\(model.sizeMB) MB"
+    }
+}
+
+extension Hotkey {
+    /// How the key is written on the keyboard: "Fn", "Right Option", "Key 105".
+    var label: String {
+        name.split(separator: "-").map(\.capitalized).joined(separator: " ")
+    }
+}
+
+extension LatchKey {
+    /// "Shift", as on the key.
+    var label: String { name.capitalized }
+}
+
+extension NSFont {
+    func withWeight(_ weight: NSFont.Weight) -> NSFont {
+        .systemFont(ofSize: pointSize, weight: weight)
     }
 }

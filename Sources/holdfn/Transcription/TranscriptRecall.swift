@@ -17,14 +17,56 @@ enum TranscriptRecall {
             .appendingPathComponent("Library/Caches/holdfn/last-transcript.txt")
     }
 
-    /// Put the transcript on the clipboard. This is the primary recovery path:
-    /// if injection lands somewhere wrong, ⌘V puts it right.
+    /// Put the transcript on the clipboard as an ordinary copy: Copy Last
+    /// Transcript, `holdfn last --copy`, and the clipboard preference. Each
+    /// is the person asking for it, so a clipboard manager may keep it.
     @MainActor
     static func copyToClipboard(_ text: String) {
-        guard !text.isEmpty else { return }
+        _ = copy(text, recovery: false)
+    }
+
+    /// The nspasteboard.org markers. A clipboard manager skips an entry marked
+    /// transient and does not record one marked concealed.
+    static let transientType = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+    static let concealedType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+
+    /// Put it on the clipboard, saying whether the pasteboard took it, so
+    /// "Copied" is never claimed on a failed write. A `recovery` copy — the
+    /// one a take makes because it could not type — carries both markers: it
+    /// is there to be pasted once, not to join a clipboard history nobody
+    /// asked for.
+    @MainActor
+    static func copy(_ text: String, recovery: Bool) -> Bool {
+        guard !text.isEmpty else { return false }
         let board = NSPasteboard.general
         board.clearContents()
-        board.setString(text, forType: .string)
+        return board.writeObjects([item(text, recovery: recovery)])
+    }
+
+    static func item(_ text: String, recovery: Bool) -> NSPasteboardItem {
+        let item = NSPasteboardItem()
+        item.setString(text, forType: .string)
+        if recovery {
+            item.setData(Data(), forType: transientType)
+            item.setData(Data(), forType: concealedType)
+        }
+        return item
+    }
+
+    /// What a take does with the clipboard once it has typed, or failed to.
+    enum ClipboardUse: Equatable {
+        /// Typed, and the preference is off: the clipboard is not touched.
+        case none
+        /// Typed, and the preference asks for a copy of each transcript.
+        case keep
+        /// Not typed: the copy is the only way the text survives, so it is
+        /// made whatever the preference says.
+        case recover
+    }
+
+    static func clipboardUse(typed: Bool, keepCopy: Bool) -> ClipboardUse {
+        guard typed else { return .recover }
+        return keepCopy ? .keep : .none
     }
 
     /// Persist the transcript so `holdfn last` can reach it from another
