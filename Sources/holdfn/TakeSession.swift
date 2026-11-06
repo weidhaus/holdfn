@@ -105,6 +105,9 @@ final class TakeSession {
     /// still waiting from before compares against this title, not the one
     /// its key went down to (`baseline`).
     private var landedIn: (target: FocusTarget, through: Int)?
+    /// The last take typed, for the space in front of the next where
+    /// Accessibility cannot read the caret (`typedBefore`).
+    private var lastTyped: Typed?
 
     init(
         capture: AudioCapture,
@@ -1035,7 +1038,9 @@ final class TakeSession {
             return obstacle.delivery(copied: copied)
         }
         let code = Self.writesCode(bundleID: now.flatMap { NSRunningApplication(processIdentifier: $0.pid) }?.bundleIdentifier)
-        let typing = code ? text : Self.spaced(text, after: FocusTarget.textBeforeCaret())
+        let before = code ? nil : FocusTarget.textBeforeCaret() ?? Self.typedBefore(
+            lastTyped, now: now, at: ProcessInfo.processInfo.systemUptime, inputs: Self.physicalInputs())
+        let typing = code ? text : Self.spaced(text, after: before)
         if pastes {
             // The space is typed and only the words pasted: no copy of the
             // transcript, kept or put back, ever starts with it.
@@ -1045,9 +1050,11 @@ final class TakeSession {
                 logStamped("  pasting failed — " + (copied ? "the transcript is on the clipboard" : "copying it failed too"))
                 return .failed(copied: copied)
             }
+            remember(typing, in: now)
             return .typed
         }
         let typed = TextInjector.inject(typing) && !SecureInput.isActive
+        if typed { remember(typing, in: now) }
         if typed, let now { offerPasteTip(pid: now.pid) }
         switch TranscriptRecall.clipboardUse(typed: typed, keepCopy: keepCopy) {
         case .none:
@@ -1059,6 +1066,54 @@ final class TakeSession {
             let copied = TranscriptRecall.copy(text, recovery: true)
             logStamped("  typing failed — " + (copied ? "the transcript is on the clipboard" : "copying it failed too"))
             return .failed(copied: copied)
+        }
+    }
+
+    // MARK: - The space after a take Accessibility cannot see
+
+    /// A typed take: where it went, its last two characters, and when — on
+    /// the uptime clock — with the keys and clicks counted by then.
+    struct Typed {
+        let target: FocusTarget
+        let tail: String
+        let at: TimeInterval
+        let inputs: UInt32
+    }
+
+    /// How long a typed take still says what is before the caret.
+    nonisolated static let typedRecently: Double = 120
+
+    /// What is before the caret where Accessibility cannot say — Chromium
+    /// and Electron build their tree only for a screen reader — as far as
+    /// the last typed take tells: its own last characters, when it went
+    /// into this window under the same title, under `typedRecently` ago,
+    /// with no key pressed or click made since. A sent message, a click
+    /// elsewhere or an arrow key is a caret moved; nil then, and no space,
+    /// as before. Pure, so `selftest` can drive it.
+    nonisolated static func typedBefore(_ last: Typed?, now: FocusTarget?, at: TimeInterval, inputs: UInt32) -> String? {
+        guard let last, let now, at - last.at < typedRecently, inputs == last.inputs,
+            FocusTarget.sameWindow(last.target, now), !FocusTarget.moved(from: last.target, to: now)
+        else { return nil }
+        return last.tail
+    }
+
+    private func remember(_ typing: String, in target: FocusTarget?) {
+        lastTyped = target.map {
+            Typed(
+                target: $0, tail: String(typing.suffix(2)), at: ProcessInfo.processInfo.systemUptime,
+                inputs: Self.physicalInputs())
+        }
+    }
+
+    /// Keys pressed and clicks made on the hardware so far. HoldFn's own
+    /// typing is posted to the session, and the push-to-talk and latch keys
+    /// are modifiers: neither counts.
+    /// ponytail: a 🌐 set to do something posts a keyDown with each Fn
+    /// take, and there no take is spaced this way — as before. A keyDown
+    /// tap that skips the hotkey's keycodes if that is ever seen.
+    private static func physicalInputs() -> UInt32 {
+        [CGEventType.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown].reduce(0) {
+            $0 &+ CGEventSource.counterForEventType(.hidSystemState, eventType: $1)
         }
     }
 
