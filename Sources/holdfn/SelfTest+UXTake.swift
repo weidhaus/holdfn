@@ -23,7 +23,7 @@ extension SelfTest {
         handsFreeHint(c)
         editableTarget(c)
         pasteInsertion(c)
-        roundThree(c)
+        roundThreeTake(c)
     }
 
     private func previewTrimming(_ c: Checks) {
@@ -481,7 +481,7 @@ extension SelfTest {
 // MARK: - Round 3
 
 extension SelfTest {
-    fileprivate func roundThree(_ c: Checks) {
+    fileprivate func roundThreeTake(_ c: Checks) {
         caretSpacing(c)
         fillersInTwoLanguages(c)
         channelMix(c)
