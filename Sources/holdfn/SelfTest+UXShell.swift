@@ -14,6 +14,13 @@ extension SelfTest {
         buyLinks(c)
         appWording(c)
         try stopPhraseSetting(c)
+        hotkeyFit(c)
+        trialReminder(c)
+        privacyLine(c)
+        lastTakeRow(c)
+        vocabularyAddition(c)
+        licenceLink(c)
+        onboardingCopy(c)
     }
 
     /// Health's alert policy, on a clock the steps move by hand.
@@ -136,6 +143,22 @@ extension SelfTest {
             fresh.onboardingVisible = { true }
             fresh.report("doctor.microphone", "Microphone access is off")
             note(sent.count, 2, "the welcome window still holds them, with no cap")
+
+            // A first run asks after the welcome window: the cap runs from then.
+            sent.removeAll()
+            clock += 5 * 60
+            let late = Health(now: { clock }) { sent.append($0) }
+            late.notificationsUndecided = { true }
+            clock += 5 * 60
+            late.notificationPromptShown()
+            late.report("take.failed", "HoldFn heard nothing")
+            note(sent.count, 0, "asked five minutes after launch, the prompt still holds alerts")
+            clock += Health.undecidedCap - 1
+            late.releaseDeferred()
+            note(sent.count, 0, "for two minutes from the asking")
+            clock += 1
+            late.releaseDeferred()
+            note(sent.count, 1, "and no longer")
             return out
         }
         for step in steps { c.expect(step.actual, step.expected, step.label) }
@@ -265,5 +288,168 @@ extension SelfTest {
         c.expect(Config.stopPhrase(), nil, "an empty phrase is off")
         try Config.set("stop_phrase", to: "  that is all ")
         c.expect(Config.stopPhrase(), "that is all", "a phrase is trimmed")
+    }
+
+    /// Recording a key: what is refused, what is warned about, what it is called.
+    private func hotkeyFit(_ c: Checks) {
+        print("\nHotkey.fit, names, cancelCapture")
+        func kind(_ fit: Hotkey.Fit) -> String {
+            switch fit {
+            case .fine: return "fine"
+            case .warning: return "warning"
+            case .refused: return "refused"
+            }
+        }
+        let caps = Hotkey.recorded(keyCode: 57, flags: .maskAlphaShift)
+        c.expect(caps.map { kind($0.fit) }, "refused", "Caps Lock is refused: it toggles, it is not held")
+        let leftCommand = Hotkey.recorded(keyCode: 55, flags: .maskCommand)
+        c.expect(leftCommand.map { kind($0.fit) }, "warning", "left ⌘ is taken, with a warning")
+        if case .warning(let why)? = leftCommand?.fit {
+            c.expect(why.contains("every ⌘ shortcut would open the mic"), true, "which says what it costs")
+        }
+        c.expect(Hotkey.recorded(keyCode: 56, flags: .maskShift).map { kind($0.fit) }, "warning",
+                 "left Shift is warned about too")
+        c.expect(["fn", "right-command", "right-shift", "left-option"].compactMap(Hotkey.named).map { kind($0.fit) },
+                 ["fine", "fine", "fine", "fine"], "Fn, right ⌘, right Shift and left Option are fine")
+
+        let f13 = Hotkey.recorded(keyCode: 105, flags: .maskCommand)
+        c.expect(f13?.name, "f13", "F13 remapped to a modifier is recorded by its name")
+        c.expect(f13?.label, "F13", "and written as on the key")
+        c.expect(Hotkey.recorded(keyCode: 80, flags: .maskControl)?.label, "F19", "F19 too")
+        c.expect(Hotkey.recorded(keyCode: 179, flags: .maskSecondaryFn)?.label, "the key you chose",
+                 "a key with no name is \u{201C}the key you chose\u{201D}, never \u{201C}Key 179\u{201D}")
+        c.expect([Hotkey.default.label, Hotkey.named("right-option")?.label], ["Fn", "Right Option"],
+                 "named keys keep their names")
+
+        let monitor = HotkeyMonitor()
+        monitor.onCapture = { _ in }
+        c.expect(monitor.isCapturing, true, "Record a Key arms the capture")
+        monitor.cancelCapture()
+        c.expect(monitor.isCapturing, false, "and cancelling disarms it, so the next ⌘ is not taken as the key")
+    }
+
+    /// The trial's end is said in the menu, in its last three days and for a
+    /// week after; the Licence pane says when it ended.
+    private func trialReminder(_ c: Checks) {
+        print("\nTrialReminder")
+        let start = Date(timeIntervalSince1970: 1_793_900_000)
+        let end = start.addingTimeInterval(30 * 86_400)
+        func row(_ daysIn: Double, licence: Bool = false) -> String? {
+            let now = start.addingTimeInterval(daysIn * 86_400)
+            let entitlement = Entitlement.resolve(record: nil, trialStarted: start, now: now)
+            return TrialReminder.menuRow(entitlement, trialStarted: start, hasLicence: licence, now: now)?.title
+        }
+        c.expect(row(1), nil, "nothing early in the trial")
+        c.expect(row(26.5), nil, "nor with four days left")
+        c.expect(row(27.5), "Pro trial: 3 days left", "three days left: the menu says so")
+        c.expect(row(29.5), "Pro trial: 1 day left", "and counts down to the last")
+        c.expect(row(30.5), "Pro trial ended on \(LicenceMessage.day(end))", "then names the day it ended")
+        c.expect(row(36.9), "Pro trial ended on \(LicenceMessage.day(end))", "for a week")
+        c.expect(row(37.5), nil, "and then lets it go")
+        c.expect(row(30.5, licence: true), nil, "a licence that stopped working is not a trial that ended")
+        c.expect(TrialReminder.ended(.free, trialStarted: start, hasLicence: false), end,
+                 "the pane's headline date is the trial's thirtieth day")
+        c.expect(TrialReminder.ended(.free, trialStarted: nil, hasLicence: false), nil,
+                 "no trial record, no \u{201C}trial ended\u{201D}")
+        c.expect(TrialReminder.ended(.trial(daysLeft: 3), trialStarted: start, hasLicence: false), nil,
+                 "and not while it runs")
+    }
+
+    /// "Dictation and audio stay on this Mac" only when they do.
+    private func privacyLine(_ c: Checks) {
+        print("\nPrivacyLine")
+        c.expect(PrivacyLine.text(omlxHost: nil), "Dictation and audio stay on this Mac", "no oMLX host: on this Mac")
+        c.expect(PrivacyLine.text(omlxHost: OMLX.address("127.0.0.1:8000")), "Dictation and audio stay on this Mac",
+                 "loopback: on this Mac")
+        c.expect(PrivacyLine.text(omlxHost: OMLX.address("localhost:9000")), "Dictation and audio stay on this Mac",
+                 "localhost too")
+        let remote = PrivacyLine.text(omlxHost: OMLX.address("mac-studio.local:8000"))
+        c.expect(remote.hasPrefix("Dictation and audio stay"), false, "another machine: the promise is not made")
+        c.expect(remote.contains("mac-studio.local"), true, "and the footer names where the audio goes")
+    }
+
+    /// The menu's last-take row: the opening words, and how the take ended.
+    private func lastTakeRow(_ c: Checks) {
+        print("\nLastTakeRow")
+        c.expect(LastTakeRow.outcome(.typed), "Typed", "typed")
+        c.expect(LastTakeRow.outcome(.copiedFocusMoved), "Copied because focus moved", "focus moved")
+        c.expect(LastTakeRow.outcome(.copiedBlocked(app: "1Password")), "Copied, 1Password was blocking typing",
+                 "secure input, by the app holding it")
+        c.expect(LastTakeRow.outcome(.copiedFailed), "Copied, typing failed", "typing failed")
+        c.expect(LastTakeRow.outcome(nil), "Last transcript", "a transcript from an earlier run claims no outcome")
+        c.expect(LastTakeRow.subtitle(.typed), "Typed · Click to copy", "and says what a click does")
+        c.expect(LastTakeRow.title("Let’s move the review."), "“Let’s move the review.”", "short: whole, quoted")
+        c.expect(LastTakeRow.title("Let’s move the review to Thursday afternoon, after the deck is done."),
+                 "“Let’s move the review to Thursday…”", "long: cut at a word, with an ellipsis")
+        c.expect(LastTakeRow.title("one\ntwo  three"), "“one two three”", "on one line")
+    }
+
+    /// Add Selection to Vocabulary: one term, once.
+    private func vocabularyAddition(_ c: Checks) {
+        print("\nVocabularyAddition")
+        c.expect(VocabularyAddition.adding(" Weidhaus. ", to: ""), .added("Weidhaus", text: "Weidhaus\n"),
+                 "a word, trimmed of spaces and punctuation, into an empty file")
+        c.expect(VocabularyAddition.adding("Meetfacts", to: "# names\nCanton: kanton"),
+                 .added("Meetfacts", text: "# names\nCanton: kanton\nMeetfacts\n"), "appended on a line of its own")
+        c.expect(VocabularyAddition.adding("canton", to: "Canton: kanton\n"), .alreadyThere("canton"),
+                 "already there, whatever the case, aliases or not")
+        c.expect(VocabularyAddition.adding("Canton", to: "# Canton\n"), .added("Canton", text: "# Canton\nCanton\n"),
+                 "a comment does not count")
+        c.expect(VocabularyAddition.adding("one two three four five", to: ""), .notATerm, "a passage is refused")
+        c.expect(VocabularyAddition.adding("line\nbreak", to: ""), .notATerm, "and so is more than one line")
+        c.expect(VocabularyAddition.adding("  ", to: ""), .notATerm, "and nothing")
+    }
+
+    /// holdfn://licence, and the key it looks for on the clipboard.
+    private func licenceLink(_ c: Checks) {
+        print("\nLicenceLink, LicenceKey")
+        func link(_ text: String) -> Bool { URL(string: text).map(LicenceLink.matches) ?? false }
+        c.expect(link("holdfn://licence"), true, "holdfn://licence opens the Licence pane")
+        c.expect(link("HOLDFN://License"), true, "in either spelling, any case")
+        c.expect(link("holdfn:licence"), true, "with or without the slashes")
+        c.expect(link("holdfn://licence?key=HOLDFN-0"), true, "a query does not stop it, and is not read")
+        c.expect([link("holdfn://settings"), link("https://licence"), link("meetfacts://licence")],
+                 [false, false, false], "nothing else does")
+        let uuid = "1A2B3C4D-5E6F-4A1B-8C2D-3E4F5A6B7C8D"
+        c.expect(LicenceKey.find(in: "HOLDFN-\(uuid)"), "HOLDFN-\(uuid)", "a HoldFn key is found")
+        c.expect(LicenceKey.find(in: "  AVIARY-\(uuid.lowercased())\n"), "AVIARY-\(uuid.lowercased())",
+                 "a bundle key, trimmed, in any case")
+        c.expect(LicenceKey.find(in: uuid), uuid, "and a bare key")
+        c.expect(LicenceKey.find(in: "MEETFACTS-\(uuid)"), nil, "a Meetfacts key is not HoldFn's")
+        c.expect(LicenceKey.find(in: "Your key: HOLDFN-\(uuid)"), nil, "a sentence is not a key")
+        c.expect(LicenceKey.find(in: "HOLDFN-1A2B3C4D-5E6F"), nil, "nor half of one")
+        c.expect(LicenceKey.find(in: ""), nil, "nor nothing")
+        // A private pasteboard, always readable, so the real clipboard is
+        // never read or written by a check.
+        let peeked: [String?] = MainActor.assumeIsolated {
+            let board = NSPasteboard.withUniqueName()
+            defer { board.releaseGlobally() }
+            board.clearContents()
+            board.setString("  HOLDFN-\(uuid)\n", forType: .string)
+            let key = ClipboardKey.peek(asked: false, from: board)
+            board.clearContents()
+            board.setString("an ordinary sentence", forType: .string)
+            return [key, ClipboardKey.peek(asked: true, from: board)]
+        }
+        c.expect(peeked, ["HOLDFN-\(uuid)", nil],
+                 "a key on a pasteboard that may be read is offered, and nothing else is")
+        let types = Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]]
+        c.expect(types?.first?["CFBundleURLSchemes"] as? [String], ["holdfn"],
+                 "the embedded Info.plist registers the holdfn scheme")
+    }
+
+    /// The welcome window's last screens: the take as it happens, and hands-free.
+    private func onboardingCopy(_ c: Checks) {
+        print("\nTryItStage, HandsFreeTip")
+        c.expect(TryItStage.line(.listening, key: "Fn").text, "Listening — let go of Fn when you are done",
+                 "listening names the key to let go of")
+        c.expect(TryItStage.line(.copied, key: "Fn").text.contains("⌘V"), true, "a copied take says how to paste it")
+        c.expect(HandsFreeTip.text(key: .default, latch: .default, phrase: "over and out"),
+                 "Hold Fn, tap Shift, then let go: HoldFn keeps listening. Tap Fn again, or say “over and out”, to finish.",
+                 "hands-free, with the stop phrase")
+        c.expect(HandsFreeTip.text(key: .default, latch: .default, phrase: nil)?.hasSuffix("Tap Fn again to finish."),
+                 true, "without a stop phrase, the tap alone")
+        c.expect(HandsFreeTip.text(key: .default, latch: nil, phrase: "over and out"), nil,
+                 "and nothing when this run cannot go hands-free")
     }
 }

@@ -147,12 +147,19 @@ struct Run: ParsableCommand {
         let health = Health()
         health.onboardingVisible = { OnboardingWindowController.shared.isShowing }
         health.notificationsUndecided = { Notifications.isUndecided }
-        // The unanswered prompt holds alerts for two minutes at most; then
-        // what is held goes out, to the push and the menu if not the banner.
-        DispatchQueue.main.asyncAfter(deadline: .now() + Health.undecidedCap + 1) { health.releaseDeferred() }
         // Needed before anything can post: without a delegate in place a banner
-        // is accepted and silently never shown.
-        Notifications.prepare(onDecided: { health.releaseDeferred() })
+        // is accepted and silently never shown. A first run asks once the
+        // welcome window has closed, rather than over it; an ordinary start
+        // asks now. The unanswered prompt holds alerts for two minutes at most
+        // from the asking; then what is held goes out, to the push and the
+        // menu if not the banner.
+        let askNotifications = {
+            health.notificationPromptShown()
+            DispatchQueue.main.asyncAfter(deadline: .now() + Health.undecidedCap + 1) { health.releaseDeferred() }
+            Notifications.prepare(onDecided: { health.releaseDeferred() })
+        }
+        let firstRun = OnboardingWindowController.isNeeded
+        if !firstRun { askNotifications() }
         // Checks the feed on its own schedule; Sparkle asks permission before
         // the first one, so nothing reaches the network unannounced.
         Updater.shared.start()
@@ -229,6 +236,12 @@ struct Run: ParsableCommand {
                 MainActor.assumeIsolated { done(key) }
             }
         }
+        menuBar.onCancelRecordHotkey = { [weak monitor] in monitor?.cancelCapture() }
+        // Copy Last Transcript and Add Selection confirm in the pill: the menu
+        // that was clicked has closed by the time either is done.
+        if let overlay {
+            menuBar.onNotice = { [weak overlay] text in overlay?.showNotice(text) }
+        }
         menuBar.onModelChange = { [weak menuBar] model in
             Task.detached {
                 let replacement = TranscriberFactory.make(for: model)
@@ -245,6 +258,14 @@ struct Run: ParsableCommand {
                     }
                 }
             }
+        }
+
+        // holdfn://licence. After launch has finished, which is when AppKit
+        // installs its own handler for the event and would replace this one.
+        DispatchQueue.main.async {
+            NSAppleEventManager.shared().setEventHandler(
+                menuBar, andSelector: #selector(MenuBarController.handleURLEvent(_:withReplyEvent:)),
+                forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
         }
 
         menuBar.onApply = { [weak monitor, weak capture] updated in
@@ -317,11 +338,12 @@ struct Run: ParsableCommand {
         // time with the reason beside it, instead of raising every system
         // prompt at once before anything has said what HoldFn is. Closing it,
         // finished or not, runs the same checks an ordinary start does.
-        if OnboardingWindowController.isNeeded {
+        if firstRun {
             OnboardingWindowController.shared.show(
                 menuBar: menuBar, startHotkey: bringUpHotkey,
                 onClose: {
                     checkPermissions()
+                    askNotifications()
                     health.releaseDeferred()
                 })
         } else {
@@ -621,6 +643,9 @@ struct Run: ParsableCommand {
             case .clear:
                 secureHolder = nil
                 health.clear("doctor.secure input", resolved: "secure input is off again")
+                // A take that hit it raised its own row, which otherwise
+                // waited for the next take to clear it.
+                health.clear("take.secureInput")
             case .held(let holder):
                 if holder == secureHolder {
                     let wording = DoctorReport.secureInputWording(holder: holder)

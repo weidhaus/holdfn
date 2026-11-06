@@ -36,21 +36,23 @@ enum ModelRegistry {
         ),
         TranscriptionModel(
             id: "parakeet-tdt-0.6b",
-            displayName: "Parakeet TDT 0.6B v3 (FluidAudio)",
+            displayName: "Parakeet Multilingual",
             engine: .parakeet,
             whisperKitID: nil,
             sizeMB: 483,
             languages: ["multi"],
-            recommended: true
+            recommended: true,
+            technicalName: "Parakeet TDT 0.6B v3 · 25 European languages"
         ),
         TranscriptionModel(
             id: "parakeet-tdt-0.6b-v2",
-            displayName: "Parakeet TDT 0.6B v2 (English)",
+            displayName: "Parakeet English",
             engine: .parakeet,
             whisperKitID: nil,
             sizeMB: 464,
             languages: ["en"],
-            recommended: false
+            recommended: false,
+            technicalName: "Parakeet TDT 0.6B v2"
         ),
     ]
 

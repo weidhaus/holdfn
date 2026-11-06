@@ -73,8 +73,9 @@ final class Health {
 
     private let alert: (Alert) -> Void
     private let now: () -> Date
-    /// Launch, for `undecidedCap`.
-    private let started: Date
+    /// When macOS was asked whether HoldFn may post, for `undecidedCap`:
+    /// launch, or the welcome window's close on a first run.
+    private var asked: Date
     /// When an announced occurrence of each id cleared without a "resolved":
     /// its returns are quiet for `cooldown` after. Set only by that clear,
     /// removed only by one that says "resolved".
@@ -85,13 +86,16 @@ final class Health {
     init(now: @escaping () -> Date = { Date() }, alert: @escaping (Alert) -> Void = { Health.deliver($0) }) {
         self.now = now
         self.alert = alert
-        started = now()
+        asked = now()
     }
+
+    /// The notification prompt went up just now: the cap counts from here.
+    func notificationPromptShown() { asked = now() }
 
     /// Alerts wait; see the type's note.
     var isHolding: Bool {
         onboardingVisible()
-            || (notificationsUndecided() && now().timeIntervalSince(started) < Self.undecidedCap)
+            || (notificationsUndecided() && now().timeIntervalSince(asked) < Self.undecidedCap)
     }
 
     /// Raise `id`, or update its wording without alerting again.

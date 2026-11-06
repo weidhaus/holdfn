@@ -8,6 +8,17 @@
 	<string>com.holdfn.HoldFn</string>
 	<key>CFBundleName</key>
 	<string>HoldFn</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.holdfn.HoldFn</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>holdfn</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleShortVersionString</key>
 	<string>1.2.10</string>
 	<key>CFBundleVersion</key>

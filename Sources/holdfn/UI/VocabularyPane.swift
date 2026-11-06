@@ -11,8 +11,12 @@ import SwiftUI
 struct VocabularyPane: View {
     @State private var text = ""
     @State private var loaded = false
-    @State private var saved = true
+    /// The file as last read or written. Unsaved is a difference from it, not
+    /// an edit event — `onChange` fired for the load itself.
+    @State private var savedText = ""
     @State private var failure: String?
+
+    private var saved: Bool { text == savedText }
 
     private var url: URL { VocabularyCorrector.resolvedURL }
 
@@ -37,6 +41,11 @@ struct VocabularyPane: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onAppear(perform: load)
+        // Added from the menu while the pane is open: shown, unless there
+        // are edits here the reload would throw away.
+        .onReceive(NotificationCenter.default.publisher(for: .vocabularyFileChanged)) { _ in
+            if saved { loaded = false; load() }
+        }
     }
 
     private var editor: some View {
@@ -44,6 +53,7 @@ struct VocabularyPane: View {
             title: "Terms",
             note: "One per line. \"Canton\" fixes canton and Kanton. \"Canton: cantone, kantons\" adds spellings the model reaches for instead. Lines starting with # are notes to yourself."
         ) {
+            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { starter }
             TextEditor(text: $text)
                 .font(.system(size: 12).monospaced())
                 .frame(minHeight: 220)
@@ -51,7 +61,6 @@ struct VocabularyPane: View {
                 .padding(6)
                 .background(Studio.surface, in: RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Studio.controlBorder, lineWidth: 1))
-                .onChange(of: text) { saved = false }
 
             HStack(spacing: Studio.Space.s) {
                 Button("Save") { save() }
@@ -78,6 +87,33 @@ struct VocabularyPane: View {
         }
     }
 
+    /// An empty list says where to begin, rather than being a blank box.
+    private var starter: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Studio.Space.s) {
+            Image(systemName: "lightbulb")
+                .foregroundStyle(Studio.accentInk)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Start with the words HoldFn gets wrong")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Studio.textPrimary)
+                Text("Your own name and the names of people you write to, products and places, the jargon of your work. One per line, like this:")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Studio.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("Weidhaus\nMeetfacts: meet facts, meat facts")
+                    .font(.system(size: 12).monospaced())
+                    .foregroundStyle(Studio.textPrimary)
+                    .padding(.vertical, 2)
+                Text("Or select a word in any app and choose Add Selection to Vocabulary from the HoldFn menu.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Studio.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.bottom, Studio.Space.xs)
+    }
+
     private var status: String {
         let count = termCount
         return count == 1 ? "1 term" : "\(count) terms"
@@ -86,8 +122,8 @@ struct VocabularyPane: View {
     private func load() {
         guard !loaded else { return }
         text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        savedText = text
         loaded = true
-        saved = true
     }
 
     private func save() {
@@ -95,10 +131,74 @@ struct VocabularyPane: View {
             try FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data(text.utf8).write(to: url, options: .atomic)
-            saved = true
+            savedText = text
             failure = nil
         } catch {
             failure = "\(error.localizedDescription)"
+        }
+    }
+}
+
+extension Notification.Name {
+    /// The vocabulary file was written from outside the pane: the menu's
+    /// Add Selection to Vocabulary.
+    static let vocabularyFileChanged = Notification.Name("holdfn.vocabularyFileChanged")
+}
+
+/// Add Selection to Vocabulary: one term from what is selected in the app in
+/// front, appended to the file the pane edits.
+enum VocabularyAddition: Equatable {
+    case added(String, text: String)
+    case alreadyThere(String)
+    case notATerm
+
+    /// A term is a name or a few words, not a passage.
+    static let maxWords = 4
+    static let maxLength = 48
+
+    /// What adding `selection` to the file's `text` comes to. Pure.
+    static func adding(_ selection: String, to text: String) -> VocabularyAddition {
+        let term = selection.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        guard !term.isEmpty, !term.contains(where: \.isNewline), !term.contains(":"),
+            term.count <= maxLength, term.split(separator: " ").count <= maxWords
+        else { return .notATerm }
+        // A line's term is what comes before its aliases; matching ignores case,
+        // as the corrector does.
+        let present = text.split(whereSeparator: \.isNewline).contains { line in
+            let entry = line.trimmingCharacters(in: .whitespaces)
+            guard !entry.hasPrefix("#") else { return false }
+            let word = entry.split(separator: ":", maxSplits: 1).first.map(String.init) ?? entry
+            return word.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(term) == .orderedSame
+        }
+        if present { return .alreadyThere(term) }
+        let base = text.isEmpty || text.hasSuffix("\n") ? text : text + "\n"
+        return .added(term, text: base + term + "\n")
+    }
+
+    /// Read the selection, add it, and say what happened, for the pill.
+    @MainActor
+    static func addSelection() -> String {
+        guard AXIsProcessTrusted() else { return "HoldFn needs Accessibility to read the selection" }
+        guard let selection = SelectedText.current(), !selection.isEmpty else {
+            return "Select a word in any app first"
+        }
+        let url = VocabularyCorrector.resolvedURL
+        let current = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        switch adding(selection, to: current) {
+        case .notATerm:
+            return "Select a name or a few words, not a passage"
+        case .alreadyThere(let term):
+            return "“\(term)” is already in Vocabulary"
+        case .added(let term, let text):
+            do {
+                try FileManager.default.createDirectory(
+                    at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data(text.utf8).write(to: url, options: .atomic)
+            } catch {
+                return "Could not add it: \(error.localizedDescription)"
+            }
+            NotificationCenter.default.post(name: .vocabularyFileChanged, object: nil)
+            return "Added “\(term)” to Vocabulary"
         }
     }
 }

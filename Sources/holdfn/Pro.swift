@@ -26,7 +26,7 @@ enum ProFeature: String, CaseIterable, Identifiable {
         case .fillerRemoval: return "Filler removal"
         case .stopPhrase: return "Spoken stop phrase"
         case .livePreview: return "Live preview"
-        case .stickyHold: return "Sticky hold"
+        case .stickyHold: return "Hands-free"
         }
     }
 
@@ -41,7 +41,7 @@ enum ProFeature: String, CaseIterable, Identifiable {
         case .livePreview:
             return "See the words appear while you are still speaking."
         case .stickyHold:
-            return "Latch the key with a second one, and dictate without holding anything."
+            return "Tap a second key while you hold, let go, and keep talking with your hands free."
         }
     }
 }

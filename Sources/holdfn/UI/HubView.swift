@@ -11,6 +11,8 @@ struct HubView: View {
     /// The dictation and model panes then say so instead of offering controls
     /// that would write a setting nothing is listening to.
     let menuBar: MenuBarController?
+    /// Arrived through holdfn://licence (`LicencePane.readClipboard`).
+    var readClipboard = false
 
     enum Pane: String, CaseIterable, Identifiable {
         case general = "General"
@@ -40,9 +42,12 @@ struct HubView: View {
     /// rather than observable state, so nothing else would tell SwiftUI that
     /// every accent in the window is now a different colour.
     @State private var themeGeneration = 0
+    /// The Dictation pane is waiting for a key: Esc is its Cancel, not Done.
+    @State private var recordingKey = false
 
-    init(menuBar: MenuBarController?, initialPane: Pane = .general) {
+    init(menuBar: MenuBarController?, initialPane: Pane = .general, readClipboard: Bool = false) {
         self.menuBar = menuBar
+        self.readClipboard = readClipboard
         _pane = State(initialValue: initialPane)
     }
 
@@ -112,10 +117,10 @@ struct HubView: View {
                 switch pane {
                 case .general:
                     GeneralPane(appearance: $appearance) { themeGeneration += 1 }
-                case .dictation: DictationPane(menuBar: menuBar)
+                case .dictation: DictationPane(menuBar: menuBar, recording: $recordingKey)
                 case .vocabulary: VocabularyPane()
                 case .model: ModelPane(menuBar: menuBar)
-                case .licence: LicencePane()
+                case .licence: LicencePane(readClipboard: readClipboard)
                 case .about: AboutPane()
                 }
             }
@@ -132,14 +137,25 @@ struct HubView: View {
         HStack {
             // Not "nothing leaves this Mac": licences, updates and model
             // downloads use the network, and About says exactly when.
-            Text("Dictation and audio stay on this Mac")
+            Text(PrivacyLine.text(omlxHost: Config.omlxHost()))
                 .font(.system(size: 12))
                 .foregroundStyle(Studio.textSecondary)
             Spacer()
             Button("Done") { NSApp.keyWindow?.performClose(nil) }
-                .keyboardShortcut(.cancelAction)
+                .keyboardShortcut(recordingKey ? nil : .cancelAction)
         }
         .padding(Studio.Space.l)
+    }
+}
+
+/// The footer's promise, kept only where it is true: an oMLX server on
+/// another machine is sent the audio of every take its models transcribe.
+enum PrivacyLine {
+    static func text(omlxHost: URL?) -> String {
+        guard let host = omlxHost?.host(), !OMLX.isLoopback(host) else {
+            return "Dictation and audio stay on this Mac"
+        }
+        return "Audio stays on this Mac, except with oMLX models, which send it to \(host)"
     }
 }
 
@@ -183,6 +199,7 @@ struct HubSection<Content: View>: View {
     var note: String?
     @ViewBuilder var content: Content
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         VStack(alignment: .leading, spacing: Studio.Space.s) {
@@ -205,6 +222,12 @@ struct HubSection<Content: View>: View {
             // and a soft lift reads as a surface where a hairline reads as a
             // form. On graphite the raised tone already separates it.
             .shadow(color: .black.opacity(colorScheme == .dark ? 0 : 0.07), radius: 6, y: 1)
+            // Increase Contrast: a card is an outline, not a tone step.
+            .overlay {
+                if contrast == .increased {
+                    RoundedRectangle(cornerRadius: 10).stroke(Studio.controlBorder, lineWidth: 1)
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

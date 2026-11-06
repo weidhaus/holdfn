@@ -17,6 +17,9 @@ struct TranscriptionModel {
     let sizeMB: Int
     let languages: [String]
     let recommended: Bool
+    /// The model's own name, under the one people choose by: "Parakeet TDT
+    /// 0.6B v3" is what it is, not what anyone asks for.
+    var technicalName: String? = nil
 }
 
 extension TranscriptionModel {

@@ -30,14 +30,17 @@ final class HubWindowController: NSObject, NSWindowDelegate {
         title: "Quit HoldFn", action: #selector(commandQ), keyEquivalent: "q")
 
     func windowWillClose(_ notification: Notification) {
+        // A key being recorded is abandoned with the window that asked.
+        menuBar?.cancelRecordHotkey()
         // Back to a menu-bar agent: a Dock tile for a dictation key that has
         // no window open is clutter, and it is not what holdfn is.
         NSApp.setActivationPolicy(.accessory)
     }
 
-    /// Open on `pane`, or on the first one.
-    func show(pane: HubView.Pane? = nil) {
-        let root = HubView(menuBar: menuBar, initialPane: pane ?? .general)
+    /// Open on `pane`, or on the first one. `readClipboard`: the person came
+    /// from holdfn://licence, so the Licence pane may look for a key there.
+    func show(pane: HubView.Pane? = nil, readClipboard: Bool = false) {
+        let root = HubView(menuBar: menuBar, initialPane: pane ?? .general, readClipboard: readClipboard)
         if let window {
             window.contentView = NSHostingView(rootView: root)
             present(window)
@@ -72,8 +75,9 @@ final class HubWindowController: NSObject, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
     }
 
-    /// The standard Edit menu, and the two ways out.
-    private func installMainMenu() {
+    /// The standard Edit menu, and the two ways out. Shared with the welcome
+    /// window, whose first-sentence editor needs ⌘V and ⌘Z as much as any.
+    func installMainMenu() {
         guard NSApp.mainMenu == nil else { return }
         let main = NSMenu()
 
@@ -110,12 +114,13 @@ final class HubWindowController: NSObject, NSWindowDelegate {
         NSApp.mainMenu = main
     }
 
-    /// ⌘Q. Quits, or closes the window and leaves holdfn in the menu bar.
+    /// ⌘Q. Quits, or closes the window in front — this one or the welcome
+    /// window — and leaves holdfn in the menu bar.
     @objc private func commandQ() {
         if Config.commandQQuits() {
             if let onQuit { onQuit() } else { NSApp.terminate(nil) }
         } else {
-            window?.performClose(nil)
+            NSApp.keyWindow?.performClose(nil)
         }
     }
 }
