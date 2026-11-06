@@ -128,6 +128,8 @@ struct Run: ParsableCommand {
         // supervises. Give way to the LaunchAgent when there is one.
         if Updater.shouldHandOff(
             agent: Updater.agentDescription(), pid: getpid(), executable: Bundle.main.executablePath) {
+            // Started for holdfn://licence: the agent's copy opens it.
+            if LaunchLink.caughtAtLaunch() { LaunchLink.Pending.leave() }
             FileHandle.standardError.write(Data("handing over to the LaunchAgent \(LoginItem.label)\n".utf8))
             // Exit only if launchd will start the agent; otherwise this copy
             // carries on rather than leaving nothing running.
@@ -260,12 +262,12 @@ struct Run: ParsableCommand {
             }
         }
 
-        // holdfn://licence. After launch has finished, which is when AppKit
-        // installs its own handler for the event and would replace this one.
-        DispatchQueue.main.async {
-            NSAppleEventManager.shared().setEventHandler(
-                menuBar, andSelector: #selector(MenuBarController.handleURLEvent(_:withReplyEvent:)),
-                forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+        // holdfn://licence: the handler goes in as launch begins, so the
+        // event a link launched HoldFn with is not lost (`LaunchLink`). A link
+        // left by a copy that handed over to this one opens once it runs.
+        LaunchLink.listen(menuBar)
+        if LaunchLink.Pending.take() {
+            DispatchQueue.main.async { menuBar.openLicenceFromLink() }
         }
 
         menuBar.onApply = { [weak monitor, weak capture] updated in

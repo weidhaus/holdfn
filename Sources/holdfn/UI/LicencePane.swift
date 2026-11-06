@@ -12,10 +12,6 @@ import SwiftUI
 /// Nothing here waits on the network. The pane opens on the cached
 /// entitlement and a re-check, if one is due, lands underneath it.
 struct LicencePane: View {
-    /// Arrived through holdfn://licence, after buying: the person has just
-    /// copied their key, so looking at the clipboard is what they expect,
-    /// even where macOS asks before letting an app read it.
-    var readClipboard = false
     /// The general pasteboard; another in `selftest`.
     var pasteboard: NSPasteboard = .general
 
@@ -46,7 +42,10 @@ struct LicencePane: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .task {
-            if record == nil { clipboardKey = ClipboardKey.peek(asked: readClipboard, from: pasteboard) }
+            // Asked for by holdfn://licence: once per link, not each time
+            // the pane is opened after it.
+            let asked = ClipboardKey.takeRequest()
+            if record == nil { clipboardKey = ClipboardKey.peek(asked: asked, from: pasteboard) }
             // Fire-and-forget on open, so somebody who has just been told
             // their licence lapsed can fix it by looking at this screen
             // rather than by relaunching.
@@ -404,6 +403,18 @@ enum LicenceKey {
 
 /// A licence key on the clipboard, if one is there and it may be looked at.
 enum ClipboardKey {
+    /// Set by holdfn://licence, after buying: the person has just copied
+    /// their key, so looking at the clipboard is what they expect, even where
+    /// macOS asks before letting an app read it. Taken by the next Licence
+    /// pane to open.
+    @MainActor static var requested = false
+
+    @MainActor
+    static func takeRequest() -> Bool {
+        defer { requested = false }
+        return requested
+    }
+
     /// Read only when that cannot raise macOS's paste alert — the person set
     /// HoldFn to Always Allow — or when they just asked for it by following
     /// holdfn://licence. Opening the pane must not make the Mac ask whether

@@ -21,6 +21,7 @@ extension SelfTest {
         vocabularyAddition(c)
         licenceLink(c)
         onboardingCopy(c)
+        reviewFixes(c)
     }
 
     /// Health's alert policy, on a clock the steps move by hand.
@@ -451,5 +452,35 @@ extension SelfTest {
                  true, "without a stop phrase, the tap alone")
         c.expect(HandsFreeTip.text(key: .default, latch: nil, phrase: "over and out"), nil,
                  "and nothing when this run cannot go hands-free")
+    }
+
+    /// Round-2 review: the selection an app keeps to itself, the link a
+    /// handed-over copy passes on, and one clipboard look per link.
+    private func reviewFixes(_ c: Checks) {
+        print("\nAdd Selection wording, LaunchLink.Pending, ClipboardKey.takeRequest")
+        c.expect(VocabularyAddition.noSelection(.unavailable, app: "Slack"),
+                 "Slack doesn’t share its selection with HoldFn. Copy the word and add it in Settings › Vocabulary.",
+                 "an app that keeps its selection to itself is named, with the way round it")
+        c.expect(VocabularyAddition.noSelection(.nothingSelected, app: "TextEdit"), "Select a word in TextEdit first",
+                 "an app that shares it, with nothing selected, is asked for a selection")
+        c.expect(VocabularyAddition.noSelection(.text("Weidhaus"), app: "TextEdit"), nil, "a selection needs no excuse")
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("holdfn-link-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let marker = dir.appendingPathComponent("pending-licence-link")
+        c.expect(LaunchLink.Pending.take(at: marker), false, "no link left, nothing to open")
+        LaunchLink.Pending.leave(at: marker)
+        c.expect(LaunchLink.Pending.take(at: marker), true, "a link left by the copy that handed over is opened")
+        c.expect(LaunchLink.Pending.take(at: marker), false, "once")
+        LaunchLink.Pending.leave(at: marker)
+        c.expect(LaunchLink.Pending.take(at: marker, now: Date().addingTimeInterval(LaunchLink.Pending.freshFor + 1)),
+                 false, "a stale one is not the link just followed")
+        c.expect(FileManager.default.fileExists(atPath: marker.path), false, "and is removed all the same")
+
+        let asks: [Bool] = MainActor.assumeIsolated {
+            ClipboardKey.requested = true
+            return [ClipboardKey.takeRequest(), ClipboardKey.takeRequest()]
+        }
+        c.expect(asks, [true, false], "a link asks the Licence pane to look at the clipboard once, not every time it opens")
     }
 }

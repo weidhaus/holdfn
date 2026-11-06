@@ -37,10 +37,9 @@ final class HubWindowController: NSObject, NSWindowDelegate {
         NSApp.setActivationPolicy(.accessory)
     }
 
-    /// Open on `pane`, or on the first one. `readClipboard`: the person came
-    /// from holdfn://licence, so the Licence pane may look for a key there.
-    func show(pane: HubView.Pane? = nil, readClipboard: Bool = false) {
-        let root = HubView(menuBar: menuBar, initialPane: pane ?? .general, readClipboard: readClipboard)
+    /// Open on `pane`, or on the first one.
+    func show(pane: HubView.Pane? = nil) {
+        let root = HubView(menuBar: menuBar, initialPane: pane ?? .general)
         if let window {
             window.contentView = NSHostingView(rootView: root)
             present(window)
