@@ -8,10 +8,21 @@
 	<string>com.holdfn.HoldFn</string>
 	<key>CFBundleName</key>
 	<string>HoldFn</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.holdfn.HoldFn</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>holdfn</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleShortVersionString</key>
-	<string>1.2.10</string>
+	<string>1.2.11</string>
 	<key>CFBundleVersion</key>
-	<string>21</string>
+	<string>22</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>26.0</string>
 	<key>NSInputMonitoringUsageDescription</key>

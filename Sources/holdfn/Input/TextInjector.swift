@@ -1,3 +1,5 @@
+import AppKit
+import Carbon
 import CoreGraphics
 import Foundation
 
@@ -58,6 +60,147 @@ enum TextInjector {
             }
         }
         return String(out)
+    }
+
+    // MARK: - Pasting, for Chromium
+
+    enum Insertion: Equatable {
+        case type, paste
+    }
+
+    /// Chromium browsers, lowercased — bundle ids compare without case —
+    /// which drop characters typed this fast as Electron apps do. Electron
+    /// apps are found by their framework instead, so a new one needs no
+    /// entry here.
+    static let chromiumBrowsers: Set<String> = [
+        "com.google.chrome", "com.google.chrome.beta", "com.google.chrome.dev", "com.google.chrome.canary",
+        "org.chromium.chromium",
+        "com.microsoft.edgemac", "com.microsoft.edgemac.beta", "com.microsoft.edgemac.dev",
+        "com.microsoft.edgemac.canary",
+        "com.brave.browser", "com.brave.browser.beta", "com.brave.browser.nightly",
+        "company.thebrowser.browser", "company.thebrowser.dia",
+        "com.vivaldi.vivaldi", "com.operasoftware.opera", "com.operasoftware.operagx",
+    ]
+
+    /// Paste into Chromium, type everywhere else — and into Chromium too
+    /// when the clipboard could not be put back without asking. Pure, so
+    /// `selftest` can drive it.
+    ///
+    /// Putting it back means reading it first, and on macOS 26 a read the
+    /// person did not start puts up the paste-access alert, mid-dictation,
+    /// unless HoldFn is set to Always Allow; denied, the read comes back
+    /// empty and the "restore" would wipe the clipboard. Pasting without
+    /// restoring would overwrite it on every take. A dropped character
+    /// costs less than a lost clipboard, and the transcript is in Copy Last
+    /// Transcript either way. With `keepCopy` the clipboard is the
+    /// transcript's by the person's choice: nothing is read or put back.
+    static func insertion(bundleID: String?, electron: Bool, keepCopy: Bool, readsSilently: Bool) -> Insertion {
+        let chromium = electron || bundleID.map { chromiumBrowsers.contains($0.lowercased()) } == true
+        return chromium && (keepCopy || readsSilently) ? .paste : .type
+    }
+
+    @MainActor
+    static func insertion(for pid: pid_t, keepCopy: Bool) -> Insertion {
+        let app = NSRunningApplication(processIdentifier: pid)
+        let electron = app?.bundleURL.map {
+            FileManager.default.fileExists(
+                atPath: $0.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path)
+        } ?? false
+        return insertion(
+            bundleID: app?.bundleIdentifier, electron: electron, keepCopy: keepCopy,
+            readsSilently: NSPasteboard.general.accessBehavior == .alwaysAllow)
+    }
+
+    /// Long enough for a busy Electron app to read the pasteboard before
+    /// what was there is put back; restoring sooner pastes the old text.
+    /// ponytail: a fixed wait, no receipt; an app slower than this pastes
+    /// the old clipboard. Raise it if that is ever seen.
+    static let restoreAfter: Double = 1
+
+    /// Paste the transcript: onto the pasteboard as a transient, concealed
+    /// item, ⌘V, and what was there before put back after `restoreAfter`
+    /// (see `TranscriptRecall.Ledger`). With `keepCopy` the transcript is an
+    /// ordinary copy and stays, and nothing is read. Only reached where
+    /// reading is silent (`insertion`). False when nothing could be pasted;
+    /// true is no proof it landed.
+    @MainActor
+    static func paste(_ text: String, keepCopy: Bool) -> Bool {
+        let text = typeable(text)
+        guard !text.isEmpty else { return true }
+        guard !keepCopy else { return TranscriptRecall.copy(text, recovery: false) && postCommandV() }
+        let board = NSPasteboard.general
+        let now = board.changeCount
+        var restore = TranscriptRecall.ledger.owed(now: now) ?? snapshot(board, ours: TranscriptRecall.ledger.isOwn(now))
+        guard TranscriptRecall.copy(text, recovery: true) else { return false }
+        restore.written = board.changeCount
+        // Not posted: the caller leaves it on the clipboard for ⌘V.
+        guard postCommandV() else { return false }
+        TranscriptRecall.ledger.pasted(restore)
+        let written = restore.written
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(restoreAfter))
+            guard let due = TranscriptRecall.ledger.due(written: written, now: board.changeCount) else { return }
+            board.clearContents()
+            if !due.saved.isEmpty { board.writeObjects(due.saved) }
+            TranscriptRecall.ledger.restored(board.changeCount, ours: due.ours)
+        }
+        return true
+    }
+
+    /// What the clipboard holds now, read in full. Reading makes an app
+    /// that promised a large item render it, so it happens only when it
+    /// will be put back.
+    @MainActor
+    private static func snapshot(_ board: NSPasteboard, ours: Bool) -> TranscriptRecall.Ledger.Restore {
+        let concealed = board.types?.contains(TranscriptRecall.concealedType) ?? false
+        let saved = (board.pasteboardItems ?? []).map { item in
+            let copy = NSPasteboardItem()
+            for type in item.types { if let data = item.data(forType: type) { copy.setData(data, forType: type) } }
+            return copy
+        }
+        return .init(saved: saved, restorable: TranscriptRecall.Ledger.restorable(ours: ours, concealed: concealed), ours: ours)
+    }
+
+    /// On the main thread: the layout lookup is Text Input Sources, which
+    /// asserts it.
+    @MainActor
+    private static func postCommandV() -> Bool {
+        let v = keyCode(for: "v")
+        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: v, keyDown: true),
+            let up = CGEvent(keyboardEventSource: nil, virtualKey: v, keyDown: false)
+        else { return false }
+        down.flags = .maskCommand
+        up.flags = .maskCommand
+        down.post(tap: .cgSessionEventTap)
+        up.post(tap: .cgSessionEventTap)
+        return true
+    }
+
+    /// The key that types `character` with ⌘ held in the current layout:
+    /// on Dvorak that is not the QWERTY key, and on "Dvorak – QWERTY ⌘" it
+    /// is again. The QWERTY key when the layout cannot be read.
+    @MainActor
+    private static func keyCode(for character: Character) -> CGKeyCode {
+        let qwertyV: CGKeyCode = 9
+        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+            let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData)
+        else { return qwertyV }
+        let data = Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue() as Data
+        let wanted = Array(String(character).utf16)
+        return data.withUnsafeBytes { bytes -> CGKeyCode in
+            guard let layout = bytes.bindMemory(to: UCKeyboardLayout.self).baseAddress else { return qwertyV }
+            for code in 0..<128 {
+                var dead: UInt32 = 0
+                var length = 0
+                var chars = [UniChar](repeating: 0, count: 4)
+                let status = UCKeyTranslate(
+                    layout, UInt16(code), UInt16(kUCKeyActionDown), UInt32((cmdKey >> 8) & 0xFF),
+                    UInt32(LMGetKbdType()), OptionBits(1 << kUCKeyTranslateNoDeadKeysBit), &dead, chars.count,
+                    &length, &chars)
+                if status == noErr, Array(chars.prefix(length)) == wanted { return CGKeyCode(code) }
+            }
+            return qwertyV
+        }
     }
 
     private static func postChunk(_ chunk: inout [UniChar]) -> Bool {

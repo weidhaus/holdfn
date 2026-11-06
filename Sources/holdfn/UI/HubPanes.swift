@@ -119,12 +119,16 @@ struct GeneralPane: View {
 
 struct DictationPane: View {
     let menuBar: MenuBarController?
+    /// Recording a key. The window's, so that Esc cancels the recording
+    /// rather than closing the window around it.
+    @Binding var recording: Bool
 
-    @State private var key: Hotkey = Config.hotkey() ?? .default
-    @State private var recording = false
-    @State private var micPreset: Int = -1
+    @State private var key: Hotkey
+    /// Why the key just pressed was not taken.
+    @State private var refusal: String?
+    @State private var micPreset: Int
     @State private var sticky = Config.bool("sticky_hold") ?? true
-    @State private var latch: String = ""
+    @State private var latch: String
     // Read by each take, so these apply from the next one without a restart.
     @State private var overlay = Config.bool("overlay") ?? true
     @State private var preview = Config.bool("preview") ?? true
@@ -132,6 +136,18 @@ struct DictationPane: View {
     @State private var clipboard = Config.bool("clipboard") ?? false
     @State private var phraseOn = Config.stopPhrase() != nil
     @State private var phrase = Config.stopPhrase() ?? "over and out"
+
+    /// The current values are read here rather than assigned in `onAppear`:
+    /// an assignment there fires each `onChange` below, and every one of
+    /// those writes the settings file — so merely opening the pane did.
+    init(menuBar: MenuBarController?, recording: Binding<Bool>) {
+        self.menuBar = menuBar
+        _recording = recording
+        let key = menuBar?.current.hotkey ?? Config.hotkey() ?? .default
+        _key = State(initialValue: key)
+        _micPreset = State(initialValue: menuBar?.micPresetIndex ?? -1)
+        _latch = State(initialValue: LatchKey.resolve(Config.string("latch_key"), for: key)?.name ?? "")
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Studio.Space.xl) {
@@ -141,7 +157,7 @@ struct DictationPane: View {
                     note: "Held down to dictate. A modifier you do not otherwise use is the point — HoldFn only listens while it is down."
                 ) {
                     HStack(spacing: Studio.Space.m) {
-                        Text(recording ? "Press and hold a key…" : key.label)
+                        Text(recording ? "Press and hold a key…" : key.label.prefix(1).uppercased() + key.label.dropFirst())
                             .font(.system(size: 15, weight: .medium).monospaced())
                             .foregroundStyle(recording ? Studio.accentInk : Studio.textPrimary)
                             .frame(minWidth: 150, alignment: .leading)
@@ -155,19 +171,25 @@ struct DictationPane: View {
                                     lineWidth: recording ? 2 : 1))
                         if menuBar.canRecordHotkey {
                             Button(recording ? "Cancel" : "Record a Key") { toggleRecording(menuBar) }
+                                .keyboardShortcut(recording ? .cancelAction : nil)
                         }
                         Spacer(minLength: 0)
+                    }
+                    if let refusal {
+                        keyProblem(refusal)
+                    } else if case .warning(let why) = key.fit, !recording {
+                        keyProblem(why)
                     }
                     hubNote(recording
                         ? "Hold any modifier key on the keyboard you actually type on. Whatever HoldFn hears is what it will listen for — it does not have to be one it has a name for."
                         : "Record whichever key suits your keyboard. Fn is worth knowing about: macOS only creates it for Apple keyboards, so on a third-party one it is pressed and nothing is sent at all.")
                 }
 
-                HubSection(title: "Sticky hold") {
+                HubSection(title: "Hands-free") {
                     if LicenceStore.allowsPro {
-                        Toggle("Latch a take with a second key", isOn: $sticky)
+                        Toggle("Go hands-free with a second key", isOn: $sticky)
                             .onChange(of: sticky) { applyLatch(menuBar) }
-                        Picker("Latch key", selection: $latch) {
+                        Picker("Second key", selection: $latch) {
                             ForEach(latchOptions, id: \.name) { key in
                                 Text(key.label).tag(key.name)
                             }
@@ -211,11 +233,8 @@ struct DictationPane: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .onAppear {
-            key = menuBar?.current.hotkey ?? Config.hotkey() ?? .default
-            micPreset = menuBar?.micPresetIndex ?? -1
-            latch = resolvedLatch?.name ?? ""
-        }
+        // Another pane, or the window closing: the capture must not outlive it.
+        .onDisappear { if recording { cancelRecording() } }
         .onChange(of: key) {
             // The hotkey decides which latches are legal, so a change here can
             // invalidate the chosen one.
@@ -228,7 +247,7 @@ struct DictationPane: View {
         HubSection(title: "While you speak", note: "Changes apply from the next take.") {
             Toggle("Show the recording overlay", isOn: $overlay)
                 .onChange(of: overlay) { save("overlay", overlay) }
-            hubNote("The level meter at the bottom of the screen while the key is down. It never takes the keyboard from the app you are typing in.")
+            hubNote("The pill under your text cursor while you dictate — or at the bottom of the screen, when the app does not say where its cursor is. It never takes the keyboard from the app you are typing in.")
             if LicenceStore.allowsPro {
                 Toggle("Live preview", isOn: $preview)
                     .onChange(of: preview) { save("preview", preview) }
@@ -293,17 +312,25 @@ struct DictationPane: View {
     }
 
     private func toggleRecording(_ menuBar: MenuBarController) {
-        guard !recording else {
-            // Nothing to cancel on the monitor's side beyond ignoring the
-            // answer: it clears itself after one key either way.
-            recording = false
-            return
-        }
+        guard !recording else { return cancelRecording() }
+        refusal = nil
         recording = true
         menuBar.recordHotkey { recorded in
-            key = recorded
             recording = false
+            if case .refused(let why) = recorded.fit { refusal = why } else { key = recorded }
         }
+    }
+
+    private func cancelRecording() {
+        menuBar?.cancelRecordHotkey()
+        recording = false
+    }
+
+    private func keyProblem(_ text: String) -> some View {
+        Label(text, systemImage: "exclamationmark.triangle.fill")
+            .font(.system(size: 12))
+            .foregroundStyle(Studio.errorInk)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     /// Latches this hotkey can actually use. A key cannot latch itself.
@@ -337,6 +364,10 @@ struct ModelPane: View {
     @State private var served: [String] = []
     @State private var omlxTrouble: String?
     @State private var omlxLoaded = false
+    /// Something answered at the address, even if only to refuse: its
+    /// dashboard is worth opening, and with a missing key it is the way out.
+    @State private var omlxAnswered = false
+    @State private var omlxNeedsKey = false
     @State private var typedHost = Config.omlxHost()?.absoluteString ?? ""
     @State private var typedKey = ""
     @State private var keySource = OMLXKey.source
@@ -411,7 +442,8 @@ struct ModelPane: View {
         return HStack(alignment: .firstTextBaseline, spacing: Studio.Space.m) {
             VStack(alignment: .leading, spacing: 3) {
                 label(model.displayName, state)
-                Text(downloaded ? "\(ModelStatus.size(model)) · on this Mac" : "\(ModelStatus.size(model)) · not downloaded")
+                Text(([model.technicalName, ModelStatus.size(model), downloaded ? "on this Mac" : "not downloaded"])
+                    .compactMap { $0 }.joined(separator: " · "))
                     .font(.system(size: 12))
                     .foregroundStyle(Studio.textSecondary)
             }
@@ -477,7 +509,7 @@ struct ModelPane: View {
                 Button("Open oMLX Dashboard") {
                     NSWorkspace.shared.open(OMLX.host.appending(path: "/admin"))
                 }
-                .disabled(served.isEmpty && omlxTrouble != nil)
+                .disabled(!omlxAnswered)
                 Spacer(minLength: 0)
             }
         }
@@ -547,7 +579,7 @@ struct ModelPane: View {
     /// this row never appears.
     @ViewBuilder
     private var keyRow: some View {
-        if keySource != .omlxSettings || !typedKey.isEmpty {
+        if keySource != .omlxSettings || !typedKey.isEmpty || omlxNeedsKey {
             HStack(spacing: Studio.Space.s) {
                 SecureField("oMLX API key", text: $typedKey)
                     .textFieldStyle(.roundedBorder)
@@ -651,9 +683,18 @@ struct ModelPane: View {
         do {
             served = try await OMLX.speechModels()
             omlxTrouble = nil
+            omlxAnswered = true
+            omlxNeedsKey = false
         } catch {
             served = []
-            omlxTrouble = error.localizedDescription
+            let trouble = error as? OMLX.Trouble
+            omlxAnswered = trouble != .unreachable
+            omlxNeedsKey = trouble == .needsKey
+            // Said here, beside the field, rather than the error's own
+            // wording, which points at this very pane from elsewhere.
+            omlxTrouble = omlxNeedsKey
+                ? "oMLX wants an API key. Paste the one from its dashboard below, or switch off its key check there."
+                : error.localizedDescription
         }
         omlxLoaded = true
     }

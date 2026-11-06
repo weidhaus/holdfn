@@ -115,7 +115,7 @@ struct RestartForPro: View {
     }
 
     private var restartNote: String {
-        let what = "Sticky hold, vocabulary, filler removal, the stop phrase and live preview start with the next launch."
+        let what = "Hands-free, vocabulary, filler removal, the stop phrase and live preview start with the next launch."
         return Relaunch.canRestart ? what : what + " Quit HoldFn, then open it again."
     }
 }

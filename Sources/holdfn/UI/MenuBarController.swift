@@ -3,13 +3,15 @@ import AppKit
 import ApplicationServices
 import IOKit.hid
 import Observation
+import SwiftUI
 
 /// Status bar item in the top-right of the menu bar. Shows recording state at
 /// a glance and provides the only persistent control surface for the daemon
 /// (since we run as `.accessory` — no dock icon, no main window).
 ///
-/// The menu reads top down as: what HoldFn is doing (the state line), what is
-/// wrong (one item per problem, each a way to fix it), then the controls.
+/// The menu reads top down as: what HoldFn is doing (the header), what is
+/// wrong (one item per problem, each a way to fix it), the last take, then
+/// the controls.
 @MainActor
 final class MenuBarController: NSObject {
     /// The settings the menu can change. Everything here applies live and is
@@ -37,13 +39,20 @@ final class MenuBarController: NSObject {
 
     private let statusItem: NSStatusItem
     private let menu = NSMenu()
-    /// What HoldFn is doing. Enabled, so it reads as text rather than as a
-    /// greyed-out control; it has no action.
-    private let stateLabel = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    /// What HoldFn is doing, with the key, mic and model under it.
+    private let header = MenuHeaderModel()
+    private let headerItem = NSMenuItem()
+    /// The last take: its opening words and how it ended. Click to copy.
+    private let lastTakeItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private let copyLastItem = NSMenuItem(title: "Copy Last Transcript", action: nil, keyEquivalent: "")
+    /// Shown while the model is loading or has failed: the header says so,
+    /// this is the way to the pane that can do something about it.
     private let modelLabel = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let restartItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let updateItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    /// Names the sticky-hold combination. Not a control — the place it is set
+    /// The trial's last days, and its end (`TrialReminder`).
+    private let trialItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    /// Names the hands-free combination. Not a control — the place it is set
     /// is the window — but the shortcut is unguessable without being told,
     /// which is how this feature shipped for months with nobody using it.
     private let stickyHint = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -101,8 +110,15 @@ final class MenuBarController: NSObject {
         super.init()
 
         menu.autoenablesItems = false
-        menu.addItem(stateLabel)
-        // Problems are inserted here, under the state line (`refreshProblems`).
+        headerItem.view = NSHostingView(rootView: MenuHeaderView(header: header))
+        menu.addItem(headerItem)
+        // Problems are inserted here, under the header (`refreshProblems`).
+
+        lastTakeItem.action = #selector(copyLastClicked)
+        lastTakeItem.target = self
+        lastTakeItem.image = NSImage(systemSymbolName: "text.quote", accessibilityDescription: nil)
+        lastTakeItem.isHidden = true
+        menu.addItem(lastTakeItem)
 
         // The model line opens the pane that can do something about it.
         modelLabel.action = #selector(modelClicked)
@@ -113,6 +129,12 @@ final class MenuBarController: NSObject {
         restartItem.target = self
         restartItem.isHidden = true
         menu.addItem(restartItem)
+
+        trialItem.action = #selector(trialClicked)
+        trialItem.target = self
+        trialItem.image = NSImage(systemSymbolName: "clock", accessibilityDescription: nil)
+        trialItem.isHidden = true
+        menu.addItem(trialItem)
 
         updateItem.action = #selector(checkForUpdatesClicked)
         updateItem.target = self
@@ -146,10 +168,16 @@ final class MenuBarController: NSObject {
 
         // The recovery path for a take that landed in the wrong window. It is
         // the one thing here that is urgent.
-        let copyLast = NSMenuItem(
-            title: "Copy Last Transcript", action: #selector(copyLastClicked), keyEquivalent: "")
-        copyLast.target = self
-        menu.addItem(copyLast)
+        copyLastItem.action = #selector(copyLastClicked)
+        copyLastItem.target = self
+        menu.addItem(copyLastItem)
+
+        // Vocabulary from use: the name the model just got wrong, selected
+        // where it landed.
+        let addSelection = NSMenuItem(
+            title: "Add Selection to Vocabulary", action: #selector(addSelectionClicked), keyEquivalent: "")
+        addSelection.target = self
+        menu.addItem(addSelection)
 
         menu.addItem(.separator())
 
@@ -176,6 +204,13 @@ final class MenuBarController: NSObject {
         menu.delegate = self
         rebuildSubmenus()
         refresh()
+        sizeHeader()
+    }
+
+    /// The header's view, sized to what it says. Every line is one line, so
+    /// this only changes from the empty header the menu was built with.
+    private func sizeHeader() {
+        if let view = headerItem.view { view.frame = NSRect(origin: .zero, size: view.fittingSize) }
     }
 
     // MARK: - What the hub window changes
@@ -218,12 +253,19 @@ final class MenuBarController: NSObject {
 
     var canRecordHotkey: Bool { onRecordHotkey != nil }
 
+    /// Disarms what `onRecordHotkey` armed.
+    var onCancelRecordHotkey: (() -> Void)?
+
+    /// `done` gets every key pressed, a refused one too, so the window can say
+    /// why it was not taken; only a key that can work becomes the hotkey.
     func recordHotkey(_ done: @escaping (Hotkey) -> Void) {
         onRecordHotkey? { [weak self] key in
-            self?.choose(hotkey: key)
+            if case .refused = key.fit {} else { self?.choose(hotkey: key) }
             done(key)
         }
     }
+
+    func cancelRecordHotkey() { onCancelRecordHotkey?() }
 
     /// Sticky hold: on or off, and which key latches.
     ///
@@ -243,7 +285,7 @@ final class MenuBarController: NSObject {
             return
         }
         stickyHint.isHidden = false
-        stickyHint.title = "Hold \(settings.hotkey.label) + \(latch.label) to keep talking"
+        stickyHint.title = "Hands-free: hold \(settings.hotkey.label), tap \(latch.label)"
     }
 
     func choose(micPreset index: Int) {
@@ -480,22 +522,26 @@ final class MenuBarController: NSObject {
         refresh()
     }
 
-    /// For the welcome window, which says so when the first take will wait.
-    var isModelReady: Bool { model.loading == nil }
-
     private func refreshModelLabel() {
         func name(_ id: String) -> String { ModelRegistry.find(id)?.displayName ?? id }
+        header.model = name(model.loading ?? model.active ?? model.failed ?? settings.modelID)
+        modelLabel.isHidden = false
         if let loading = model.loading {
             let size = ModelRegistry.find(loading).map { " (\(ModelStatus.size($0)))" } ?? ""
+            header.modelNote = model.downloading ? "Downloading…" : "Loading…"
             modelLabel.title = model.downloading
                 ? "Model: downloading \(name(loading))\(size)…" : "Model: loading \(name(loading))…"
         } else if let failed = model.failed {
             // Lasting, until a load works: the line someone opens the menu
             // to read an hour later must still say it.
+            header.model = name(failed)
+            header.modelNote = ModelNote.failed
             modelLabel.title = model.active.map { "Model: \(name($0)) · \(name(failed)) did not load" }
                 ?? "Model: \(name(failed)) did not load"
         } else {
-            modelLabel.title = "Model: \(name(model.active ?? settings.modelID))"
+            // Steady: the header has it, and there is nothing to fix.
+            header.modelNote = nil
+            modelLabel.isHidden = true
         }
     }
 
@@ -524,6 +570,10 @@ final class MenuBarController: NSObject {
         openHub(.model)
     }
 
+    @objc private func trialClicked() {
+        openHub(.licence)
+    }
+
     @objc private func restartClicked() {
         if !Relaunch.restart() { flash(Relaunch.restartFailed, for: 30) }
     }
@@ -536,6 +586,19 @@ final class MenuBarController: NSObject {
         // HoldFn in the menu cannot come to mean different things.
         hub.onQuit = { NSApp.terminate(nil) }
         hub.show(pane: pane)
+    }
+
+    /// holdfn://licence, from the thank-you page after buying. Installed by
+    /// `LaunchLink.listen`.
+    @objc func handleURLEvent(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor) {
+        guard let url = LaunchLink.url(of: event), LicenceLink.matches(url) else { return }
+        openLicenceFromLink()
+    }
+
+    /// The Licence pane, looking once for the key the person has just copied.
+    func openLicenceFromLink() {
+        ClipboardKey.requested = true
+        openHub(.licence)
     }
 
     /// Mic Check, dropped from the menu-bar icon on its own: the action a
@@ -564,11 +627,36 @@ final class MenuBarController: NSObject {
 
     @objc private func copyLastClicked() {
         guard let text = TranscriptRecall.load() else {
-            flash("No transcript stored yet", for: 4)
+            notice("No transcript stored yet")
             return
         }
         TranscriptRecall.copyToClipboard(text)
-        flash(text.count == 1 ? "Copied 1 character" : "Copied \(text.count) characters", for: 4)
+        notice("Last transcript copied · ⌘V to paste")
+    }
+
+    /// Shows a short line in the pill (`RecordingOverlay.showNotice`), set
+    /// by the daemon. The menu that was clicked has closed by now, so a
+    /// confirmation there is read by nobody.
+    var onNotice: ((String) -> Void)?
+
+    func notice(_ text: String) {
+        if let onNotice { onNotice(text) } else { flash(text, for: 4) }
+    }
+
+    @objc private func addSelectionClicked() {
+        // The pane says what Vocabulary is and how to get it.
+        guard LicenceStore.allowsPro else { return openHub(.vocabulary) }
+        VocabularyAddition.addSelection { [weak self] said in self?.notice(said) }
+    }
+
+    /// The last take's row and the copy command follow what is stored.
+    private func refreshLastTake() {
+        let stored = TranscriptRecall.load()
+        copyLastItem.isEnabled = stored != nil
+        lastTakeItem.isHidden = stored == nil
+        guard let stored else { return }
+        lastTakeItem.title = LastTakeRow.title(stored)
+        lastTakeItem.subtitle = LastTakeRow.subtitle(LastTake.outcome)
     }
 
     @objc private func checkForUpdatesClicked() {
@@ -602,10 +690,28 @@ final class MenuBarController: NSObject {
         refreshProblems()
         refreshModelLabel()
         refreshGlyph()
+        refreshTrialItem()
+        refreshHeaderSettings()
         restartItem.isHidden = !(Relaunch.proChanged && LicenceStore.allowsPro)
         if !restartItem.isHidden {
             restartItem.title = Relaunch.canRestart ? "Restart HoldFn to Turn On Pro" : "Quit HoldFn to Turn On Pro"
         }
+    }
+
+    /// The key and the microphone, as the header shows them.
+    private func refreshHeaderSettings() {
+        header.key = settings.hotkey.label.prefix(1).uppercased() + settings.hotkey.label.dropFirst()
+        header.microphone = settings.deviceUID == nil ? "System default"
+            : "\(rememberedName ?? "Chosen microphone")\(deviceMissing ? " · not connected" : "")"
+    }
+
+    private func refreshTrialItem() {
+        let row = TrialReminder.menuRow(
+            LicenceStore.entitlement(), trialStarted: Trial.started(),
+            hasLicence: LicenceStore.record() != nil, now: Date())
+        trialItem.isHidden = row == nil
+        trialItem.title = row?.title ?? ""
+        trialItem.subtitle = row?.detail
     }
 
     /// Put `text` on the state line until `seconds` have passed. Reopening the
@@ -620,6 +726,8 @@ final class MenuBarController: NSObject {
 
     private func refreshStateLabel() {
         let key = settings.hotkey.label
+        header.attention = !isRecording && !isTranscribing
+            && (blocked != nil || (model.active == nil && model.loading == nil && model.failure != nil))
         let title: String
         if isTranscribing {
             title = "Transcribing…"
@@ -632,16 +740,13 @@ final class MenuBarController: NSObject {
         } else if blocked != nil {
             title = "Dictation is blocked"
         } else if model.active == nil, model.loading == nil, model.failure != nil {
-            title = "Not ready · the speech model did not load"
+            title = "Not ready · the model did not load"
         } else if model.active == nil, model.loading != nil {
             title = "Getting ready · hold \(key) to dictate"
         } else {
             title = "Ready · hold \(key) to dictate"
         }
-        stateLabel.title = title
-        stateLabel.attributedTitle = NSAttributedString(
-            string: title,
-            attributes: [.font: NSFont.menuFont(ofSize: 0).withWeight(.medium), .foregroundColor: NSColor.labelColor])
+        header.state = title
     }
 
     /// What is wrong, in fixing order.
@@ -824,6 +929,8 @@ extension MenuBarController: NSMenuDelegate {
         // state line keeps an unexpired message (`MessageSlot`).
         rebuildSubmenus()
         refresh()
+        refreshLastTake()
+        sizeHeader()
     }
 
     /// The meter stops reading — and a mic it opened closes — the moment the
@@ -932,20 +1039,7 @@ final class ModelStatus {
     }
 }
 
-extension Hotkey {
-    /// How the key is written on the keyboard: "Fn", "Right Option", "Key 105".
-    var label: String {
-        name.split(separator: "-").map(\.capitalized).joined(separator: " ")
-    }
-}
-
 extension LatchKey {
     /// "Shift", as on the key.
     var label: String { name.capitalized }
-}
-
-extension NSFont {
-    func withWeight(_ weight: NSFont.Weight) -> NSFont {
-        .systemFont(ofSize: pointSize, weight: weight)
-    }
 }

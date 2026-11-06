@@ -66,7 +66,45 @@ struct Hotkey: Sendable, Equatable {
         self.flag = flag
         self.name =
             Hotkey.all.first { $0.keyCode == keyCode && $0.flag == flag }?.name
+            ?? Hotkey.keyNames[keyCode]
             ?? "key \(keyCode)"
+    }
+
+    /// Keys a remapper or a PC keyboard turns into a modifier, by the name
+    /// printed on them. A keycode means nothing to the person who pressed it.
+    static let keyNames: [Int64: String] = [
+        105: "f13", 107: "f14", 113: "f15", 106: "f16", 64: "f17", 79: "f18", 80: "f19",
+        90: "f20", 110: "menu", 114: "insert",
+    ]
+
+    /// How the key is written in a sentence: "Fn", "Right Option", "F13". A
+    /// key nobody has a name for is "the key you chose", never "Key 105".
+    var label: String {
+        guard !name.hasPrefix("key ") else { return "the key you chose" }
+        return name.split(separator: "-").map(\.capitalized).joined(separator: " ")
+    }
+
+    /// Whether a recorded key can work as push-to-talk.
+    enum Fit: Equatable {
+        case fine
+        /// It works, at a cost worth saying beside it.
+        case warning(String)
+        /// It cannot be held, so it is not taken.
+        case refused(String)
+    }
+
+    var fit: Fit {
+        if flag == .maskAlphaShift {
+            return .refused("Caps Lock switches on and off rather than being held, so it can’t be a push-to-talk key.")
+        }
+        switch (keyCode, flag) {
+        case (55, .maskCommand):
+            return .warning("Left ⌘ is used by shortcuts — every ⌘ shortcut would open the mic.")
+        case (56, .maskShift):
+            return .warning("Left Shift is used for capitals — every capital letter would open the mic.")
+        default:
+            return .fine
+        }
     }
 
     /// Which single modifier a flagsChanged event turned on, or nil.

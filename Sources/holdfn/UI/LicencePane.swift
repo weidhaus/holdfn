@@ -12,6 +12,9 @@ import SwiftUI
 /// Nothing here waits on the network. The pane opens on the cached
 /// entitlement and a re-check, if one is due, lands underneath it.
 struct LicencePane: View {
+    /// The general pasteboard; another in `selftest`.
+    var pasteboard: NSPasteboard = .general
+
     @State private var entitlement: Entitlement = LicenceStore.entitlement()
     @State private var record: LicenceRecord? = LicenceStore.record()
     @State private var diagnostics: [String] = LicenceStore.diagnostics()
@@ -28,6 +31,8 @@ struct LicencePane: View {
     @State private var busy = false
     @State private var showingDisclosure = false
     @State private var removing = false
+    /// A licence key on the clipboard, offered instead of pasted.
+    @State private var clipboardKey: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Studio.Space.xl) {
@@ -37,6 +42,10 @@ struct LicencePane: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .task {
+            // Asked for by holdfn://licence: once per link, not each time
+            // the pane is opened after it.
+            let asked = ClipboardKey.takeRequest()
+            if record == nil { clipboardKey = ClipboardKey.peek(asked: asked, from: pasteboard) }
             // Fire-and-forget on open, so somebody who has just been told
             // their licence lapsed can fix it by looking at this screen
             // rather than by relaunching.
@@ -99,8 +108,13 @@ struct LicencePane: View {
         case .pro: return "Pro"
         case .lapsed: return "Pro — update year ended"
         case .trial(let days): return days == 1 ? "Trial — 1 day left" : "Trial — \(days) days left"
-        case .free: return "Free"
+        case .free:
+            return trialEnded.map { "Trial ended on \(LicenceMessage.day($0))" } ?? "Free"
         }
+    }
+
+    private var trialEnded: Date? {
+        TrialReminder.ended(entitlement, trialStarted: Trial.started(), hasLicence: record != nil)
     }
 
     private var detail: String {
@@ -117,7 +131,9 @@ struct LicencePane: View {
         case .trial:
             return "Every Pro feature, with nothing to sign up for. When it ends, dictation keeps working and the features below switch off."
         case .free:
-            return "Dictation works without Pro. Pro adds the features below."
+            return trialEnded == nil
+                ? "Dictation works without Pro. Pro adds the features below."
+                : "Dictation keeps working. Buy Pro to turn the features below back on."
         }
     }
 
@@ -129,7 +145,8 @@ struct LicencePane: View {
             note: "Your key is in the confirmation email and in your Polar customer portal. "
                 + "Activating it tells Polar that this Mac is one of yours."
         ) {
-            TextField("XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX", text: $typed)
+            if let clipboardKey, typed.isEmpty { clipboardOffer(clipboardKey) }
+            TextField("HOLDFN-XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX", text: $typed)
                 .textFieldStyle(.roundedBorder)
                 .font(.system(size: 12).monospaced())
                 .disabled(busy)
@@ -184,6 +201,35 @@ struct LicencePane: View {
                 }
             }
         }
+    }
+
+    private func clipboardOffer(_ key: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Studio.Space.s) {
+            Image(systemName: "doc.on.clipboard")
+                .foregroundStyle(Studio.accentInk)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: Studio.Space.xs) {
+                Text("There is a licence key on your clipboard")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Studio.textPrimary)
+                Text(key)
+                    .font(.system(size: 12).monospaced())
+                    .foregroundStyle(Studio.textSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+                Button("Use the Key on Your Clipboard") {
+                    typed = key
+                    activate()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(busy)
+                .padding(.top, Studio.Space.xs)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(Studio.Space.m)
+        .background(Studio.accentInk.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
     }
 
     private var disclosureRows: [(String, String)] {
@@ -292,7 +338,9 @@ struct LicencePane: View {
             let result = await LicenceStore.activate(key: key, label: label)
             await MainActor.run {
                 switch result {
-                case .success: typed = ""
+                case .success:
+                    typed = ""
+                    clipboardKey = nil
                 case .failure(let problem): failure = problem.message
                 }
                 busy = false
@@ -324,5 +372,58 @@ struct LicencePane: View {
         removing = false
         failure = nil
         reload()
+    }
+}
+
+/// holdfn://licence: the thank-you page after a purchase links here. Polar's
+/// success URL can carry only the checkout id, never the key, so the key
+/// comes from the clipboard (`ClipboardKey`), copied from the email.
+enum LicenceLink {
+    static func matches(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "holdfn" else { return false }
+        let target = (url.host() ?? url.path).lowercased()
+        return target == "licence" || target == "license"
+    }
+}
+
+/// A licence key, as Polar issues them: the product's prefix and a UUID —
+/// HOLDFN, or AVIARY for the bundle — or the UUID alone.
+enum LicenceKey {
+    nonisolated(unsafe) private static let shape = try? Regex(
+        "(?:(?:HOLDFN|AVIARY)-)?[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}"
+    ).ignoresCase()
+
+    /// The key `text` is, give or take surrounding whitespace, or nil.
+    static func find(in text: String) -> String? {
+        let candidate = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard candidate.count <= 64, let shape, (try? shape.wholeMatch(in: candidate)) != nil else { return nil }
+        return candidate
+    }
+}
+
+/// A licence key on the clipboard, if one is there and it may be looked at.
+enum ClipboardKey {
+    /// Set by holdfn://licence, after buying: the person has just copied
+    /// their key, so looking at the clipboard is what they expect, even where
+    /// macOS asks before letting an app read it. Taken by the next Licence
+    /// pane to open.
+    @MainActor static var requested = false
+
+    @MainActor
+    static func takeRequest() -> Bool {
+        defer { requested = false }
+        return requested
+    }
+
+    /// Read only when that cannot raise macOS's paste alert — the person set
+    /// HoldFn to Always Allow — or when they just asked for it by following
+    /// holdfn://licence. Opening the pane must not make the Mac ask whether
+    /// HoldFn may read the clipboard.
+    @MainActor
+    static func peek(asked: Bool, from board: NSPasteboard = .general) -> String? {
+        guard board.accessBehavior != .alwaysDeny, asked || board.accessBehavior == .alwaysAllow,
+            let text = board.string(forType: .string)
+        else { return nil }
+        return LicenceKey.find(in: text)
     }
 }
