@@ -1105,5 +1105,18 @@ extension SelfTest {
         let blocked = DictationItem.state(recording: false, blocker: "Microphone access is off")
         c.expect([blocked.enabled ? "enabled" : "disabled", blocked.note ?? ""], ["disabled", "Microphone access is off"],
                  "blocked, it cannot start, and says why")
+        let transcribing = DictationItem.state(recording: true, transcribing: true, blocker: nil)
+        c.expect([transcribing.title, transcribing.enabled ? "enabled" : "disabled"], ["Start Dictation", "enabled"],
+                 "a take transcribing, or waiting for the model, is past stopping: the next can start, as with the key")
+        c.expect(DictationItem.stops(recording: true, transcribing: true), false, "so a click starts one rather than doing nothing")
+        c.expect(DictationItem.stops(recording: true, transcribing: false), true, "a take listening is stopped")
+        func problem(_ blocked: MenuBarController.Blocked) -> MenuProblem {
+            MenuProblem(id: "doctor.\(blocked.checkName)", title: blocked.label, detail: nil, action: .permission(blocked))
+        }
+        c.expect([MenuBarController.Blocked.inputMonitoring, .microphone, .accessibility].map { problem($0).blocksMenuDictation },
+                 [false, true, true], "Input Monitoring off leaves Start Dictation working; Microphone or Accessibility off does not")
+        c.expect(problem(.inputMonitoring).blocksDictation, true, "while the key itself still cannot work")
+        c.expect(MenuProblem(id: "secure input", title: "Safari is blocking typing", detail: nil, action: .secureInput)
+                    .blocksMenuDictation, true, "and secure input stops it too")
     }
 }

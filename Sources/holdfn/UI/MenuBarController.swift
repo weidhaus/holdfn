@@ -998,7 +998,7 @@ final class MenuBarController: NSObject {
     }
 
     @objc private func dictationClicked() {
-        guard !isRecording else {
+        guard !DictationItem.stops(recording: isRecording, transcribing: isTranscribing) else {
             onDictation?(false)
             return
         }
@@ -1028,7 +1028,8 @@ final class MenuBarController: NSObject {
     /// to be fixed, and says what that is.
     private func refreshDictationItem() {
         let item = DictationItem.state(
-            recording: isRecording, blocker: shownProblems.first(where: \.blocksDictation)?.title)
+            recording: isRecording, transcribing: isTranscribing,
+            blocker: shownProblems.first(where: \.blocksMenuDictation)?.title)
         dictationItem.title = item.title
         dictationItem.isEnabled = item.enabled && onDictation != nil
         dictationItem.subtitle = item.note
@@ -1154,6 +1155,13 @@ struct MenuProblem: Equatable {
         case .permission, .secureInput: return true
         case .micCheck, .hub, .keyboardSettings: return false
         }
+    }
+
+    /// What stops Start Dictation in the menu: the same, but for Input
+    /// Monitoring. A take started there needs no key heard, and the item is
+    /// there for anyone who cannot use the key.
+    var blocksMenuDictation: Bool {
+        blocksDictation && action != .permission(.inputMonitoring)
     }
 
     let id: String

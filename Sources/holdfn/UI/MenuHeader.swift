@@ -235,10 +235,20 @@ struct MenuToggle: Equatable {
 /// Start Dictation in the menu: its title, and why it cannot start when it
 /// cannot. Stopping is never held back.
 enum DictationItem {
-    /// Pure. `blocker` is the title of a problem that stops dictation.
-    static func state(recording: Bool, blocker: String?) -> (title: String, enabled: Bool, note: String?) {
-        if recording { return ("Stop Dictation", true, nil) }
+    /// Pure. `blocker` is the title of a problem that stops dictation from
+    /// the menu (`MenuProblem.blocksMenuDictation`).
+    static func state(recording: Bool, transcribing: Bool = false, blocker: String?)
+        -> (title: String, enabled: Bool, note: String?)
+    {
+        if stops(recording: recording, transcribing: transcribing) { return ("Stop Dictation", true, nil) }
         return ("Start Dictation", blocker == nil, blocker)
+    }
+
+    /// The item ends a take that is listening. One transcribing, or waiting
+    /// for the model, is past that: the key can already start the next, and
+    /// so can the item — Stop Dictation then did nothing. Pure.
+    static func stops(recording: Bool, transcribing: Bool) -> Bool {
+        recording && !transcribing
     }
 }
 
