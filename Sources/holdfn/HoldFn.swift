@@ -329,8 +329,9 @@ struct Run: ParsableCommand {
         }
         // After the welcome window is up, so its first round is held rather
         // than posted over it.
+        let modelRetry = ModelRetry()
         startHealthChecks(health, hotkey: settings.key) { [weak menuBar] in
-            Self.retryFailedModel(transcribers, menuBar: menuBar)
+            modelRetry.tick(transcribers, menuBar: menuBar)
         }
 
         // Every way out, not just ^C.
@@ -644,23 +645,6 @@ struct Run: ParsableCommand {
         ) { _ in Heartbeat.write(.init(at: Date(), clean: true)) }
     }
 
-    /// The first load failed, so the menu says the model did not load — but a
-    /// take loads it on demand, and may since have done so. Asked quietly once
-    /// a minute, and only for weights already on disk: a failed download is
-    /// not retried behind anyone's back.
-    @MainActor
-    private static func retryFailedModel(_ transcribers: TranscriberHolder, menuBar: MenuBarController?) {
-        guard let menuBar, menuBar.model.active == nil, menuBar.model.loading == nil,
-            menuBar.model.failed != nil, ModelRegistry.find(transcribers.modelID)?.isDownloaded == true
-        else { return }
-        let id = transcribers.modelID
-        let engine = transcribers.current
-        Task.detached { [weak menuBar] in
-            guard (try? await engine.warmUp()) != nil else { return }
-            await MainActor.run { menuBar?.setModel(id) }
-        }
-    }
-
     /// The one line that says what this run will actually do.
     @MainActor
     private func startupSummary(_ settings: Settings, model: TranscriptionModel) -> String {
@@ -942,5 +926,59 @@ struct Models: ParsableCommand {
             let t = TranscriberFactory.make(for: m)
             try runBlocking { try await t.warmUp() }
         }
+    }
+}
+
+/// The first model load failed, so the menu says it did not load — but a take
+/// loads it on demand, and may since have done so, or the cause may have gone.
+/// Tried again from the minute check, only for weights already on disk (a
+/// failed download is not retried behind anyone's back), shown as loading
+/// while it runs, never beside a swap the person started, and less often each
+/// time it fails (`RetryBackoff`).
+@MainActor
+final class ModelRetry {
+    private var backoff = RetryBackoff()
+
+    func tick(_ transcribers: TranscriberHolder, menuBar: MenuBarController?, now: Date = Date()) {
+        guard let menuBar, menuBar.model.active == nil, menuBar.model.loading == nil,
+            menuBar.model.failed != nil, let model = ModelRegistry.find(transcribers.modelID),
+            model.isDownloaded, backoff.isDue(now)
+        else { return }
+        backoff.failed(at: now)
+        let id = model.id
+        let engine = transcribers.current
+        menuBar.setModelLoading(model)
+        Task.detached { [weak menuBar, weak self] in
+            let failure: String?
+            do {
+                try await engine.warmUp()
+                failure = nil
+            } catch {
+                failure = error.localizedDescription
+            }
+            await MainActor.run {
+                // A swap the person started since owns the model line now.
+                guard let menuBar, menuBar.model.loading == id else { return }
+                menuBar.setModel(id, failure: failure)
+                if failure == nil { self?.backoff = RetryBackoff() }
+            }
+        }
+    }
+}
+
+/// When to try again: a minute after the first failure, then twice as long
+/// each time, up to half an hour.
+struct RetryBackoff: Equatable {
+    static let first: TimeInterval = 60
+    static let longest: TimeInterval = 30 * 60
+
+    private(set) var delay = RetryBackoff.first
+    private(set) var next = Date.distantPast
+
+    func isDue(_ now: Date) -> Bool { now >= next }
+
+    mutating func failed(at now: Date) {
+        next = now.addingTimeInterval(delay)
+        delay = min(delay * 2, Self.longest)
     }
 }

@@ -8,6 +8,7 @@ extension SelfTest {
         print("\nUX · shell")
         alertPolicy(c)
         secureInputVerdict(c)
+        modelRetryBackoff(c)
         messageSlot(c)
         problemOrder(c)
         buyLinks(c)
@@ -161,6 +162,24 @@ extension SelfTest {
                  .skip, "and so is a session that is not on the console")
         c.expect(DoctorReport.secureInputVerdict(holder: "Terminal", session: nil), .held(by: "Terminal"),
                  "no session dictionary is judged on the holder alone")
+    }
+
+    /// A model that keeps failing is tried less and less often.
+    private func modelRetryBackoff(_ c: Checks) {
+        print("\nRetryBackoff")
+        let t0 = Date(timeIntervalSince1970: 1_793_900_000)
+        var backoff = RetryBackoff()
+        c.expect(backoff.isDue(t0), true, "the first retry is due at once")
+        var waits: [TimeInterval] = []
+        var at = t0
+        for _ in 0..<8 {
+            backoff.failed(at: at)
+            waits.append(backoff.next.timeIntervalSince(at))
+            at = backoff.next
+        }
+        c.expect(waits, [60, 120, 240, 480, 960, 1800, 1800, 1800], "1, 2, 4, 8, 16 minutes, then every half hour")
+        c.expect(backoff.isDue(at.addingTimeInterval(-1)), false, "not before its time")
+        c.expect(backoff.isDue(at), true, "and due at it")
     }
 
     private func messageSlot(_ c: Checks) {
