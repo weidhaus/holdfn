@@ -47,11 +47,13 @@ struct FocusTarget {
     /// button and a letter jumps a list or fires a shortcut. Only these
     /// count as "not editable": containers — AXGroup, AXWindow, AXWebArea,
     /// AXScrollArea, AXLayoutArea — are also how terminals and editors that
-    /// draw their own text answer, and they must still be typed into.
+    /// draw their own text answer, and they must still be typed into. So
+    /// must tables, cells and grids: typing into a selected Numbers or Excel
+    /// cell starts editing it.
     static let controlRoles: Set<String> = [
         "AXButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton", "AXSlider",
         "AXIncrementor", "AXDisclosureTriangle", "AXColorWell", "AXLink", "AXImage", "AXStaticText",
-        "AXList", "AXOutline", "AXTable", "AXRow", "AXCell", "AXBrowser", "AXTabGroup", "AXRadioGroup",
+        "AXList", "AXOutline", "AXRow", "AXBrowser", "AXTabGroup", "AXRadioGroup",
         "AXToolbar", "AXMenuItem", "AXMenuBarItem", "AXScrollBar",
     ]
 
@@ -65,12 +67,20 @@ struct FocusTarget {
         return controlRoles.contains(role) ? .notEditable : .unknown
     }
 
-    /// The frontmost app's focused element, asked with the same 100 ms
-    /// timeout as every other query. No answer is `unknown`.
+    /// The element that has the keyboard, system-wide, asked with the same
+    /// 100 ms timeout as every other query. No answer is `unknown`, and so
+    /// is an element outside the frontmost app: Spotlight and Raycast's
+    /// panels take the keyboard without becoming frontmost, and the
+    /// frontmost app's own focus — a Finder list behind Spotlight — is not
+    /// where the text goes.
     @MainActor
     static func focusedEditability() -> Editability {
-        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-            let focused = element(app(pid), kAXFocusedUIElementAttribute)
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 0.1)
+        var owner: pid_t = 0
+        guard let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+            let focused = element(system, kAXFocusedUIElementAttribute),
+            AXUIElementGetPid(focused, &owner) == .success, owner == frontmost
         else { return .unknown }
         var settable: DarwinBoolean = false
         let canSet = AXUIElementIsAttributeSettable(focused, kAXValueAttribute as CFString, &settable) == .success

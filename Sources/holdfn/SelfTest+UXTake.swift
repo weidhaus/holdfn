@@ -401,7 +401,9 @@ extension SelfTest {
         c.expect(decide("AXGroup", false, true), .editable, "or that says AXEditable")
         c.expect(decide("AXButton", false, false), .notEditable, "a button does not: a space would press it")
         c.expect(decide("AXOutline", false, false), .notEditable, "nor a list, where letters jump and fire shortcuts")
-        c.expect(decide("AXTable", false, false), .notEditable, "nor a table")
+        for sheet in ["AXTable", "AXCell", "AXGrid"] {
+            c.expect(decide(sheet, false, false), .unknown, "\(sheet) is typed: a selected cell starts editing")
+        }
         c.expect(decide("AXWebArea", false, false), .unknown, "a web area cannot be judged: typed as before")
         c.expect(decide("AXGroup", false, false), .unknown, "nor a group — terminals that draw their own text answer so")
         c.expect(decide("AXWindow", false, false), .unknown, "nor a bare window")
