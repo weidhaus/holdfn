@@ -17,97 +17,56 @@ enum TranscriptRecall {
             .appendingPathComponent("Library/Caches/holdfn/last-transcript.txt")
     }
 
-    /// Put the transcript on the clipboard. This is the primary recovery path:
-    /// if injection lands somewhere wrong, ⌘V puts it right.
+    /// Put the transcript on the clipboard as an ordinary copy: Copy Last
+    /// Transcript, `holdfn last --copy`, and the clipboard preference. Each
+    /// is the person asking for it, so a clipboard manager may keep it.
     @MainActor
     static func copyToClipboard(_ text: String) {
-        _ = copy(text)
+        _ = copy(text, recovery: false)
     }
-
-    /// The same, saying whether the pasteboard took it, so "Copied" is never
-    /// claimed on a failed write.
-    @MainActor
-    static func copy(_ text: String) -> Bool {
-        guard !text.isEmpty else { return false }
-        return write([transcriptItem(text)], to: .general)
-    }
-
-    // MARK: - The clipboard around a typed take
 
     /// The nspasteboard.org markers. A clipboard manager skips an entry marked
-    /// transient and does not record one marked concealed. A dictation is
-    /// both: it is on the clipboard only to recover from a drop, and a log of
-    /// everything dictated is not something holdfn should leave in another
-    /// app's history any more than in its own.
+    /// transient and does not record one marked concealed.
     static let transientType = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
     static let concealedType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
 
-    /// One pasteboard item as values, its types in the owner's order — the
-    /// first is the one a reader prefers, so the order is part of the content.
-    struct Entry: Equatable {
-        let type: NSPasteboard.PasteboardType
-        let data: Data
-    }
-    typealias Item = [Entry]
-
-    /// What the clipboard should be given at one point of a take.
-    enum Step: Equatable {
-        case leave
-        case write([Item])
-    }
-
-    static func transcriptItem(_ text: String) -> Item {
-        [Entry(type: .string, data: Data(text.utf8)),
-         Entry(type: transientType, data: Data()),
-         Entry(type: concealedType, data: Data())]
-    }
-
-    /// Before typing: put the transcript up as the fallback, so a drop still
-    /// leaves it a ⌘V away — when the clipboard preference is on, and not
-    /// over something another app marked concealed or transient. That is a
-    /// password manager's entry, and putting it back afterwards would bump
-    /// the change count its own clear-after-90-seconds timer watches, leaving
-    /// the password on the clipboard indefinitely.
-    static func beforeTyping(previous: [Item], text: String, enabled: Bool) -> Step {
-        let guarded = previous.contains { item in
-            item.contains { $0.type == transientType || $0.type == concealedType }
-        }
-        return enabled && !guarded ? .write([transcriptItem(text)]) : .leave
-    }
-
-    /// After typing. Typed: hand back what the person had, every item and
-    /// type — unless something else wrote to the board since, which is newer
-    /// than both. Not typed: the transcript has to be on the clipboard,
-    /// whatever the preference says, or it is lost.
-    static func afterTyping(
-        typed: Bool, previous: [Item], text: String, copied: Bool, untouched: Bool
-    ) -> Step {
-        if copied && untouched { return typed ? .write(previous) : .leave }
-        return typed ? .leave : .write([transcriptItem(text)])
-    }
-
-    /// Every type of every item now on `board`.
-    ///
-    /// ponytail: reads every type eagerly, which makes an app that promised
-    /// many lazy formats (Office) render them all once per take; skip the
-    /// safety copy above a size if that ever shows up as a stall.
+    /// Put it on the clipboard, saying whether the pasteboard took it, so
+    /// "Copied" is never claimed on a failed write. A `recovery` copy — the
+    /// one a take makes because it could not type — carries both markers: it
+    /// is there to be pasted once, not to join a clipboard history nobody
+    /// asked for.
     @MainActor
-    static func contents(of board: NSPasteboard) -> [Item] {
-        (board.pasteboardItems ?? []).map { item in
-            item.types.compactMap { type in item.data(forType: type).map { Entry(type: type, data: $0) } }
-        }
-    }
-
-    @MainActor
-    @discardableResult
-    static func write(_ items: [Item], to board: NSPasteboard) -> Bool {
+    static func copy(_ text: String, recovery: Bool) -> Bool {
+        guard !text.isEmpty else { return false }
+        let board = NSPasteboard.general
         board.clearContents()
-        guard !items.isEmpty else { return true }
-        return board.writeObjects(items.map { entries in
-            let item = NSPasteboardItem()
-            for entry in entries { item.setData(entry.data, forType: entry.type) }
-            return item
-        })
+        return board.writeObjects([item(text, recovery: recovery)])
+    }
+
+    static func item(_ text: String, recovery: Bool) -> NSPasteboardItem {
+        let item = NSPasteboardItem()
+        item.setString(text, forType: .string)
+        if recovery {
+            item.setData(Data(), forType: transientType)
+            item.setData(Data(), forType: concealedType)
+        }
+        return item
+    }
+
+    /// What a take does with the clipboard once it has typed, or failed to.
+    enum ClipboardUse: Equatable {
+        /// Typed, and the preference is off: the clipboard is not touched.
+        case none
+        /// Typed, and the preference asks for a copy of each transcript.
+        case keep
+        /// Not typed: the copy is the only way the text survives, so it is
+        /// made whatever the preference says.
+        case recover
+    }
+
+    static func clipboardUse(typed: Bool, keepCopy: Bool) -> ClipboardUse {
+        guard typed else { return .recover }
+        return keepCopy ? .keep : .none
     }
 
     /// Persist the transcript so `holdfn last` can reach it from another

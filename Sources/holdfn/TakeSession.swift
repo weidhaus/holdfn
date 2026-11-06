@@ -119,7 +119,8 @@ final class TakeSession {
         var keepFillers: Bool
         /// nil when there is no spoken stop.
         var stopPhrase: String?
-        /// The clipboard as a net while typing (see `typeGuarded`).
+        /// Also leave each typed transcript on the clipboard. A take that
+        /// could not be typed is copied either way.
         var clipboard: Bool
         var overlay: Bool
 
@@ -131,7 +132,7 @@ final class TakeSession {
                 // The same rule `run` applies at launch, or a phrase read
                 // differently here would look like a flag and stay pinned.
                 stopPhrase: pro ? Config.stopPhrase() : nil,
-                clipboard: Config.bool("clipboard") ?? true,
+                clipboard: Config.bool("clipboard") ?? false,
                 overlay: Config.bool("overlay") ?? true)
         }
 
@@ -483,7 +484,7 @@ final class TakeSession {
                 failureStreak = 0
                 health.clear("take.failed", resolved: "dictation is working again")
                 health.clear("take.standIn")
-                let delivery = text.isEmpty ? .typed : deliver(text, focus: focus, safetyCopy: live.clipboard)
+                let delivery = text.isEmpty ? .typed : deliver(text, focus: focus, keepCopy: live.clipboard)
                 guard generation.isCurrent(take) else { return }
                 menuBar.setRecording(false)
                 if let pill = delivery.pill { present(pill, briefly: 2.5) } else { overlay?.hide() }
@@ -535,10 +536,11 @@ final class TakeSession {
 
     /// Type the transcript where the take began — or, when that cannot work,
     /// put it on the clipboard, whatever the clipboard setting, because the
-    /// alternative is losing it.
-    private func deliver(_ text: String, focus: FocusTarget?, safetyCopy: Bool) -> Delivery {
+    /// alternative is losing it. The clipboard is otherwise left alone unless
+    /// the person asked for a copy of each transcript.
+    private func deliver(_ text: String, focus: FocusTarget?, keepCopy: Bool) -> Delivery {
         if let holder = SecureInput.holderName() {
-            let copied = TranscriptRecall.copy(text)
+            let copied = TranscriptRecall.copy(text, recovery: true)
             logStamped("  secure input is on (\(holder)) — nothing typed; "
                 + (copied ? "the transcript is on the clipboard" : "copying it failed too"))
             health.report(
@@ -551,37 +553,23 @@ final class TakeSession {
         }
         health.clear("take.secureInput")
         guard Self.shouldType(from: focus, to: FocusTarget.current()) else {
-            let copied = TranscriptRecall.copy(text)
+            let copied = TranscriptRecall.copy(text, recovery: true)
             logStamped("  focus moved since the key went down — not typed; "
                 + (copied ? "the transcript is on the clipboard" : "copying it failed too"))
             return .focusMoved(copied: copied)
         }
-        return typeGuarded(text, safetyCopy: safetyCopy)
-    }
-
-    /// Type with the transcript on the clipboard as the net, then give the
-    /// person's clipboard back — every item, every type. It used to be
-    /// overwritten by every take. The net is the clipboard setting; a take
-    /// that could not be typed leaves the transcript there either way.
-    private func typeGuarded(_ text: String, safetyCopy: Bool) -> Delivery {
-        let board = NSPasteboard.general
-        let previous = safetyCopy ? TranscriptRecall.contents(of: board) : []
-        var copiedAt: Int?
-        if case .write(let items) = TranscriptRecall.beforeTyping(previous: previous, text: text, enabled: safetyCopy),
-            TranscriptRecall.write(items, to: board) {
-            copiedAt = board.changeCount
-        }
         let typed = TextInjector.inject(text) && !SecureInput.isActive
-        let untouched = copiedAt == board.changeCount
-        var onClipboard = !typed && untouched
-        if case .write(let items) = TranscriptRecall.afterTyping(
-            typed: typed, previous: previous, text: text, copied: copiedAt != nil, untouched: untouched) {
-            let written = TranscriptRecall.write(items, to: board)
-            if !typed { onClipboard = written }
+        switch TranscriptRecall.clipboardUse(typed: typed, keepCopy: keepCopy) {
+        case .none:
+            return .typed
+        case .keep:
+            TranscriptRecall.copyToClipboard(text)
+            return .typed
+        case .recover:
+            let copied = TranscriptRecall.copy(text, recovery: true)
+            logStamped("  typing failed — " + (copied ? "the transcript is on the clipboard" : "copying it failed too"))
+            return .failed(copied: copied)
         }
-        if typed { return .typed }
-        logStamped("  typing failed — " + (onClipboard ? "the transcript is on the clipboard" : "copying it failed too"))
-        return .failed(copied: onClipboard)
     }
 
     /// Free keeps the fillers, because removing them is the Pro half; the
