@@ -148,8 +148,7 @@ struct OnboardingView: View {
     private var modelReady: Bool { menuBar.model.loading == nil && modelFailure == nil }
 
     private static var fnClean: Bool {
-        if case .ok = DoctorReport.checkFnKeyMapping().status { return true }
-        return false
+        DoctorReport.fnConflict(DoctorReport.fnUsage()) == nil
     }
 
     var body: some View {
@@ -552,7 +551,6 @@ struct OnboardingView: View {
         case .microphone: done = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
         case .accessibility: done = AXIsProcessTrusted()
         case .inputMonitoring: done = Self.inputMonitoringGranted
-        // Spawns `defaults`, so only while this screen is up.
         case .globeKey: done = Self.fnClean
         default: done = false
         }

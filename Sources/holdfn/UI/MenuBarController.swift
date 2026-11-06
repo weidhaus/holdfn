@@ -56,6 +56,13 @@ final class MenuBarController: NSObject {
     /// is the window — but the shortcut is unguessable without being told,
     /// which is how this feature shipped for months with nobody using it.
     private let stickyHint = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    /// The concept's two switches, over the settings each take reads.
+    private let previewItem = NSMenuItem(title: "Live Preview", action: nil, keyEquivalent: "")
+    private let fillersItem = NSMenuItem(title: "Clean Up Fillers", action: nil, keyEquivalent: "")
+    /// "Press 🌐 key to", as last read (`refreshFnUsage`).
+    private var fnUsage = DoctorReport.fnUsage()
+    /// A header row clicked: done once the menu it is in has closed.
+    private var pendingRow: MenuHeaderRow?
     /// While a model loads, a look at how much of it has arrived.
     private var downloadTimer: Timer?
     /// The problem rows currently in the menu, and the separator under them.
@@ -113,6 +120,11 @@ final class MenuBarController: NSObject {
 
         menu.autoenablesItems = false
         headerItem.view = NSHostingView(rootView: MenuHeaderView(header: header))
+        // Each row opens the place that changes it, once the menu is gone.
+        header.onRow = { [weak self] row in
+            self?.pendingRow = row
+            self?.menu.cancelTracking()
+        }
         menu.addItem(headerItem)
         // Problems are inserted here, under the header (`refreshProblems`).
 
@@ -163,6 +175,14 @@ final class MenuBarController: NSObject {
         soundCheckMenu.delegate = self
         menu.addItem(soundCheckItem)
 
+        // Read by each take, so a click applies from the next one.
+        previewItem.action = #selector(previewClicked)
+        previewItem.target = self
+        menu.addItem(previewItem)
+        fillersItem.action = #selector(fillersClicked)
+        fillersItem.target = self
+        menu.addItem(fillersItem)
+
         stickyHint.isEnabled = false
         menu.addItem(stickyHint)
 
@@ -206,11 +226,12 @@ final class MenuBarController: NSObject {
         menu.delegate = self
         rebuildSubmenus()
         refresh()
+        refreshToggles()
         sizeHeader()
     }
 
-    /// The header's view, sized to what it says. Every line is one line, so
-    /// this only changes from the empty header the menu was built with.
+    /// The header's view, sized to what it says: its state line takes one
+    /// line or two.
     private func sizeHeader() {
         if let view = headerItem.view { view.frame = NSRect(origin: .zero, size: view.fittingSize) }
     }
@@ -333,6 +354,12 @@ final class MenuBarController: NSObject {
         // when the hint can have gone stale.
         refreshStickyHint()
         deviceMenu.removeAllItems()
+        deviceItems().forEach(deviceMenu.addItem)
+    }
+
+    /// The microphones to choose from, enumerated fresh: devices come and go.
+    private func deviceItems() -> [NSMenuItem] {
+        var items: [NSMenuItem] = []
         let fallback = AudioDevices.defaultInput()?.name
         let systemDefault = NSMenuItem(
             title: fallback.map { "System Default (\($0))" } ?? "System Default",
@@ -340,9 +367,7 @@ final class MenuBarController: NSObject {
         systemDefault.target = self
         systemDefault.representedObject = ""
         systemDefault.state = settings.deviceUID == nil ? .on : .off
-        deviceMenu.addItem(systemDefault)
-        deviceMenu.addItem(.separator())
-        // Enumerated fresh each time the menu opens: devices come and go.
+        items += [systemDefault, .separator()]
         let available = AudioDevices.inputs()
         for device in available {
             let item = NSMenuItem(
@@ -350,7 +375,7 @@ final class MenuBarController: NSObject {
             item.target = self
             item.representedObject = device.uid
             item.state = device.uid == settings.deviceUID ? .on : .off
-            deviceMenu.addItem(item)
+            items.append(item)
         }
         // Show a remembered device that is currently absent, rather than
         // silently appearing to fall back to the default forever.
@@ -358,21 +383,22 @@ final class MenuBarController: NSObject {
             !available.contains { $0.uid == uid }
         } ?? false
         if deviceMissing {
-            deviceMenu.addItem(.separator())
+            items.append(.separator())
             let missing = NSMenuItem(
                 title: "\(rememberedName ?? "Your chosen microphone") is not connected",
                 action: nil, keyEquivalent: "")
             missing.image = NSImage(
                 systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: "Warning")
             missing.isEnabled = false
-            deviceMenu.addItem(missing)
+            items.append(missing)
             let forget = NSMenuItem(
                 title: "Forget It and Use System Default", action: #selector(devicePicked(_:)),
                 keyEquivalent: "")
             forget.target = self
             forget.representedObject = ""
-            deviceMenu.addItem(forget)
+            items.append(forget)
         }
+        return items
     }
 
     // MARK: - Actions
@@ -556,23 +582,24 @@ final class MenuBarController: NSObject {
 
     private func refreshModelLabel() {
         func name(_ id: String) -> String { ModelRegistry.find(id)?.displayName ?? id }
-        header.model = name(model.loading ?? model.active ?? model.failed ?? settings.modelID)
+        let row = HeaderLine.modelRow(
+            active: model.active, loading: model.loading, failed: model.failed, chosen: settings.modelID,
+            downloading: model.downloading, fraction: model.downloadFraction)
+        header.model = name(row.id)
+        header.modelNote = row.note
         modelLabel.isHidden = false
         if let loading = model.loading {
-            let size = ModelRegistry.find(loading).map { " (\(ModelStatus.size($0)))" } ?? ""
-            header.modelNote = model.downloading ? "Downloading…" : "Loading…"
-            modelLabel.title = model.downloading
-                ? "Model: downloading \(name(loading))\(size)…" : "Model: loading \(name(loading))…"
+            let size = ModelRegistry.find(loading).map { ModelStatus.size($0) } ?? ""
+            modelLabel.title = !model.downloading ? "Model: loading \(name(loading))…"
+                : model.downloadFraction.map { "Model: downloading \(name(loading)) · \(ModelStatus.percent($0)) of \(size)" }
+                ?? "Model: downloading \(name(loading)) (\(size))…"
         } else if let failed = model.failed {
             // Lasting, until a load works: the line someone opens the menu
             // to read an hour later must still say it.
-            header.model = name(failed)
-            header.modelNote = ModelNote.failed
             modelLabel.title = model.active.map { "Model: \(name($0)) · \(name(failed)) did not load" }
                 ?? "Model: \(name(failed)) did not load"
         } else {
             // Steady: the header has it, and there is nothing to fix.
-            header.modelNote = nil
             modelLabel.isHidden = true
         }
     }
@@ -645,8 +672,13 @@ final class MenuBarController: NSObject {
             guard let button = statusItem.button, let meter = soundCheckMenu.items.first else { return }
             let popup = NSMenu()
             popup.delegate = self
+            popup.autoenablesItems = false
             soundCheckMenu.removeItem(meter)
             popup.addItem(meter)
+            // The choice beside the check: a microphone that hears nothing
+            // is most often the wrong one.
+            popup.addItem(.separator())
+            deviceItems().forEach(popup.addItem)
             micCheckPopup = popup
             statusItem.menu = popup
             button.performClick(nil)  // tracks until the menu closes
@@ -696,6 +728,52 @@ final class MenuBarController: NSObject {
         Updater.shared.checkForUpdates()
     }
 
+    @objc private func previewClicked() {
+        persist("preview", !(Config.bool("preview") ?? true))
+        refreshToggles()
+    }
+
+    @objc private func fillersClicked() {
+        persist("keep_fillers", !(Config.bool("keep_fillers") ?? false))
+        refreshToggles()
+    }
+
+    /// Pro as this run started, as each take reads these settings; the
+    /// file says on or off.
+    private func refreshToggles() {
+        let pro = Relaunch.runsPro
+        let later = Relaunch.proChanged && LicenceStore.allowsPro
+        show(MenuToggle.preview(pro: pro, proAfterRestart: later,
+                                overlay: Config.bool("overlay") ?? true, on: Config.bool("preview") ?? true),
+             in: previewItem)
+        show(MenuToggle.fillers(pro: pro, proAfterRestart: later, on: !(Config.bool("keep_fillers") ?? false)),
+             in: fillersItem)
+    }
+
+    private func show(_ toggle: MenuToggle, in item: NSMenuItem) {
+        item.state = toggle.on ? .on : .off
+        item.isEnabled = toggle.enabled
+        item.subtitle = toggle.note
+    }
+
+    /// The place a header row stands for.
+    private func open(_ row: MenuHeaderRow) {
+        switch row {
+        case .key: openHub(.dictation)
+        case .microphone: openMicCheck()
+        case .model: openHub(.model)
+        }
+    }
+
+    /// The minute check's look at "Press 🌐 key to": a problem row while it
+    /// does something besides letting Fn dictate.
+    func refreshFnUsage() {
+        let usage = DoctorReport.fnUsage()
+        guard usage != fnUsage else { return }
+        fnUsage = usage
+        refresh()
+    }
+
     private func persist(_ key: String, _ value: Any?) {
         do {
             if let value {
@@ -719,8 +797,9 @@ final class MenuBarController: NSObject {
     /// Everything that depends on state, in one place, so no caller can
     /// update the glyph and forget the line under it.
     private func refresh() {
-        refreshStateLabel()
+        // Problems first: the state line says when one stops dictation.
         refreshProblems()
+        refreshStateLabel()
         refreshModelLabel()
         refreshGlyph()
         refreshTrialItem()
@@ -734,7 +813,9 @@ final class MenuBarController: NSObject {
     /// The key and the microphone, as the header shows them.
     private func refreshHeaderSettings() {
         header.key = settings.hotkey.label.prefix(1).uppercased() + settings.hotkey.label.dropFirst()
-        header.microphone = settings.deviceUID == nil ? "System default"
+        // The system default by its name: "System default" says nothing
+        // about which microphone is listening.
+        header.microphone = settings.deviceUID == nil ? AudioDevices.defaultInput()?.name ?? "System default"
             : "\(rememberedName ?? "Chosen microphone")\(deviceMissing ? " · not connected" : "")"
     }
 
@@ -758,28 +839,20 @@ final class MenuBarController: NSObject {
     }
 
     private func refreshStateLabel() {
-        let key = settings.hotkey.label
-        header.attention = !isRecording && !isTranscribing
-            && (blocked != nil || (model.active == nil && model.loading == nil && model.failure != nil))
-        let title: String
-        if isTranscribing {
-            title = "Transcribing…"
-        } else if isRecording {
-            title = isHandsFree ? "Hands-free · tap \(key) to finish" : "Listening · release \(key) to finish"
-        } else if let text = message.current() {
-            title = text
-        } else if recheckTimer != nil {
-            title = "Waiting for permission…"
-        } else if blocked != nil {
-            title = "Dictation is blocked"
-        } else if model.active == nil, model.loading == nil, model.failure != nil {
-            title = "Not ready · the model did not load"
-        } else if model.active == nil, model.loading != nil {
-            title = "Getting ready · hold \(key) to dictate"
-        } else {
-            title = "Ready · hold \(key) to dictate"
-        }
-        header.state = title
+        let line = HeaderLine.line(
+            key: settings.hotkey.label, recording: isRecording, transcribing: isTranscribing,
+            handsFree: isHandsFree, message: message.current(), waitingForPermission: recheckTimer != nil,
+            blocker: shownProblems.first(where: \.blocksDictation)?.title, model: headerModel)
+        header.state = line.text
+        header.attention = line.attention
+        sizeHeader()
+    }
+
+    /// The model, as far as the state line is concerned: only its absence.
+    private var headerModel: HeaderLine.Model {
+        guard model.active == nil else { return .ready }
+        if model.loading != nil { return model.downloading ? .downloading(model.downloadFraction) : .loading }
+        return model.failure != nil ? .failed : .ready
     }
 
     /// What is wrong, in fixing order.
@@ -797,6 +870,7 @@ final class MenuBarController: NSObject {
                 id: "mic.missing", title: "\(rememberedName ?? "Your chosen microphone") is not connected",
                 detail: "Recording through \(fallback) until it is back.", action: .micCheck))
         }
+        if let fn = MenuProblem.fnUsage(hotkey: settings.hotkey, usage: fnUsage) { found.append(fn) }
         if let warning = LicenceStore.offlineWarning() {
             found.append(MenuProblem(
                 id: "licence.offline", title: "Pro needs to reach Polar soon", detail: warning,
@@ -842,6 +916,8 @@ final class MenuBarController: NSObject {
             }
         case .hub(let pane):
             openHub(pane)
+        case .keyboardSettings:
+            NSWorkspace.shared.open(MenuProblem.keyboardSettings)
         }
     }
 
@@ -877,7 +953,7 @@ final class MenuBarController: NSObject {
     /// where people look first when takes come back empty, so name the device
     /// there, for six seconds.
     func setMicSilence(_ deviceName: String) {
-        flash("No audio from \(deviceName) · check the mic and mute", for: 6)
+        flash(HeaderLine.silence(device: deviceName), for: 6)
     }
 
     /// The menu-bar glyph, by shape and weight rather than colour
@@ -954,6 +1030,8 @@ extension MenuBarController: NSMenuDelegate {
             return
         }
         recheckNow()
+        fnUsage = DoctorReport.fnUsage()
+        refreshToggles()
         // Devices come and go while the menu is closed, so the list and the
         // "not connected" warning are only true at the moment they are built.
         // Without this, `recheckNow` returns early whenever nothing is blocked
@@ -970,6 +1048,11 @@ extension MenuBarController: NSMenuDelegate {
     /// submenu does.
     func menuDidClose(_ menu: NSMenu) {
         if menu === soundCheckMenu || menu === micCheckPopup { stopSoundCheck() }
+        // After the close, so Mic Check can drop from the icon in its place.
+        if menu === self.menu, let row = pendingRow {
+            pendingRow = nil
+            DispatchQueue.main.async { [weak self] in self?.open(row) }
+        }
     }
 }
 
@@ -981,6 +1064,29 @@ struct MenuProblem: Equatable {
         case micCheck
         case secureInput
         case hub(HubView.Pane)
+        case keyboardSettings
+    }
+
+    static let keyboardSettings = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!
+
+    /// "Press 🌐 key to" set to anything but Do Nothing while Fn is the
+    /// push-to-talk key: every take also opens emoji or switches the input
+    /// source. Skipped in the welcome window, this is where it is said. Pure.
+    static func fnUsage(hotkey: Hotkey, usage: Int?) -> MenuProblem? {
+        guard hotkey.flag == .maskSecondaryFn, let title = DoctorReport.fnConflict(usage) else { return nil }
+        return MenuProblem(
+            id: "fn.usage", title: title,
+            detail: "Set “Press 🌐 key to” to Do Nothing in Keyboard settings, so holding Fn only dictates.",
+            action: .keyboardSettings)
+    }
+
+    /// Dictation cannot work until it is fixed: a permission, or another
+    /// app holding secure input.
+    var blocksDictation: Bool {
+        switch action {
+        case .permission, .secureInput: return true
+        case .micCheck, .hub, .keyboardSettings: return false
+        }
     }
 
     let id: String
@@ -1021,7 +1127,7 @@ struct MenuProblem: Equatable {
         case .permission: return 0
         case .micCheck where id.hasPrefix("take."): return 1
         case .secureInput: return 2
-        case .micCheck: return 3
+        case .micCheck, .keyboardSettings: return 3
         case .hub: return 4
         }
     }

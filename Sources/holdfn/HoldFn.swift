@@ -372,6 +372,7 @@ struct Run: ParsableCommand {
         let modelRetry = ModelRetry()
         startHealthChecks(health, hotkey: settings.key) { [weak menuBar] in
             modelRetry.tick(transcribers, menuBar: menuBar)
+            menuBar?.refreshFnUsage()
             if hotkeyLive, !Self.tapPermitted { tapDeaf = true }
             if tapDeaf, Self.tapPermitted, bringUpHotkey() {
                 logStamped("permission back — the hotkey tap is made again")
