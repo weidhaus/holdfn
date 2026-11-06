@@ -129,7 +129,7 @@ struct DictationPane: View {
     @State private var overlay = Config.bool("overlay") ?? true
     @State private var preview = Config.bool("preview") ?? true
     @State private var removeFillers = !(Config.bool("keep_fillers") ?? false)
-    @State private var clipboard = Config.bool("clipboard") ?? true
+    @State private var clipboard = Config.bool("clipboard") ?? false
     @State private var phraseOn = Config.stopPhrase() != nil
     @State private var phrase = Config.stopPhrase() ?? "over and out"
 
@@ -245,9 +245,9 @@ struct DictationPane: View {
     /// What happens to the words once they are typed.
     private var afterTake: some View {
         HubSection(title: "After a take", note: "Changes apply from the next take.") {
-            Toggle("Keep a safety copy on the clipboard while typing", isOn: $clipboard)
+            Toggle("Also copy each transcript to the clipboard", isOn: $clipboard)
                 .onChange(of: clipboard) { save("clipboard", clipboard) }
-            hubNote("Your clipboard is given back afterwards. If typing fails, the transcript stays on the clipboard. Copy Last Transcript in the menu works either way.")
+            hubNote("Off, HoldFn leaves your clipboard alone. A take it could not type — it failed, another app blocked it, or the focus moved — is copied either way, so ⌘V puts it where you meant. Copy Last Transcript in the menu works either way too.")
             if LicenceStore.allowsPro {
                 Toggle("Remove filler words", isOn: $removeFillers)
                     .onChange(of: removeFillers) { save("keep_fillers", !removeFillers) }

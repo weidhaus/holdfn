@@ -77,6 +77,8 @@ enum Purchase {
 /// Pro changed while HoldFn was running, so what it gates still follows the
 /// launch. Says so where those controls are, with the restart beside it.
 struct RestartForPro: View {
+    @State private var failed = false
+
     var body: some View {
         if Relaunch.proChanged {
             let on = LicenceStore.allowsPro
@@ -92,10 +94,18 @@ struct RestartForPro: View {
                         .font(.system(size: 12))
                         .foregroundStyle(Studio.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
+                    if failed {
+                        Label(Relaunch.restartFailed, systemImage: "exclamationmark.triangle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Studio.errorInk)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 Spacer(minLength: Studio.Space.s)
                 if on {
-                    Button(Relaunch.canRestart ? "Restart HoldFn" : "Quit HoldFn") { Relaunch.restart() }
+                    Button(Relaunch.canRestart ? "Restart HoldFn" : "Quit HoldFn") {
+                        failed = !Relaunch.restart()
+                    }
                 }
             }
             .padding(Studio.Space.m)

@@ -69,7 +69,7 @@ struct Run: ParsableCommand {
     @Flag(name: .long, help: "Keep the mic open the whole session — snappiest, but the macOS recording indicator stays lit while holdfn runs.")
     var micAlwaysOn: Bool = false
 
-    @Flag(name: .long, help: "Don't copy transcripts to the clipboard.")
+    @Flag(name: .long, help: "Don't leave transcripts on the clipboard, even when the settings file asks for it. A take that could not be typed is still copied.")
     var noClipboard: Bool = false
 
     @Flag(name: .long, help: "Don't keep the last transcript on disk for `holdfn last`.")
@@ -129,8 +129,9 @@ struct Run: ParsableCommand {
         if Updater.shouldHandOff(
             agent: Updater.agentDescription(), pid: getpid(), executable: Bundle.main.executablePath) {
             FileHandle.standardError.write(Data("handing over to the LaunchAgent \(LoginItem.label)\n".utf8))
-            Updater.handOffToAgent()
-            throw ExitCode(0)
+            // Exit only if launchd will start the agent; otherwise this copy
+            // carries on rather than leaving nothing running.
+            if Updater.handOffToAgent() { throw ExitCode(0) }
         }
 
         reportStartupChecks(hotkey: settings.key, deviceUID: settings.deviceUID)
@@ -148,10 +149,10 @@ struct Run: ParsableCommand {
         health.notificationsUndecided = { Notifications.isUndecided }
         // The unanswered prompt holds alerts for two minutes at most; then
         // what is held goes out, to the push and the menu if not the banner.
-        DispatchQueue.main.asyncAfter(deadline: .now() + Health.undecidedCap + 1) { health.releaseHeld() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Health.undecidedCap + 1) { health.releaseDeferred() }
         // Needed before anything can post: without a delegate in place a banner
         // is accepted and silently never shown.
-        Notifications.prepare(onDecided: { health.releaseHeld() })
+        Notifications.prepare(onDecided: { health.releaseDeferred() })
         // Checks the feed on its own schedule; Sparkle asks permission before
         // the first one, so nothing reaches the network unannounced.
         Updater.shared.start()
@@ -321,15 +322,16 @@ struct Run: ParsableCommand {
                 menuBar: menuBar, startHotkey: bringUpHotkey,
                 onClose: {
                     checkPermissions()
-                    health.releaseHeld()
+                    health.releaseDeferred()
                 })
         } else {
             checkPermissions()
         }
         // After the welcome window is up, so its first round is held rather
         // than posted over it.
+        let modelRetry = ModelRetry()
         startHealthChecks(health, hotkey: settings.key) { [weak menuBar] in
-            Self.retryFailedModel(transcribers, menuBar: menuBar)
+            modelRetry.tick(transcribers, menuBar: menuBar)
         }
 
         // Every way out, not just ^C.
@@ -414,7 +416,9 @@ struct Run: ParsableCommand {
         // has to force it true rather than leave it at its default.
         let keepFillers = !pro || self.keepFillers || (Config.bool("keep_fillers") ?? false)
         let logTranscripts = self.logTranscripts || (Config.bool("log_transcripts") ?? false)
-        let useClipboard = !noClipboard && (Config.bool("clipboard") ?? true)
+        // Off unless asked for: a take that could not be typed is copied
+        // whatever this says, so ⌘V still works.
+        let useClipboard = !noClipboard && (Config.bool("clipboard") ?? false)
         let useRecall = !noRecall && (Config.bool("transcript_recall") ?? true)
         // "" in the file is the hub's switch turned off (`Config.stopPhrase`).
         let phraseText = stopPhrase ?? Config.stopPhrase() ?? ""
@@ -591,12 +595,13 @@ struct Run: ParsableCommand {
         }
         // Secure input counts once it has lasted from one check to the next:
         // a password being typed at the minute is not a problem, a field left
-        // focused or an app that never lets go is.
+        // focused or an app that never lets go is. Not at all while the
+        // screen is locked, when loginwindow holds it by design.
         nonisolated(unsafe) var secureHolder: String?
         let check: @MainActor @Sendable () -> Void = {
             // Permission answered in System Settings rather than in the
             // prompt: the held alerts can go now.
-            Notifications.refresh(onDecided: { health.releaseHeld() })
+            Notifications.refresh(onDecided: { health.releaseDeferred() })
             for result in [
                 DoctorReport.checkMicrophone(hotkey: hotkey), DoctorReport.checkAccessibility(),
                 DoctorReport.checkInputMonitoring(),
@@ -608,14 +613,23 @@ struct Run: ParsableCommand {
                     health.clear("doctor.\(result.name)", resolved: wording.resolved)
                 }
             }
-            let holder = SecureInput.holderName()
-            if let holder, holder == secureHolder {
-                let wording = DoctorReport.secureInputWording(holder: holder)
-                health.report("doctor.secure input", wording.title, detail: wording.detail)
-            } else if holder == nil {
+            switch DoctorReport.secureInputVerdict(
+                holder: SecureInput.holderName(), session: CGSessionCopyCurrentDictionary() as? [String: Any])
+            {
+            case .skip:
+                secureHolder = nil
+            case .clear:
+                secureHolder = nil
                 health.clear("doctor.secure input", resolved: "secure input is off again")
+            case .held(let holder):
+                if holder == secureHolder {
+                    let wording = DoctorReport.secureInputWording(holder: holder)
+                    health.report("doctor.secure input", wording.title, detail: wording.detail)
+                }
+                secureHolder = holder
             }
-            secureHolder = holder
+            // A quiet return that has lasted a minute is news after all.
+            health.releaseDeferred()
             Heartbeat.write(.init(at: Date(), clean: false))
             alsoEveryMinute()
         }
@@ -629,23 +643,6 @@ struct Run: ParsableCommand {
         NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
         ) { _ in Heartbeat.write(.init(at: Date(), clean: true)) }
-    }
-
-    /// The first load failed, so the menu says the model did not load — but a
-    /// take loads it on demand, and may since have done so. Asked quietly once
-    /// a minute, and only for weights already on disk: a failed download is
-    /// not retried behind anyone's back.
-    @MainActor
-    private static func retryFailedModel(_ transcribers: TranscriberHolder, menuBar: MenuBarController?) {
-        guard let menuBar, menuBar.model.active == nil, menuBar.model.loading == nil,
-            menuBar.model.failed != nil, ModelRegistry.find(transcribers.modelID)?.isDownloaded == true
-        else { return }
-        let id = transcribers.modelID
-        let engine = transcribers.current
-        Task.detached { [weak menuBar] in
-            guard (try? await engine.warmUp()) != nil else { return }
-            await MainActor.run { menuBar?.setModel(id) }
-        }
     }
 
     /// The one line that says what this run will actually do.
@@ -686,10 +683,10 @@ struct ConfigCommand: ParsableCommand {
         row("mic_always_on", "\(Config.bool("mic_always_on") ?? false)", Config.bool("mic_always_on") != nil)
         row("overlay", "\(Config.bool("overlay") ?? true)", Config.bool("overlay") != nil)
         row("preview", "\(Config.bool("preview") ?? true)", Config.bool("preview") != nil)
-        row("stop_phrase", Config.string("stop_phrase") ?? "over and out", Config.string("stop_phrase") != nil)
+        row("stop_phrase", Config.stopPhrase() ?? "off", Config.load()?["stop_phrase"] != nil)
         row("keep_fillers", "\(Config.bool("keep_fillers") ?? false)", Config.bool("keep_fillers") != nil)
         row("log_transcripts", "\(Config.bool("log_transcripts") ?? false)", Config.bool("log_transcripts") != nil)
-        row("clipboard", "\(Config.bool("clipboard") ?? true)", Config.bool("clipboard") != nil)
+        row("clipboard", "\(Config.bool("clipboard") ?? false)", Config.bool("clipboard") != nil)
         row("transcript_recall", "\(Config.bool("transcript_recall") ?? true)", Config.bool("transcript_recall") != nil)
         row("alerts_ntfy_url", Config.alertsNtfyURL()?.absoluteString ?? "Mac only", Config.alertsNtfyURL() != nil)
         row("alerts_ntfy_token", Config.alertsNtfyToken() == nil ? "none" : "set", Config.alertsNtfyToken() != nil)
@@ -929,5 +926,59 @@ struct Models: ParsableCommand {
             let t = TranscriberFactory.make(for: m)
             try runBlocking { try await t.warmUp() }
         }
+    }
+}
+
+/// The first model load failed, so the menu says it did not load — but a take
+/// loads it on demand, and may since have done so, or the cause may have gone.
+/// Tried again from the minute check, only for weights already on disk (a
+/// failed download is not retried behind anyone's back), shown as loading
+/// while it runs, never beside a swap the person started, and less often each
+/// time it fails (`RetryBackoff`).
+@MainActor
+final class ModelRetry {
+    private var backoff = RetryBackoff()
+
+    func tick(_ transcribers: TranscriberHolder, menuBar: MenuBarController?, now: Date = Date()) {
+        guard let menuBar, menuBar.model.active == nil, menuBar.model.loading == nil,
+            menuBar.model.failed != nil, let model = ModelRegistry.find(transcribers.modelID),
+            model.isDownloaded, backoff.isDue(now)
+        else { return }
+        backoff.failed(at: now)
+        let id = model.id
+        let engine = transcribers.current
+        menuBar.setModelLoading(model)
+        Task.detached { [weak menuBar, weak self] in
+            let failure: String?
+            do {
+                try await engine.warmUp()
+                failure = nil
+            } catch {
+                failure = error.localizedDescription
+            }
+            await MainActor.run {
+                // A swap the person started since owns the model line now.
+                guard let menuBar, menuBar.model.loading == id else { return }
+                menuBar.setModel(id, failure: failure)
+                if failure == nil { self?.backoff = RetryBackoff() }
+            }
+        }
+    }
+}
+
+/// When to try again: a minute after the first failure, then twice as long
+/// each time, up to half an hour.
+struct RetryBackoff: Equatable {
+    static let first: TimeInterval = 60
+    static let longest: TimeInterval = 30 * 60
+
+    private(set) var delay = RetryBackoff.first
+    private(set) var next = Date.distantPast
+
+    func isDue(_ now: Date) -> Bool { now >= next }
+
+    mutating func failed(at now: Date) {
+        next = now.addingTimeInterval(delay)
+        delay = min(delay * 2, Self.longest)
     }
 }

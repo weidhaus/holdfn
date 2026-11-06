@@ -7,18 +7,24 @@ import Foundation
 /// opened. Each problem, keyed by id ("take.failed", "doctor.accessibility",
 /// …), is in the menu from the moment it is raised until it clears. The alert
 /// — a notification, and a push to the phone when `alerts_ntfy_url` is set —
-/// follows a policy, because an alert for every flicker is how people learn to
-/// ignore them:
+/// follows one policy, the same as Meetfacts', because an alert for every
+/// flicker is how people learn to ignore them:
 ///
-/// - A problem alerts once, when raised. Not while the welcome window is up,
-///   nor while macOS has not answered whether HoldFn may post — for at most
+/// - It alerts when raised. Not while the welcome window is up, nor while
+///   macOS has not answered whether HoldFn may post — for at most
 ///   `undecidedCap` after launch, because somebody who never answers that
-///   prompt must still get the push. Held, it alerts when `releaseHeld` runs,
-///   if it is still there.
-/// - An id that cleared less than `cooldown` ago comes back quietly.
-/// - "Resolved" goes out only for a problem the person was told about that
-///   lasted `resolvedAfter` or more. One bad take is not an outage, and its end
-///   is not news.
+///   prompt must still get the push. Held, it alerts when `releaseDeferred`
+///   runs, if it is still there.
+/// - It comes back quietly — menu and glyph, no alert — only within
+///   `cooldown` of the clear of an occurrence that was announced and whose end
+///   was not. Quiet returns in between neither extend nor end that window, so
+///   a flapping microphone alerts once per ten minutes. After a "resolved", or
+///   when nobody was ever told, its return is news.
+/// - A quiet return that lasts `resolvedAfter` is announced after all, by
+///   `releaseDeferred` on the minute timer: it is no longer a flap, and the
+///   last word the person heard must not stay "working again".
+/// - "Resolved" is said only for an occurrence that was announced and lasted
+///   `resolvedAfter`. One bad take is not an outage, and its end is not news.
 @MainActor
 final class Health {
     struct Problem: Equatable {
@@ -28,6 +34,10 @@ final class Health {
         /// The alert's title, which a raise may word differently from the menu.
         var title: String
         let since: Date
+        /// Its alert went out, so its end may be announced too.
+        var announced = false
+        /// Came back inside the cooldown: shown, not alerted, until it lasts.
+        var quiet = false
     }
 
     /// One notification, and its push.
@@ -44,13 +54,13 @@ final class Health {
     /// How long an unanswered notification prompt holds alerts, from launch.
     /// After it the banner may be dropped by macOS; the menu and ntfy carry it.
     static let undecidedCap: TimeInterval = 2 * 60
-    /// A failed take's notification carries "Open Mic Check"
-    /// (Notifications.prepare): every `take.` problem but secure input, which
-    /// is another app blocking the typing and nothing a microphone fixes.
+    /// "Open Mic Check" (Notifications.prepare), on the take problems a
+    /// microphone can explain. Not `take.secureInput` — another app blocking
+    /// the typing — nor anything else a take may one day report.
     nonisolated static let takeFailedCategory = "holdfn.take-failed"
 
     nonisolated static func category(for id: String) -> String? {
-        id.hasPrefix("take.") && id != "take.secureInput" ? takeFailedCategory : nil
+        ["take.failed", "take.standIn"].contains(id) ? takeFailedCategory : nil
     }
 
     /// Active problems, oldest first.
@@ -65,14 +75,9 @@ final class Health {
     private let now: () -> Date
     /// Launch, for `undecidedCap`.
     private let started: Date
-    /// Raised while alerts were held, and not yet announced.
-    private var held: Set<String> = []
-    /// Active ids the person has heard of in this stretch — announced, or
-    /// back inside the cooldown of one that was.
-    private var heard: Set<String> = []
-    /// Announced, and not yet said to be over.
-    private var owed: Set<String> = []
-    /// When each heard-of id last cleared, for the cooldown.
+    /// When an announced occurrence of each id cleared without a "resolved":
+    /// its returns are quiet for `cooldown` after. Set only by that clear,
+    /// removed only by one that says "resolved".
     private var cleared: [String: Date] = [:]
     /// One-off notices (not problems) that arrived while alerts were held.
     private var notices: [Alert] = []
@@ -99,42 +104,42 @@ final class Health {
             return
         }
         let at = now()
-        let problem = Problem(id: id, text: text, detail: detail, title: title ?? "HoldFn — \(text)", since: at)
+        var problem = Problem(id: id, text: text, detail: detail, title: title ?? "HoldFn — \(text)", since: at)
+        problem.quiet = cleared[id].map { at.timeIntervalSince($0) < Self.cooldown } ?? false
+        logStamped("problem: \(text)\(problem.quiet ? " (again, quietly)" : "")")
+        if !problem.quiet, !isHolding { announce(&problem) }
         problems.append(problem)
-        logStamped("problem: \(text)")
-        if let last = cleared[id], at.timeIntervalSince(last) < Self.cooldown {
-            heard.insert(id)
-        } else if isHolding {
-            held.insert(id)
-        } else {
-            announce(problem)
-        }
         onChange?()
     }
 
     /// Drop `id`. `resolved`, when given, tells the person it is over — if
-    /// they were told it started and it lasted long enough to matter.
+    /// they were told it began and it lasted long enough to matter.
     func clear(_ id: String, resolved: String? = nil) {
         guard let i = problems.firstIndex(where: { $0.id == id }) else { return }
         let gone = problems.remove(at: i)
         let at = now()
-        held.remove(id)
-        if heard.remove(id) != nil { cleared[id] = at }
         logStamped("resolved: \(gone.text)")
-        if let resolved, owed.contains(id), at.timeIntervalSince(gone.since) >= Self.resolvedAfter,
-            !isHolding
-        {
-            owed.remove(id)
+        if let resolved, gone.announced, at.timeIntervalSince(gone.since) >= Self.resolvedAfter {
             alert(Alert(title: "HoldFn — \(resolved)", body: "Was: \(gone.text)", urgent: false))
+            cleared[id] = nil
+        } else if gone.announced {
+            cleared[id] = at
         }
+        // Never announced (a quiet return, or held back): the window, if
+        // any, stands exactly as it was.
         onChange?()
     }
 
-    /// The hold is over: announce what is still wrong, once.
-    func releaseHeld() {
+    /// On the minute timer, and when a hold ends: announce what was held
+    /// back and is still here, and a quiet return that has outlasted a flap.
+    func releaseDeferred() {
         guard !isHolding else { return }
-        for problem in problems where held.contains(problem.id) { announce(problem) }
-        held.removeAll()
+        let at = now()
+        for i in problems.indices where !problems[i].announced {
+            guard !problems[i].quiet || at.timeIntervalSince(problems[i].since) >= Self.resolvedAfter
+            else { continue }
+            announce(&problems[i])
+        }
         notices.forEach(alert)
         notices.removeAll()
     }
@@ -146,9 +151,8 @@ final class Health {
         if isHolding { notices.append(notice) } else { alert(notice) }
     }
 
-    private func announce(_ problem: Problem) {
-        heard.insert(problem.id)
-        owed.insert(problem.id)
+    private func announce(_ problem: inout Problem) {
+        problem.announced = true
         alert(Alert(
             title: problem.title, body: problem.detail ?? problem.text, urgent: true,
             category: Self.category(for: problem.id)))

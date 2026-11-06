@@ -525,7 +525,7 @@ final class MenuBarController: NSObject {
     }
 
     @objc private func restartClicked() {
-        Relaunch.restart()
+        if !Relaunch.restart() { flash(Relaunch.restartFailed, for: 30) }
     }
 
     /// The hub window, on `pane` when given.

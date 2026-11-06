@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 /// Checks for the UX round's shell work. Kept in its own file so the two
@@ -6,6 +7,8 @@ extension SelfTest {
     func uxShell(_ c: Checks) throws {
         print("\nUX · shell")
         alertPolicy(c)
+        secureInputVerdict(c)
+        modelRetryBackoff(c)
         messageSlot(c)
         problemOrder(c)
         buyLinks(c)
@@ -27,32 +30,63 @@ extension SelfTest {
             }
             let health = Health(now: { clock }) { sent.append($0) }
             health.onboardingVisible = { holding }
+            let ok = "dictation is working again"
 
             // One bad take is not an outage, and its end is not news.
+            let t0 = clock
             health.report("take.failed", "HoldFn heard nothing")
-            clock += 5
-            health.clear("take.failed", resolved: "dictation is working again")
+            note(sent.first?.category, Health.takeFailedCategory, "a failed take carries Open Mic Check")
+            clock += 30
+            health.clear("take.failed", resolved: ok)
             note(sent.map(\.urgent), [true], "a take cleared within 60 s sends no resolved notice")
-            note(sent.first?.category, Health.takeFailedCategory, "and a take. problem carries Open Mic Check")
 
-            // Back inside ten minutes: in the menu, not on the screen.
-            clock += 9 * 60
+            // A microphone flapping every 30 s: quiet until ten minutes after
+            // the announced clear, however many quiet returns come between.
+            var quietReturns = 0
+            while clock < t0 + 30 + Health.cooldown - 30 {
+                clock += 30
+                health.report("take.failed", "HoldFn heard nothing")
+                health.releaseDeferred()
+                clock += 30
+                health.clear("take.failed", resolved: ok)
+                quietReturns += 1
+            }
+            note(sent.count, 1, "\(quietReturns) returns inside ten minutes of the first clear stay quiet")
+            note(sent.map(\.title).contains("HoldFn — \(ok)"), false, "and none of them is said to be over")
+            clock = t0 + 30 + Health.cooldown
             health.report("take.failed", "HoldFn heard nothing")
-            note(sent.count, 1, "a take. id back within 10 min does not alert again")
-            note(health.problems.map(\.id), ["take.failed"], "but the menu still shows it")
+            note(sent.count, 2, "ten minutes after the first clear, the next return alerts")
+
+            // That one lasts, ends with "resolved", and so its next return is news.
             clock += 90
-            health.clear("take.failed", resolved: "dictation is working again")
-            note(sent.last?.title, "HoldFn — dictation is working again",
-                 "it lasted a minute and the person was told it began: resolved goes out")
+            health.clear("take.failed", resolved: ok)
+            note(sent.last?.title, "HoldFn — \(ok)", "announced and over a minute long: resolved goes out")
             note(sent.last?.urgent, false, "as a quiet notice")
-
-            // The cooldown runs from the last clear, so ten minutes later is news again.
-            clock += 11 * 60
+            clock += 30
             health.report("take.failed", "HoldFn heard nothing")
-            note(sent.count, 3, "after 10 min the same id alerts again")
+            note(sent.count, 4, "after a resolved notice, a return alerts at once")
+
+            // A quiet return that lasts is news after all, once.
+            clock += 10
+            health.clear("take.failed")
+            clock += 30
+            health.report("take.failed", "HoldFn heard nothing")
+            health.releaseDeferred()
+            note(sent.count, 4, "a quiet return is not announced before it has lasted a minute")
             clock += 61
+            health.releaseDeferred()
+            health.releaseDeferred()
+            note(sent.count, 5, "the minute timer announces one that lasted, once")
+            clock += 600
             health.clear("take.failed")
             sent.removeAll()
+
+            // A quiet return that never lasted is never "working again".
+            clock += 30
+            health.report("take.failed", "HoldFn heard nothing")
+            clock += 70
+            health.clear("take.failed", resolved: ok)
+            note(sent.count, 0, "a quiet return that was never announced gets no resolved notice")
 
             // Held while the welcome window is up, then said once, if still true.
             holding = true
@@ -61,19 +95,19 @@ extension SelfTest {
             note(sent.count, 0, "nothing alerts while onboarding is on screen")
             note(health.problems.count, 2, "though the menu has both")
             health.clear("doctor.microphone", resolved: "microphone access is on again")
-            health.releaseHeld()
-            note(sent.count, 0, "the hold ending while it still holds sends nothing")
+            health.releaseDeferred()
+            note(sent.count, 0, "releasing while the hold lasts sends nothing")
             holding = false
-            health.releaseHeld()
+            health.releaseDeferred()
             note(sent.map(\.title), ["HoldFn — Accessibility is off"],
                  "when the hold ends, what is still wrong alerts once; what cleared does not")
             note(sent.first?.body, "Turn it on.", "with the detail as the body")
-            note(sent.first?.category, nil, "and no take category on a permission")
-            health.releaseHeld()
+            note(sent.first?.category, nil, "and no Mic Check on a permission")
+            health.releaseDeferred()
             note(sent.count, 1, "and only once")
             clock += 30
             health.report("doctor.microphone", "Microphone access is off")
-            note(sent.count, 2, "a problem that cleared unannounced is not under cooldown")
+            note(sent.count, 2, "a held problem that cleared unannounced alerts when it returns")
 
             // A notice — the crash report — waits for the hold too.
             sent.removeAll()
@@ -81,7 +115,7 @@ extension SelfTest {
             health.notify(title: "HoldFn stopped unexpectedly", body: "…")
             note(sent.count, 0, "a notice is held like a problem")
             holding = false
-            health.releaseHeld()
+            health.releaseDeferred()
             note(sent.map(\.title), ["HoldFn stopped unexpectedly"], "and goes out when the hold ends")
 
             // An unanswered notification prompt holds alerts for two minutes
@@ -92,10 +126,10 @@ extension SelfTest {
             fresh.notificationsUndecided = { true }
             fresh.report("take.failed", "HoldFn heard nothing")
             clock = launch + Health.undecidedCap - 1
-            fresh.releaseHeld()
+            fresh.releaseDeferred()
             note(sent.count, 0, "an undecided prompt holds alerts inside two minutes of launch")
             clock = launch + Health.undecidedCap
-            fresh.releaseHeld()
+            fresh.releaseDeferred()
             note(sent.map(\.title), ["HoldFn — HoldFn heard nothing"], "at two minutes what is held goes out")
             fresh.report("doctor.accessibility", "Accessibility is off")
             note(sent.count, 2, "and later problems alert at once, prompt answered or not")
@@ -105,6 +139,47 @@ extension SelfTest {
             return out
         }
         for step in steps { c.expect(step.actual, step.expected, step.label) }
+        c.expect(
+            ["take.failed", "take.standIn", "take.secureInput", "take.transcription", "doctor.microphone"]
+                .map { Health.category(for: $0) ?? "none" },
+            [Health.takeFailedCategory, Health.takeFailedCategory, "none", "none", "none"],
+            "Open Mic Check on the take problems a microphone explains, and nothing else")
+    }
+
+    /// The lock screen holds secure input by design; that is no one's problem.
+    private func secureInputVerdict(_ c: Checks) {
+        print("\nDoctorReport.secureInputVerdict")
+        let unlocked: [String: Any] = [kCGSessionOnConsoleKey as String: true]
+        c.expect(DoctorReport.secureInputVerdict(holder: "1Password", session: unlocked), .held(by: "1Password"),
+                 "an app holding it on an unlocked screen is the problem, by name")
+        c.expect(DoctorReport.secureInputVerdict(holder: nil, session: unlocked), .clear, "nobody holding it clears")
+        c.expect(DoctorReport.secureInputVerdict(holder: "loginwindow", session: unlocked), .clear,
+                 "loginwindow is never the app to click away from")
+        c.expect(DoctorReport.secureInputVerdict(
+                    holder: "loginwindow", session: [kCGSessionOnConsoleKey as String: true, "CGSSessionScreenIsLocked": true]),
+                 .skip, "a locked screen is skipped, neither raised nor cleared")
+        c.expect(DoctorReport.secureInputVerdict(holder: "Terminal", session: [kCGSessionOnConsoleKey as String: false]),
+                 .skip, "and so is a session that is not on the console")
+        c.expect(DoctorReport.secureInputVerdict(holder: "Terminal", session: nil), .held(by: "Terminal"),
+                 "no session dictionary is judged on the holder alone")
+    }
+
+    /// A model that keeps failing is tried less and less often.
+    private func modelRetryBackoff(_ c: Checks) {
+        print("\nRetryBackoff")
+        let t0 = Date(timeIntervalSince1970: 1_793_900_000)
+        var backoff = RetryBackoff()
+        c.expect(backoff.isDue(t0), true, "the first retry is due at once")
+        var waits: [TimeInterval] = []
+        var at = t0
+        for _ in 0..<8 {
+            backoff.failed(at: at)
+            waits.append(backoff.next.timeIntervalSince(at))
+            at = backoff.next
+        }
+        c.expect(waits, [60, 120, 240, 480, 960, 1800, 1800, 1800], "1, 2, 4, 8, 16 minutes, then every half hour")
+        c.expect(backoff.isDue(at.addingTimeInterval(-1)), false, "not before its time")
+        c.expect(backoff.isDue(at), true, "and due at it")
     }
 
     private func messageSlot(_ c: Checks) {
@@ -137,8 +212,8 @@ extension SelfTest {
         c.expect(ordered.first?.detail, nil, "the first report of an id is the one kept")
         c.expect(ordered[1].title, "HoldFn heard nothing", "rows are in sentence case")
         let health = MenuProblem(health: Health.Problem(
-            id: "take.no-audio", text: "x", detail: nil, title: "x", since: Date()))
-        c.expect(health.action, .micCheck, "a take. problem from Health offers Mic Check")
+            id: "take.standIn", text: "x", detail: nil, title: "x", since: Date()))
+        c.expect(health.action, .micCheck, "a stand-in microphone from Health offers Mic Check")
         let permission = MenuProblem(health: Health.Problem(
             id: "doctor.input monitoring", text: "x", detail: nil, title: "x", since: Date()))
         c.expect(permission.action, .permission(.inputMonitoring), "a permission opens its settings pane")
@@ -149,10 +224,6 @@ extension SelfTest {
             id: "doctor.secure input", text: "x", detail: nil, title: "x", since: Date()))
         c.expect(MenuProblem.ordered([blockedTake, minuteCheck]).count, 1,
                  "and shares one row with the minute check's secure input")
-        c.expect([Health.category(for: "take.failed"), Health.category(for: "take.standIn"),
-                  Health.category(for: "take.secureInput")],
-                 [Health.takeFailedCategory, Health.takeFailedCategory, nil],
-                 "Open Mic Check on mic problems only")
     }
 
     private func buyLinks(_ c: Checks) {

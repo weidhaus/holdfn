@@ -30,8 +30,16 @@ enum Relaunch {
     /// hand-over an update's relaunch uses. Without the agent there is nobody
     /// to start it again, so this only quits; the windows say "open it again"
     /// in that case rather than offering a Restart that would not come back.
-    static func restart() {
-        if canRestart { Updater.handOffToAgent() }
+    ///
+    /// False, without quitting, when the hand-over could not be arranged:
+    /// quitting then would leave HoldFn off with nothing to bring it back.
+    @discardableResult
+    static func restart() -> Bool {
+        if canRestart, !Updater.handOffToAgent() { return false }
         NSApp.terminate(nil)
+        return true
     }
+
+    /// What to say when `restart` returned false.
+    static let restartFailed = "HoldFn could not arrange its restart. Quit it and open it again."
 }
