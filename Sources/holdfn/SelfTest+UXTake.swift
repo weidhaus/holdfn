@@ -72,20 +72,31 @@ extension SelfTest {
 
     private func focusLock(_ c: Checks) {
         print("\nTakeSession.shouldType")
-        func target(_ pid: pid_t, element: pid_t?) -> FocusTarget {
-            FocusTarget(pid: pid, element: element.map { AXUIElementCreateApplication($0) })
+        func target(_ pid: pid_t, window: pid_t?) -> FocusTarget {
+            FocusTarget(pid: pid, window: window.map { AXUIElementCreateApplication($0) })
         }
-        let field = target(100, element: 100)
-        c.expect(TakeSession.shouldType(from: field, to: target(100, element: 100)), true, "same app, same field: type")
-        c.expect(TakeSession.shouldType(from: field, to: target(200, element: 200)), false, "another app: copy instead")
-        c.expect(TakeSession.shouldType(from: field, to: target(100, element: 101)), false, "another field: copy instead")
+        let document = target(100, window: 100)
         c.expect(
-            TakeSession.shouldType(from: field, to: target(100, element: nil)), true,
-            "an app that stops answering Accessibility is still typed into")
+            TakeSession.shouldType(from: document, to: target(100, window: 100)), true,
+            "same app, same window: type, whichever field in it has focus now")
+        c.expect(TakeSession.shouldType(from: document, to: target(200, window: 200)), false, "another app: copy instead")
+        c.expect(TakeSession.shouldType(from: document, to: target(100, window: 101)), false, "another window: copy instead")
         c.expect(
-            TakeSession.shouldType(from: target(100, element: nil), to: field), true,
-            "and so is one that only started answering")
-        c.expect(TakeSession.shouldType(from: nil, to: field), true, "no frontmost app at the start: no judgement")
+            TakeSession.shouldType(from: document, to: target(100, window: nil)), true,
+            "a window that cannot be read at the end is not a move")
+        c.expect(TakeSession.shouldType(from: target(100, window: nil), to: document), true, "nor at the start")
+        c.expect(TakeSession.shouldType(from: nil, to: document), true, "no frontmost app at the start: no judgement")
+
+        print("\nFocusTarget.believable")
+        let window = CGRect(x: 100, y: 100, width: 800, height: 600)
+        c.expect(FocusTarget.believable(CGRect(x: 300, y: 400, width: 0, height: 18), in: window), true, "a caret in its window")
+        c.expect(FocusTarget.believable(.zero, in: window), false, "a zero-sized rect is no caret")
+        c.expect(
+            FocusTarget.believable(CGRect(x: 2000, y: 400, width: 0, height: 18), in: window), false,
+            "nor one outside the focused window")
+        c.expect(
+            FocusTarget.believable(CGRect(x: 300, y: 400, width: 0, height: 18), in: nil), true,
+            "with no window to check against, a sized caret is believed")
     }
 
     private func clipboardPlan(_ c: Checks) {
