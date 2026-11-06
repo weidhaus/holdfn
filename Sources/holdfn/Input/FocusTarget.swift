@@ -41,13 +41,32 @@ struct FocusTarget {
         return settled(before) != settled(after)
     }
 
-    /// A title without what a page changes on its own while nobody moves:
-    /// an unread count — "(3) Inbox", "Slack [2]" — and an unread dot.
-    /// ponytail: other title churn (a ticking clock, "Edited") reads as a
-    /// move, and the take is copied rather than typed — the safe side.
+    /// A title without what changes while nobody moves: an unread count —
+    /// "(3) Inbox", "Slack [2]" — an unread dot, and the "— Edited" a
+    /// document gains from the take's own typing (TextEdit, Pages; German
+    /// "Bearbeitet").
+    /// ponytail: other title churn (a ticking clock) reads as a move, and
+    /// the take is copied rather than typed — the safe side.
     static func settled(_ title: String) -> String {
-        title.replacingOccurrences(of: #"[(\[]\d+\+?[)\]]|[•●*]"#, with: "", options: .regularExpression)
+        title.replacingOccurrences(
+            of: #"[(\[]\d+\+?[)\]]|[•●*]|(?:\s*[—–-])?\s*\b(?:Edited|Bearbeitet)\s*$"#, with: "",
+            options: .regularExpression)
             .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    /// The same app and the same window, where both ends know theirs.
+    static func sameWindow(_ a: FocusTarget, _ b: FocusTarget) -> Bool {
+        guard a.pid == b.pid, let one = a.window, let other = b.window else { return false }
+        return CFEqual(one, other)
+    }
+
+    /// `start`, with the title `landed` read, when both are the same window:
+    /// what a take typed there did to the title is no move for the next.
+    static func rebased(_ start: FocusTarget, on landed: FocusTarget) -> FocusTarget {
+        guard sameWindow(start, landed) else { return start }
+        var start = start
+        start.title = landed.title
+        return start
     }
 
     // MARK: - What is just before the caret

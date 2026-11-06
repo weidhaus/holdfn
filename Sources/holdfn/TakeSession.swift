@@ -100,6 +100,11 @@ final class TakeSession {
     /// Takes up to this one were cut short by the Mac locking or sleeping
     /// (`interrupt`): they land on the clipboard, never as keystrokes.
     private var interruptedThrough = 0
+    /// The window the last typed take went into, read again once that typing
+    /// had shown in its title, and the newest take begun by then. A take
+    /// still waiting from before compares against this title, not the one
+    /// its key went down to (`baseline`).
+    private var landedIn: (target: FocusTarget, through: Int)?
 
     init(
         capture: AudioCapture,
@@ -730,9 +735,18 @@ final class TakeSession {
                 delivery = .interrupted(copied: TranscriptRecall.copy(text, recovery: true))
                 tellInterrupted(copied: delivery.copied)
             } else {
-                delivery = deliver(text, focus: focus, keepCopy: live.clipboard)
+                delivery = deliver(text, focus: baseline(focus, take: take), keepCopy: live.clipboard)
             }
             LastTake.outcome = delivery.outcome
+        }
+        // Typed while a newer take waits its turn: what the typing did to the
+        // window's title — "— Edited", a terminal naming its job — is no move
+        // for that take. Read once the title has had time to show it.
+        if delivery == .typed, !text.isEmpty, !generation.isCurrent(take), let focus {
+            try? await Task.sleep(for: .seconds(Self.titleSettle))
+            if let now = FocusTarget.current(), FocusTarget.sameWindow(focus, now) {
+                landedIn = (now, generation.current)
+            }
         }
         guard generation.isCurrent(take) else {
             // A newer take has the pill: this one's word comes once it is done.
@@ -753,6 +767,19 @@ final class TakeSession {
             // only fillers: Try It must not say "Typed".
             post(text.isEmpty ? .failed : .typed)
         }
+    }
+
+    /// How long a window's title is given to show what typing into it
+    /// changed before it becomes the waiting takes' baseline.
+    /// ponytail: a fixed wait; a tab switched inside it is taken as the
+    /// typing's doing. Shorter, or a title read per keystroke, if seen.
+    nonisolated static let titleSettle: Double = 0.25
+
+    /// The take's focus, with the title the last typed take left in the
+    /// same window — when that landing came after this take began.
+    private func baseline(_ focus: FocusTarget?, take: Int) -> FocusTarget? {
+        guard let landedIn, landedIn.through >= take, let focus else { return focus }
+        return FocusTarget.rebased(focus, on: landedIn.target)
     }
 
     /// An earlier take's outcome, said once the newer take that held the pill

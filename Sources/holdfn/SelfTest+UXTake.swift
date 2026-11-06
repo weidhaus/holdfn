@@ -693,6 +693,28 @@ extension SelfTest {
         c.expect(TakeSession.shouldType(from: target("• general"), to: target("general")), true, "nor an unread dot")
         c.expect(TakeSession.shouldType(from: target(nil), to: target("general")), true, "a title not known at the start is no move")
         c.expect(TakeSession.shouldType(from: target("general"), to: target(nil)), true, "nor one not known at the end")
+        c.expect(
+            TakeSession.shouldType(from: target("Notes.txt"), to: target("Notes.txt — Edited")), true,
+            "a document marked Edited by the typing is no move")
+        c.expect(
+            TakeSession.shouldType(from: target("Notizen.txt"), to: target("Notizen.txt – Bearbeitet")), true,
+            "nor in German")
+
+        print("\nFocusTarget.rebased")
+        let typedInto = target("jcw — vim notes.md")
+        let waiting = FocusTarget.rebased(target("jcw — -zsh"), on: typedInto)
+        c.expect(waiting.title, "jcw — vim notes.md", "a take waiting in the same window takes the title the last landing left")
+        c.expect(TakeSession.shouldType(from: waiting, to: target("jcw — vim notes.md")), true, "so that title is no move")
+        c.expect(
+            TakeSession.shouldType(from: waiting, to: target("jcw — ssh prod")), false,
+            "while a real switch after it still is")
+        let elsewhere = FocusTarget(pid: 100, window: AXUIElementCreateApplication(101), title: "random — Slack")
+        c.expect(
+            FocusTarget.rebased(target("general — Slack"), on: elsewhere).title, "general — Slack",
+            "a landing in another window changes nothing")
+        c.expect(
+            FocusTarget.rebased(FocusTarget(pid: 100, window: nil, title: "a"), on: target("b")).title, "a",
+            "nor one where the window is not known")
     }
 
     private func noticeRouting(_ c: Checks) {
