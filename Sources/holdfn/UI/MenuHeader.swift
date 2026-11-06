@@ -153,11 +153,13 @@ enum HeaderLine {
         case failed
     }
 
-    /// Pure. `blocker` is the title of a problem that stops dictation.
+    /// Pure. `blocker` is the title of a problem that stops dictation;
+    /// `sticky`, Sticky Keys on, when the key is tapped rather than held.
     static func line(
         key: String, recording: Bool, transcribing: Bool, handsFree: Bool, message: String?,
-        waitingForPermission: Bool, blocker: String?, model: Model
+        waitingForPermission: Bool, blocker: String?, model: Model, sticky: Bool = false
     ) -> (text: String, attention: Bool) {
+        let use = sticky ? "tap" : "hold"
         if transcribing { return ("Transcribing…", false) }
         if recording {
             return (handsFree ? "Hands-free · tap \(key) to finish" : "Listening · release \(key) to finish", false)
@@ -168,9 +170,9 @@ enum HeaderLine {
         switch model {
         case .failed: return ("Not ready · the model did not load", true)
         case .downloading(let fraction?): return ("Downloading the speech model · \(ModelStatus.percent(fraction))", false)
-        case .downloading(nil): return ("Downloading the speech model · hold \(key) to dictate", false)
-        case .loading: return ("Getting ready · hold \(key) to dictate", false)
-        case .ready: return ("Ready · hold \(key) to dictate", false)
+        case .downloading(nil): return ("Downloading the speech model · \(use) \(key) to dictate", false)
+        case .loading: return ("Getting ready · \(use) \(key) to dictate", false)
+        case .ready: return ("Ready · \(use) \(key) to dictate", false)
         }
     }
 
@@ -235,10 +237,20 @@ struct MenuToggle: Equatable {
 /// Start Dictation in the menu: its title, and why it cannot start when it
 /// cannot. Stopping is never held back.
 enum DictationItem {
-    /// Pure. `blocker` is the title of a problem that stops dictation.
-    static func state(recording: Bool, blocker: String?) -> (title: String, enabled: Bool, note: String?) {
-        if recording { return ("Stop Dictation", true, nil) }
+    /// Pure. `blocker` is the title of a problem that stops dictation from
+    /// the menu (`MenuProblem.blocksMenuDictation`).
+    static func state(recording: Bool, transcribing: Bool = false, blocker: String?)
+        -> (title: String, enabled: Bool, note: String?)
+    {
+        if stops(recording: recording, transcribing: transcribing) { return ("Stop Dictation", true, nil) }
         return ("Start Dictation", blocker == nil, blocker)
+    }
+
+    /// The item ends a take that is listening. One transcribing, or waiting
+    /// for the model, is past that: the key can already start the next, and
+    /// so can the item — Stop Dictation then did nothing. Pure.
+    static func stops(recording: Bool, transcribing: Bool) -> Bool {
+        recording && !transcribing
     }
 }
 

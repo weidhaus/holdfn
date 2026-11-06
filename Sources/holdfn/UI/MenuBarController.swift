@@ -91,6 +91,10 @@ final class MenuBarController: NSObject {
     /// by the daemon; nil leaves the item disabled.
     var onDictation: ((Bool) -> Void)?
 
+    /// Sticky Keys is on, so the key is tapped, not held: the words for it
+    /// follow. Set by the daemon (`HotkeyMonitor.readSticky`).
+    var stickyKeys: () -> Bool = { false }
+
     /// Ask the daemon to retry registering the hotkey. Returns true if it
     /// worked — granting a permission should bring the hotkey up, not just
     /// clear a warning label.
@@ -319,7 +323,8 @@ final class MenuBarController: NSObject {
     /// Say what latches a take, or say nothing at all when it cannot.
     private func refreshStickyHint() {
         // Pro as this run started, as the latch itself is (`Run.apply`).
-        guard Relaunch.runsPro, let latch = Config.latch(for: settings.hotkey) else {
+        // Sticky Keys makes every take hands-free already.
+        guard Relaunch.runsPro, !stickyKeys(), let latch = Config.latch(for: settings.hotkey) else {
             stickyHint.isHidden = true
             return
         }
@@ -861,7 +866,7 @@ final class MenuBarController: NSObject {
         let line = HeaderLine.line(
             key: settings.hotkey.label, recording: isRecording, transcribing: isTranscribing,
             handsFree: isHandsFree, message: message.current(), waitingForPermission: recheckTimer != nil,
-            blocker: shownProblems.first(where: \.blocksDictation)?.title, model: headerModel)
+            blocker: shownProblems.first(where: \.blocksDictation)?.title, model: headerModel, sticky: stickyKeys())
         header.state = line.text
         header.attention = line.attention
         // Not drawn — the view is — but what VoiceOver and type-select find
@@ -998,7 +1003,7 @@ final class MenuBarController: NSObject {
     }
 
     @objc private func dictationClicked() {
-        guard !isRecording else {
+        guard !DictationItem.stops(recording: isRecording, transcribing: isTranscribing) else {
             onDictation?(false)
             return
         }
@@ -1015,7 +1020,8 @@ final class MenuBarController: NSObject {
 
     /// Start the take once `app` is in front, or after half a second anyway.
     private func startDictation(once app: NSRunningApplication?, tries: Int = 10) {
-        guard let app, tries > 0, NSWorkspace.shared.frontmostApplication != app else {
+        guard let app, tries > 0, NSWorkspace.shared.frontmostApplication?.processIdentifier != app.processIdentifier
+        else {
             onDictation?(true)
             return
         }
@@ -1028,7 +1034,8 @@ final class MenuBarController: NSObject {
     /// to be fixed, and says what that is.
     private func refreshDictationItem() {
         let item = DictationItem.state(
-            recording: isRecording, blocker: shownProblems.first(where: \.blocksDictation)?.title)
+            recording: isRecording, transcribing: isTranscribing,
+            blocker: shownProblems.first(where: \.blocksMenuDictation)?.title)
         dictationItem.title = item.title
         dictationItem.isEnabled = item.enabled && onDictation != nil
         dictationItem.subtitle = item.note
@@ -1154,6 +1161,13 @@ struct MenuProblem: Equatable {
         case .permission, .secureInput: return true
         case .micCheck, .hub, .keyboardSettings: return false
         }
+    }
+
+    /// What stops Start Dictation in the menu: the same, but for Input
+    /// Monitoring. A take started there needs no key heard, and the item is
+    /// there for anyone who cannot use the key.
+    var blocksMenuDictation: Bool {
+        blocksDictation && action != .permission(.inputMonitoring)
     }
 
     let id: String

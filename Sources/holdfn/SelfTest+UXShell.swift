@@ -887,8 +887,10 @@ extension SelfTest {
         spokenWords(c)
         glyphBadge(c)
         tapRemake(c)
+        tapTeardown(c)
         stickyKeys(c)
         menuDictation(c)
+        bannerHold(c)
     }
 
     /// Recording takes a key from the event that put it down, once it is let
@@ -929,6 +931,8 @@ extension SelfTest {
                  "🌐's own keyDown while Fn is held is no chord")
         c.expect(run(ready: true, [(57, .maskAlphaShift)]).first??.refusal?.hasPrefix("Caps Lock"), true,
                  "Caps Lock is answered at once, and refused")
+        c.expect(run(ready: true, [(57, []), (54, cmd), (54, [])]), [nil, nil, .key(rightCommand)],
+                 "Caps Lock let go (VoiceOver's key after VO-Space) answers nothing; the next key is taken")
         c.expect(M.held([.maskAlphaShift, cmd]), [cmd], "Caps Lock on is not a key held")
         c.expect(M.Captured.chord.refusal, Hotkey.chordRefusal, "a chord says why it was not taken")
         c.expect(M.Captured.key(rightCommand).refusal, nil, "a key that can work is taken")
@@ -991,8 +995,9 @@ extension SelfTest {
             guard let context = NSGraphicsContext(bitmapImageRep: rep) else { return [] }
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = context
+            // Centred, as the status item draws it.
             let image = BrandMark.glyphImage(state)
-            image.draw(in: NSRect(origin: .zero, size: image.size))
+            image.draw(in: NSRect(origin: NSPoint(x: (CGFloat(width) - image.size.width) / 2, y: 0), size: image.size))
             NSGraphicsContext.restoreGraphicsState()
             guard let data = rep.bitmapData else { return [] }
             return (0..<(w * h)).map { data[$0 * 4 + 3] }
@@ -1004,6 +1009,15 @@ extension SelfTest {
                      "@\(scale)x needs attention differs from idle by \(differing) px (was 9 at 1x, 26 at 2x)")
         }
         c.expect(BrandMark.State.attention.badge, "exclamationmark.triangle.fill", "a warning sign, as the lock and the arrow")
+        let width = Int(BrandMark.widestGlyph)
+        let inked = BrandMark.State.allCases.map { state in
+            alpha(state, scale: 1).enumerated().filter { $0.element > 64 }.map { $0.offset % width }
+        }
+        let starts = zip(BrandMark.State.allCases, inked).filter { $0.0 != .transcribing }.map { $0.1.min() ?? -1 }
+        c.expect(Set(starts).count, 1,
+                 "the mark starts at the same x in every state, transcribing's bolder lines aside: it no longer jumps as a take starts over a problem")
+        c.expect(inked.map { ($0.max() ?? 0) >= 19 }, BrandMark.State.allCases.map { $0.badge != nil },
+                 "hands-free, loading and needs attention carry their badge, the others none")
         c.expect(BrandMark.State.allCases.map { BrandMark.glyphImage($0).size.width.truncatingRemainder(dividingBy: 2) },
                  BrandMark.State.allCases.map { _ in 0 }, "every glyph an even width: centred, it stays on whole pixels")
     }
@@ -1035,6 +1049,26 @@ extension SelfTest {
         c.expect(tap.checked(permitted: false), false, "the old one-argument check never remakes")
     }
 
+    /// Taken down, a tap is gone: disabled and off the run loop, each one the
+    /// minute check made again stayed registered. Made for mouse moves,
+    /// which needs no permission and asks for none.
+    private func tapTeardown(_ c: Checks) {
+        print("\nEventTap.remove")
+        let callback: CGEventTapCallBack = { _, _, event, _ in Unmanaged.passUnretained(event) }
+        let mask = CGEventMask(1 << CGEventType.mouseMoved.rawValue)
+        let before = EventTap.registered()
+        var whileUp: [Int] = []
+        for _ in 0..<5 {
+            guard let tap = EventTap(mask: mask, callback: callback, userInfo: nil) else { break }
+            whileUp.append(EventTap.registered())
+            tap.remove()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        c.expect(whileUp, Array(repeating: before + 1, count: 5),
+                 "five taps made and taken down in turn: each one counted while up, none left from the last")
+        c.expect(EventTap.registered(), before, "and none behind once the last is down")
+    }
+
     /// Sticky Keys: a tapped modifier stays latched and no release comes.
     private func stickyKeys(_ c: Checks) {
         print("\nHotkeyMonitor.step(sticky:)")
@@ -1058,8 +1092,145 @@ extension SelfTest {
         var st = HotkeyMonitor.State()
         c.expect(HotkeyMonitor.step(state: &st, hotkey: opt, keyCode: 58, flags: [.maskAlternate], sticky: true), nil,
                  "the other Option, latched, is not this key")
-        c.expect(StickyKeys.note(key: .default).hasPrefix("Sticky Keys is on, so Fn is tapped, not held"), true,
-                 "Settings › Dictation says so")
+        c.expect(StickyKeys.note(key: .default).hasPrefix("Sticky Keys is on, so HoldFn listens from one tap of Fn to the next"),
+                 true, "Settings › Dictation says what HoldFn does")
+        c.expect(StickyKeys.note(key: .default).hasSuffix("Start Dictation in the HoldFn menu needs no key at all, and is the dependable way."),
+                 true, "and names the way that needs no key")
+        stickyKeySequences(c, opt)
+        stickyKeysRead(c, opt)
+        stickyKeysWords(c, opt)
+    }
+
+    /// The two ways Sticky Keys may treat a second tap, neither seen on
+    /// hardware here: it locks the key (its flag stays set; a third tap
+    /// clears it), or it sends nothing at all.
+    private func stickyKeySequences(_ c: Checks, _ opt: Hotkey) {
+        print("\nSticky Keys, either way it takes a second tap")
+        func steps(_ events: [CGEventFlags], from mode: HotkeyMonitor.Mode = .idle) -> [String] {
+            var st = HotkeyMonitor.State(mode: mode)
+            return events.map { flags in
+                let event = HotkeyMonitor.step(state: &st, hotkey: opt, keyCode: opt.keyCode, flags: flags, sticky: true)
+                return "\(event.map { "\($0)" } ?? "-")/\(st.mode)"
+            }
+        }
+        let set: CGEventFlags = [.maskAlternate]
+        c.expect(steps([set, set, [], set, set, []]),
+                 ["pressed/locked", "released/idle", "-/idle", "pressed/locked", "released/idle", "-/idle"],
+                 "locked on the second tap: that tap ends the take, and the third, unlocking, starts none")
+        c.expect(steps([set, [], set, []]), ["pressed/locked", "released/idle", "pressed/locked", "released/idle"],
+                 "no event for the second tap: the third, clearing the flag, ends the take, and the next tap starts one")
+        c.expect(steps([[]]), ["-/idle"],
+                 "a take ended by the stop phrase or Stop Dictation, the key still locked: unlocking it starts nothing")
+        c.expect(steps([set]), ["pressed/locked"], "and the key latched again starts the next")
+        var wait = TakeSession.KeyWait(now: 0)
+        c.expect(wait.holdsBack(keyDown: true, sticky: true, recording: false, now: 0), false,
+                 "the key latched or locked by Sticky Keys holds no take back: its typing carries no modifier")
+        c.expect(wait.holdsBack(keyDown: true, sticky: true, recording: true, now: 1), false,
+                 "nor while the next take listens")
+        c.expect(wait.holdsBack(keyDown: true, recording: false, now: 1), true, "with Sticky Keys off, a key held still does")
+    }
+
+    /// Sticky Keys turned on in System Settings, or with Shift five times,
+    /// says so to no one: the key's own press reads it.
+    private func stickyKeysRead(_ c: Checks, _ opt: Hotkey) {
+        print("\nHotkeyMonitor.readSticky")
+        let monitor = HotkeyMonitor(hotkey: opt)
+        var reads = 0
+        var on = true
+        monitor.stickyKeysOn = {
+            reads += 1
+            return on
+        }
+        func event(_ flags: CGEventFlags, keyCode: Int64 = 61) -> CGEvent? {
+            let event = CGEvent(source: nil)
+            event?.type = .flagsChanged
+            event?.setIntegerValueField(.keyboardEventKeycode, value: keyCode)
+            event?.flags = flags
+            return event
+        }
+        let t = ProcessInfo.processInfo.systemUptime
+        event([.maskShift], keyCode: 60).map { monitor.handle(type: .flagsChanged, event: $0) }
+        c.expect(reads, 0, "another key's event reads nothing")
+        event([.maskAlternate]).map { monitor.handle(type: .flagsChanged, event: $0) }
+        c.expect([reads == 1, monitor.sticky, monitor.isLocked], [true, true, true],
+                 "the key's own press, no take open, reads it: on since the last check, and the tap opens a take, locked")
+        event([.maskAlternate]).map { monitor.handle(type: .flagsChanged, event: $0) }
+        c.expect([reads, monitor.isLocked ? 1 : 0], [1, 0], "the next tap ends it, and nothing is read with the take open")
+        on = false
+        c.expect([monitor.readSticky(now: t + 1) ? 1 : 0, reads], [1, 1], "a reading stands for 2 s")
+        c.expect([monitor.readSticky(now: t + HotkeyMonitor.stickyFresh + 1) ? 1 : 0, reads], [0, 2], "and is read again after")
+        monitor.lockFromMenu()
+        on = true
+        c.expect([monitor.readSticky(now: t + 10) ? 1 : 0, reads], [0, 2],
+                 "never with a take open, whose end depends on what the key meant as it began")
+
+        print("\nHotkeyMonitor.capture(sticky:)")
+        typealias M = HotkeyMonitor
+        var cap = M.Capture(ready: true)
+        c.expect(M.capture(&cap, keyCode: 61, flags: [.maskAlternate], sticky: true), .key(opt),
+                 "Record a Key with Sticky Keys on: the key is taken as it goes down, as no release is coming")
+        cap = M.Capture(ready: true)
+        c.expect(M.capture(&cap, keyCode: 58, flags: [.maskControl, .maskAlternate], sticky: true), .chord,
+                 "with another key latched alongside it, a chord")
+        cap = M.Capture(ready: false)
+        c.expect([M.capture(&cap, keyCode: 59, flags: [.maskControl], sticky: true),
+                  M.capture(&cap, keyCode: 59, flags: [], sticky: true),
+                  M.capture(&cap, keyCode: 61, flags: [.maskAlternate], sticky: true)], [nil, nil, .key(opt)],
+                 "a key still latched as recording began is waited out first")
+    }
+
+    /// "Hold" said where the key is tapped.
+    private func stickyKeysWords(_ c: Checks, _ opt: Hotkey) {
+        print("\nHeaderLine, TryItStage with Sticky Keys")
+        func ready(_ model: HeaderLine.Model, sticky: Bool) -> String {
+            HeaderLine.line(
+                key: "Fn", recording: false, transcribing: false, handsFree: false, message: nil,
+                waitingForPermission: false, blocker: nil, model: model, sticky: sticky
+            ).text
+        }
+        c.expect([ready(.ready, sticky: true), ready(.loading, sticky: true), ready(.downloading(nil), sticky: true)],
+                 ["Ready · tap Fn to dictate", "Getting ready · tap Fn to dictate", "Downloading the speech model · tap Fn to dictate"],
+                 "the menu says tap with Sticky Keys on")
+        c.expect(ready(.ready, sticky: false), "Ready · hold Fn to dictate", "and hold with it off")
+        c.expect(TryItStage.line(.listening, key: "Fn", sticky: true)?.text, "Listening — tap Fn again when you are done",
+                 "Try It says to tap again, not to let go")
+    }
+
+    /// VoiceOver reads banners aloud: none while a take's microphone is open.
+    private func bannerHold(_ c: Checks) {
+        print("\nBannerHold, Health.saysDuringTake")
+        typealias Banner = BannerHold.Banner
+        let update = Banner(title: "HoldFn 1.3 is available", body: "Choose Update", category: nil)
+        let access = Banner(title: "Accessibility is off", body: "Turn it on", category: nil)
+        var hold = BannerHold()
+        c.expect(hold.hold(update, micOpen: false, now: 0), false, "no take listening: a banner goes at once")
+        c.expect(hold.hold(update, micOpen: true, now: 10), true, "a take listening: it waits")
+        c.expect(hold.release(micOpen: true, now: 100), [], "while the take goes on")
+        c.expect(hold.hold(access, micOpen: false, now: 101), true, "one arriving as the take ends goes after it, in order")
+        c.expect(hold.release(micOpen: false, now: 102), [update, access], "the microphone closed: both go, oldest first")
+        c.expect(hold.held, [], "and none is left")
+        _ = hold.hold(update, micOpen: true, now: 200)
+        c.expect(hold.release(micOpen: true, now: 200 + BannerHold.longest - 1), [], "a take of almost five minutes holds it")
+        c.expect(hold.release(micOpen: true, now: 200 + BannerHold.longest), [update], "but nothing is held for good")
+
+        let sent: [Health.Alert] = MainActor.assumeIsolated {
+            var sent: [Health.Alert] = []
+            let health = Health(alert: { sent.append($0) })
+            health.report("doctor.microphone", "Microphone access is off")
+            health.report("doctor.accessibility", "Accessibility is off")
+            health.report("take.failed", "HoldFn heard nothing")
+            return sent
+        }
+        c.expect(sent.map(\.duringTake), [true, false, false],
+                 "microphone access gone is said during a take — the take hears nothing, banner included — the rest wait")
+
+        print("\nRecordingOverlay.joined")
+        c.expect(RecordingOverlay.joined(["Typed", "Copied to the clipboard"]), "Typed. Copied to the clipboard.",
+                 "“Typed” and the notice that waited for the pill are said as one, neither cutting the other off")
+        c.expect(RecordingOverlay.joined(["Typed"]), "Typed", "one alone as it was")
+        c.expect(RecordingOverlay.joined(["Earlier take: No text field · copied, ⌘V", "Tip?"]),
+                 "Earlier take: No text field · copied, ⌘V. Tip?", "a sentence that ends gets no second stop")
+        c.expect(RecordingOverlay.gathered > 0.14, true, "gathered for longer than the pill takes to go")
     }
 
     /// Start Dictation from the menu: the key ends the take, never starts a second.
@@ -1078,11 +1249,27 @@ extension SelfTest {
                  "with Sticky Keys on as well")
         monitor.endLock()
         c.expect(monitor.isLocked, false, "Stop Dictation unlocks it")
+        monitor.lockFromMenu()
+        monitor.reset()
+        c.expect(monitor.isLocked, false, "and an update's relaunch cutting the take short forgets the lock (`reset`)")
         c.expect(DictationItem.state(recording: false, blocker: nil).title, "Start Dictation", "the item starts")
         c.expect(DictationItem.state(recording: true, blocker: "Microphone access is off").title, "Stop Dictation",
                  "and stops, blocked or not")
         let blocked = DictationItem.state(recording: false, blocker: "Microphone access is off")
         c.expect([blocked.enabled ? "enabled" : "disabled", blocked.note ?? ""], ["disabled", "Microphone access is off"],
                  "blocked, it cannot start, and says why")
+        let transcribing = DictationItem.state(recording: true, transcribing: true, blocker: nil)
+        c.expect([transcribing.title, transcribing.enabled ? "enabled" : "disabled"], ["Start Dictation", "enabled"],
+                 "a take transcribing, or waiting for the model, is past stopping: the next can start, as with the key")
+        c.expect(DictationItem.stops(recording: true, transcribing: true), false, "so a click starts one rather than doing nothing")
+        c.expect(DictationItem.stops(recording: true, transcribing: false), true, "a take listening is stopped")
+        func problem(_ blocked: MenuBarController.Blocked) -> MenuProblem {
+            MenuProblem(id: "doctor.\(blocked.checkName)", title: blocked.label, detail: nil, action: .permission(blocked))
+        }
+        c.expect([MenuBarController.Blocked.inputMonitoring, .microphone, .accessibility].map { problem($0).blocksMenuDictation },
+                 [false, true, true], "Input Monitoring off leaves Start Dictation working; Microphone or Accessibility off does not")
+        c.expect(problem(.inputMonitoring).blocksDictation, true, "while the key itself still cannot work")
+        c.expect(MenuProblem(id: "secure input", title: "Safari is blocking typing", detail: nil, action: .secureInput)
+                    .blocksMenuDictation, true, "and secure input stops it too")
     }
 }

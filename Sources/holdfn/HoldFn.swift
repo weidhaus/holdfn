@@ -174,6 +174,8 @@ struct Run: ParsableCommand {
             latch: settings.take.pro ? Config.latch(for: settings.key) : nil,
             debug: debugHotkey)
         let capture = AudioCapture()
+        // Banners wait while a take listens (`BannerHold`).
+        Banners.micOpen = { capture.isRecording }
         capture.debug = debugHotkey
         capture.preferredDeviceUID = settings.deviceUID
         capture.idleSeconds = settings.idleSeconds
@@ -296,7 +298,12 @@ struct Run: ParsableCommand {
         let readStickyKeys = Self.wireLockedTakes(monitor, session, capture, menuBar)
         // An update's relaunch waits for the take in flight.
         Updater.shared.isBusy = { [weak session] in session?.isBusy ?? false }
-        Updater.shared.interruptTake = { [weak session] in session?.interrupt(startedBefore: .infinity) }
+        // A take locked open is ended as the Mac going away ends one: the
+        // key forgotten too, so its next press starts a take, not ends one.
+        Updater.shared.interruptTake = { [weak session, weak monitor] in
+            session?.interrupt(startedBefore: .infinity)
+            monitor?.reset()
+        }
         // Fn+Delete, Option+L for @: a chord, not a take.
         monitor.onChord = { [weak session] in
             MainActor.assumeIsolated { session?.abandon() }
@@ -612,9 +619,12 @@ struct Run: ParsableCommand {
             handsFree()
         }
         // Sticky Keys turns holding into tapping: read now, at each check,
-        // and when HoldFn comes forward, as from Accessibility settings.
-        let readStickyKeys: @MainActor () -> Void = { [weak monitor] in monitor?.sticky = StickyKeys.isOn }
+        // when HoldFn comes forward, as from Accessibility settings, and as
+        // the menu or the welcome window name the key; the monitor reads it
+        // too as the key goes down (`HotkeyMonitor.readSticky`).
+        let readStickyKeys: @MainActor () -> Void = { [weak monitor] in monitor?.readSticky() }
         readStickyKeys()
+        menuBar.stickyKeys = { [weak monitor] in monitor?.readSticky() ?? false }
         NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { _ in MainActor.assumeIsolated { readStickyKeys() } }

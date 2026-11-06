@@ -115,6 +115,9 @@ struct OnboardingView: View {
     @State private var keyProblem: String?
     /// Where the take in Try It is (`TakeStage`), live.
     @State private var stage: TakeStage?
+    /// Sticky Keys is on: the key is tapped, once to start and again to
+    /// finish, and the words say so.
+    @State private var sticky = false
     @FocusState private var tryFocused: Bool
     /// VoiceOver's cursor, put on each screen's title as it arrives: the
     /// button it was on may be gone with the screen.
@@ -218,7 +221,8 @@ struct OnboardingView: View {
         case .microphone:
             screen(
                 symbol: "mic.fill", title: title(.microphone),
-                text: "It transcribes only while you hold \(keyName). Between takes, nothing it hears is kept.")
+                text: (sticky ? "It transcribes only from one tap of \(keyName) to the next."
+                    : "It transcribes only while you hold \(keyName).") + " Between takes, nothing it hears is kept.")
         case .accessibility:
             screen(
                 symbol: "character.cursor.ibeam", title: title(.accessibility),
@@ -271,7 +275,7 @@ struct OnboardingView: View {
 
     private func title(_ step: Step) -> String {
         switch step {
-        case .welcome: return "Hold \(keyName). Talk. Let go."
+        case .welcome: return sticky ? "Tap \(keyName). Talk. Tap it again." : "Hold \(keyName). Talk. Let go."
         case .microphone: return "Let HoldFn hear you"
         case .accessibility: return "Let HoldFn type for you"
         case .inputMonitoring: return "Let HoldFn notice \(keyName)"
@@ -284,17 +288,18 @@ struct OnboardingView: View {
 
     private var tryItText: String {
         if modelFailure != nil { return "The speech model did not load, so nothing can be typed yet." }
-        if !tried.isEmpty { return "That is all there is to it. Hold \(keyName) in any app." }
+        let use = sticky ? "Tap" : "Hold"
+        if !tried.isEmpty { return "That is all there is to it. \(use) \(keyName) in any app." }
         return modelReady
-            ? "Hold \(keyName), say anything, and let go."
-            : "The speech model is downloading, once. Hold \(keyName) and talk; it types as soon as it is ready."
+            ? (sticky ? "Tap \(keyName), say anything, and tap it again." : "Hold \(keyName), say anything, and let go.")
+            : "The speech model is downloading, once. \(use) \(keyName) and talk; it types as soon as it is ready."
     }
 
     /// The take as it happens: listening, transcribing, typed or copied.
     /// Room kept when there is none, so the buttons below never jump.
     private var stageLine: some View {
         let downloaded = menuBar.model.loading != nil ? menuBar.model.downloadFraction : nil
-        let line = TryItStage.line(stage, key: keyName, downloaded: downloaded)
+        let line = TryItStage.line(stage, key: keyName, downloaded: downloaded, sticky: sticky)
         return Label(line?.text ?? " ", systemImage: line?.symbol ?? "circle")
             .labelStyle(.titleAndIcon)
             .font(.system(size: 12))
@@ -366,7 +371,8 @@ struct OnboardingView: View {
     @ViewBuilder
     private var handsFreeTip: some View {
         // What this run can do: Pro as it started (`Relaunch`).
-        let latch = Relaunch.runsPro ? Config.latch(for: key) : nil
+        // Sticky Keys makes every take hands-free already.
+        let latch = Relaunch.runsPro && !sticky ? Config.latch(for: key) : nil
         if let tip = HandsFreeTip.text(key: key, latch: latch, phrase: Config.stopPhrase()) {
             HStack(alignment: .firstTextBaseline, spacing: Studio.Space.s) {
                 Image(systemName: "lock.fill")
@@ -508,6 +514,7 @@ struct OnboardingView: View {
 
     private func plan() {
         key = menuBar.current.hotkey
+        sticky = menuBar.stickyKeys()
         if let preview {
             steps = Step.allCases
             index = steps.firstIndex(of: preview) ?? 0
@@ -584,6 +591,7 @@ struct OnboardingView: View {
     /// macOS says nothing when a permission is granted, in the prompt or in
     /// Settings, so look once a second and move on the moment it is.
     private func refresh() {
+        sticky = menuBar.stickyKeys()
         guard preview == nil else { return }
         if AXIsProcessTrusted() && Self.inputMonitoringGranted { _ = startHotkey() }
         let done: Bool
@@ -653,13 +661,17 @@ enum TryItStage {
     /// `downloaded` is how much of the first model has arrived, while it
     /// does: said before a take and while one waits for it, rather than
     /// minutes of "Waiting…". Nothing, before a take, otherwise.
-    static func line(_ stage: TakeStage?, key: String, downloaded: Double? = nil) -> (text: String, symbol: String)? {
+    static func line(
+        _ stage: TakeStage?, key: String, downloaded: Double? = nil, sticky: Bool = false
+    ) -> (text: String, symbol: String)? {
         if stage == nil || stage == .waitingForModel, let downloaded {
             return ("Downloading the speech model · \(ModelStatus.percent(downloaded))", "arrow.down.circle")
         }
         guard let stage else { return nil }
         switch stage {
-        case .listening: return ("Listening — let go of \(key) when you are done", "waveform")
+        case .listening:
+            return (sticky ? "Listening — tap \(key) again when you are done" : "Listening — let go of \(key) when you are done",
+                    "waveform")
         case .transcribing: return ("Transcribing…", "ellipsis")
         case .waitingForModel: return ("Waiting for the speech model to finish loading…", "arrow.down.circle")
         case .typed: return ("Typed.", "checkmark.circle")
