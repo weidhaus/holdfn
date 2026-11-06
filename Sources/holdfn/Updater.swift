@@ -119,23 +119,39 @@ final class Updater: NSObject, SPUUpdaterDelegate {
             && value(of: "program", in: agent) == executable
     }
 
-    /// Start the LaunchAgent in this process's place. The caller exits next.
+    /// Start the LaunchAgent in this process's place. The caller exits next —
+    /// only if this returns true, because false means nothing will start it.
     ///
     /// The kickstart runs from a launchd job of its own, two seconds later:
     /// started at once, the agent's copy could still find this one in
     /// `otherRunningInstance` and quit, leaving nothing running; and a plain
-    /// child would not outlive us. The job removes itself once the kickstart
-    /// has gone out (submitted jobs are kept alive until removed).
-    static func handOffToAgent() {
+    /// child would not outlive us. `-k`, because the agent's own process may
+    /// still be on its way out when it fires — a plain kickstart of a running
+    /// job does nothing — and because a clean exit is not one launchd restarts
+    /// by itself (`KeepAlive` is `SuccessfulExit: false`). The job removes
+    /// itself once the kickstart has gone out (submitted jobs are kept alive
+    /// until removed).
+    @discardableResult
+    static func handOffToAgent() -> Bool {
         let job = "\(LoginItem.label).relaunch"
-        let start = "sleep 2; /bin/launchctl kickstart gui/\(getuid())/\(LoginItem.label); /bin/launchctl remove \(job)"
+        let start = "sleep 2; /bin/launchctl kickstart -k gui/\(getuid())/\(LoginItem.label); /bin/launchctl remove \(job)"
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/bin/sh")
         task.arguments = [
             "-c",
             "/bin/launchctl remove \(job) 2>/dev/null; /bin/launchctl submit -l \(job) -- /bin/sh -c '\(start)'",
         ]
-        guard (try? task.run()) != nil else { return }
+        do {
+            try task.run()
+        } catch {
+            logStamped("hand-over to the LaunchAgent failed: \(error)")
+            return false
+        }
         task.waitUntilExit()
+        guard task.terminationStatus == 0 else {
+            logStamped("hand-over to the LaunchAgent failed: launchctl submit exited \(task.terminationStatus)")
+            return false
+        }
+        return true
     }
 }

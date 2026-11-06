@@ -129,8 +129,9 @@ struct Run: ParsableCommand {
         if Updater.shouldHandOff(
             agent: Updater.agentDescription(), pid: getpid(), executable: Bundle.main.executablePath) {
             FileHandle.standardError.write(Data("handing over to the LaunchAgent \(LoginItem.label)\n".utf8))
-            Updater.handOffToAgent()
-            throw ExitCode(0)
+            // Exit only if launchd will start the agent; otherwise this copy
+            // carries on rather than leaving nothing running.
+            if Updater.handOffToAgent() { throw ExitCode(0) }
         }
 
         reportStartupChecks(hotkey: settings.key, deviceUID: settings.deviceUID)
