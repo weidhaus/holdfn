@@ -1221,6 +1221,14 @@ extension SelfTest {
         }
         c.expect(sent.map(\.duringTake), [true, false, false],
                  "microphone access gone is said during a take — the take hears nothing, banner included — the rest wait")
+
+        print("\nRecordingOverlay.joined")
+        c.expect(RecordingOverlay.joined(["Typed", "Copied to the clipboard"]), "Typed. Copied to the clipboard.",
+                 "“Typed” and the notice that waited for the pill are said as one, neither cutting the other off")
+        c.expect(RecordingOverlay.joined(["Typed"]), "Typed", "one alone as it was")
+        c.expect(RecordingOverlay.joined(["Earlier take: No text field · copied, ⌘V", "Tip?"]),
+                 "Earlier take: No text field · copied, ⌘V. Tip?", "a sentence that ends gets no second stop")
+        c.expect(RecordingOverlay.gathered > 0.14, true, "gathered for longer than the pill takes to go")
     }
 
     /// Start Dictation from the menu: the key ends the take, never starts a second.

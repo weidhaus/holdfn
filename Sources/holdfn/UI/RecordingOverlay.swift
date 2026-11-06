@@ -204,13 +204,35 @@ final class RecordingOverlay {
     }
 
     /// Say it to VoiceOver. Called for every take, pill or no pill.
+    ///
+    /// What is said within `gathered` of it goes with it, as one: two
+    /// high-priority announcements back to back cut each other off —
+    /// "Typed" and the notice that waited for the pill to go, say.
     static func announce(_ text: String) {
         guard NSWorkspace.shared.isVoiceOverEnabled else { return }
-        NSAccessibility.post(
-            element: NSApp as Any, notification: .announcementRequested,
-            userInfo: [
-                .announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue,
-            ])
+        saying.append(text)
+        guard saying.count == 1 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + gathered) {
+            MainActor.assumeIsolated {
+                let text = joined(saying)
+                saying = []
+                NSAccessibility.post(
+                    element: NSApp as Any, notification: .announcementRequested,
+                    userInfo: [
+                        .announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue,
+                    ])
+            }
+        }
+    }
+
+    /// Longer than the pill's fade, after which a waiting word is said.
+    nonisolated static let gathered: Double = 0.3
+    private static var saying: [String] = []
+
+    /// One sentence after another. Pure, so `selftest` can drive it.
+    nonisolated static func joined(_ parts: [String]) -> String {
+        guard parts.count > 1 else { return parts.first ?? "" }
+        return parts.map { $0.last.map(".!?…".contains) == true ? $0 : $0 + "." }.joined(separator: " ")
     }
 
     /// Debug: print render diagnostics and cache the pill's content view to a

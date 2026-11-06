@@ -834,13 +834,14 @@ final class TakeSession {
         if let pill = delivery.pill {
             present(pill)
         } else {
+            // A failure or a copy is read out by its pill; a typed take has
+            // none. The mic is closed: no newer take has begun. Before the
+            // pill goes, so a word waiting for it is said after this one.
+            if !text.isEmpty { RecordingOverlay.announce("Typed") }
             overlay?.hide()
             // Words heard, but none left to type — only the stop phrase, or
             // only fillers: Try It must not say "Typed".
             post(text.isEmpty ? .failed : .typed)
-            // A failure or a copy is read out by its pill; a typed take has
-            // none. The mic is closed: no newer take has begun.
-            if !text.isEmpty { RecordingOverlay.announce("Typed") }
         }
     }
 
