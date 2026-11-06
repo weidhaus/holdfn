@@ -247,11 +247,15 @@ final class TakeSession {
     /// once — and this runs once for it. A borrowed Bluetooth headset that
     /// has sent nothing yet is still switching to its microphone: until it
     /// does, the pill says "Connecting", and once the switch is over with
-    /// still nothing, that there is no signal.
+    /// still nothing, that there is no signal. Then the start cue, for
+    /// VoiceOver on headphones.
     private func listening(take: Int) {
         guard listened != take else { return }
         listened = take
-        guard capture.headsetSettling, !capture.takeSignal.signalSeen else { return }
+        guard capture.headsetSettling, !capture.takeSignal.signalSeen else {
+            StartCue.play()
+            return
+        }
         overlay?.showConnecting(capture.deviceName)
         Task { [weak self] in
             while let self, generation.isCurrent(take), capture.isRecording, capture.headsetSettling,
@@ -261,7 +265,7 @@ final class TakeSession {
             }
             guard let self, generation.isCurrent(take), capture.isRecording else { return }
             overlay?.showConnecting(nil)
-            if !capture.takeSignal.signalSeen { checkLiveness(take: take, last: true) }
+            if capture.takeSignal.signalSeen { StartCue.play() } else { checkLiveness(take: take, last: true) }
         }
     }
 
