@@ -582,11 +582,16 @@ final class TakeSession {
         case focusMoved(copied: Bool)
         /// The key events could not be posted.
         case failed(copied: Bool)
+        /// Accessibility says no text field has focus: keystrokes there
+        /// could fire single-key shortcuts instead of becoming text.
+        case notEditable(copied: Bool)
 
         /// What the pill says, if anything. "⌘V" only when the copy landed.
         var pill: RecordingOverlay.State? {
             switch self {
             case .typed: return nil
+            case .notEditable(let copied):
+                return copied ? .ready("Transcript ready · ⌘V") : .failed("No text field · nothing typed")
             case .blocked(let holder, let copied):
                 return copied
                     ? .ready("\(holder) is blocking typing · copied, ⌘V")
@@ -606,6 +611,7 @@ final class TakeSession {
             case .blocked(let holder, _): return .copiedBlocked(app: holder)
             case .focusMoved: return .copiedFocusMoved
             case .failed: return .copiedFailed
+            case .notEditable: return .copiedNotEditable
             }
         }
     }
@@ -634,11 +640,29 @@ final class TakeSession {
             return .blocked(holder: holder, copied: copied)
         }
         health.clear("take.secureInput")
-        guard Self.shouldType(from: focus, to: FocusTarget.current()) else {
+        let now = FocusTarget.current()
+        guard Self.shouldType(from: focus, to: now) else {
             let copied = TranscriptRecall.copy(text, recovery: true)
             logStamped("  focus moved since the key went down — not typed; "
                 + (copied ? "the transcript is on the clipboard" : "copying it failed too"))
             return .focusMoved(copied: copied)
+        }
+        // Chromium drops characters typed this fast, and ⌘V cannot fire a
+        // shortcut, so there it pastes — without asking Accessibility, whose
+        // tree Chromium only builds once a screen reader asks for it.
+        if let now, TextInjector.insertion(for: now.pid) == .paste {
+            guard TextInjector.paste(text, keepCopy: keepCopy) else {
+                let copied = TranscriptRecall.copy(text, recovery: true)
+                logStamped("  pasting failed — " + (copied ? "the transcript is on the clipboard" : "copying it failed too"))
+                return .failed(copied: copied)
+            }
+            return .typed
+        }
+        if FocusTarget.focusedEditability() == .notEditable {
+            let copied = TranscriptRecall.copy(text, recovery: true)
+            logStamped("  no text field has focus — not typed; "
+                + (copied ? "the transcript is on the clipboard" : "copying it failed too"))
+            return .notEditable(copied: copied)
         }
         let typed = TextInjector.inject(text) && !SecureInput.isActive
         switch TranscriptRecall.clipboardUse(typed: typed, keepCopy: keepCopy) {

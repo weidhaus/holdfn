@@ -34,6 +34,51 @@ struct FocusTarget {
         return !CFEqual(before, after)
     }
 
+    // MARK: - Whether typing there makes text
+
+    enum Editability: Equatable {
+        case editable, notEditable, unknown
+    }
+
+    /// Roles that take typed text.
+    static let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox"]
+
+    /// Roles that are certainly not text, where a typed space presses a
+    /// button and a letter jumps a list or fires a shortcut. Only these
+    /// count as "not editable": containers — AXGroup, AXWindow, AXWebArea,
+    /// AXScrollArea, AXLayoutArea — are also how terminals and editors that
+    /// draw their own text answer, and they must still be typed into.
+    static let controlRoles: Set<String> = [
+        "AXButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton", "AXSlider",
+        "AXIncrementor", "AXDisclosureTriangle", "AXColorWell", "AXLink", "AXImage", "AXStaticText",
+        "AXList", "AXOutline", "AXTable", "AXRow", "AXCell", "AXBrowser", "AXTabGroup", "AXRadioGroup",
+        "AXToolbar", "AXMenuItem", "AXMenuBarItem", "AXScrollBar",
+    ]
+
+    /// Editable if any sign says so; not editable only for a role that is
+    /// certainly a control; otherwise unknown, and typed as before. Pure,
+    /// so `selftest` can drive it.
+    static func editability(role: String?, valueSettable: Bool, editable: Bool) -> Editability {
+        if valueSettable || editable { return .editable }
+        guard let role else { return .unknown }
+        if textRoles.contains(role) { return .editable }
+        return controlRoles.contains(role) ? .notEditable : .unknown
+    }
+
+    /// The frontmost app's focused element, asked with the same 100 ms
+    /// timeout as every other query. No answer is `unknown`.
+    @MainActor
+    static func focusedEditability() -> Editability {
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+            let focused = element(app(pid), kAXFocusedUIElementAttribute)
+        else { return .unknown }
+        var settable: DarwinBoolean = false
+        let canSet = AXUIElementIsAttributeSettable(focused, kAXValueAttribute as CFString, &settable) == .success
+        return editability(
+            role: copy(focused, kAXRoleAttribute) as? String, valueSettable: canSet && settable.boolValue,
+            editable: copy(focused, "AXEditable") as? Bool == true)
+    }
+
     // MARK: - Where the pill goes
 
     /// The caret's line and the focused window, in screen coordinates with
