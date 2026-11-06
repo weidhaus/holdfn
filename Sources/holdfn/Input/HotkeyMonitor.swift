@@ -82,8 +82,7 @@ final class HotkeyMonitor {
 
     fileprivate let debug: Bool
     fileprivate var onEvent: ((Event) -> Void)?
-    fileprivate var tap: CFMachPort?
-    private var runLoopSource: CFRunLoopSource?
+    fileprivate var tap: EventTap?
     private var state = State()
 
     init(hotkey: Hotkey = .default, latch: LatchKey? = nil, debug: Bool = false) {
@@ -124,27 +123,10 @@ final class HotkeyMonitor {
             (1 << CGEventType.flagsChanged.rawValue) | (1 << CGEventType.keyDown.rawValue)
         let userInfo = Unmanaged.passUnretained(self).toOpaque()
 
-        // .cgSessionEventTap is the right level for an accessibility-granted
-        // user process (.cghidEventTap requires root).
-        guard
-            let tap = CGEvent.tapCreate(
-                tap: .cgSessionEventTap,
-                place: .headInsertEventTap,
-                options: .listenOnly,
-                eventsOfInterest: mask,
-                callback: hotkeyCallback,
-                userInfo: userInfo
-            )
-        else {
+        guard let tap = EventTap(mask: mask, callback: hotkeyCallback, userInfo: userInfo) else {
             throw HotkeyError.tapCreateFailed
         }
-
-        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-        CGEvent.tapEnable(tap: tap, enable: true)
-
         self.tap = tap
-        self.runLoopSource = source
     }
 
     /// True while a hands-free (fn+shift) take is open.
@@ -188,14 +170,8 @@ final class HotkeyMonitor {
     }
 
     func stop() {
-        if let tap {
-            CGEvent.tapEnable(tap: tap, enable: false)
-        }
-        if let source = runLoopSource {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
-        }
+        tap?.remove()
         tap = nil
-        runLoopSource = nil
         onEvent = nil
         state = State()
     }
@@ -459,6 +435,44 @@ extension HotkeyMonitor {
     static let capsLockKeyCode: Int64 = 57
 }
 
+/// A listen-only tap on the main run loop, and the one way it is taken
+/// down. Disabled and off the run loop is not gone: the window server keeps
+/// a tap registered until its port is invalidated, and each remake at the
+/// minute check left one more behind (`CGGetEventTapList` counted 1→5 over
+/// five).
+struct EventTap {
+    let port: CFMachPort
+    private let source: CFRunLoopSource?
+
+    /// .cgSessionEventTap is the right level for an accessibility-granted
+    /// user process (.cghidEventTap requires root).
+    init?(mask: CGEventMask, callback: CGEventTapCallBack, userInfo: UnsafeMutableRawPointer?) {
+        guard let port = CGEvent.tapCreate(
+            tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
+            eventsOfInterest: mask, callback: callback, userInfo: userInfo)
+        else { return nil }
+        self.port = port
+        source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, port, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: port, enable: true)
+    }
+
+    func remove() {
+        CGEvent.tapEnable(tap: port, enable: false)
+        CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+        CFMachPortInvalidate(port)
+    }
+
+    /// The taps this process has registered, as the window server lists them.
+    static func registered() -> Int {
+        var count: UInt32 = 0
+        guard CGGetEventTapList(0, nil, &count) == .success else { return 0 }
+        var list = [CGEventTapInformation](repeating: CGEventTapInformation(), count: Int(count) + 8)
+        guard CGGetEventTapList(UInt32(list.count), &list, &count) == .success else { return 0 }
+        return list.prefix(Int(count)).filter { $0.tappingProcess == getpid() }.count
+    }
+}
+
 /// Sticky Keys, as Accessibility › Keyboard sets it, read from its own
 /// preferences each time: there is no notification for it.
 enum StickyKeys {
@@ -517,7 +531,7 @@ private func hotkeyCallback(
         // The system disables a tap that is slow or that user input interrupts.
         // Re-enable rather than silently going deaf for the rest of the session.
         if let tap = monitor.tap {
-            CGEvent.tapEnable(tap: tap, enable: true)
+            CGEvent.tapEnable(tap: tap.port, enable: true)
         }
         // A release while it was off went unheard: the keyboard says now.
         nonisolated(unsafe) let target = monitor

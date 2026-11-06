@@ -887,6 +887,7 @@ extension SelfTest {
         spokenWords(c)
         glyphBadge(c)
         tapRemake(c)
+        tapTeardown(c)
         stickyKeys(c)
         menuDictation(c)
     }
@@ -1033,6 +1034,26 @@ extension SelfTest {
         c.expect(tap.checked(permitted: true, idle: false), false, "back mid-take: still waits for the take")
         c.expect(tap.checked(permitted: true, idle: true), true, "back and idle: made again")
         c.expect(tap.checked(permitted: false), false, "the old one-argument check never remakes")
+    }
+
+    /// Taken down, a tap is gone: disabled and off the run loop, each one the
+    /// minute check made again stayed registered. Made for mouse moves,
+    /// which needs no permission and asks for none.
+    private func tapTeardown(_ c: Checks) {
+        print("\nEventTap.remove")
+        let callback: CGEventTapCallBack = { _, _, event, _ in Unmanaged.passUnretained(event) }
+        let mask = CGEventMask(1 << CGEventType.mouseMoved.rawValue)
+        let before = EventTap.registered()
+        var whileUp: [Int] = []
+        for _ in 0..<5 {
+            guard let tap = EventTap(mask: mask, callback: callback, userInfo: nil) else { break }
+            whileUp.append(EventTap.registered())
+            tap.remove()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        c.expect(whileUp, Array(repeating: before + 1, count: 5),
+                 "five taps made and taken down in turn: each one counted while up, none left from the last")
+        c.expect(EventTap.registered(), before, "and none behind once the last is down")
     }
 
     /// Sticky Keys: a tapped modifier stays latched and no release comes.
