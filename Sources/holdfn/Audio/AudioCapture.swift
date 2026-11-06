@@ -225,9 +225,14 @@ final class AudioCapture: @unchecked Sendable {
 
     // MARK: - Takes
 
-    /// Open the mic ahead of any take. Only used for `alwaysOn`.
+    /// Open the mic ahead of any take. Only used for `alwaysOn` — and not
+    /// for a Bluetooth headset, which would hold the borrowed default input
+    /// all day (`adjustBorrow(for:)`).
     func warmUp() throws {
         guard alwaysOn else { return }
+        if let device = AudioDevices.captureChoice(preferredUID: preferredDeviceUID, avoiding: skipPinnedUID)?.device,
+            AudioDevices.isBluetooth(AudioDevices.transportType(device.id))
+        { return }
         try open(reason: "always on")
     }
 
@@ -389,7 +394,15 @@ final class AudioCapture: @unchecked Sendable {
     }
 
     private func scheduleIdleShutdown() {
-        guard !alwaysOn, !isMonitoring else { return }
+        guard !isMonitoring else { return }
+        // A borrowed default goes back the moment the take is over, not
+        // after the idle wait: meeting apps follow the default input, and a
+        // headset left as the default holds them on its call-quality mic.
+        if borrowed != nil {
+            closeMic()
+            return
+        }
+        guard !alwaysOn else { return }
         guard idleSeconds > 0 else {
             closeMic()
             return
@@ -543,7 +556,10 @@ final class AudioCapture: @unchecked Sendable {
     /// moves it to the call profile (HFP) — anarlog's finding. So for a pinned
     /// Bluetooth input alone the default is borrowed, and given back when the
     /// mic closes only if it is still what holdfn set. Every other device is
-    /// opened directly, and the default is never touched.
+    /// opened directly, and the default is never touched. The borrow lasts
+    /// only while something listens: the mic closes, and the default goes
+    /// back, as soon as the take or the Mic Check is over
+    /// (`scheduleIdleShutdown`), so the headset is not kept warm.
     private func adjustBorrow(for device: AudioDevices.Device) {
         guard AudioDevices.isBluetooth(AudioDevices.transportType(device.id)) else {
             releaseBorrowedDefault()
