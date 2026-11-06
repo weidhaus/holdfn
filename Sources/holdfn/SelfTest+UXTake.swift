@@ -410,20 +410,66 @@ extension SelfTest {
 
     private func pasteInsertion(_ c: Checks) {
         print("\nTextInjector.insertion")
-        c.expect(TextInjector.insertion(bundleID: "com.tinyspeck.slackmacgap", electron: true), .paste, "Electron pastes")
-        c.expect(TextInjector.insertion(bundleID: "com.google.Chrome", electron: false), .paste, "so does Chrome")
-        c.expect(TextInjector.insertion(bundleID: "com.apple.Safari", electron: false), .type, "Safari types")
-        c.expect(TextInjector.insertion(bundleID: "com.apple.TextEdit", electron: false), .type, "as does every native app")
-        c.expect(TextInjector.insertion(bundleID: nil, electron: false), .type, "and an app with no bundle")
+        func insert(_ id: String?, electron: Bool = false, keep: Bool = false, silent: Bool = true) -> TextInjector.Insertion {
+            TextInjector.insertion(bundleID: id, electron: electron, keepCopy: keep, readsSilently: silent)
+        }
+        c.expect(insert("com.tinyspeck.slackmacgap", electron: true), .paste, "Electron pastes")
+        c.expect(insert("com.google.Chrome"), .paste, "so does Chrome")
+        for id in ["com.google.Chrome.dev", "com.microsoft.edgemac.Beta", "com.operasoftware.OperaGX", "company.thebrowser.dia"] {
+            c.expect(insert(id), .paste, "and \(id), whatever its case")
+        }
+        c.expect(insert("com.apple.Safari"), .type, "Safari types")
+        c.expect(insert("com.apple.TextEdit"), .type, "as does every native app")
+        c.expect(insert(nil), .type, "and an app with no bundle")
+        c.expect(
+            insert("com.google.Chrome", silent: false), .type,
+            "a clipboard that cannot be read without the paste alert is not touched: Chrome is typed into")
+        c.expect(
+            insert("com.google.Chrome", keep: true, silent: false), .paste,
+            "unless the person keeps each transcript there anyway: nothing to read or put back")
 
-        print("\nTextInjector.shouldRestore")
-        c.expect(TextInjector.shouldRestore(changeCount: 7, written: 7, concealed: false), true, "untouched since: put it back")
+        print("\nTranscriptRecall.Ledger")
+        typealias Ledger = TranscriptRecall.Ledger
+        let mine = TranscriptRecall.item("the person’s", recovery: false)
+        func text(_ restore: Ledger.Restore?) -> String? { restore?.saved.first?.string(forType: .string) }
+        var ledger = Ledger()
+        // One paste: the person's text at 10, the transcript at 11.
+        c.expect(ledger.owed(now: 10) == nil, true, "nothing owed before a paste")
+        ledger.pasted(.init(saved: [mine], restorable: true, ours: false, written: 11))
+        c.expect(text(ledger.due(written: 11, now: 11)), "the person’s", "untouched since: put back")
+        c.expect(ledger.due(written: 11, now: 11) == nil, true, "and only once")
+
+        // Two pastes inside the wait: the second covers the first's transcript.
+        ledger = Ledger()
+        ledger.pasted(.init(saved: [mine], restorable: true, ours: false, written: 11))
+        var second = ledger.owed(now: 11)
+        c.expect(text(second), "the person’s", "a second paste reuses what the first saved, not its transcript")
+        second?.written = 12
+        if let second { ledger.pasted(second) }
+        c.expect(ledger.due(written: 11, now: 12) == nil, true, "the first paste's restore stands down")
+        c.expect(text(ledger.due(written: 12, now: 12)), "the person’s", "the second puts the original back")
+
+        // A recovery copy, then a paste: HoldFn's own concealed item is no password.
+        ledger = Ledger()
+        ledger.wrote(20)
+        c.expect(ledger.isOwn(20), true, "HoldFn knows the copy it made by its change count")
+        c.expect(ledger.isOwn(21), false, "and not one made after")
         c.expect(
-            TextInjector.shouldRestore(changeCount: 8, written: 7, concealed: false), false,
-            "a copy made meanwhile is the person’s: leave it")
-        c.expect(
-            TextInjector.shouldRestore(changeCount: 7, written: 7, concealed: true), false,
-            "a concealed one — a password — is never put back")
-        c.expect(TextInjector.restoreAfter >= 0.5, true, "and not before the app has read the paste")
+            Ledger.restorable(ours: ledger.isOwn(20), concealed: true), true,
+            "so its own concealed recovery copy is put back after a paste")
+        c.expect(Ledger.restorable(ours: false, concealed: true), false, "while someone else's concealed item is not")
+
+        // A person's concealed item, and a copy made during the wait.
+        ledger = Ledger()
+        ledger.pasted(.init(saved: [mine], restorable: Ledger.restorable(ours: false, concealed: true), ours: false, written: 31))
+        c.expect(ledger.due(written: 31, now: 31) == nil, true, "a password a manager put there is never put back")
+        ledger.pasted(.init(saved: [mine], restorable: true, ours: false, written: 41))
+        c.expect(ledger.due(written: 41, now: 42) == nil, true, "a copy made during the wait is the person’s: left alone")
+        c.expect(ledger.owed(now: 41) == nil, true, "and nothing stays owed")
+        ledger.restored(50, ours: true)
+        c.expect(ledger.isOwn(50), true, "a restored recovery copy is still HoldFn's own")
+        ledger.restored(51, ours: false)
+        c.expect(ledger.isOwn(51), false, "a restored copy of the person's is theirs")
+        c.expect(TextInjector.restoreAfter >= 0.5, true, "and nothing is put back before the app has read the paste")
     }
 }

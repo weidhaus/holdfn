@@ -650,7 +650,7 @@ final class TakeSession {
         // Chromium drops characters typed this fast, and ⌘V cannot fire a
         // shortcut, so there it pastes — without asking Accessibility, whose
         // tree Chromium only builds once a screen reader asks for it.
-        if let now, TextInjector.insertion(for: now.pid) == .paste {
+        if let now, TextInjector.insertion(for: now.pid, keepCopy: keepCopy) == .paste {
             guard TextInjector.paste(text, keepCopy: keepCopy) else {
                 let copied = TranscriptRecall.copy(text, recovery: true)
                 logStamped("  pasting failed — " + (copied ? "the transcript is on the clipboard" : "copying it failed too"))
