@@ -564,43 +564,68 @@ extension SelfTest {
     }
 
     private func channelMix(_ c: Checks) {
-        print("\nTapConverter.mixDown")
-        let voice: [Float] = (0..<480).map { Float(sin(Double($0) * 0.2)) * 0.6 }
-        let zeros = [Float](repeating: 0, count: 480)
-        let hiss: [Float] = (0..<480).map { _ in Float.random(in: -0.001...0.001) }
-        func peak(_ s: [Float]) -> Float { s.map(abs).max() ?? 0 }
-        c.expect(TapConverter.mixDown([voice]), voice, "one channel is itself")
-        c.expect(TapConverter.mixDown([zeros, voice]), voice, "a voice on input 2 arrives whole, not halved")
-        let eight = TapConverter.mixDown([hiss, voice] + Array(repeating: hiss, count: 6))
-        c.expect(abs(peak(eight) - peak(voice)) < 0.01, true, "and on one input of eight, at its own level (\(peak(eight)))")
-        c.expect(TapConverter.mixDown([voice, voice]), voice, "the same voice on two inputs is not doubled past full scale")
-        c.expect(TapConverter.mixDown([zeros, zeros]), zeros, "exact zeros stay exact zeros, so a dead device still reads dead")
-        let short = TapConverter.mixDown([voice, Array(voice.prefix(100))])
-        c.expect(short.count, 100, "uneven channels are cut to the shortest")
+        print("\nTapConverter.ChannelPick")
+        typealias Pick = TapConverter.ChannelPick
+        /// Ten-millisecond buffers at these levels until `seconds` have gone.
+        func run(_ pick: inout Pick, _ levels: [Float], for seconds: Double) -> Int {
+            var channel = pick.channel
+            for _ in 0..<Int((seconds * 100).rounded()) { channel = pick.next(levels: levels, seconds: 0.01) }
+            return channel
+        }
+        var pick = Pick()
+        c.expect(run(&pick, [0.1, 0.1, 0.1], for: 3), 0, "equal inputs: channel 1")
+        c.expect(run(&pick, [0.1, 0.18], for: 3), 0, "one 5 dB louder is not enough, however long")
+        c.expect(run(&pick, [0.1, 0.2], for: 0.9), 0, "6 dB louder for under a second: still channel 1")
+        c.expect(run(&pick, [0.1, 0.2], for: 0.2), 1, "for a second on end: that channel")
+        c.expect(run(&pick, [0.3, 0.2], for: 3), 1, "and it stays there while channel 1 is under 6 dB louder")
+        c.expect(run(&pick, [0.5, 0.2], for: 1.1), 0, "back once channel 1 is 6 dB louder for a second")
+
+        pick = Pick()
+        _ = run(&pick, [0.1, 0.2], for: 0.6)
+        _ = run(&pick, [0.1, 0.1], for: 0.1)
+        c.expect(run(&pick, [0.1, 0.2], for: 0.6), 0, "a louder spell that breaks starts its second again")
+
+        pick = Pick()
+        c.expect(pick.next(levels: [0, 0.2], seconds: 0.01), 1, "channel 1 sending exact zeros: a voice on input 2 at once")
+        pick = Pick()
+        c.expect(run(&pick, [0, 0], for: 1), 0, "every input exact zeros: channel 1, so a dead device still reads dead")
+        pick = Pick()
+        _ = run(&pick, [0.001, 0], for: 0.1)
+        c.expect(run(&pick, [0, 0.2], for: 0.5), 0, "a channel that has carried something is not left at once for a gap")
 
         guard let layout = AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | 2),
             let stereo48 = Optional(AVAudioFormat(
                 commonFormat: .pcmFormatFloat32, sampleRate: 48_000, interleaved: false, channelLayout: layout)),
-            let converter = TapConverter(from: stereo48)
+            let converter = TapConverter(from: stereo48), let opposed = TapConverter(from: stereo48)
         else {
             c.expect(false, true, "a two-channel converter can be made")
             return
         }
+        func peak(_ s: [Float]) -> Float { s.map(abs).max() ?? 0 }
         // One second, in the 10 ms buffers a device delivers.
         var out: [Float] = []
+        var cancelled: [Float] = []
         for n in 0..<100 {
             guard let buffer = AVAudioPCMBuffer(pcmFormat: stereo48, frameCapacity: 480),
-                let data = buffer.floatChannelData
+                let other = AVAudioPCMBuffer(pcmFormat: stereo48, frameCapacity: 480),
+                let data = buffer.floatChannelData, let mirrored = other.floatChannelData
             else { break }
             buffer.frameLength = 480
+            other.frameLength = 480
             for i in 0..<480 {
+                let tone = Float(sin(Double(n * 480 + i) * 2 * .pi * 440 / 48_000)) * 0.3
                 data[0][i] = 0
-                data[1][i] = Float(sin(Double(n * 480 + i) * 2 * .pi * 440 / 48_000)) * 0.3
+                data[1][i] = tone
+                mirrored[0][i] = tone
+                mirrored[1][i] = -tone
             }
             out += converter.convert(buffer) ?? []
+            cancelled += opposed.convert(other) ?? []
         }
         c.expect(abs(out.count - 16_000) <= 160, true, "a second on two channels at 48 kHz is a second at 16 kHz (\(out.count) frames)")
         c.expect(peak(out) > 0.25, true, "carrying the voice from the second input (peak \(peak(out)))")
+        c.expect(peak(Array(out.prefix(1_600))) > 0.25, true, "from its first tenth of a second")
+        c.expect(peak(cancelled) > 0.25, true, "one channel is read, never a mean: two in opposite phase do not cancel")
     }
 
     private func deliveryChecks(_ c: Checks) {

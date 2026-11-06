@@ -717,7 +717,10 @@ final class AudioCapture: @unchecked Sendable {
 
     /// The processing queue: one buffer from one unit's I/O cycle.
     fileprivate func process(_ buffer: AVAudioPCMBuffer?, status: OSStatus, converter: TapConverter) {
-        guard let buffer, let chunk = converter.convert(buffer) else {
+        lock.lock()
+        let listening = recording || monitoring
+        lock.unlock()
+        guard let buffer, let chunk = converter.convert(buffer, steer: listening) else {
             noteDropped(status == noErr ? "conversion to 16 kHz failed" : "render failed, OSStatus \(status)")
             return
         }
@@ -765,10 +768,13 @@ final class AudioCapture: @unchecked Sendable {
 /// its second half at the wrong speed.
 final class TapConverter: @unchecked Sendable {
     let input: AVAudioFormat
-    /// The device's rate, one channel: what `mixDown` leaves.
+    /// The device's rate, one channel: the channel `pick` reads.
     private let mono: AVAudioFormat
     private let output: AVAudioFormat
     private let converter: AVAudioConverter
+    /// Which input channel is read. Only ever touched on the processing
+    /// queue, one buffer at a time.
+    private var pick = ChannelPick()
 
     init?(from input: AVAudioFormat) {
         guard let mono = AVAudioFormat(
@@ -784,37 +790,69 @@ final class TapConverter: @unchecked Sendable {
         self.converter = converter
     }
 
-    /// Many channels to one: the mean of those that carry signal in this
-    /// buffer — within 12 dB of the loudest. A voice on one input of eight
-    /// arrives at its own level, where a plain mean would sink it 18 dB;
-    /// two inputs carrying the same voice do not add up past full scale, as
-    /// a sum would; and an input of exact zeros never dilutes the others.
-    /// Pure, so `selftest` can drive it.
-    /// ponytail: per buffer, so the mix can step when a second input joins;
-    /// a hum louder than the voice by 12 dB would win. Neither matters to
-    /// a speech model at the level a dictation take reaches.
-    static func mixDown(_ channels: [[Float]]) -> [Float] {
-        guard channels.count > 1 else { return channels.first ?? [] }
-        let levels = channels.map { computeRMS($0) }
-        let floor = (levels.max() ?? 0) / 4
-        let carrying = channels.indices.filter { levels[$0] >= floor }
-        let frames = channels.map(\.count).min() ?? 0
-        let scale = 1 / Float(carrying.count)
-        return (0..<frames).map { i in carrying.reduce(0) { $0 + channels[$1][i] } * scale }
+    /// Which one input channel a take is read from — never a mix of them.
+    /// Creator interfaces (Rodecaster, Vocaster, a Scarlett's loopback) bring
+    /// the Mac's own audio in as extra inputs, and a mix of everything loud
+    /// transcribed the video playing next to the dictation. So channel 1
+    /// until another is at least 6 dB louder for a second on end. One that
+    /// has sent only exact zeros — an unused digital input, an empty slot in
+    /// an aggregate device — is left at once for one that carries anything:
+    /// a voice on input 2 loses no words to it. Pure, so `selftest` can
+    /// drive it.
+    /// ponytail: a loopback 6 dB louder than the voice for a second still
+    /// wins; the mic's own channel by name, if a device ever says which.
+    struct ChannelPick {
+        private(set) var channel = 0
+        private var rival: Int?
+        private var rivalFor: Double = 0
+        private var silentSoFar = true
+
+        /// 6 dB, as a ratio of RMS levels.
+        static let margin: Float = 1.995
+        static let dwell: Double = 1
+
+        /// One buffer's RMS level per channel, and how long it lasted; the
+        /// channel to read it from.
+        mutating func next(levels: [Float], seconds: Double) -> Int {
+            guard levels.indices.contains(channel) else { return 0 }
+            if levels[channel] > 0 { silentSoFar = false }
+            guard let best = levels.indices.filter({ $0 != channel }).max(by: { levels[$0] < levels[$1] }),
+                levels[best] > 0, levels[best] >= levels[channel] * Self.margin
+            else {
+                rival = nil
+                rivalFor = 0
+                return channel
+            }
+            rivalFor = rival == best ? rivalFor + seconds : seconds
+            rival = best
+            if silentSoFar || rivalFor >= Self.dwell {
+                channel = best
+                rival = nil
+                rivalFor = 0
+                silentSoFar = false
+            }
+            return channel
+        }
     }
 
-    /// The buffer as one channel at the device's rate.
-    private func monoBuffer(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+    /// The buffer as one channel at the device's rate. `steer` is whether
+    /// this buffer may move the pick: only a take's or the Mic Check's, so
+    /// a video playing while the mic sits warm between takes does not.
+    private func monoBuffer(_ buffer: AVAudioPCMBuffer, steer: Bool) -> AVAudioPCMBuffer? {
         guard input.channelCount > 1 else { return buffer }
         let frames = Int(buffer.frameLength)
         guard let data = buffer.floatChannelData,
             let out = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: buffer.frameLength),
             let target = out.floatChannelData
         else { return nil }
-        let mixed = Self.mixDown((0..<Int(input.channelCount)).map {
-            Array(UnsafeBufferPointer(start: data[$0], count: frames))
-        })
-        for i in 0..<frames { target[0][i] = mixed[i] }
+        var channel = pick.channel
+        if steer {
+            let levels = (0..<Int(input.channelCount)).map {
+                computeRMS(Array(UnsafeBufferPointer(start: data[$0], count: frames)))
+            }
+            channel = pick.next(levels: levels, seconds: Double(frames) / input.sampleRate)
+        }
+        target[0].update(from: data[channel], count: frames)
         out.frameLength = buffer.frameLength
         return out
     }
@@ -826,8 +864,8 @@ final class TapConverter: @unchecked Sendable {
     /// The buffer at 16 kHz, or nil when it could not be converted — including
     /// a buffer in any format but the one this converter was made for, which
     /// is dropped rather than misread.
-    func convert(_ buffer: AVAudioPCMBuffer) -> [Float]? {
-        guard buffer.format == input, let buffer = monoBuffer(buffer),
+    func convert(_ buffer: AVAudioPCMBuffer, steer: Bool = true) -> [Float]? {
+        guard buffer.format == input, let buffer = monoBuffer(buffer, steer: steer),
             let out = AVAudioPCMBuffer(
                 pcmFormat: output,
                 frameCapacity: Self.outputCapacity(
@@ -961,7 +999,8 @@ private enum HAL {
 
     /// Float32, every channel the device has, at its own rate. On input the
     /// HAL unit converts sample format but does not resample — so the rate
-    /// stays the device's, and `TapConverter` mixes and takes it to 16 kHz.
+    /// stays the device's, and `TapConverter` picks one channel and takes it
+    /// to 16 kHz.
     /// Asking it for one channel kept only the first: a mic on input 2 of an
     /// interface, or in an aggregate device, recorded silence.
     static func setClientFormat(_ unit: AudioUnit, sampleRate: Double, channels: UInt32) throws -> AVAudioFormat {
