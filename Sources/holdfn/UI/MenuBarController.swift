@@ -576,13 +576,23 @@ final class MenuBarController: NSObject {
     }
 
     /// The hub window, on `pane` when given.
-    func openHub(_ pane: HubView.Pane?) {
+    func openHub(_ pane: HubView.Pane?, readClipboard: Bool = false) {
         let hub = HubWindowController.shared
         hub.menuBar = self
         // Same exit as the menu's own Quit, so ⌘Q in the window and Quit
         // HoldFn in the menu cannot come to mean different things.
         hub.onQuit = { NSApp.terminate(nil) }
-        hub.show(pane: pane)
+        hub.show(pane: pane, readClipboard: readClipboard)
+    }
+
+    /// holdfn://licence, from the thank-you page after buying: the Licence
+    /// pane, looking for the key the person has just copied. Registered by
+    /// the daemon (`Run.runMain`) once the app has finished launching.
+    @objc func handleURLEvent(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor) {
+        guard let text = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue,
+            let url = URL(string: text), LicenceLink.matches(url)
+        else { return }
+        openHub(.licence, readClipboard: true)
     }
 
     /// Mic Check, dropped from the menu-bar icon on its own: the action a

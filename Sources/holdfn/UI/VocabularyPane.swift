@@ -53,6 +53,7 @@ struct VocabularyPane: View {
             title: "Terms",
             note: "One per line. \"Canton\" fixes canton and Kanton. \"Canton: cantone, kantons\" adds spellings the model reaches for instead. Lines starting with # are notes to yourself."
         ) {
+            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { starter }
             TextEditor(text: $text)
                 .font(.system(size: 12).monospaced())
                 .frame(minHeight: 220)
@@ -84,6 +85,33 @@ struct VocabularyPane: View {
             // starts, so saying "applies immediately" would be a small lie.
             hubNote("Takes started after saving use the new list.")
         }
+    }
+
+    /// An empty list says where to begin, rather than being a blank box.
+    private var starter: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Studio.Space.s) {
+            Image(systemName: "lightbulb")
+                .foregroundStyle(Studio.accentInk)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Start with the words HoldFn gets wrong")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Studio.textPrimary)
+                Text("Your own name and the names of people you write to, products and places, the jargon of your work. One per line, like this:")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Studio.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("Weidhaus\nMeetfacts: meet facts, meat facts")
+                    .font(.system(size: 12).monospaced())
+                    .foregroundStyle(Studio.textPrimary)
+                    .padding(.vertical, 2)
+                Text("Or select a word in any app and choose Add Selection to Vocabulary from the HoldFn menu.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Studio.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.bottom, Studio.Space.xs)
     }
 
     private var status: String {

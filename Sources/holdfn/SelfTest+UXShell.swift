@@ -19,6 +19,7 @@ extension SelfTest {
         privacyLine(c)
         lastTakeRow(c)
         vocabularyAddition(c)
+        licenceLink(c)
     }
 
     /// Health's alert policy, on a clock the steps move by hand.
@@ -396,5 +397,29 @@ extension SelfTest {
         c.expect(VocabularyAddition.adding("one two three four five", to: ""), .notATerm, "a passage is refused")
         c.expect(VocabularyAddition.adding("line\nbreak", to: ""), .notATerm, "and so is more than one line")
         c.expect(VocabularyAddition.adding("  ", to: ""), .notATerm, "and nothing")
+    }
+
+    /// holdfn://licence, and the key it looks for on the clipboard.
+    private func licenceLink(_ c: Checks) {
+        print("\nLicenceLink, LicenceKey")
+        func link(_ text: String) -> Bool { URL(string: text).map(LicenceLink.matches) ?? false }
+        c.expect(link("holdfn://licence"), true, "holdfn://licence opens the Licence pane")
+        c.expect(link("HOLDFN://License"), true, "in either spelling, any case")
+        c.expect(link("holdfn:licence"), true, "with or without the slashes")
+        c.expect(link("holdfn://licence?key=HOLDFN-0"), true, "a query does not stop it, and is not read")
+        c.expect([link("holdfn://settings"), link("https://licence"), link("meetfacts://licence")],
+                 [false, false, false], "nothing else does")
+        let uuid = "1A2B3C4D-5E6F-4A1B-8C2D-3E4F5A6B7C8D"
+        c.expect(LicenceKey.find(in: "HOLDFN-\(uuid)"), "HOLDFN-\(uuid)", "a HoldFn key is found")
+        c.expect(LicenceKey.find(in: "  AVIARY-\(uuid.lowercased())\n"), "AVIARY-\(uuid.lowercased())",
+                 "a bundle key, trimmed, in any case")
+        c.expect(LicenceKey.find(in: uuid), uuid, "and a bare key")
+        c.expect(LicenceKey.find(in: "MEETFACTS-\(uuid)"), nil, "a Meetfacts key is not HoldFn's")
+        c.expect(LicenceKey.find(in: "Your key: HOLDFN-\(uuid)"), nil, "a sentence is not a key")
+        c.expect(LicenceKey.find(in: "HOLDFN-1A2B3C4D-5E6F"), nil, "nor half of one")
+        c.expect(LicenceKey.find(in: ""), nil, "nor nothing")
+        let types = Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]]
+        c.expect(types?.first?["CFBundleURLSchemes"] as? [String], ["holdfn"],
+                 "the embedded Info.plist registers the holdfn scheme")
     }
 }

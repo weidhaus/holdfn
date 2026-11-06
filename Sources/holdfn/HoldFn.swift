@@ -260,6 +260,14 @@ struct Run: ParsableCommand {
             }
         }
 
+        // holdfn://licence. After launch has finished, which is when AppKit
+        // installs its own handler for the event and would replace this one.
+        DispatchQueue.main.async {
+            NSAppleEventManager.shared().setEventHandler(
+                menuBar, andSelector: #selector(MenuBarController.handleURLEvent(_:withReplyEvent:)),
+                forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+        }
+
         menuBar.onApply = { [weak monitor, weak capture] updated in
             Self.apply(updated, to: monitor, capture: capture)
         }
