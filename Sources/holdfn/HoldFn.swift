@@ -293,14 +293,7 @@ struct Run: ParsableCommand {
         let session = TakeSession(
             capture: capture, transcribers: transcribers, menuBar: menuBar, overlay: overlay,
             options: settings.take, health: health)
-        // The tap delivers on the main queue (see HotkeyMonitor.handle).
-        // The pill shows hands-free too, so this waits for the session.
-        monitor.onLock = { [weak menuBar, weak session] in
-            MainActor.assumeIsolated {
-                menuBar?.setHandsFree()
-                session?.enterHandsFree()
-            }
-        }
+        let readStickyKeys = Self.wireLockedTakes(monitor, session, capture, menuBar)
         // An update's relaunch waits for the take in flight.
         Updater.shared.isBusy = { [weak session] in session?.isBusy ?? false }
         Updater.shared.interruptTake = { [weak session] in session?.interrupt(startedBefore: .infinity) }
@@ -364,6 +357,7 @@ struct Run: ParsableCommand {
         startHealthChecks(health, hotkey: settings.key) { [weak menuBar] in
             modelRetry.tick(transcribers, menuBar: menuBar)
             menuBar?.refreshFnUsage()
+            readStickyKeys()
             // A live tap is made again at every check with no take in flight
             // (`TapLife.checked`); that one says nothing.
             let healthy = tap.live && !tap.deaf
@@ -579,6 +573,52 @@ struct Run: ParsableCommand {
     /// What the menu names when the tap is not listening.
     private static var tapBlocked: MenuBarController.Blocked {
         IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted ? .accessibility : .inputMonitoring
+    }
+
+    /// Takes that stay open with no key held: locked by the latch, by a tap
+    /// under Sticky Keys, or started from the menu. Returns what reads
+    /// Sticky Keys again, for the checks.
+    @MainActor
+    private static func wireLockedTakes(
+        _ monitor: HotkeyMonitor, _ session: TakeSession, _ capture: AudioCapture, _ menuBar: MenuBarController
+    ) -> @MainActor () -> Void {
+        // The take locked open: by the latch, by a tap under Sticky Keys, or
+        // from the menu. The pill shows hands-free too, so this waits for the
+        // session. A take that could not open its mic is no locked take: the
+        // key's next press starts one rather than ending nothing.
+        let handsFree = { [weak menuBar, weak session, weak monitor] in
+            guard capture.isRecording else {
+                monitor?.endLock()
+                return
+            }
+            menuBar?.setRecording(true)
+            menuBar?.setHandsFree()
+            session?.enterHandsFree()
+        }
+        // The tap delivers on the main queue (see HotkeyMonitor.handle).
+        monitor.onLock = { MainActor.assumeIsolated { handsFree() } }
+        // Start Dictation in the menu, for anyone who cannot hold a key: a
+        // take with no key held, locked like a hands-free one, so a tap of
+        // the key ends it as Stop Dictation does. Free, as holding the key is.
+        menuBar.onDictation = { [weak monitor, weak session] start in
+            guard let monitor, let session else { return }
+            guard start else {
+                monitor.endLock()
+                return session.finish()
+            }
+            guard !capture.isRecording else { return }
+            monitor.lockFromMenu()
+            session.begin(monitor: monitor)
+            handsFree()
+        }
+        // Sticky Keys turns holding into tapping: read now, at each check,
+        // and when HoldFn comes forward, as from Accessibility settings.
+        let readStickyKeys: @MainActor () -> Void = { [weak monitor] in monitor?.sticky = StickyKeys.isOn }
+        readStickyKeys()
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { _ in MainActor.assumeIsolated { readStickyKeys() } }
+        return readStickyKeys
     }
 
     /// Sleep, a locked screen and a switch to another user end the take in

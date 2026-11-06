@@ -887,6 +887,8 @@ extension SelfTest {
         spokenWords(c)
         glyphBadge(c)
         tapRemake(c)
+        stickyKeys(c)
+        menuDictation(c)
     }
 
     /// Recording takes a key from the event that put it down, once it is let
@@ -1031,5 +1033,56 @@ extension SelfTest {
         c.expect(tap.checked(permitted: true, idle: false), false, "back mid-take: still waits for the take")
         c.expect(tap.checked(permitted: true, idle: true), true, "back and idle: made again")
         c.expect(tap.checked(permitted: false), false, "the old one-argument check never remakes")
+    }
+
+    /// Sticky Keys: a tapped modifier stays latched and no release comes.
+    private func stickyKeys(_ c: Checks) {
+        print("\nHotkeyMonitor.step(sticky:)")
+        let opt = Hotkey.named("right-option")!
+        func steps(_ events: [CGEventFlags], sticky: Bool = true) -> [String] {
+            var st = HotkeyMonitor.State()
+            return events.map { flags in
+                let event = HotkeyMonitor.step(state: &st, hotkey: opt, keyCode: opt.keyCode, flags: flags, sticky: sticky)
+                return "\(event.map { "\($0)" } ?? "-")/\(st.mode)"
+            }
+        }
+        c.expect(steps([[.maskAlternate]]), ["pressed/locked"], "a tap starts a take, locked, since no release is coming")
+        c.expect(steps([[.maskAlternate], [.maskAlternate]]), ["pressed/locked", "released/idle"],
+                 "the next tap ends it, though the latched flag never cleared")
+        c.expect(steps([[.maskAlternate], [], [.maskAlternate]]), ["pressed/locked", "released/idle", "pressed/locked"],
+                 "a latch let go ends it too, and the next tap starts one")
+        c.expect(steps([[.maskAlternate], [.maskAlternate], []]), ["pressed/locked", "released/idle", "-/idle"],
+                 "the flag clearing after a take ended starts nothing")
+        c.expect(steps([[.maskAlternate], []], sticky: false), ["pressed/holding", "released/idle"],
+                 "Sticky Keys off: held, as ever")
+        var st = HotkeyMonitor.State()
+        c.expect(HotkeyMonitor.step(state: &st, hotkey: opt, keyCode: 58, flags: [.maskAlternate], sticky: true), nil,
+                 "the other Option, latched, is not this key")
+        c.expect(StickyKeys.note(key: .default).hasPrefix("Sticky Keys is on, so Fn is tapped, not held"), true,
+                 "Settings › Dictation says so")
+    }
+
+    /// Start Dictation from the menu: the key ends the take, never starts a second.
+    private func menuDictation(_ c: Checks) {
+        print("\nStart Dictation, HotkeyMonitor.lockFromMenu")
+        let monitor = HotkeyMonitor()
+        monitor.lockFromMenu()
+        c.expect(monitor.isLocked, true, "a menu-started take is locked open, like a hands-free one")
+        var st = HotkeyMonitor.State(mode: .locked)
+        let fn = Hotkey.default
+        c.expect(HotkeyMonitor.step(state: &st, hotkey: fn, keyCode: 63, flags: [fn.flag]), .released,
+                 "a tap of the key ends it")
+        c.expect(HotkeyMonitor.step(state: &st, hotkey: fn, keyCode: 63, flags: []), nil, "and its release starts nothing")
+        st = HotkeyMonitor.State(mode: .locked)
+        c.expect(HotkeyMonitor.step(state: &st, hotkey: fn, keyCode: 63, flags: [fn.flag], sticky: true), .released,
+                 "with Sticky Keys on as well")
+        monitor.endLock()
+        c.expect(monitor.isLocked, false, "Stop Dictation unlocks it")
+        c.expect(DictationItem.state(recording: false, blocker: nil).title, "Start Dictation", "the item starts")
+        c.expect(DictationItem.state(recording: true, blocker: "Microphone access is off").title, "Stop Dictation",
+                 "and stops, blocked or not")
+        let blocked = DictationItem.state(recording: false, blocker: "Microphone access is off")
+        c.expect([blocked.enabled ? "enabled" : "disabled", blocked.note ?? ""], ["disabled", "Microphone access is off"],
+                 "blocked, it cannot start, and says why")
     }
 }

@@ -136,6 +136,8 @@ struct DictationPane: View {
     @State private var clipboard = Config.bool("clipboard") ?? false
     @State private var phraseOn = Config.stopPhrase() != nil
     @State private var phrase = Config.stopPhrase() ?? "over and out"
+    /// Read again when HoldFn comes forward, as from Accessibility settings.
+    @State private var stickyKeys = StickyKeys.isOn
 
     /// The current values are read here rather than assigned in `onAppear`:
     /// an assignment there fires each `onChange` below, and every one of
@@ -183,6 +185,7 @@ struct DictationPane: View {
                     hubNote(recording
                         ? "Press one modifier key on the keyboard you actually type on, on its own, and let go. Whatever HoldFn hears is what it will listen for — it does not have to be one it has a name for."
                         : "Record whichever key suits your keyboard. Fn is worth knowing about: macOS only creates it for Apple keyboards, so on a third-party one it is pressed and nothing is sent at all.")
+                    if stickyKeys, !recording { hubNote(StickyKeys.note(key: key)) }
                 }
 
                 HubSection(title: "Hands-free") {
@@ -239,6 +242,9 @@ struct DictationPane: View {
             // The hotkey decides which latches are legal, so a change here can
             // invalidate the chosen one.
             latch = resolvedLatch?.name ?? ""
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            stickyKeys = StickyKeys.isOn
         }
     }
 

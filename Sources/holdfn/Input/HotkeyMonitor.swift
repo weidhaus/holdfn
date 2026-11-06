@@ -64,6 +64,12 @@ final class HotkeyMonitor {
     /// modifier pressed anywhere, the ⌘ of a ⌘W included, as the new key.
     func cancelCapture() { onCapture = nil }
 
+    /// Sticky Keys is on (`StickyKeys`): a tapped modifier stays down until
+    /// the next key, so the release a held take waits for never comes. A
+    /// tap then starts a take, locked open, and the key's next event ends
+    /// it (`step`). Set at launch and at every check.
+    var sticky = false
+
     /// Called when the latch locks a take open. Not an `Event`: callers still
     /// see only start and stop, and this is for the menu bar to show it.
     var onLock: (() -> Void)?
@@ -150,6 +156,12 @@ final class HotkeyMonitor {
         if state.mode == .locked { state.mode = .idle }
     }
 
+    /// A take started from the menu: locked open like a hands-free one, so
+    /// a tap of the key ends it — and never starts a second.
+    func lockFromMenu() {
+        state.mode = .locked
+    }
+
     /// Forget the key: the Mac is going to sleep, locking or switching user,
     /// and the key-up a held take waits for may never arrive — the next
     /// press would be taken for it. The take itself is the session's to end.
@@ -219,7 +231,8 @@ final class HotkeyMonitor {
             hotkey: hotkey,
             latch: latch,
             keyCode: event.getIntegerValueField(.keyboardEventKeycode),
-            flags: event.flags)
+            flags: event.flags,
+            sticky: sticky)
         if let emitted { onEvent?(emitted) }
         if isLocked, !wasLocked { onLock?() }
     }
@@ -291,8 +304,9 @@ final class HotkeyMonitor {
 
     static func step(
         state: inout State, hotkey: Hotkey, latch: LatchKey? = nil, keyCode: Int64,
-        flags: CGEventFlags, now: Date = Date()
+        flags: CGEventFlags, sticky: Bool = false, now: Date = Date()
     ) -> Event? {
+        if sticky, keyCode == hotkey.keyCode { return stickyStep(state: &state, down: flags.contains(hotkey.flag)) }
         let wasDown = state.isPressed
 
         // Only the event for our own physical key tells us our key's state —
@@ -345,9 +359,26 @@ final class HotkeyMonitor {
     }
 }
 
-// MARK: - Recording a key
+// MARK: - Sticky Keys and recording a key
 
 extension HotkeyMonitor {
+    /// Sticky Keys on: the key's own events, whatever they say. The press
+    /// that latches the modifier starts a take, locked, since no release is
+    /// coming; the key's next event — the next tap, or the latch let go —
+    /// ends it. A key Sticky Keys leaves alone still sends its release, and
+    /// that ends the take as letting go always has. Pure.
+    static func stickyStep(state: inout State, down: Bool) -> Event? {
+        defer { state.isPressed = down }
+        guard state.mode == .idle else {
+            state.mode = .idle
+            return .released
+        }
+        // The flag clearing as a latch ends starts nothing.
+        guard down else { return nil }
+        state.mode = .locked
+        return .pressed
+    }
+
     /// What recording heard: one key on its own, or keys pressed together.
     enum Captured: Equatable {
         case key(Hotkey)
@@ -426,6 +457,22 @@ extension HotkeyMonitor {
     }
 
     static let capsLockKeyCode: Int64 = 57
+}
+
+/// Sticky Keys, as Accessibility › Keyboard sets it, read from its own
+/// preferences each time: there is no notification for it.
+enum StickyKeys {
+    static var isOn: Bool {
+        let domain = "com.apple.universalaccess" as CFString
+        CFPreferencesAppSynchronize(domain)
+        return CFPreferencesGetAppBooleanValue("stickyKey" as CFString, domain, nil)
+    }
+
+    /// Settings › Dictation's line while it is on.
+    static func note(key: Hotkey) -> String {
+        "Sticky Keys is on, so \(key.label) is tapped, not held: tap it to start a take and tap it again to finish. "
+            + "Sticky Keys keeps the key down after a tap, so HoldFn never hears it let go."
+    }
 }
 
 private func hotkeyCallback(

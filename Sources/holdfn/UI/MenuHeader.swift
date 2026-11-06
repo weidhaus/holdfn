@@ -232,6 +232,16 @@ struct MenuToggle: Equatable {
     }
 }
 
+/// Start Dictation in the menu: its title, and why it cannot start when it
+/// cannot. Stopping is never held back.
+enum DictationItem {
+    /// Pure. `blocker` is the title of a problem that stops dictation.
+    static func state(recording: Bool, blocker: String?) -> (title: String, enabled: Bool, note: String?) {
+        if recording { return ("Stop Dictation", true, nil) }
+        return ("Start Dictation", blocker == nil, blocker)
+    }
+}
+
 enum ModelNote {
     static let failed = "Did not load"
 }
