@@ -47,7 +47,14 @@ final class HotkeyMonitor {
     /// already running and already carries the Input Monitoring grant, and a
     /// settings window that has to ask for a permission before it can offer a
     /// choice is a settings window nobody gets through.
-    var onCapture: ((Hotkey) -> Void)?
+    ///
+    /// It listens once every modifier is up: VoiceOver presses Record a Key
+    /// with Control-Option-Space, and the Control or Option let go last was
+    /// once recorded as "the key you chose" (`capture`).
+    var onCapture: ((Captured) -> Void)? {
+        didSet { capture = Capture(ready: Self.held(CGEventSource.flagsState(.combinedSessionState)).isEmpty) }
+    }
+    private var capture = Capture()
 
     /// Waiting for the key to record.
     var isCapturing: Bool { onCapture != nil }
@@ -56,6 +63,12 @@ final class HotkeyMonitor {
     /// Done, the window closing — because a capture left armed takes the next
     /// modifier pressed anywhere, the ⌘ of a ⌘W included, as the new key.
     func cancelCapture() { onCapture = nil }
+
+    /// Sticky Keys is on (`StickyKeys`): a tapped modifier stays down until
+    /// the next key, so the release a held take waits for never comes. A
+    /// tap then starts a take, locked open, and the key's next event ends
+    /// it (`step`). Set at launch and at every check.
+    var sticky = false
 
     /// Called when the latch locks a take open. Not an `Event`: callers still
     /// see only start and stop, and this is for the menu bar to show it.
@@ -143,6 +156,12 @@ final class HotkeyMonitor {
         if state.mode == .locked { state.mode = .idle }
     }
 
+    /// A take started from the menu: locked open like a hands-free one, so
+    /// a tap of the key ends it — and never starts a second.
+    func lockFromMenu() {
+        state.mode = .locked
+    }
+
     /// Forget the key: the Mac is going to sleep, locking or switching user,
     /// and the key-up a held take waits for may never arrive — the next
     /// press would be taken for it. The take itself is the session's to end.
@@ -161,7 +180,8 @@ final class HotkeyMonitor {
     /// A key went down somewhere. Only that, and its keycode: the event
     /// itself never gets here.
     fileprivate func keyWentDown(_ keyCode: Int64) {
-        guard onCapture == nil, Self.isChordKey(keyCode, hotkey: hotkey), Self.chord(state: &state, now: Date())
+        if onCapture != nil { return Self.captureKeyDown(&capture, keyCode: keyCode) }
+        guard Self.isChordKey(keyCode, hotkey: hotkey), Self.chord(state: &state, now: Date())
         else { return }
         if debug { FileHandle.standardError.write(Data("  [chord] a key went down while held — not a take\n".utf8)) }
         onChord?()
@@ -193,16 +213,15 @@ final class HotkeyMonitor {
 
         // Recording takes the event instead of the state machine, so the key
         // being chosen cannot also start a take while it is chosen.
-        if let capture = onCapture {
-            guard let recorded = Hotkey.recorded(
-                keyCode: event.getIntegerValueField(.keyboardEventKeycode),
-                flags: event.flags)
+        if let done = onCapture {
+            guard let captured = Self.capture(
+                &capture, keyCode: event.getIntegerValueField(.keyboardEventKeycode), flags: event.flags)
             else { return }
             onCapture = nil
             // A half-finished press of the old key must not survive into the
-            // new one, and the new key is down right now.
+            // new one.
             state = State()
-            capture(recorded)
+            done(captured)
             return
         }
 
@@ -212,7 +231,8 @@ final class HotkeyMonitor {
             hotkey: hotkey,
             latch: latch,
             keyCode: event.getIntegerValueField(.keyboardEventKeycode),
-            flags: event.flags)
+            flags: event.flags,
+            sticky: sticky)
         if let emitted { onEvent?(emitted) }
         if isLocked, !wasLocked { onLock?() }
     }
@@ -284,8 +304,9 @@ final class HotkeyMonitor {
 
     static func step(
         state: inout State, hotkey: Hotkey, latch: LatchKey? = nil, keyCode: Int64,
-        flags: CGEventFlags, now: Date = Date()
+        flags: CGEventFlags, sticky: Bool = false, now: Date = Date()
     ) -> Event? {
+        if sticky, keyCode == hotkey.keyCode { return stickyStep(state: &state, down: flags.contains(hotkey.flag)) }
         let wasDown = state.isPressed
 
         // Only the event for our own physical key tells us our key's state —
@@ -335,6 +356,122 @@ final class HotkeyMonitor {
             }
         }
         return nil
+    }
+}
+
+// MARK: - Sticky Keys and recording a key
+
+extension HotkeyMonitor {
+    /// Sticky Keys on: the key's own events, whatever they say. The press
+    /// that latches the modifier starts a take, locked, since no release is
+    /// coming; the key's next event — the next tap, or the latch let go —
+    /// ends it. A key Sticky Keys leaves alone still sends its release, and
+    /// that ends the take as letting go always has. Pure.
+    static func stickyStep(state: inout State, down: Bool) -> Event? {
+        defer { state.isPressed = down }
+        guard state.mode == .idle else {
+            state.mode = .idle
+            return .released
+        }
+        // The flag clearing as a latch ends starts nothing.
+        guard down else { return nil }
+        state.mode = .locked
+        return .pressed
+    }
+
+    /// What recording heard: one key on its own, or keys pressed together.
+    enum Captured: Equatable {
+        case key(Hotkey)
+        /// A shortcut — Control-Option, ⌘W — not one key to hold.
+        case chord
+
+        /// Why it does not become the key, or nil when it does.
+        var refusal: String? {
+            switch self {
+            case .chord: return Hotkey.chordRefusal
+            case .key(let key):
+                if case .refused(let why) = key.fit { return why }
+                return nil
+            }
+        }
+    }
+
+    /// Recording a key, between events.
+    struct Capture: Equatable {
+        /// Every modifier has been seen up since recording began.
+        var ready = false
+        /// The key that went down, waiting to be let go on its own.
+        var candidate: Hotkey?
+        /// Another key went down while it was held.
+        var chord = false
+    }
+
+    /// The modifiers held. Caps Lock is left out: its flag stays set while
+    /// it is on, and says nothing about a key being held.
+    static func held(_ flags: CGEventFlags) -> [CGEventFlags] {
+        Hotkey.modifierMasks.filter { $0 != .maskAlphaShift && flags.contains($0) }
+    }
+
+    /// One modifier event while recording. A key is named by the event that
+    /// put it down — a release names nothing — and taken once it is let go
+    /// with nothing pressed alongside it; anything else is a chord. Caps
+    /// Lock is answered at once, because it is never let go. Pure.
+    static func capture(_ c: inout Capture, keyCode: Int64, flags: CGEventFlags) -> Captured? {
+        let down = held(flags)
+        guard c.ready else {
+            c.ready = down.isEmpty
+            return nil
+        }
+        if keyCode == capsLockKeyCode {
+            guard c.candidate == nil else {
+                c.chord = true
+                return nil
+            }
+            return .key(Hotkey(captured: keyCode, flag: .maskAlphaShift))
+        }
+        guard let candidate = c.candidate else {
+            guard let flag = down.first else { return nil }
+            // A key we know whose own flag is clear was let go, not pressed:
+            // Option released with Control still down. Wait for all up.
+            if let known = Hotkey.all.first(where: { $0.keyCode == keyCode }), !flags.contains(known.flag) {
+                c.ready = false
+                return nil
+            }
+            c.candidate = Hotkey(captured: keyCode, flag: flag)
+            c.chord = down.count > 1
+            return nil
+        }
+        guard down.isEmpty else {
+            if down != [candidate.flag] || keyCode != candidate.keyCode { c.chord = true }
+            return nil
+        }
+        defer { c = Capture(ready: true) }
+        return c.chord ? .chord : .key(candidate)
+    }
+
+    /// Any other key going down while one is held for recording makes it a
+    /// shortcut: ⌘W, VoiceOver's Control-Option-→. Pure.
+    static func captureKeyDown(_ c: inout Capture, keyCode: Int64) {
+        guard let candidate = c.candidate, isChordKey(keyCode, hotkey: candidate) else { return }
+        c.chord = true
+    }
+
+    static let capsLockKeyCode: Int64 = 57
+}
+
+/// Sticky Keys, as Accessibility › Keyboard sets it, read from its own
+/// preferences each time: there is no notification for it.
+enum StickyKeys {
+    static var isOn: Bool {
+        let domain = "com.apple.universalaccess" as CFString
+        CFPreferencesAppSynchronize(domain)
+        return CFPreferencesGetAppBooleanValue("stickyKey" as CFString, domain, nil)
+    }
+
+    /// Settings › Dictation's line while it is on.
+    static func note(key: Hotkey) -> String {
+        "Sticky Keys is on, so \(key.label) is tapped, not held: tap it to start a take and tap it again to finish. "
+            + "Sticky Keys keeps the key down after a tap, so HoldFn never hears it let go."
     }
 }
 

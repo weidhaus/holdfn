@@ -93,9 +93,17 @@ struct Hotkey: Sendable, Equatable {
         case refused(String)
     }
 
-    var fit: Fit {
+    var fit: Fit { fit(voiceOver: false) }
+
+    /// With VoiceOver running, Control and Option are half of every
+    /// VoiceOver command: either as the push-to-talk key opens the mic on
+    /// each one.
+    func fit(voiceOver: Bool) -> Fit {
         if flag == .maskAlphaShift {
             return .refused("Caps Lock switches on and off rather than being held, so it can’t be a push-to-talk key.")
+        }
+        if voiceOver, [CGEventFlags.maskControl, .maskAlternate].contains(flag) {
+            return .warning(Self.voiceOverWarning)
         }
         switch (keyCode, flag) {
         case (55, .maskCommand):
@@ -107,6 +115,23 @@ struct Hotkey: Sendable, Equatable {
         default:
             return .fine
         }
+    }
+
+    static let voiceOverWarning =
+        "VoiceOver uses Control and Option — every VoiceOver command would open the mic."
+
+    /// Why two keys pressed together while recording are not taken.
+    static let chordRefusal =
+        "That was a key combination. Press one key on its own, then let go."
+
+    /// What recording a key says, for VoiceOver as well as on screen: the
+    /// key now listened for and what it costs, or why it was not taken.
+    static func recordedLine(_ captured: HotkeyMonitor.Captured, voiceOver: Bool) -> String {
+        if let refusal = captured.refusal { return "Not recorded. \(refusal)" }
+        guard case .key(let key) = captured else { return "" }
+        let name = key.label.prefix(1).uppercased() + key.label.dropFirst()
+        guard case .warning(let why) = key.fit(voiceOver: voiceOver) else { return "Push-to-talk key: \(name)." }
+        return "Push-to-talk key: \(name). \(why)"
     }
 
     /// Which single modifier a flagsChanged event turned on, or nil.

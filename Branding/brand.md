@@ -86,7 +86,7 @@ under the upper line: it never touches it and never stands alone.
 | Hands-free (the take locked open) | Listening, and a 7 pt `lock.fill` badge 2 pt to its right |
 | Transcribing | Heavy lines (band 3, the upper x 1 to 17) and the heavy caret: the words are being written |
 | Model loading | Idle, and a 7 pt `arrow.down` badge 2 pt to its right (also the first run's download) |
-| Needs attention | The thin lines and a tall "!" in the caret's place: a permission is missing, and the menu says which |
+| Needs attention | The thin lines and a tall "!" in the caret's place, and a 7 pt `exclamationmark.triangle.fill` badge 2 pt to its right: a permission is missing, and the menu says which. The "!" alone changed 9 pixels of the idle glyph at 1x |
 
 `MenuBarController.refreshGlyph()` picks one: a take (transcribing, then
 listening or hands-free) outranks a problem, and a problem outranks a model

@@ -136,6 +136,8 @@ struct DictationPane: View {
     @State private var clipboard = Config.bool("clipboard") ?? false
     @State private var phraseOn = Config.stopPhrase() != nil
     @State private var phrase = Config.stopPhrase() ?? "over and out"
+    /// Read again when HoldFn comes forward, as from Accessibility settings.
+    @State private var stickyKeys = StickyKeys.isOn
 
     /// The current values are read here rather than assigned in `onAppear`:
     /// an assignment there fires each `onChange` below, and every one of
@@ -157,7 +159,7 @@ struct DictationPane: View {
                     note: "Held down to dictate. A modifier you do not otherwise use is the point — HoldFn only listens while it is down."
                 ) {
                     HStack(spacing: Studio.Space.m) {
-                        Text(recording ? "Press and hold a key…" : key.label.prefix(1).uppercased() + key.label.dropFirst())
+                        Text(recording ? "Press a key, then let go…" : key.label.prefix(1).uppercased() + key.label.dropFirst())
                             .font(.system(size: 15, weight: .medium).monospaced())
                             .foregroundStyle(recording ? Studio.accentInk : Studio.textPrimary)
                             .frame(minWidth: 150, alignment: .leading)
@@ -177,12 +179,13 @@ struct DictationPane: View {
                     }
                     if let refusal {
                         keyProblem(refusal)
-                    } else if case .warning(let why) = key.fit, !recording {
+                    } else if case .warning(let why) = key.fit(voiceOver: NSWorkspace.shared.isVoiceOverEnabled), !recording {
                         keyProblem(why)
                     }
                     hubNote(recording
-                        ? "Hold any modifier key on the keyboard you actually type on. Whatever HoldFn hears is what it will listen for — it does not have to be one it has a name for."
+                        ? "Press one modifier key on the keyboard you actually type on, on its own, and let go. Whatever HoldFn hears is what it will listen for — it does not have to be one it has a name for."
                         : "Record whichever key suits your keyboard. Fn is worth knowing about: macOS only creates it for Apple keyboards, so on a third-party one it is pressed and nothing is sent at all.")
+                    if stickyKeys, !recording { hubNote(StickyKeys.note(key: key)) }
                 }
 
                 HubSection(title: "Hands-free") {
@@ -240,6 +243,9 @@ struct DictationPane: View {
             // invalidate the chosen one.
             latch = resolvedLatch?.name ?? ""
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            stickyKeys = StickyKeys.isOn
+        }
     }
 
     /// The overlay and what it shows.
@@ -291,6 +297,9 @@ struct DictationPane: View {
                 .frame(maxWidth: 220)
                 .disabled(!phraseOn)
                 .onSubmit(savePhrase)
+                // Named as the notes around it name it; the placeholder was all it had.
+                .accessibilityLabel("Stop phrase")
+                .accessibilityInputLabels(["Stop phrase", "Phrase"])
             Button("Save", action: savePhrase)
                 .disabled(!phraseOn || phrase.trimmingCharacters(in: .whitespaces) == (Config.stopPhrase() ?? ""))
         }
@@ -316,9 +325,14 @@ struct DictationPane: View {
         guard !recording else { return cancelRecording() }
         refusal = nil
         recording = true
-        menuBar.recordHotkey { recorded in
+        AccessibilityNotification.Announcement("Recording. Press one key on its own, then let go.").post()
+        menuBar.recordHotkey { captured in
             recording = false
-            if case .refused(let why) = recorded.fit { refusal = why } else { key = recorded }
+            refusal = captured.refusal
+            if refusal == nil, case .key(let recorded) = captured { key = recorded }
+            // Said, not only shown: the line appears away from the button.
+            AccessibilityNotification.Announcement(
+                Hotkey.recordedLine(captured, voiceOver: NSWorkspace.shared.isVoiceOverEnabled)).post()
         }
     }
 
@@ -554,13 +568,16 @@ struct ModelPane: View {
                 EmptyView()
             case .failed:
                 Button("Try Again") { choose(model) }
+                    .modelAction("Try Again", model.displayName)
             case .idle:
                 // Named for what it actually does. A multi-gigabyte download
                 // should never start behind a button labelled "Use".
                 Button(downloaded ? "Use" : "Download & Use") { choose(model) }
+                    .modelAction(downloaded ? "Use" : "Download & Use", model.displayName)
                 if downloaded {
                     Button("Remove") { remove(model) }
                         .help("Deletes the weights from this Mac. Choosing it again downloads it again.")
+                        .modelAction("Remove", model.displayName)
                 }
             }
         }
@@ -633,6 +650,7 @@ struct ModelPane: View {
                             id: id, displayName: name, engine: .omlx, whisperKitID: nil,
                             sizeMB: 0, languages: ["multi"], recommended: false))
                 }
+                .modelAction(state(of: id) == .failed ? "Try Again" : "Use", name)
             }
         }
         .padding(.vertical, Studio.Space.xs)
@@ -645,6 +663,8 @@ struct ModelPane: View {
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 240)
                     .onSubmit(saveHost)
+                    .accessibilityLabel("oMLX server address")
+                    .accessibilityInputLabels(["oMLX server", "Server address", "Address"])
                 Button("Connect", action: saveHost)
                     .disabled(typedHost == (Config.omlxHost()?.absoluteString ?? ""))
                 if Config.omlxHost() != nil {
@@ -685,6 +705,7 @@ struct ModelPane: View {
                 SecureField("oMLX API key", text: $typedKey)
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 240)
+                    .accessibilityLabel("oMLX API key")
                 Button("Save") {
                     OMLXKey.store(typedKey)
                     keySource = OMLXKey.source
@@ -799,6 +820,16 @@ struct ModelPane: View {
                 : error.localizedDescription
         }
         omlxLoaded = true
+    }
+}
+
+private extension View {
+    /// Five rows each with a "Download & Use" were five buttons VoiceOver
+    /// and Voice Control could not tell apart: each is named for its model.
+    func modelAction(_ action: String, _ model: String) -> some View {
+        accessibilityLabel("\(action) \(model)")
+            // "&" is no word to say: "Download Parakeet v3" does too.
+            .accessibilityInputLabels(["\(action) \(model)"] + (action.contains("&") ? ["Download \(model)"] : []))
     }
 }
 

@@ -23,6 +23,7 @@ extension SelfTest {
         onboardingCopy(c)
         reviewFixes(c)
         try roundThree(c)
+        roundFour(c)
     }
 
     /// Health's alert policy, on a clock the steps move by hand.
@@ -872,5 +873,216 @@ extension SelfTest {
         c.expect(Updater.instancesRespond(
                     to: NSSelectorFromString("updater:shouldPostponeRelaunchForUpdate:untilInvokingBlock:")), true,
                  "Sparkle asks Updater before it relaunches")
+    }
+}
+
+// MARK: - Round 4: accessibility and keyboard
+
+extension SelfTest {
+    func roundFour(_ c: Checks) {
+        print("\nUX · shell, round 4")
+        onboardingArrival(c)
+        keyRecording(c)
+        voiceOverKeys(c)
+        spokenWords(c)
+        glyphBadge(c)
+        tapRemake(c)
+        stickyKeys(c)
+        menuDictation(c)
+    }
+
+    /// Recording takes a key from the event that put it down, once it is let
+    /// go alone, and only after everything held as recording began is up.
+    private func keyRecording(_ c: Checks) {
+        print("\nHotkeyMonitor.capture")
+        typealias M = HotkeyMonitor
+        let ctrl = CGEventFlags.maskControl, opt = CGEventFlags.maskAlternate, cmd = CGEventFlags.maskCommand
+        func run(ready: Bool, _ events: [(Int64, CGEventFlags)], keysDown: [Int64] = []) -> [M.Captured?] {
+            var capture = M.Capture(ready: ready)
+            return events.enumerated().map { i, event in
+                if i == 1 { keysDown.forEach { M.captureKeyDown(&capture, keyCode: $0) } }
+                return M.capture(&capture, keyCode: event.0, flags: event.1)
+            }
+        }
+        let rightCommand = Hotkey.named("right-command")!
+        // VoiceOver presses Record a Key with Control-Option-Space: both still down.
+        c.expect(M.held([ctrl, opt]).count, 2, "Control-Option held as recording begins: not ready")
+        c.expect(run(ready: false, [(58, ctrl), (59, []), (54, cmd), (54, [])]),
+                 [nil, nil, nil, .key(rightCommand)],
+                 "Option let go before Control records nothing (it was \u{201C}key 58\u{201D}); the next key alone is taken")
+        c.expect(run(ready: false, [(59, opt), (58, [])]), [nil, nil],
+                 "Control let go first, then Option: still nothing")
+        c.expect(run(ready: true, [(58, ctrl)]), [nil],
+                 "a release is never a key, even when recording thinks all was up")
+        c.expect(run(ready: true, [(61, opt), (61, [])]), [nil, .key(Hotkey.named("right-option")!)],
+                 "Right Option pressed and let go alone is recorded")
+        c.expect(run(ready: true, [(54, cmd)]), [nil], "and nothing is taken while it is still down")
+        c.expect(run(ready: true, [(59, ctrl), (58, [ctrl, opt]), (58, ctrl), (59, [])]), [nil, nil, nil, .chord],
+                 "Control then Option, let go in press order: a chord, refused")
+        c.expect(run(ready: true, [(59, ctrl), (58, [ctrl, opt]), (59, opt), (58, [])]), [nil, nil, nil, .chord],
+                 "let go in the other order: a chord too")
+        c.expect(run(ready: true, [(58, opt), (61, opt), (58, opt), (61, [])]), [nil, nil, nil, .chord],
+                 "both Options at once is a chord, though the flags never change")
+        c.expect(run(ready: true, [(55, cmd), (55, [])], keysDown: [13]), [nil, .chord],
+                 "a key pressed while one is held (⌘W, Control-Option-→) makes it a chord")
+        c.expect(run(ready: true, [(63, .maskSecondaryFn), (63, [])], keysDown: [179]), [nil, .key(.default)],
+                 "🌐's own keyDown while Fn is held is no chord")
+        c.expect(run(ready: true, [(57, .maskAlphaShift)]).first??.refusal?.hasPrefix("Caps Lock"), true,
+                 "Caps Lock is answered at once, and refused")
+        c.expect(M.held([.maskAlphaShift, cmd]), [cmd], "Caps Lock on is not a key held")
+        c.expect(M.Captured.chord.refusal, Hotkey.chordRefusal, "a chord says why it was not taken")
+        c.expect(M.Captured.key(rightCommand).refusal, nil, "a key that can work is taken")
+    }
+
+    /// Control and Option are VoiceOver's keys.
+    private func voiceOverKeys(_ c: Checks) {
+        print("\nHotkey.fit(voiceOver:)")
+        func warns(_ name: String, _ voiceOver: Bool) -> Bool {
+            if case .warning(let why) = Hotkey.named(name)!.fit(voiceOver: voiceOver) { return why == Hotkey.voiceOverWarning }
+            return false
+        }
+        c.expect(["right-control", "left-control", "right-option", "left-option"].map { warns($0, true) },
+                 [true, true, true, true], "with VoiceOver on, every Control and Option key is warned about")
+        c.expect(warns("right-control", false), false, "with it off, Right Control is fine as ever")
+        c.expect(["fn", "right-command", "right-shift"].map { warns($0, true) }, [false, false, false],
+                 "Fn, Right ⌘ and Right Shift are not VoiceOver's")
+        c.expect(Hotkey.voiceOverWarning.contains("VoiceOver uses Control and Option"), true, "and it says so")
+        c.expect(Hotkey.recordedLine(.key(Hotkey.named("right-control")!), voiceOver: true),
+                 "Push-to-talk key: Right Control. \(Hotkey.voiceOverWarning)",
+                 "the new key is announced with its warning")
+        c.expect(Hotkey.recordedLine(.key(.default), voiceOver: true), "Push-to-talk key: Fn.", "and without one")
+        c.expect(Hotkey.recordedLine(.chord, voiceOver: false), "Not recorded. \(Hotkey.chordRefusal)",
+                 "a chord is announced as not recorded")
+    }
+
+    /// A screen the welcome window moves to on its own is said out loud.
+    private func onboardingArrival(_ c: Checks) {
+        print("\nOnboardingView.arrival")
+        c.expect(OnboardingView.arrival("Accessibility is on.", step: 4, of: 7, title: "Let HoldFn notice Fn"),
+                 "Accessibility is on. Step 4 of 7: Let HoldFn notice Fn",
+                 "a permission granted elsewhere moves the welcome window on, out loud")
+    }
+
+    /// What VoiceOver says where the menu shows a "·" or a glyph.
+    private func spokenWords(_ c: Checks) {
+        print("\nHeaderLine.spoken, menu glyph description")
+        c.expect(HeaderLine.spoken("Ready · hold Fn to dictate"), "Ready, hold Fn to dictate",
+                 "the state line's · is a pause, not \u{201C}middle dot\u{201D}")
+        c.expect(HeaderLine.spoken("Not ready · Input Monitoring is off"), "Not ready, Input Monitoring is off",
+                 "a problem too")
+        c.expect(MenuBarController.glyphDescription(.listening, problems: ["Input Monitoring is off"]),
+                 "HoldFn, listening", "during a take the icon says the take, not the problem")
+        c.expect(MenuBarController.glyphDescription(.attention, problems: ["Input Monitoring is off", "Mic"]),
+                 "HoldFn, needs attention: Input Monitoring is off (+1 more)", "and the problem when it shows one")
+        c.expect(MenuBarController.glyphDescription(.idle, problems: []), "HoldFn", "idle is just HoldFn")
+    }
+
+    /// The attention glyph changed 9 pixels of idle's at 1x: it has a badge now.
+    private func glyphBadge(_ c: Checks) {
+        print("\nBrandMark attention badge")
+        func alpha(_ state: BrandMark.State, scale: Int) -> [UInt8] {
+            let width = Int(BrandMark.widestGlyph), w = width * scale, h = 18 * scale
+            guard let rep = NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8, samplesPerPixel: 4,
+                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: w * 4, bitsPerPixel: 32)
+            else { return [] }
+            // Points before the context, so it draws at `scale` pixels a point.
+            rep.size = NSSize(width: width, height: 18)
+            guard let context = NSGraphicsContext(bitmapImageRep: rep) else { return [] }
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = context
+            let image = BrandMark.glyphImage(state)
+            image.draw(in: NSRect(origin: .zero, size: image.size))
+            NSGraphicsContext.restoreGraphicsState()
+            guard let data = rep.bitmapData else { return [] }
+            return (0..<(w * h)).map { data[$0 * 4 + 3] }
+        }
+        for scale in [1, 2] {
+            let differing = zip(alpha(.idle, scale: scale), alpha(.attention, scale: scale))
+                .filter { abs(Int($0) - Int($1)) > 64 }.count
+            c.expect(differing >= 25 * scale * scale, true,
+                     "@\(scale)x needs attention differs from idle by \(differing) px (was 9 at 1x, 26 at 2x)")
+        }
+        c.expect(BrandMark.State.attention.badge, "exclamationmark.triangle.fill", "a warning sign, as the lock and the arrow")
+        c.expect(BrandMark.State.allCases.map { BrandMark.glyphImage($0).size.width.truncatingRemainder(dividingBy: 2) },
+                 BrandMark.State.allCases.map { _ in 0 }, "every glyph an even width: centred, it stays on whole pixels")
+    }
+
+    /// Input Monitoring off and on between two checks left the tap deaf, and
+    /// no check saw it go: a live tap is made again at each idle check.
+    private func tapRemake(_ c: Checks) {
+        print("\nTapLife.checked(idle:)")
+        var tap = TapLife()
+        var starts = 0, stops = 0
+        func bringUp(permitted: Bool = true) -> Bool {
+            tap.bringUp(permitted: permitted, stop: { stops += 1 }) {
+                starts += 1
+                return true
+            }
+        }
+        c.expect(tap.checked(permitted: true, idle: true), true, "never made, permitted and idle: made at the check")
+        _ = bringUp()
+        c.expect(tap.checked(permitted: true, idle: false), false, "a take in flight: left alone")
+        c.expect([starts, stops], [1, 0], "so the take keeps its key")
+        c.expect(tap.checked(permitted: true, idle: true), true,
+                 "idle, all permitted: made again, as a toggle between checks leaves no trace")
+        c.expect(bringUp(), true, "and it listens")
+        c.expect([starts, stops], [2, 1], "taken down and made once")
+        c.expect(tap.checked(permitted: false, idle: true), false, "a permission gone: nothing to make")
+        c.expect(tap.deaf, true, "deaf")
+        c.expect(tap.checked(permitted: true, idle: false), false, "back mid-take: still waits for the take")
+        c.expect(tap.checked(permitted: true, idle: true), true, "back and idle: made again")
+        c.expect(tap.checked(permitted: false), false, "the old one-argument check never remakes")
+    }
+
+    /// Sticky Keys: a tapped modifier stays latched and no release comes.
+    private func stickyKeys(_ c: Checks) {
+        print("\nHotkeyMonitor.step(sticky:)")
+        let opt = Hotkey.named("right-option")!
+        func steps(_ events: [CGEventFlags], sticky: Bool = true) -> [String] {
+            var st = HotkeyMonitor.State()
+            return events.map { flags in
+                let event = HotkeyMonitor.step(state: &st, hotkey: opt, keyCode: opt.keyCode, flags: flags, sticky: sticky)
+                return "\(event.map { "\($0)" } ?? "-")/\(st.mode)"
+            }
+        }
+        c.expect(steps([[.maskAlternate]]), ["pressed/locked"], "a tap starts a take, locked, since no release is coming")
+        c.expect(steps([[.maskAlternate], [.maskAlternate]]), ["pressed/locked", "released/idle"],
+                 "the next tap ends it, though the latched flag never cleared")
+        c.expect(steps([[.maskAlternate], [], [.maskAlternate]]), ["pressed/locked", "released/idle", "pressed/locked"],
+                 "a latch let go ends it too, and the next tap starts one")
+        c.expect(steps([[.maskAlternate], [.maskAlternate], []]), ["pressed/locked", "released/idle", "-/idle"],
+                 "the flag clearing after a take ended starts nothing")
+        c.expect(steps([[.maskAlternate], []], sticky: false), ["pressed/holding", "released/idle"],
+                 "Sticky Keys off: held, as ever")
+        var st = HotkeyMonitor.State()
+        c.expect(HotkeyMonitor.step(state: &st, hotkey: opt, keyCode: 58, flags: [.maskAlternate], sticky: true), nil,
+                 "the other Option, latched, is not this key")
+        c.expect(StickyKeys.note(key: .default).hasPrefix("Sticky Keys is on, so Fn is tapped, not held"), true,
+                 "Settings › Dictation says so")
+    }
+
+    /// Start Dictation from the menu: the key ends the take, never starts a second.
+    private func menuDictation(_ c: Checks) {
+        print("\nStart Dictation, HotkeyMonitor.lockFromMenu")
+        let monitor = HotkeyMonitor()
+        monitor.lockFromMenu()
+        c.expect(monitor.isLocked, true, "a menu-started take is locked open, like a hands-free one")
+        var st = HotkeyMonitor.State(mode: .locked)
+        let fn = Hotkey.default
+        c.expect(HotkeyMonitor.step(state: &st, hotkey: fn, keyCode: 63, flags: [fn.flag]), .released,
+                 "a tap of the key ends it")
+        c.expect(HotkeyMonitor.step(state: &st, hotkey: fn, keyCode: 63, flags: []), nil, "and its release starts nothing")
+        st = HotkeyMonitor.State(mode: .locked)
+        c.expect(HotkeyMonitor.step(state: &st, hotkey: fn, keyCode: 63, flags: [fn.flag], sticky: true), .released,
+                 "with Sticky Keys on as well")
+        monitor.endLock()
+        c.expect(monitor.isLocked, false, "Stop Dictation unlocks it")
+        c.expect(DictationItem.state(recording: false, blocker: nil).title, "Start Dictation", "the item starts")
+        c.expect(DictationItem.state(recording: true, blocker: "Microphone access is off").title, "Stop Dictation",
+                 "and stops, blocked or not")
+        let blocked = DictationItem.state(recording: false, blocker: "Microphone access is off")
+        c.expect([blocked.enabled ? "enabled" : "disabled", blocked.note ?? ""], ["disabled", "Microphone access is off"],
+                 "blocked, it cannot start, and says why")
     }
 }

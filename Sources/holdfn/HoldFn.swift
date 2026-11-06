@@ -234,8 +234,8 @@ struct Run: ParsableCommand {
         // this one. The window asks; the monitor answers with whatever is
         // pressed next.
         menuBar.onRecordHotkey = { [weak monitor] done in
-            monitor?.onCapture = { key in
-                MainActor.assumeIsolated { done(key) }
+            monitor?.onCapture = { captured in
+                MainActor.assumeIsolated { done(captured) }
             }
         }
         menuBar.onCancelRecordHotkey = { [weak monitor] in monitor?.cancelCapture() }
@@ -293,14 +293,7 @@ struct Run: ParsableCommand {
         let session = TakeSession(
             capture: capture, transcribers: transcribers, menuBar: menuBar, overlay: overlay,
             options: settings.take, health: health)
-        // The tap delivers on the main queue (see HotkeyMonitor.handle).
-        // The pill shows hands-free too, so this waits for the session.
-        monitor.onLock = { [weak menuBar, weak session] in
-            MainActor.assumeIsolated {
-                menuBar?.setHandsFree()
-                session?.enterHandsFree()
-            }
-        }
+        let readStickyKeys = Self.wireLockedTakes(monitor, session, capture, menuBar)
         // An update's relaunch waits for the take in flight.
         Updater.shared.isBusy = { [weak session] in session?.isBusy ?? false }
         Updater.shared.interruptTake = { [weak session] in session?.interrupt(startedBefore: .infinity) }
@@ -364,9 +357,13 @@ struct Run: ParsableCommand {
         startHealthChecks(health, hotkey: settings.key) { [weak menuBar] in
             modelRetry.tick(transcribers, menuBar: menuBar)
             menuBar?.refreshFnUsage()
-            tap.checked(permitted: Self.tapPermitted)
-            guard tap.deaf, Self.tapPermitted else { return }
+            readStickyKeys()
+            // A live tap is made again at every check with no take in flight
+            // (`TapLife.checked`); that one says nothing.
+            let healthy = tap.live && !tap.deaf
+            guard tap.checked(permitted: Self.tapPermitted, idle: !session.isBusy && !monitor.isLocked) else { return }
             if bringUpHotkey() {
+                guard !healthy else { return }
                 logStamped("permission back — the hotkey tap is made again")
                 menuBar?.clearBlocked()
             } else {
@@ -576,6 +573,52 @@ struct Run: ParsableCommand {
     /// What the menu names when the tap is not listening.
     private static var tapBlocked: MenuBarController.Blocked {
         IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted ? .accessibility : .inputMonitoring
+    }
+
+    /// Takes that stay open with no key held: locked by the latch, by a tap
+    /// under Sticky Keys, or started from the menu. Returns what reads
+    /// Sticky Keys again, for the checks.
+    @MainActor
+    private static func wireLockedTakes(
+        _ monitor: HotkeyMonitor, _ session: TakeSession, _ capture: AudioCapture, _ menuBar: MenuBarController
+    ) -> @MainActor () -> Void {
+        // The take locked open: by the latch, by a tap under Sticky Keys, or
+        // from the menu. The pill shows hands-free too, so this waits for the
+        // session. A take that could not open its mic is no locked take: the
+        // key's next press starts one rather than ending nothing.
+        let handsFree = { [weak menuBar, weak session, weak monitor] in
+            guard capture.isRecording else {
+                monitor?.endLock()
+                return
+            }
+            menuBar?.setRecording(true)
+            menuBar?.setHandsFree()
+            session?.enterHandsFree()
+        }
+        // The tap delivers on the main queue (see HotkeyMonitor.handle).
+        monitor.onLock = { MainActor.assumeIsolated { handsFree() } }
+        // Start Dictation in the menu, for anyone who cannot hold a key: a
+        // take with no key held, locked like a hands-free one, so a tap of
+        // the key ends it as Stop Dictation does. Free, as holding the key is.
+        menuBar.onDictation = { [weak monitor, weak session] start in
+            guard let monitor, let session else { return }
+            guard start else {
+                monitor.endLock()
+                return session.finish()
+            }
+            guard !capture.isRecording else { return }
+            monitor.lockFromMenu()
+            session.begin(monitor: monitor)
+            handsFree()
+        }
+        // Sticky Keys turns holding into tapping: read now, at each check,
+        // and when HoldFn comes forward, as from Accessibility settings.
+        let readStickyKeys: @MainActor () -> Void = { [weak monitor] in monitor?.sticky = StickyKeys.isOn }
+        readStickyKeys()
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { _ in MainActor.assumeIsolated { readStickyKeys() } }
+        return readStickyKeys
     }
 
     /// Sleep, a locked screen and a switch to another user end the take in
@@ -1080,9 +1123,21 @@ struct TapLife {
     private(set) var live = false
     private(set) var deaf = false
 
-    /// A check found the permissions: a tap made without them hears nothing.
-    mutating func checked(permitted: Bool) {
-        if live, !permitted { deaf = true }
+    /// A check found the permissions, `idle` when no take is in flight:
+    /// whether to make the tap now.
+    ///
+    /// A tap made without the permissions hears nothing. Neither does one
+    /// whose Input Monitoring was switched off and back on between two
+    /// checks — and then no check saw it go, and nothing else can tell. So a
+    /// live tap is made again at every idle check: cheaper than polling the
+    /// permission every couple of seconds, which still misses a toggle
+    /// faster than that, and it mends any other way of going deaf too. A
+    /// tap not made at all is made once permitted. Never mid-take: making
+    /// it again forgets the key state the take's end depends on.
+    @discardableResult
+    mutating func checked(permitted: Bool, idle: Bool = false) -> Bool {
+        if live, !permitted || idle { deaf = true }
+        return permitted && idle && (deaf || !live)
     }
 
     /// Make the tap if it is not listening: true once it is. A deaf one is

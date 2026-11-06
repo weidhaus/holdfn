@@ -108,6 +108,7 @@ struct HubView: View {
                     Text(pane.rawValue)
                         .font(.system(size: 20, weight: .semibold))
                         .foregroundStyle(Studio.textPrimary)
+                        .accessibilityAddTraits(.isHeader)
                 }
                 // The licence pane says it beside the licence.
                 if pane != .licence { RestartForPro() }
@@ -168,9 +169,11 @@ private struct SidebarRow: View {
             Capsule()
                 .fill(selected ? Studio.accentInk : .clear)
                 .frame(width: 3, height: 16)
+            // The name beside it says it: VoiceOver read "gearshape".
             Image(systemName: item.symbol)
                 .frame(width: 18)
                 .foregroundStyle(selected ? Studio.accentInk : Studio.textSecondary)
+                .accessibilityHidden(true)
             Text(item.rawValue)
                 .font(.system(size: 13, weight: selected ? .semibold : .regular))
                 .foregroundStyle(Studio.textPrimary)
@@ -203,6 +206,7 @@ struct HubSection<Content: View>: View {
             Text(title)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Studio.textSecondary)
+                .accessibilityAddTraits(.isHeader)
             VStack(alignment: .leading, spacing: Studio.Space.s) {
                 content
                 if let note {

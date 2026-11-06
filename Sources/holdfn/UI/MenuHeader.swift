@@ -63,6 +63,8 @@ struct MenuHeaderView: View {
             }
             .padding(.bottom, 8)
             .accessibilityElement(children: .combine)
+            // "·" said as the pause it is, as the pill says it.
+            .accessibilityLabel("HoldFn, " + HeaderLine.spoken(header.state))
             row(.key, "Shortcut", header.key, hint: "Opens Settings, Dictation")
             row(.microphone, "Microphone", header.microphone, hint: "Opens Mic Check and the microphone choice")
             row(.model, "Model", header.model, note: header.modelNote, hint: "Opens Settings, Model")
@@ -110,6 +112,8 @@ struct MenuHeaderView: View {
             .padding(.horizontal, -6)
             .accessibilityLabel([label, value, note].compactMap { $0 }.joined(separator: ", "))
             .accessibilityHint(hint)
+            // "Click Shortcut", not the whole label with its value.
+            .accessibilityInputLabels([label])
         }
     }
 }
@@ -185,6 +189,11 @@ enum HeaderLine {
         return (chosen, nil)
     }
 
+    /// The line as VoiceOver says it: its "·" a pause, not "middle dot". Pure.
+    static func spoken(_ text: String) -> String {
+        text.replacingOccurrences(of: " · ", with: ", ")
+    }
+
     /// A device name short enough that the line still ends in its fix.
     static let longestDevice = 28
 
@@ -220,6 +229,16 @@ struct MenuToggle: Equatable {
     /// Pure.
     static func fillers(pro: Bool, proAfterRestart: Bool, on: Bool) -> MenuToggle {
         pro ? MenuToggle(on: on, enabled: true, note: nil) : locked(proAfterRestart)
+    }
+}
+
+/// Start Dictation in the menu: its title, and why it cannot start when it
+/// cannot. Stopping is never held back.
+enum DictationItem {
+    /// Pure. `blocker` is the title of a problem that stops dictation.
+    static func state(recording: Bool, blocker: String?) -> (title: String, enabled: Bool, note: String?) {
+        if recording { return ("Stop Dictation", true, nil) }
+        return ("Start Dictation", blocker == nil, blocker)
     }
 }
 

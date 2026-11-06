@@ -42,6 +42,12 @@ final class MenuBarController: NSObject {
     /// What HoldFn is doing, with the key, mic and model under it.
     private let header = MenuHeaderModel()
     private let headerItem = NSMenuItem()
+    /// Start Dictation, or Stop Dictation while a take is open: dictation
+    /// without holding a key, for anyone who cannot hold one — Switch
+    /// Control, Voice Control and the keyboard all reach a menu item.
+    private let dictationItem = NSMenuItem(title: "Start Dictation", action: nil, keyEquivalent: "")
+    /// The app in front as the menu opened: where Start Dictation's words go.
+    private var frontBeforeMenu: NSRunningApplication?
     /// The last take: its opening words and how it ended. Click to copy.
     private let lastTakeItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let copyLastItem = NSMenuItem(title: "Copy Last Transcript", action: nil, keyEquivalent: "")
@@ -80,6 +86,10 @@ final class MenuBarController: NSObject {
     private var recheckTimer: Timer?
     /// Short-lived feedback on the state line: a silent take, a copy.
     private var message = MessageSlot()
+
+    /// Start a take (true) or end the one open (false), from the menu. Set
+    /// by the daemon; nil leaves the item disabled.
+    var onDictation: ((Bool) -> Void)?
 
     /// Ask the daemon to retry registering the hotkey. Returns true if it
     /// worked — granting a permission should bring the hotkey up, not just
@@ -127,6 +137,10 @@ final class MenuBarController: NSObject {
         }
         menu.addItem(headerItem)
         // Problems are inserted here, under the header (`refreshProblems`).
+
+        dictationItem.action = #selector(dictationClicked)
+        dictationItem.target = self
+        menu.addItem(dictationItem)
 
         lastTakeItem.action = #selector(copyLastClicked)
         lastTakeItem.target = self
@@ -272,19 +286,20 @@ final class MenuBarController: NSObject {
     /// hear the key is the daemon's and this window may be in another process.
     /// nil there means recording is not available, and the pane says so
     /// rather than arming a button that can never fire.
-    var onRecordHotkey: ((@escaping (Hotkey) -> Void) -> Void)?
+    var onRecordHotkey: ((@escaping (HotkeyMonitor.Captured) -> Void) -> Void)?
 
     var canRecordHotkey: Bool { onRecordHotkey != nil }
 
     /// Disarms what `onRecordHotkey` armed.
     var onCancelRecordHotkey: (() -> Void)?
 
-    /// `done` gets every key pressed, a refused one too, so the window can say
-    /// why it was not taken; only a key that can work becomes the hotkey.
-    func recordHotkey(_ done: @escaping (Hotkey) -> Void) {
-        onRecordHotkey? { [weak self] key in
-            if case .refused = key.fit {} else { self?.choose(hotkey: key) }
-            done(key)
+    /// `done` gets whatever was pressed, a refused key or a chord too, so the
+    /// window can say why it was not taken; only a key that can work becomes
+    /// the hotkey.
+    func recordHotkey(_ done: @escaping (HotkeyMonitor.Captured) -> Void) {
+        onRecordHotkey? { [weak self] captured in
+            if case .key(let key) = captured, captured.refusal == nil { self?.choose(hotkey: key) }
+            done(captured)
         }
     }
 
@@ -849,6 +864,10 @@ final class MenuBarController: NSObject {
             blocker: shownProblems.first(where: \.blocksDictation)?.title, model: headerModel)
         header.state = line.text
         header.attention = line.attention
+        // Not drawn — the view is — but what VoiceOver and type-select find
+        // for the item, which was otherwise "NSMenuItem".
+        headerItem.title = "HoldFn, " + HeaderLine.spoken(line.text)
+        refreshDictationItem()
         sizeHeader()
     }
 
@@ -972,14 +991,57 @@ final class MenuBarController: NSObject {
             : model.loading != nil ? .loading
             : .idle
         let image = BrandMark.glyphImage(state)
-        var description = image.accessibilityDescription ?? "HoldFn"
-        if let first = current.first {
-            description = "HoldFn, needs attention: \(first.title)"
-                + (current.count > 1 ? " (+\(current.count - 1) more)" : "")
-        }
+        let description = Self.glyphDescription(state, problems: current.map(\.title))
         image.accessibilityDescription = description
         statusItem.button?.image = image
         statusItem.button?.toolTip = description
+    }
+
+    @objc private func dictationClicked() {
+        guard !isRecording else {
+            onDictation?(false)
+            return
+        }
+        // A status menu leaves the app in front where it was, and a take
+        // types into the app in front as it begins (`FocusTarget`). Should
+        // HoldFn have come forward meanwhile, that app goes back first.
+        let me = NSRunningApplication.current.processIdentifier
+        guard let before = frontBeforeMenu, before.processIdentifier != me, !before.isTerminated,
+            NSWorkspace.shared.frontmostApplication?.processIdentifier == me
+        else { return startDictation(once: nil) }
+        before.activate()
+        startDictation(once: before)
+    }
+
+    /// Start the take once `app` is in front, or after half a second anyway.
+    private func startDictation(once app: NSRunningApplication?, tries: Int = 10) {
+        guard let app, tries > 0, NSWorkspace.shared.frontmostApplication != app else {
+            onDictation?(true)
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            self?.startDictation(once: app, tries: tries - 1)
+        }
+    }
+
+    /// The title follows the take; starting waits for what stops dictation
+    /// to be fixed, and says what that is.
+    private func refreshDictationItem() {
+        let item = DictationItem.state(
+            recording: isRecording, blocker: shownProblems.first(where: \.blocksDictation)?.title)
+        dictationItem.title = item.title
+        dictationItem.isEnabled = item.enabled && onDictation != nil
+        dictationItem.subtitle = item.note
+    }
+
+    /// The glyph's tooltip and VoiceOver name: what it shows. During a take
+    /// that is the take — it used to say "needs attention" over a glyph
+    /// that was listening. Pure.
+    nonisolated static func glyphDescription(_ state: BrandMark.State, problems: [String]) -> String {
+        guard state == .attention, let first = problems.first else {
+            return state == .idle ? "HoldFn" : "HoldFn, \(state.name)"
+        }
+        return "HoldFn, needs attention: \(first)" + (problems.count > 1 ? " (+\(problems.count - 1) more)" : "")
     }
 
     @objc private func quitClicked() {
@@ -1033,6 +1095,7 @@ extension MenuBarController: NSMenuDelegate {
             startSoundCheck()
             return
         }
+        if menu === self.menu { frontBeforeMenu = NSWorkspace.shared.frontmostApplication }
         recheckNow()
         fnUsage = DoctorReport.fnUsage()
         refreshToggles()
