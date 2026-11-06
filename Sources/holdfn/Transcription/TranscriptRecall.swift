@@ -40,7 +40,63 @@ enum TranscriptRecall {
         guard !text.isEmpty else { return false }
         let board = NSPasteboard.general
         board.clearContents()
-        return board.writeObjects([item(text, recovery: recovery)])
+        guard board.writeObjects([item(text, recovery: recovery)]) else { return false }
+        ledger.wrote(board.changeCount)
+        return true
+    }
+
+    /// HoldFn's own writes to the clipboard, and the restore a paste owes.
+    @MainActor static var ledger = Ledger()
+
+    /// Kept apart from the pasteboard so `selftest` can drive it. An item
+    /// cannot say who wrote it, but the change count HoldFn last wrote at
+    /// can: a recovery copy is concealed-marked, and must not be taken for
+    /// a password and left unrestored.
+    struct Ledger {
+        /// What a paste covered, to be put back after it.
+        struct Restore {
+            var saved: [NSPasteboardItem]
+            /// HoldFn's own, or not concealed. A password a manager put
+            /// there is left for the manager to clear.
+            var restorable: Bool
+            /// HoldFn's own: a recovery copy not yet pasted.
+            var ours: Bool
+            /// The change count the paste's transcript went on at.
+            var written = 0
+        }
+
+        private(set) var ownWrite: Int?
+        private(set) var pending: Restore?
+
+        /// Whether HoldFn wrote what the clipboard holds now.
+        func isOwn(_ now: Int) -> Bool { ownWrite == now }
+
+        /// HoldFn's own item goes back even though it is concealed-marked;
+        /// anyone else's concealed item is a password, and stays gone.
+        static func restorable(ours: Bool, concealed: Bool) -> Bool { ours || !concealed }
+
+        /// The restore still owed by a paste the clipboard holds now: a
+        /// second paste within the wait covers the same original, not the
+        /// first paste's transcript.
+        func owed(now: Int) -> Restore? { pending?.written == now ? pending : nil }
+
+        mutating func wrote(_ count: Int) { ownWrite = count }
+
+        mutating func pasted(_ restore: Restore) {
+            pending = restore
+            ownWrite = restore.written
+        }
+
+        /// When the wait is over: what to put back, if anything. Only the
+        /// latest paste restores, only if nothing has written since — a copy
+        /// made meanwhile is the person's — and only what may be restored.
+        mutating func due(written: Int, now: Int) -> Restore? {
+            guard let owed = pending, owed.written == written else { return nil }
+            pending = nil
+            return now == written && owed.restorable ? owed : nil
+        }
+
+        mutating func restored(_ count: Int, ours: Bool) { ownWrite = ours ? count : nil }
     }
 
     static func item(_ text: String, recovery: Bool) -> NSPasteboardItem {
