@@ -105,6 +105,8 @@ final class TakeSession {
     /// still waiting from before compares against this title, not the one
     /// its key went down to (`baseline`).
     private var landedIn: (target: FocusTarget, through: Int)?
+    /// The newest take that has started listening (`listening(take:)`).
+    private var listened = 0
     /// The current take is locked open — by the latch, by Sticky Keys, or
     /// from the menu, where the hotkey monitor may know nothing of it.
     private var handsFree = false
@@ -211,7 +213,7 @@ final class TakeSession {
     ///
     /// It can come straight after `begin`, before the pill's delay — Start
     /// Dictation in the menu, Sticky Keys — and then the menu bar has not
-    /// said it is listening yet.
+    /// said it is listening yet, and listening starts here.
     func enterHandsFree() {
         guard capture.isRecording else { return }
         handsFree = true
@@ -222,6 +224,7 @@ final class TakeSession {
         posted = true
         present(.handsFree(key: key, stopPhrase: live.stopPhrase))
         if live.stopPhrase != nil { startPreview() }
+        listening(take: generation.current)
     }
 
     /// How long the key is held before the pill — and the menu bar's
@@ -236,6 +239,29 @@ final class TakeSession {
             guard let self, generation.isCurrent(take), capture.isRecording, !posted else { return }
             present(.recording(key: key))
             menuBar.setRecording(true)
+            listening(take: take)
+        }
+    }
+
+    /// The take is listening — after the pill's delay, or locked open at
+    /// once — and this runs once for it. A borrowed Bluetooth headset that
+    /// has sent nothing yet is still switching to its microphone: until it
+    /// does, the pill says "Connecting", and once the switch is over with
+    /// still nothing, that there is no signal.
+    private func listening(take: Int) {
+        guard listened != take else { return }
+        listened = take
+        guard capture.headsetSettling, !capture.takeSignal.signalSeen else { return }
+        overlay?.showConnecting(capture.deviceName)
+        Task { [weak self] in
+            while let self, generation.isCurrent(take), capture.isRecording, capture.headsetSettling,
+                !capture.takeSignal.signalSeen
+            {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            guard let self, generation.isCurrent(take), capture.isRecording else { return }
+            overlay?.showConnecting(nil)
+            if !capture.takeSignal.signalSeen { checkLiveness(take: take, last: true) }
         }
     }
 

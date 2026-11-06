@@ -137,6 +137,13 @@ final class RecordingOverlay {
         model.hint = text
     }
 
+    /// Say, while listening and until the device sends its first signal,
+    /// that a borrowed headset is still switching to its microphone: speech
+    /// before then is lost. nil once it is listening.
+    func showConnecting(_ device: String?) {
+        if model.connecting != device { model.connecting = device }
+    }
+
     /// A short notice in the pill outside a take, e.g. after Copy Last
     /// Transcript from the menu. Shown with the pill switched off too: it is
     /// rare, and the only sign that what was asked for happened.
@@ -360,19 +367,24 @@ final class RecordingOverlay {
 extension RecordingOverlay.State {
     /// What the pill says: a main line — the live words once there are any —
     /// and a helper under it. `hint`, while listening, takes the place of
-    /// how to finish.
-    func lines(preview: String, hint: String? = nil, downloaded: Double? = nil) -> (main: String?, helper: String?) {
+    /// how to finish; `connecting`, the device a borrowed headset is still
+    /// switching to, takes the place of "Listening" until it sends anything.
+    func lines(
+        preview: String, hint: String? = nil, downloaded: Double? = nil, connecting: String? = nil
+    ) -> (main: String?, helper: String?) {
         let words = preview.isEmpty ? nil : preview
+        let connectingLine = connecting.map { "Connecting \($0)…" }
         switch self {
         case .hidden:
             return (nil, nil)
         case .recording(let key):
             let next = hint ?? "release \(key) to finish"
-            return words.map { ($0, "Listening · \(next)") } ?? ("Listening", next.prefix(1).uppercased() + next.dropFirst())
+            return words.map { ($0, "Listening · \(next)") }
+                ?? (connectingLine ?? "Listening", next.prefix(1).uppercased() + next.dropFirst())
         case .handsFree(let key, let phrase):
             let finish = "tap \(key) to finish" + (phrase.map { " or say “\($0)”" } ?? "")
             return words.map { ($0, "Hands-free · \(finish)") }
-                ?? ("Hands-free", finish.prefix(1).uppercased() + finish.dropFirst())
+                ?? (connectingLine ?? "Hands-free", finish.prefix(1).uppercased() + finish.dropFirst())
         case .transcribing:
             return words.map { ($0, "Transcribing") } ?? ("Transcribing", nil)
         case .waitingForModel:
@@ -391,8 +403,8 @@ extension RecordingOverlay.State {
     /// While the mic is open only the state's name — the stop phrase, read
     /// out when VoiceOver comes to the pill, would be heard by the
     /// microphone, and could end the take or land in the text.
-    func label() -> String? {
-        let (main, helper) = lines(preview: "")
+    func label(connecting: String? = nil) -> String? {
+        let (main, helper) = lines(preview: "", connecting: connecting)
         guard let main else { return nil }
         return ([main] + (isListening ? [] : helper.map { [$0] } ?? []))
             .joined(separator: ". ")
@@ -469,6 +481,8 @@ final class OverlayModel: ObservableObject {
     @Published private(set) var previewTextWidth: CGFloat = 0
     @Published var warning: String?
     @Published var hint: String?
+    /// A borrowed headset still switching to its microphone, by name.
+    @Published var connecting: String?
     /// Waiting for the model: how much of it is downloaded, if known.
     @Published var downloaded: Double?
     /// The system's Increase Contrast, read at each show: the environment's
@@ -507,6 +521,7 @@ final class OverlayModel: ObservableObject {
         previewTextWidth = 0
         warning = nil
         hint = nil
+        connecting = nil
         downloaded = nil
     }
 
@@ -552,7 +567,8 @@ struct OverlayPill: View {
     }
 
     private var capsule: some View {
-        let (main, helper) = model.state.lines(preview: model.preview, hint: model.hint, downloaded: model.downloaded)
+        let (main, helper) = model.state.lines(
+            preview: model.preview, hint: model.hint, downloaded: model.downloaded, connecting: model.connecting)
         return HStack(spacing: 12) {
             glyph.frame(width: 44, height: 22)
             Rectangle()
@@ -576,8 +592,9 @@ struct OverlayPill: View {
         .fixedSize()
         .animation(reduceMotion ? nil : RecordingOverlay.spring, value: model.state)
         .animation(reduceMotion ? nil : RecordingOverlay.spring, value: model.previewTextWidth)
+        .animation(reduceMotion ? nil : RecordingOverlay.spring, value: model.connecting)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(model.state.label() ?? "")
+        .accessibilityLabel(model.state.label(connecting: model.connecting) ?? "")
     }
 
     private var isListening: Bool { model.state.isListening }
