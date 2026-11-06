@@ -187,3 +187,29 @@ struct VocabularyCorrector {
             .joined(separator: " ")
     }
 }
+
+/// The dictionary as of the next take.
+///
+/// Built once at launch it went stale on the first edit, and stayed nil for
+/// the whole run when the file did not exist yet — which is exactly the state
+/// someone is in when they open the Vocabulary pane for the first time. One
+/// stat per take: reloaded when the modification time changes, picked up
+/// when the file appears, dropped when it goes.
+struct VocabularyFile {
+    private var loaded: (url: URL, modified: Date)?
+    private(set) var corrector: VocabularyCorrector?
+
+    /// True when the dictionary in play changed.
+    @discardableResult
+    mutating func refresh(url: URL = VocabularyCorrector.resolvedURL) -> Bool {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+        guard let modified = attributes?[.modificationDate] as? Date else {
+            defer { loaded = nil; corrector = nil }
+            return loaded != nil
+        }
+        if let loaded, loaded.url == url, loaded.modified == modified { return false }
+        loaded = (url, modified)
+        corrector = VocabularyCorrector(url: url)
+        return true
+    }
+}

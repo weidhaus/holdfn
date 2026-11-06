@@ -4,8 +4,8 @@ import Foundation
 
 /// Hidden debug command: drive the recording overlay with synthetic levels
 /// and live text — no microphone or accessibility needed — snapshot the pill
-/// to PNGs, and print render diagnostics. The pill appears bottom-center for
-/// about five seconds while this runs.
+/// to PNGs, and print render diagnostics. The pill appears under the caret,
+/// or bottom centre without one, for about five seconds while this runs.
 struct OverlayTest: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "overlay-test",
@@ -32,7 +32,7 @@ struct OverlayTest: ParsableCommand {
         app.setActivationPolicy(.accessory)
 
         let overlay = RecordingOverlay()
-        overlay.show(.recording)
+        overlay.show(.recording(key: "Fn"))
 
         let words = "the quick brown fox jumps over the lazy dog and keeps running through the wide open meadow"
             .split(separator: " ").map(String.init)
