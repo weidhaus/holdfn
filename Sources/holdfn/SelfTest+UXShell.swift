@@ -609,6 +609,14 @@ extension SelfTest {
         c.expect(HotkeyMonitor.chord(state: &st), true, "a second key while held is a chord too")
         c.expect(HotkeyMonitor.chord(state: &st), false, "once: the take is already dropped")
 
+        let begun = Date()
+        st = HotkeyMonitor.State()
+        _ = HotkeyMonitor.step(state: &st, hotkey: fn, keyCode: 63, flags: down, now: begun)
+        c.expect(HotkeyMonitor.chord(state: &st, now: begun + 2), false,
+                 "a key pressed seconds into a held take (Return, ⌘Tab) is no chord: what was said is kept")
+        c.expect(st.mode, .holding, "and the take goes on")
+        c.expect(HotkeyMonitor.chord(state: &st, now: begun + 0.2), true, "a key right after the press is a chord")
+
         st = HotkeyMonitor.State()
         st.mode = .locked
         c.expect(HotkeyMonitor.chord(state: &st), false, "typing during a hands-free take is not a chord")
