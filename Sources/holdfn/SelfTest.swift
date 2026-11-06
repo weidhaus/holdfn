@@ -7,7 +7,7 @@ import Foundation
 
 /// Tiny assertion accumulator: prints one line per check and remembers how
 /// many failed, so `run()` can set the exit code.
-private final class Checks {
+final class Checks {
     private(set) var failures = 0
 
     func expect<T: Equatable>(_ actual: T, _ expected: T, _ label: String) {
@@ -183,6 +183,8 @@ struct SelfTest: ParsableCommand {
             ("audioFormat", audioFormat),
             ("captureLogic", captureLogic),
             ("health", health),
+            ("uxShell", uxShell),
+            ("uxTake", uxTake),
             ("vocabulary", vocabulary),
             ("parakeetInput", parakeetInput),
             ("installerOutput", installerOutput),
