@@ -125,13 +125,12 @@ final class TakeSession {
 
         /// The file alone, by the rules `run` applies at launch.
         static func fromFile(pro: Bool) -> Live {
-            // "" is off, a missing key is the default. Config.string reads
-            // "" as missing, so it cannot say off.
-            let phrase = Config.load()?["stop_phrase"] as? String ?? "over and out"  // integration: Config.stopPhrase()
             return Live(
                 preview: pro && (Config.bool("preview") ?? true),
                 keepFillers: !pro || (Config.bool("keep_fillers") ?? false),
-                stopPhrase: pro && !phrase.isEmpty ? phrase : nil,
+                // The same rule `run` applies at launch, or a phrase read
+                // differently here would look like a flag and stay pinned.
+                stopPhrase: pro ? Config.stopPhrase() : nil,
                 clipboard: Config.bool("clipboard") ?? true,
                 overlay: Config.bool("overlay") ?? true)
         }

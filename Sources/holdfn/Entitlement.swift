@@ -374,7 +374,7 @@ enum LicenceMessage {
 
     static func graceExpired(lastGood: Date) -> String {
         "Pro is off because HoldFn has not been able to reach Polar since "
-            + "\(day(lastGood)). Nothing you have made is locked away, and Pro comes straight "
+            + "\(day(lastGood)). Dictation keeps working, and Pro comes straight "
             + "back the next time this Mac is online."
     }
 

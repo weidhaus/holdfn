@@ -275,9 +275,7 @@ struct DictationPane: View {
                 .disabled(!phraseOn || phrase.trimmingCharacters(in: .whitespaces) == (Config.stopPhrase() ?? ""))
         }
         .padding(.leading, 20)
-        hubNote(phraseOn && !preview
-            ? "The phrase is heard through the live preview, so it needs Live preview on."
-            : "Said at the end of a take, it finishes it and is left out of the text.")
+        hubNote("Said at the end of a hands-free take, it finishes it and is left out of the text.")
     }
 
     private func savePhrase() {

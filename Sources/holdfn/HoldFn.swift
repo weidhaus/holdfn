@@ -228,11 +228,6 @@ struct Run: ParsableCommand {
                 MainActor.assumeIsolated { done(key) }
             }
         }
-        // The tap delivers on the main queue (see HotkeyMonitor.handle).
-        monitor.onLock = { [weak menuBar] in
-            MainActor.assumeIsolated { menuBar?.setHandsFree() }
-        }
-
         menuBar.onModelChange = { [weak menuBar] model in
             Task.detached {
                 let replacement = TranscriberFactory.make(for: model)
@@ -274,6 +269,14 @@ struct Run: ParsableCommand {
         let session = TakeSession(
             capture: capture, transcribers: transcribers, menuBar: menuBar, overlay: overlay,
             options: settings.take, health: health)
+        // The tap delivers on the main queue (see HotkeyMonitor.handle).
+        // The pill shows hands-free too, so this waits for the session.
+        monitor.onLock = { [weak menuBar, weak session] in
+            MainActor.assumeIsolated {
+                menuBar?.setHandsFree()
+                session?.enterHandsFree()
+            }
+        }
 
         // Stay up rather than exiting. As a LaunchAgent the only evidence of an
         // exit is a log file nobody reads — the icon simply never appears and
