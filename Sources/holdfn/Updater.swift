@@ -75,8 +75,15 @@ final class Updater: NSObject, SPUUpdaterDelegate {
     /// `Run` once the session exists.
     var isBusy: () -> Bool = { false }
 
-    /// The longest an update's relaunch waits for a take.
+    /// Ends whatever take is still running, its words copied rather than
+    /// lost. Set by `Run` once the session exists.
+    var interruptTake: () -> Void = {}
+
+    /// The longest an update's relaunch waits for a take to end by itself.
     nonisolated static let longestWait: TimeInterval = 30
+    /// After that the take is interrupted, and this long is left for its
+    /// words to be transcribed and copied before the relaunch goes anyway.
+    nonisolated static let copyWait: TimeInterval = 15
 
     /// Whether the relaunch may go now, `waited` seconds after it first
     /// asked. Pure.
@@ -87,7 +94,10 @@ final class Updater: NSObject, SPUUpdaterDelegate {
     /// "Install and Relaunch" in the middle of a take quit HoldFn under it,
     /// and the take was lost. The relaunch waits until the take has landed —
     /// `longestWait` at most, so a take that never ends cannot hold an
-    /// update back. Not called at all when the app will not relaunch.
+    /// update back. A take still running then (a long hands-free one) is
+    /// interrupted, so its words are copied, not lost, and the relaunch
+    /// waits up to `copyWait` more for that. Not called at all when the app
+    /// will not relaunch.
     func updater(
         _ updater: SPUUpdater, shouldPostponeRelaunchForUpdate item: SUAppcastItem,
         untilInvokingBlock installHandler: @escaping () -> Void
@@ -99,6 +109,14 @@ final class Updater: NSObject, SPUUpdaterDelegate {
         Task { @MainActor [weak self] in
             while !Self.relaunchMayGo(busy: self?.isBusy() ?? false, waited: Date().timeIntervalSince(asked)) {
                 try? await Task.sleep(for: .milliseconds(250))
+            }
+            if self?.isBusy() ?? false {
+                logStamped("update: the take is still going after \(Int(Self.longestWait))s — copying it, then relaunching")
+                self?.interruptTake()
+                let cut = Date()
+                while self?.isBusy() ?? false, Date().timeIntervalSince(cut) < Self.copyWait {
+                    try? await Task.sleep(for: .milliseconds(250))
+                }
             }
             install()
         }

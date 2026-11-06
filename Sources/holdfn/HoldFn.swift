@@ -303,6 +303,7 @@ struct Run: ParsableCommand {
         }
         // An update's relaunch waits for the take in flight.
         Updater.shared.isBusy = { [weak session] in session?.isBusy ?? false }
+        Updater.shared.interruptTake = { [weak session] in session?.interrupt(startedBefore: .infinity) }
         // Fn+Delete, Option+L for @: a chord, not a take.
         monitor.onChord = { [weak session] in
             MainActor.assumeIsolated { session?.abandon() }
