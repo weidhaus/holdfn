@@ -694,8 +694,7 @@ final class MenuBarController: NSObject {
             notice("No transcript stored yet")
             return
         }
-        TranscriptRecall.copyToClipboard(text)
-        notice("Last transcript copied · ⌘V to paste")
+        notice(LastTakeRow.copyNotice(copied: TranscriptRecall.copy(text, recovery: false)))
     }
 
     /// Shows a short line in the pill (`RecordingOverlay.showNotice`), set
@@ -704,7 +703,11 @@ final class MenuBarController: NSObject {
     var onNotice: ((String) -> Void)?
 
     func notice(_ text: String) {
-        if let onNotice { onNotice(text) } else { flash(text, for: 4) }
+        if let onNotice { return onNotice(text) }
+        // No pill at all (`--no-overlay`): the state line is read by nobody
+        // now the menu has closed, so a notification says it as well.
+        flash(text, for: 4)
+        notifyUser(title: "HoldFn", body: text)
     }
 
     @objc private func addSelectionClicked() {
