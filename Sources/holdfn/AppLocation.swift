@@ -26,7 +26,7 @@ enum AppLocation {
         let alert = NSAlert()
         alert.messageText = "Move HoldFn to Applications first"
         alert.informativeText = """
-            HoldFn is running from its disk image, so it can't update itself or open when you log in.
+            HoldFn is running from its disk image, so it cannot update itself or open when you log in.
 
             1. Quit HoldFn.
             2. In the disk image's window, drag HoldFn onto the Applications folder.
