@@ -253,19 +253,56 @@ enum LicenceStore {
         offlineWarning(for: vault.read(), now: now)
     }
 
-    /// The licence's row among the menu's problems, or nil. Round 6 contract:
-    /// the licence side widens it (revoked, past the offline limit, Pro off);
-    /// the menu shows whatever it returns.
+    /// The licence's row among the menu's problems, or nil: the offline
+    /// warning while Pro still works, and why it is off once it does not. A
+    /// revoked licence and one past the offline limit used to say nothing in
+    /// the menu at all.
     static func licenceProblem(for stored: LicenceRecord?, now: Date = Date())
         -> (id: String, title: String, detail: String)?
     {
-        offlineWarning(for: stored, now: now).map { ("licence.offline", "Pro needs to reach Polar soon", $0) }
+        licenceProblem(for: stored, now: now, runsPro: RunPro.now)
     }
 
-    /// Round 6 contract: called once at launch, after the entitlement is
-    /// resolved. The licence side makes it post one notification when Pro
-    /// ended (trial over, licence revoked or lapsed) since the last run.
-    static func noteProEndedIfNeeded() {}
+    /// The same, with this run's Pro passed in. A run that started with Pro
+    /// keeps it until it ends, so while it does the row says that rather than
+    /// "Pro is off" over features that are still working.
+    static func licenceProblem(for stored: LicenceRecord?, now: Date, runsPro: Bool)
+        -> (id: String, title: String, detail: String)?
+    {
+        if let warning = offlineWarning(for: stored, now: now) {
+            return ("licence.offline", "Pro needs to reach Polar soon", warning)
+        }
+        guard let stored, let why = LicenceMessage.whyOff(stored, now: now) else { return nil }
+        return ("licence.off", runsPro ? "Pro stays on until HoldFn restarts" : proIsOffTitle, why)
+    }
+
+    /// Called once at launch, after the entitlement is resolved: one
+    /// notification on the first launch without Pro after a run with it —
+    /// the trial over, or the licence no longer granting it. Remembered, so
+    /// the next launch says nothing more (`ProEnded`).
+    ///
+    /// Waits for the launch's re-check first, so it speaks about the licence
+    /// as Polar last answered. Then for macOS's answer on notifications,
+    /// which arrives after launch: posted before it, the banner is dropped.
+    @MainActor
+    static func noteProEndedIfNeeded() {
+        let check = launchCheck
+        Task { @MainActor in
+            await check?.value
+            guard let runsPro = Relaunch.launchedWithPro else { return }
+            let defaults = UserDefaults.standard
+            let hadPro = defaults.object(forKey: ProEnded.ranWithPro) as? Bool
+            defaults.set(runsPro, forKey: ProEnded.ranWithPro)
+            guard let notice = ProEnded.atLaunch(
+                hadPro: hadPro, runsPro: runsPro, record: record(), trialStarted: Trial.started(), now: Date())
+            else { return }
+            let asked = Date()
+            while Notifications.isUndecided, Date().timeIntervalSince(asked) < Health.undecidedCap {
+                try? await Task.sleep(for: .seconds(1))
+            }
+            notifyUser(title: notice.title, body: notice.body)
+        }
+    }
 
     /// Split out from the accessor above for the same reason `diagnostics` is:
     /// so the boundary can be checked without a keychain.
@@ -367,35 +404,24 @@ enum LicenceStore {
     /// a working licence it makes at most one request a week, and with no
     /// licence at all it makes none.
     ///
-    /// `announce` is called at most once, and only when Pro has just gone off.
-    /// Injected rather than calling `notifyUser` directly so the transition can
-    /// be counted in a check without posting anything to a real Notification
-    /// Center.
+    /// Says nothing when Pro goes off. Pro is decided per run, so it goes off
+    /// at the next launch, and `noteProEndedIfNeeded` says so then, once —
+    /// this used to post "Pro is off" here as well, over a run that still had
+    /// it, and the next launch would have said it again.
     @discardableResult
     static func refreshIfDue(
         transport: PolarTransport = PolarURLSessionTransport(),
         vault: LicenceVault = keychain,
         now: Date = Date(),
         force: Bool = false,
-        // Read once, and injectable: the before/after comparison below has to
-        // resolve both sides against the same trial, and a check of the
-        // transition cannot depend on whether the machine running it happens to
-        // have a live trial of its own.
-        trialStarted: Date? = Trial.started(),
-        announce: @Sendable (String) -> Void = { notifyUser(title: proIsOffTitle, body: $0) }
+        // Injectable, so a check does not depend on whether the machine
+        // running it happens to have a live trial of its own.
+        trialStarted: Date? = Trial.started()
     ) async -> Entitlement {
         guard let before = vault.read() else {
             return Entitlement.resolve(record: nil, trialStarted: trialStarted, now: now)
         }
         var stored = before
-
-        // What this Mac concluded the last time it looked, which is what the
-        // user was last told. Resolved at the record's own anchor rather than at
-        // `now` on purpose: the grace window is a function of the clock, so
-        // resolving `before` at `now` would report the cliff as already past and
-        // the transition would never be seen at all.
-        let wasPro = Entitlement.resolve(
-            record: before, trialStarted: trialStarted, now: before.clockAnchor).allowsPro
 
         // The anchor moves whether or not a check happens, so a Mac simply
         // switched off for a month still spends that month of grace.
@@ -419,30 +445,24 @@ enum LicenceStore {
         // Only write when something actually moved: a keychain write that does
         // not need to happen is a failure mode that does not need to exist.
         if stored != before { vault.write(stored) }
-        let after = Entitlement.resolve(record: stored, trialStarted: trialStarted, now: now)
-
-        // Degrade loudly. Losing vocabulary, filler removal and sticky hold with
-        // nothing on screen reads as "the app broke", and the explanation only
-        // existed in Settings → Licence, which nobody has a reason to open. Said
-        // once, because the write above moved the anchor to `now` — so the next
-        // launch resolves `wasPro` as false and this branch is not taken again.
-        if wasPro, !after.allowsPro, let why = diagnostics(for: stored, now: now).first {
-            announce(why)
-        }
-        return after
+        return Entitlement.resolve(record: stored, trialStarted: trialStarted, now: now)
     }
 
     /// Kick a re-check off without waiting for it.
     ///
     /// The UI renders the cached entitlement immediately and this updates it
     /// underneath; nothing the user can press waits on the network.
+    @MainActor
     static func refreshInBackground() {
-        Task.detached(priority: .utility) { _ = await refreshIfDue() }
+        launchCheck = Task.detached(priority: .utility) { _ = await refreshIfDue() }
     }
 
-    /// The title on the one notification the licence path ever posts. Names
-    /// what happened rather than the app, because the body is the explanation
-    /// and a notification is read title-first.
+    /// The launch's re-check, for `noteProEndedIfNeeded` to wait on.
+    @MainActor private static var launchCheck: Task<Void, Never>?
+
+    /// The title on the notification the licence path posts and on the menu's
+    /// row. Names what happened rather than the app, because the body is the
+    /// explanation and a notification is read title-first.
     static let proIsOffTitle = "HoldFn Pro is off"
 
     static func couldNotReach(_ why: String) -> String {

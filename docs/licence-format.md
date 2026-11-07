@@ -157,26 +157,18 @@ not honour.
 
 ## Degrading loudly
 
-`refreshIfDue` resolves the entitlement twice: once from the record as it was
-read, **at that record's own clock anchor**, and once from the record as it
-stands after Polar's answer, at `now`. On a true → false transition it posts one
-user notification whose body is `diagnostics(for:now:).first` — so the sentence
-is `LicenceMessage.graceExpired`, `.revoked`, `.notActivated` or
-`.unrecognisedBenefit`, and there is no second copy of the same explanation to
-keep in step.
+holdfn decides Pro once per run, so Pro goes off at the next launch, and that
+launch says so: `LicenceStore.noteProEndedIfNeeded` posts one notification on
+the first launch without Pro after a launch with it — the trial over, or the
+licence no longer granting it — and remembers it posted (`ProEnded`, one
+`ranWithPro` bit in the defaults). It waits for the launch's re-check first, so
+it speaks about the licence as Polar last answered. Remove Licence clears the bit: a licence removed on purpose is not
+announced. `refreshIfDue` no longer posts anything; it used to, over a run that
+still had Pro, and the next launch would have said it again.
 
-The anchor, not `now`, is what makes the comparison work. The grace window is a
-function of the clock, so resolving the old record at `now` would report the
-cliff as already past and the transition would never be seen at all.
-
-It fires **once**: the write that precedes it moves the anchor to `now`, so the
-next launch resolves the "before" side as already-not-Pro and says nothing. A
-notification on every launch would be worse than the silence it replaced.
-
-`announce` is injected (defaulting to `notifyUser`) so the transition can be
-counted in the selftest without posting to a real Notification Center. So is
-`trialStarted`, because whether the machine running the checks happens to have a
-live trial of its own must not decide whether they pass.
+The menu says it too, for as long as it is true: `licenceProblem` returns
+`licence.off` with the reason (`LicenceMessage.whyOff`) once a licence stops
+granting Pro.
 
 This is the failure mode most likely to be read as "the app broke", and the one
 that produces a refund request instead of a support email. Before WEI-77 the

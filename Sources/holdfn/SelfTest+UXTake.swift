@@ -1181,7 +1181,109 @@ extension SelfTest {
     }
 
     fileprivate func roundSixLicence(_ c: Checks) {
+        licenceProblemRow(c)
+        trialRowWhileProRuns(c)
+        proEndedOnce(c)
         noUpdateCutoff(c)
+    }
+
+    private func licenceProblemRow(_ c: Checks) {
+        print("\nLicenceStore.licenceProblem, every state")
+        func row(_ state: String, runsPro: Bool = false) -> [String]? {
+            guard let found = SelfTest.r6states.first(where: { $0.name == state }) else { return ["no state"] }
+            return LicenceStore.licenceProblem(for: found.record, now: found.now, runsPro: runsPro)
+                .map { [$0.id, $0.title, $0.detail] }
+        }
+        c.expect(row("none"), nil, "no licence: no licence row")
+        c.expect(row("active"), nil, "a working licence: none")
+        c.expect(row("offline warning")?.prefix(2).map { $0 }, ["licence.offline", "Pro needs to reach Polar soon"],
+                 "six days from the offline limit: the warning, as before")
+        c.expect(row("offline warning")?.last?.contains("another 6 days"), true, "saying how long is left")
+        c.expect(row("refusal unconfirmed"), nil, "a refusal not yet confirmed: Pro is still on, so no row")
+        c.expect(row("revoked")?.prefix(2).map { $0 }, ["licence.off", "HoldFn Pro is off"],
+                 "revoked: the menu says Pro is off")
+        c.expect(row("revoked")?.last, "Polar no longer recognises the licence: it was refunded, revoked or disabled.",
+                 "and why")
+        c.expect(row("not activated")?.last, "This Mac is no longer activated for the licence at Polar.",
+                 "not activated on this Mac")
+        c.expect(row("offline too long")?.first, "licence.off", "past the offline limit: Pro is off")
+        c.expect(row("offline too long")?.last?.hasPrefix("HoldFn has not reached Polar since"), true,
+                 "because Polar has not been reached")
+        c.expect(row("another app's key")?.last, "The licence is for another app or version.",
+                 "a key this build does not take")
+        c.expect(row("revoked", runsPro: true)?.prefix(2).map { $0 }, ["licence.off", "Pro stays on until HoldFn restarts"],
+                 "while this run still has Pro, the row says so instead of “off”")
+        let viaMenu = LicenceStore.licenceProblem(for: SelfTest.r6states[5].record, now: SelfTest.r6states[5].now)
+        c.expect(viaMenu?.title, "HoldFn Pro is off", "the menu's call, outside a daemon run, reads no run Pro")
+
+        let expired = SelfTest.r6states[3]
+        let sentence = LicenceStore.diagnostics(for: expired.record, now: expired.now).first ?? ""
+        c.expect(sentence.contains("straight back"), false, "the pane no longer promises Pro the moment the Mac is online")
+        c.expect(sentence.contains("one successful check"), true, "it says a successful check brings it back")
+    }
+
+    private func trialRowWhileProRuns(_ c: Checks) {
+        print("\nTrialReminder.menuRow, the run still has Pro")
+        let start = SelfTest.r6t0
+        func row(_ daysIn: Double, runsPro: Bool) -> [String]? {
+            let now = start.addingTimeInterval(daysIn * 86_400)
+            let entitlement = Entitlement.resolve(record: nil, trialStarted: start, now: now)
+            return TrialReminder.menuRow(
+                entitlement, trialStarted: start, hasLicence: false, now: now, runsPro: runsPro
+            ).map { [$0.title, $0.detail] }
+        }
+        c.expect(row(30.5, runsPro: true), ["Your trial has ended", "Pro stays on until HoldFn restarts."],
+                 "ended, with Pro still on in this run: no “buy to turn it back on” over working features")
+        c.expect(row(30.5, runsPro: false)?.first, "Pro trial ended on \(LicenceMessage.day(start + 30 * 86_400))",
+                 "ended and off: as before")
+        c.expect(row(45, runsPro: true)?.first, "Your trial has ended", "said for as long as the run lasts")
+        c.expect(row(45, runsPro: false), nil, "and, off, let go after the week")
+        c.expect(row(28, runsPro: true)?.first, "Pro trial: 2 days left", "the countdown is unchanged")
+    }
+
+    private func proEndedOnce(_ c: Checks) {
+        print("\nProEnded: one notice, on the first launch without Pro")
+        let start = SelfTest.r6t0
+        let ended = start + 31 * 86_400
+        // A run of launches, with the one remembered bit carried between them
+        // as `noteProEndedIfNeeded` keeps it in the defaults.
+        var remembered: Bool?
+        func launch(runsPro: Bool, record: LicenceRecord? = nil, now: Date = ended) -> ProEnded.Notice? {
+            defer { remembered = runsPro }
+            return ProEnded.atLaunch(hadPro: remembered, runsPro: runsPro, record: record, trialStarted: start, now: now)
+        }
+        c.expect(launch(runsPro: true, now: start), nil, "the first launch, in the trial: nothing")
+        let trialOver = launch(runsPro: false)
+        c.expect(trialOver?.title, "Your HoldFn Pro trial has ended", "the first launch without Pro: the trial ended")
+        c.expect(trialOver?.body.contains("buy Pro, or activate a key"), true, "with Buy and Licence in it")
+        c.expect(launch(runsPro: false), nil, "the next launch says nothing more")
+        c.expect(launch(runsPro: false), nil, "nor the one after")
+
+        c.expect(
+            ProEnded.atLaunch(hadPro: true, runsPro: false, record: nil, trialStarted: start, now: start + 86_400),
+            nil, "a trial still running is never announced as ended")
+        remembered = nil
+        c.expect(launch(runsPro: false), nil,
+                 "nothing remembered (a first launch after this update): no notice for a trial that ended long ago")
+
+        let states = SelfTest.r6states
+        func lost(_ index: Int) -> ProEnded.Notice? {
+            ProEnded.atLaunch(
+                hadPro: true, runsPro: false, record: states[index].record, trialStarted: start, now: states[index].now)
+        }
+        c.expect(lost(5)?.title, LicenceStore.proIsOffTitle, "a licence revoked since the last run: Pro is off")
+        c.expect(lost(5)?.body.hasPrefix("Polar no longer recognises the licence"), true, "naming the revocation")
+        c.expect(lost(5)?.body.hasSuffix("activate a key, or buy Pro."), true, "and the way back")
+        c.expect(lost(3)?.body.contains("choose Check Now in Licence"), true,
+                 "past the offline limit, the way back is a check, not a key")
+        c.expect(lost(6)?.body.hasPrefix("This Mac is no longer activated"), true, "an activation removed")
+        c.expect(
+            ProEnded.atLaunch(hadPro: true, runsPro: true, record: states[3].record, trialStarted: start, now: ended),
+            nil, "the launch's re-check put the licence right and Pro on: nothing to say")
+        c.expect(
+            ProEnded.atLaunch(
+                hadPro: true, runsPro: false, record: states[1].record, trialStarted: start, now: states[1].now),
+            nil, "a licence that still grants Pro is not announced")
     }
 
     private func noUpdateCutoff(_ c: Checks) {
@@ -1204,8 +1306,27 @@ extension SelfTest {
         ]
         for state in SelfTest.r6states {
             said += LicenceStore.diagnostics(for: state.record, now: state.now)
+            if let row = LicenceStore.licenceProblem(for: state.record, now: state.now, runsPro: false) {
+                said += [row.title, row.detail]
+            }
+            if let notice = ProEnded.atLaunch(
+                hadPro: true, runsPro: false, record: state.record, trialStarted: t0, now: state.now)
+            {
+                said += [notice.title, notice.body]
+            }
+        }
+        for days in [1.0, 28, 30.5, 45] {
+            let now = t0 + days * day
+            for runsPro in [true, false] {
+                if let row = TrialReminder.menuRow(
+                    Entitlement.resolve(record: nil, trialStarted: t0, now: now), trialStarted: t0,
+                    hasLicence: false, now: now, runsPro: runsPro)
+                {
+                    said += [row.title, row.detail]
+                }
+            }
         }
         let cutoff = said.filter { $0.localizedCaseInsensitiveContains("update") || $0.localizedCaseInsensitiveContains("year") }
-        c.expect(cutoff, [], "no licence sentence mentions updates ending (\(said.count) checked)")
+        c.expect(cutoff, [], "no licence or trial sentence mentions updates ending (\(said.count) checked)")
     }
 }
