@@ -5,6 +5,8 @@
 ### Changed
 
 - Clearer wording in the menu, Settings, setup, licence messages and notifications.
+- A new blue for buttons, switches, selections and the recording overlay, and a navy app icon with an amber caret.
+- In dark mode, blue buttons have dark text, which is easier to read.
 
 ## 1.2.20 — 2026-11-07
 
