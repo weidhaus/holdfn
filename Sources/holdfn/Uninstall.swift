@@ -195,13 +195,56 @@ enum Uninstall {
         return plan(home: home, uid: getuid(), modelFolders: models.ours, otherModels: models.others)
     }
 
-    /// The files, off the main thread, then the app bundle to the Trash.
-    /// `finished` gets false when the bundle could not go (an
+    /// Why the last `perform` removed nothing, or nil: it went ahead.
+    @MainActor static var refused: String?
+
+    static let busyRefusal = "HoldFn is still finishing a take. Wait a moment, then choose Uninstall again."
+
+    /// The longest `perform` waits for an interrupted take to land.
+    static let takeWait: TimeInterval = 3
+
+    /// A take under way is ended first, its words copied rather than lost,
+    /// and waited for, `takeWait` at most: one landing after the files had
+    /// gone would write its transcript back. Still going then, nothing is
+    /// removed, `refused` says why, and `finished` gets false.
+    ///
+    /// Then the files, off the main thread, then the app bundle to the
+    /// Trash. `finished` gets false when the bundle could not go (an
     /// endpoint-security tool may refuse it): everything else is gone by
     /// then. Quitting meanwhile waits for the files, rather than leave
     /// HoldFn half removed.
     @MainActor
     static func perform(_ plan: Plan, finished: @escaping @MainActor (Bool) -> Void) {
+        refused = nil
+        afterTake(isBusy: Updater.shared.isBusy, interrupt: Updater.shared.interruptTake) { idle in
+            guard idle else {
+                refused = busyRefusal
+                logStamped("uninstall: refused, a take is still going")
+                return finished(false)
+            }
+            remove(plan, finished: finished)
+        }
+    }
+
+    /// `then(true)` once no take is under way — at once when none is,
+    /// otherwise after interrupting it, polled until `wait` is up — or
+    /// `then(false)` if one still is.
+    @MainActor
+    static func afterTake(
+        isBusy: @escaping () -> Bool, interrupt: () -> Void, wait: TimeInterval = takeWait,
+        then: @escaping @MainActor (Bool) -> Void
+    ) {
+        guard isBusy() else { return then(true) }
+        interrupt()
+        let deadline = Date().addingTimeInterval(wait)
+        Task { @MainActor in
+            while isBusy(), Date() < deadline { try? await Task.sleep(for: .milliseconds(100)) }
+            then(!isBusy())
+        }
+    }
+
+    @MainActor
+    private static func remove(_ plan: Plan, finished: @escaping @MainActor (Bool) -> Void) {
         done = true
         let removing = DispatchGroup()
         removing.enter()

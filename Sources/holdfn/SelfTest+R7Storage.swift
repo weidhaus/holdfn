@@ -8,6 +8,7 @@ extension SelfTest {
         try downloadRecord(c)
         try unreadableConfig(c)
         try vocabularyText(c)
+        uninstallWaitsForTake(c)
         offlineOrUnreachable(c)
     }
 
@@ -165,6 +166,11 @@ extension SelfTest {
         c.expect(DownloadedModels.read(at: record), ["parakeet-tdt-0.6b", "whisper-base.en"],
                  "a record that does not read is rebuilt from HoldFn's own folder, not replaced by the one id")
         c.expect(aside.count, 1, "and the bad one is set aside")
+        Uninstall.done = true
+        DownloadedModels.add("whisper-small.en", at: record)
+        Uninstall.done = false
+        c.expect(DownloadedModels.read(at: record).contains("whisper-small.en"), false,
+                 "after Uninstall, a download finishing writes nothing back")
     }
 
     /// One settings toggle never wipes a file that does not parse.
@@ -242,6 +248,27 @@ extension SelfTest {
         c.expect(again.text, "Müller\n", "unchanged since it was read: written as edited")
     }
 
+    /// M2: a take is ended and waited for before Uninstall removes anything.
+    private func uninstallWaitsForTake(_ c: Checks) {
+        print("\nUninstall.afterTake")
+        let results: [String] = MainActor.assumeIsolated {
+            @MainActor func run(busyFor seconds: TimeInterval, wait: TimeInterval) -> String {
+                let until = Date().addingTimeInterval(seconds)
+                let outcome = Outcome()
+                Uninstall.afterTake(isBusy: { Date() < until }, interrupt: { outcome.interrupts += 1 }, wait: wait) {
+                    outcome.idle = $0
+                }
+                let deadline = Date().addingTimeInterval(wait + 2)
+                while outcome.idle == nil, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+                return "\(outcome.idle.map(String.init) ?? "nil"), \(outcome.interrupts) interrupt"
+            }
+            return [run(busyFor: 0, wait: 1), run(busyFor: 0.3, wait: 1), run(busyFor: 60, wait: 0.5)]
+        }
+        c.expect(results, ["true, 0 interrupt", "true, 1 interrupt", "false, 1 interrupt"],
+                 "no take: at once; a take: interrupted and waited for; one that does not end in time: refused")
+        c.expect(Uninstall.busyRefusal.hasPrefix("HoldFn is still finishing a take."), true, "and the refusal is one plain sentence")
+    }
+
     /// M4: only no network is offline; anything else can be tried again.
     private func offlineOrUnreachable(_ c: Checks) {
         print("\nModelFailure, offline or unreachable")
@@ -254,4 +281,11 @@ extension SelfTest {
         c.expect(ModelFailure.text(URLError(.timedOut)), "couldn't reach Hugging Face. Try again in a moment.",
                  "which says so, beside Try Again")
     }
+}
+
+/// What `Uninstall.afterTake` answered, for the check above.
+@MainActor
+private final class Outcome {
+    var idle: Bool?
+    var interrupts = 0
 }

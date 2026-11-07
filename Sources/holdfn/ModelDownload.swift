@@ -100,7 +100,9 @@ enum DownloadedModels {
         return Set(ids)
     }
 
+    /// Nothing after Uninstall: the record is among what it removes.
     static func add(_ id: String, at url: URL = url) {
+        guard !Uninstall.done else { return }
         lock.withLock {
             var ids = recorded(at: url)
             guard ids.insert(id).inserted, let data = try? JSONEncoder().encode(ids.sorted()) else { return }
