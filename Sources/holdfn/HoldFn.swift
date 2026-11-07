@@ -169,8 +169,8 @@ struct Run: ParsableCommand {
         // is accepted and silently never shown. A first run asks once the
         // welcome window has closed, rather than over it; an ordinary start
         // asks now. The unanswered prompt holds alerts for two minutes at most
-        // from the asking; then what is held goes out, to the push and the
-        // menu if not the banner.
+        // from the asking; then what is held goes out, to the menu if not
+        // the banner.
         let askNotifications = {
             health.notificationPromptShown()
             DispatchQueue.main.asyncAfter(deadline: .now() + Health.undecidedCap + 1) { health.releaseDeferred() }
@@ -999,8 +999,6 @@ struct ConfigCommand: ParsableCommand {
         row("log_transcripts", "\(Config.bool("log_transcripts") ?? false)", Config.bool("log_transcripts") != nil)
         row("clipboard", "\(Config.bool("clipboard") ?? false)", Config.bool("clipboard") != nil)
         row("transcript_recall", "\(Config.bool("transcript_recall") ?? true)", Config.bool("transcript_recall") != nil)
-        row("alerts_ntfy_url", Config.alertsNtfyURL()?.absoluteString ?? "Mac only", Config.alertsNtfyURL() != nil)
-        row("alerts_ntfy_token", Config.alertsNtfyToken() == nil ? "none" : "set", Config.alertsNtfyToken() != nil)
         print()
         print("Command-line flags override both. Edit the file, then restart the daemon.")
     }

@@ -723,9 +723,9 @@ final class TakeSession {
         }
     }
 
-    /// Whether a failed take goes to Health — the menu, a notification, the
-    /// phone — now. `streak` counts the failed takes in a row, this one
-    /// included. A silent or wordless take is most often a "never mind" held
+    /// Whether a failed take goes to Health — the menu and a notification —
+    /// now. `streak` counts the failed takes in a row, this one included. A
+    /// silent or wordless take is most often a "never mind" held
     /// a moment too long, so alone it is only the pill's news; a second in a
     /// row is not chance. A device that delivered nothing, or would not open,
     /// is news at once. Pure, so `selftest` can drive it.

@@ -2073,9 +2073,9 @@ struct SelfTest: ParsableCommand {
             // A clock the steps move by hand: "resolved" only follows a
             // problem that lasted a minute (SelfTest+UXShell covers the rest).
             nonisolated(unsafe) var clock = Date(timeIntervalSince1970: 1_793_900_000)
-            let health = Health(now: { clock }) { alerts.append(($0.urgent ? "!" : "✓") + $0.title) }
+            let health = Health(now: { clock }) { alerts.append($0.title) }
             health.report("take.failed", "holdfn heard nothing", title: "holdfn heard nothing")
-            note(alerts, ["!holdfn heard nothing"], "the first failed take alerts, under its own title")
+            note(alerts, ["holdfn heard nothing"], "the first failed take alerts, under its own title")
             health.report("take.failed", "holdfn heard nothing", title: "holdfn heard nothing")
             health.report("take.failed", "holdfn caught no words", title: "holdfn caught no words")
             note(alerts.count, 1, "a streak of failed takes alerts once")
@@ -2084,21 +2084,12 @@ struct SelfTest: ParsableCommand {
             note(health.summary, "holdfn caught no words (+1 more)", "the menu counts the rest")
             clock += 61
             health.clear("take.failed", resolved: "dictation is working again")
-            note(alerts.last, "✓HoldFn — dictation is working again", "a working take says it is over")
+            note(alerts.last, "HoldFn — dictation is working again", "a working take says it is over")
             health.clear("take.failed", resolved: "again")
             note(alerts.count, 3, "and only once")
             return out
         }
         for (actual, expected, label) in steps { c.expect(actual, expected, label) }
-
-        print("\nPush.request")
-        let topic = URL(string: "https://ntfy.example.org/monitoring")!
-        let request = Push.request(title: "holdfn — x", body: "läuft nicht", urgent: true, url: topic, token: "tk_1")!
-        c.expect(request.url?.absoluteString, "https://ntfy.example.org/", "published as JSON to the server root")
-        c.expect(request.value(forHTTPHeaderField: "Authorization"), "Bearer tk_1", "with the token as a bearer token")
-        let json = try JSONSerialization.jsonObject(with: request.httpBody!) as? [String: Any]
-        c.expect(json?["topic"] as? String, "monitoring", "the topic is the URL's last path component")
-        c.expect(Push.request(title: "", body: "", urgent: true, url: URL(string: "https://ntfy.example.org/")!, token: nil) == nil, true, "a URL without a topic is refused")
 
         print("\nHeartbeat")
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("holdfn-beat-\(UUID().uuidString).json")
