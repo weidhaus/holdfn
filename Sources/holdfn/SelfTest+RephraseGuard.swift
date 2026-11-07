@@ -29,6 +29,8 @@ extension SelfTest {
             ("We pay €3,200 for it.", "We pay 3.200 euros for it.", "€3,200 as 3.200 euros"),
             ("It costs twelve thousand dollars.", "It costs $12,000.", "twelve thousand as 12,000"),
             ("Es kostet 12,000 Dollar.", "Es kostet zwölf tausend Dollar.", "and the other way"),
+            ("I need about forty five minutes.", "I need about forty-five minutes.", "forty five as forty-five"),
+            ("Das dauert fünfundzwanzig Minuten.", "Das dauert 25 Minuten.", "fünfundzwanzig as 25"),
             ("Bis Montag um 10 Uhr.", "Bis Montag um 10:00 Uhr.", "10 Uhr as 10:00"),
             ("We meet at three o'clock.", "We meet at 3 pm.", "three o'clock as 3"),
             ("Meet at a quarter to four on Thursday.", "Meet at 3:45 on Thu.", "quarter to four as 3:45, Thursday as Thu"),
@@ -59,7 +61,7 @@ extension SelfTest {
         c.expect(kept("Thanks for the slides.", "Thanks for the slides, Tom."), ["+Tom"], "an invented name")
         c.expect(kept("Hallo, danke für die Unterlagen.", "Sehr geehrter Herr Müller,\n\ndanke für die Unterlagen.\n\n[Name]", .email), ["+Müller"],
                  "an email's made-up surname")
-        c.expect(kept("Treffen um fünfundzwanzig nach drei.", "Treffen um 15:25.").isEmpty, false, "a form it does not know is a miss")
+        c.expect(kept("Treffen um fünf nach halb drei.", "Treffen um 14:35.").isEmpty, false, "a form it does not know is a miss")
 
         print("\nRephraseGuard.verdict")
         let one = RephraseGuard.verdict(original: becker, rewrite: noTime, style: .rephrase)

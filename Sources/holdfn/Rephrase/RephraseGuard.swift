@@ -176,7 +176,15 @@ enum RephraseGuard {
     /// "viertel nach drei", "quarter to four".
     private static let links: Set<String> = ["nach", "vor", "past", "to"]
 
-    private static func value(_ word: String) -> Int? { numbers[word] ?? Int(word) }
+    private static func value(_ word: String) -> Int? {
+        if let value = numbers[word] ?? Int(word) { return value }
+        // "forty-five", "fünfundzwanzig".
+        for mark in ["-", "und"] {
+            let parts = word.components(separatedBy: mark).map { numbers[$0 == "ein" ? "eins" : $0] }
+            if parts.count == 2, let one = parts[0], let other = parts[1] { return one + other }
+        }
+        return nil
+    }
 
     /// The folded words of a run of number and time words from `start` — "halb
     /// drei", "zwei Uhr dreißig", "twelve thousand", "3 Uhr" — up to a comma or
