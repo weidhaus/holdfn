@@ -398,8 +398,17 @@ struct Run: ParsableCommand {
         // After the welcome window is up, so its first round is held rather
         // than posted over it.
         let modelRetry = ModelRetry()
+        // The licence is asked about again within the day of falling due
+        // (weekly, `LicenceRecord.isDueForCheck`), not only at a launch an
+        // agent may not see for a month. Hourly here, because a call that is
+        // not due still reads the keychain and writes the record back.
+        var licenceAsked = Date()
         startHealthChecks(health, hotkey: settings.key) { [weak menuBar] in
             modelRetry.tick(transcribers, menuBar: menuBar)
+            if Date().timeIntervalSince(licenceAsked) >= 3_600 {
+                licenceAsked = Date()
+                LicenceStore.refreshInBackground()
+            }
             menuBar?.refreshFnUsage()
             readStickyKeys()
             // At launch and after a hand edit, the vocabulary is parsed here,
@@ -485,8 +494,9 @@ struct Run: ParsableCommand {
         // a week. Detached and unawaited: the answer lands in the keychain
         // and is read on the next launch or the next time the licence pane
         // opens, so nothing on the way to a working microphone waits on a
-        // network that may not be there.
-        LicenceStore.refreshInBackground()
+        // network that may not be there — unless the licence is past its
+        // offline limit, when Pro is decided after it (`settleLicence`).
+        Self.settleLicence()
         // Pro, resolved once here rather than at each use, so there is one
         // place to read to know what this run is allowed to do. The settings
         // themselves are left alone — a licence arriving later must find the
@@ -496,6 +506,9 @@ struct Run: ParsableCommand {
         // grace we already give thirty of.
         let pro = LicenceStore.allowsPro
         Relaunch.launchedWithPro = pro
+        // After the notification delegate is in place (`Notifications.prepare`),
+        // or a banner is accepted and never shown.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { LicenceStore.noteProEndedIfNeeded() }
         let wantPreview = pro && !noPreview && (Config.bool("preview") ?? true)
         // Free keeps the fillers, because removing them is the Pro half.
         // Inverted deliberately: `keepFillers` is the opt-out, so unlicensed
@@ -541,6 +554,35 @@ struct Run: ParsableCommand {
                 pro: pro, wantPreview: wantPreview, phraseText: phraseText,
                 wantStopPhrase: wantStopPhrase, keepFillers: keepFillers, dumpWav: dumpWav,
                 logTranscripts: logTranscripts, useClipboard: useClipboard, useRecall: useRecall))
+    }
+
+    /// The licence is past its offline limit: Pro, decided next and kept
+    /// for the run, would be decided off before the check that may well
+    /// renew it had a word in — a paying customer losing Pro for a month
+    /// because the Mac was away. So that check goes first, for ten seconds
+    /// at most, the main run loop turning meanwhile. Otherwise it is kicked
+    /// off and left, as before.
+    @MainActor
+    static func settleLicence(wait: TimeInterval = 10) {
+        guard waitsForLicence(LicenceStore.record(), now: Date()) else {
+            return LicenceStore.refreshInBackground()
+        }
+        logStamped("licence: past its offline limit — asking Polar before deciding Pro")
+        let done = DispatchSemaphore(value: 0)
+        Task.detached(priority: .userInitiated) {
+            _ = await LicenceStore.refreshIfDue()
+            done.signal()
+        }
+        let deadline = Date().addingTimeInterval(wait)
+        while done.wait(timeout: .now() + 0.05) == .timedOut, Date() < deadline {
+            RunLoop.main.run(until: Date())
+        }
+    }
+
+    /// Whether launch waits for the licence check (`settleLicence`). Pure.
+    static func waitsForLicence(_ record: LicenceRecord?, now: Date) -> Bool {
+        guard let record else { return false }
+        return record.offlineDays(now: now) >= PolarConfig.graceDays
     }
 
     /// A failed take's notification offers Mic Check. An update's, clicked,
