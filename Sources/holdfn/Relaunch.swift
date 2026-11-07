@@ -48,7 +48,7 @@ enum Relaunch {
     /// quitting then would leave HoldFn off with nothing to bring it back.
     @discardableResult
     static func restart() -> Bool {
-        if canRestart, !Updater.scheduleComeback(agent: agentRunsThis, after: agentRunsThis ? 2 : 1) { return false }
+        if canRestart, !Updater.scheduleComeback(agent: agentRunsThis, after: agentRunsThis ? 2 : 1, waitForInstall: false) { return false }
         // A sheet up would refuse the quit, and the comeback would wait on it.
         Updater.endSheets()
         NSApp.terminate(nil)

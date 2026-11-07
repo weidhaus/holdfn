@@ -7,6 +7,7 @@ import Synchronization
 extension SelfTest {
     func r7Text(_ c: Checks) throws {
         r7Clipboard(c)
+        r7RecoveryClock(c)
         try r7Recall(c)
         try r7TranscriptLog(c)
         r7Redirects(c)
@@ -17,6 +18,40 @@ extension SelfTest {
         print("\nLicencePane.sendable")
         c.expect(LicencePane.sendable("  \n"), "Mac", "an emptied label sends Mac, never this Mac's own name")
         c.expect(LicencePane.sendable(" Studio "), "Studio", "a typed one is sent as typed, trimmed")
+    }
+
+    /// A recovery copy's two minutes count only while someone could paste
+    /// it: the lock, the user switch and the way back handed in as the
+    /// notifications they are, on a made-up uptime.
+    private func r7RecoveryClock(_ c: Checks) {
+        print("\nTranscriptRecall.OnScreen")
+        typealias R = TranscriptRecall
+        let lasts = R.recoveryLasts
+        let awake = R.OnScreen(now: 1_000)
+        let made = awake.reading(at: 1_000)
+        c.expect([awake.left(of: lasts, since: made, at: 1_119), awake.left(of: lasts, since: made, at: 1_120)], [1, 0],
+                 "unlocked all along: cleared two minutes after it was made")
+
+        // The take the lock cut off is copied once the screen is locked.
+        var locked = R.OnScreen(now: 0)
+        locked.note(Absence.screenLocked, at: 10)
+        let copied = locked.reading(at: 15)
+        let behind = locked.left(of: lasts, since: copied, at: 5_000)
+        locked.note(NSWorkspace.didWakeNotification, at: 5_000)
+        let woken = locked.left(of: lasts, since: copied, at: 5_100)
+        locked.note(Absence.screenUnlocked, at: 6_000)
+        c.expect([behind, woken, locked.left(of: lasts, since: copied, at: 6_119), locked.left(of: lasts, since: copied, at: 6_120)],
+                 [lasts, lasts, 1, 0],
+                 "copied behind the lock: all two minutes still there, woken or not, until the screen is unlocked; gone two minutes after")
+
+        var away = R.OnScreen(now: 0)
+        let first = away.reading(at: 0)
+        away.note(NSWorkspace.sessionDidResignActiveNotification, at: 60)
+        away.note(Absence.screenLocked, at: 70)
+        away.note(NSWorkspace.sessionDidBecomeActiveNotification, at: 3_600)
+        away.note(Absence.screenUnlocked, at: 3_601)
+        c.expect([away.left(of: lasts, since: first, at: 3_659), away.left(of: lasts, since: first, at: 3_660)], [1, 0],
+                 "a minute, then another user's session for an hour: the second minute begins once this user is back")
     }
 
     /// The tap drops a keyDown unless a modifier that could be the hotkey's
@@ -105,7 +140,15 @@ extension SelfTest {
             "http://ntfy.example.org/alerts", "http://172.32.0.1/alerts", "http://192.169.0.1/alerts",
             "http://100.128.0.1/alerts", "http://8.8.8.8/alerts", "http://[2001:db8::1]/alerts",
             "http://evil-ts.net/alerts", "http://ts.net.example.com/alerts", "ftp://ntfy.local/alerts",
+            // The numbers getaddrinfo reads as 8.8.8.8, a name with its dots
+            // percent-encoded, and leading zeros read two ways: decimal
+            // 12.0.0.1 or octal 10.0.0.1.
+            "http://134744072/alerts", "http://0x08080808/alerts", "http://8.526344/alerts", "http://ntfy%2Eexample%2Ecom/alerts",
+            "http://012.0.0.1/alerts", "http://10.0.0.1%20evil.com/alerts", "http://4294967296/alerts",
         ] { c.expect(allowed(url), false, "refused: \(url)") }
+        for url in ["http://167772161/alerts", "http://0x7f000001/alerts", "http://127.1/alerts", "http://ntfy%2Elocal/alerts"] {
+            c.expect(allowed(url), true, "allowed, read as an address or decoded: \(url)")
+        }
         c.expect(Push.request(title: "t", body: "b", urgent: true, url: URL(string: "http://ntfy.example.org/a")!, token: "tk") == nil,
                  true, "a refused address gets no request, and so no token on the wire")
 
@@ -142,6 +185,9 @@ extension SelfTest {
     /// A new oMLX key replaces the old one in place. The keychain only with
     /// `--keychain`, under a scratch service name.
     private func r7OMLXKey(_ c: Checks) {
+        let refused = OMLXKey.Refused(status: errSecInteractionNotAllowed).localizedDescription
+        c.expect(refused.hasPrefix("The keychain refused the oMLX key: ") && refused.count > 36, true,
+                 "a key the keychain refuses is said in the pane, in the keychain's words")
         guard keychain else {
             print("\nOMLXKey.store — skipped: needs --keychain")
             return
@@ -149,13 +195,13 @@ extension SelfTest {
         print("\nOMLXKey.store")
         setenv("HOLDFN_OMLX_SERVICE", "com.holdfn.selftest.\(UUID().uuidString)", 1)
         defer {
-            OMLXKey.store(nil)
+            try? OMLXKey.store(nil)
             unsetenv("HOLDFN_OMLX_SERVICE")
         }
-        OMLXKey.store("first")
-        OMLXKey.store("second")
+        try? OMLXKey.store("first")
+        try? OMLXKey.store("second")
         c.expect(OMLXKey.typed(), "second", "a new key replaces the old one")
-        OMLXKey.store("")
+        try? OMLXKey.store("")
         c.expect(OMLXKey.typed(), nil, "and an empty one clears it")
     }
 
@@ -217,6 +263,11 @@ extension SelfTest {
         c.expect(try mode(log), 0o600, "an existing file is made owner-only too")
         c.expect(TranscriptLog.url.path.hasSuffix("Library/Caches/holdfn/transcripts.log"), true,
                  "kept with the caches, which Uninstall removes")
+        try fm.removeItem(at: log)
+        Uninstall.done = true
+        TranscriptLog.append("during Uninstall", took: 1, to: log)
+        Uninstall.done = false
+        c.expect(fm.fileExists(atPath: log.path), false, "and a take landing while it does writes none back")
     }
 
     /// The last transcript: a day, then gone; 0600 from its first byte; and
@@ -302,6 +353,8 @@ extension SelfTest {
             R.putBack(written: board.changeCount)
             note(text(), "the person’s", "a paste's wait over, or a quit inside it: what it covered is back")
             note(R.ledger.pending == nil, true, "and nothing is owed any more")
+            note([R.restoreScope(ours: false) == [], R.restoreScope(ours: true) == .currentHostOnly], [true, true],
+                 "the person's own copy goes back as any copy does, to Universal Clipboard too; HoldFn's stays on this Mac")
 
             _ = R.copy("pasted take", as: .paste)
             R.ledger.pasted(.init(saved: [original], restorable: false, ours: false, written: board.changeCount))

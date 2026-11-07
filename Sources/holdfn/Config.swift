@@ -181,8 +181,8 @@ enum Config {
         let kept = ((try? fm.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasPrefix(prefix) }
         guard !kept.contains(where: { (try? Data(contentsOf: folder.appendingPathComponent($0))) == data }) else { return }
         let copy = badCopy(of: path)
-        guard (try? data.write(to: copy, options: .withoutOverwriting)) != nil else { return }
-        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: copy.path)
+        // 0600 from its first byte: it may hold the ntfy token.
+        guard !fm.fileExists(atPath: copy.path), (try? PrivateFile.write(data, to: copy)) != nil else { return }
         FileHandle.standardError.write(Data("warning: kept a copy of the unreadable settings at \(copy.path)\n".utf8))
     }
 
@@ -206,6 +206,8 @@ enum Config {
     /// this would buy nothing and cost a lock under strict concurrency.
     static func load() -> [String: Any]? {
         guard let data = try? Data(contentsOf: path) else { return nil }
+        // Emptied, it holds no settings, rather than broken ones.
+        if data.allSatisfy({ [0x20, 0x09, 0x0A, 0x0D].contains($0) }) { return [:] }
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             FileHandle.standardError.write(Data(
                 "warning: \(path.path) is not valid JSON — ignoring it\n".utf8))

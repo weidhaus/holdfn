@@ -112,10 +112,13 @@ extension TranscriptionModel {
 
     /// Delete the weights. The model stays in the list — removing it is
     /// reclaiming disk, not hiding the model, and choosing it again downloads
-    /// it again.
+    /// it again. Its record as HoldFn's download goes too: a copy another
+    /// app puts in the old tree later is never taken for it (`ModelMove`,
+    /// `Uninstall.modelFolders`).
     func removeWeights() throws {
         guard let weightsURL, isDownloaded else { return }
         try FileManager.default.removeItem(at: weightsURL)
+        DownloadedModels.remove(id)
     }
 }
 
@@ -189,13 +192,14 @@ extension TranscriptionModel {
     }
 
     /// The file's bytes are on this Mac: not evicted to iCloud (Optimize
-    /// Mac Storage), so nothing as large as its logical size is missing
-    /// from the disk. A size alone reads the same either way.
+    /// Mac Storage), which leaves a file of the same size with no data.
+    /// Told by iCloud's status and the file system's dataless flag, never
+    /// by the blocks it takes: an APFS-compressed or sparse file takes far
+    /// fewer than its size, and is whole.
     static func isLocal(_ file: URL) -> Bool {
-        guard let values = try? file.resourceValues(forKeys: [
-            .ubiquitousItemDownloadingStatusKey, .fileSizeKey, .totalFileAllocatedSizeKey,
-        ]) else { return false }
-        if values.ubiquitousItemDownloadingStatus == .notDownloaded { return false }
-        return (values.totalFileAllocatedSize ?? 0) >= (values.fileSize ?? 0)
+        var info = stat()
+        guard stat(file.path, &info) == 0, info.st_flags & UInt32(SF_DATALESS) == 0 else { return false }
+        return (try? file.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]))?
+            .ubiquitousItemDownloadingStatus != .notDownloaded
     }
 }

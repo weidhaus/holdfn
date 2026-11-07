@@ -363,17 +363,29 @@ enum OMLXKey {
     /// Store a key, or clear it by passing nil or an empty string. A new key
     /// replaces the old one in place, and is added only where there was
     /// none: deleting first lost the working key whenever the add failed.
-    static func store(_ key: String?) {
+    /// Throws what the keychain refused (locked, a prompt declined), so the
+    /// pane says so rather than seem to have saved it; none there to clear
+    /// is no error.
+    static func store(_ key: String?) throws {
         guard let key, !key.isEmpty else {
-            SecItemDelete(query() as CFDictionary)
+            let status = SecItemDelete(query() as CFDictionary)
+            guard status == errSecSuccess || status == errSecItemNotFound else { throw Refused(status: status) }
             return
         }
         let value: [String: Any] = [
             kSecValueData as String: Data(key.utf8),
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
         ]
-        guard SecItemUpdate(query() as CFDictionary, value as CFDictionary) == errSecItemNotFound else { return }
-        SecItemAdd(query().merging(value) { $1 } as CFDictionary, nil)
+        var status = SecItemUpdate(query() as CFDictionary, value as CFDictionary)
+        if status == errSecItemNotFound { status = SecItemAdd(query().merging(value) { $1 } as CFDictionary, nil) }
+        guard status == errSecSuccess else { throw Refused(status: status) }
+    }
+
+    struct Refused: LocalizedError {
+        let status: OSStatus
+        var errorDescription: String? {
+            "The keychain refused the oMLX key: " + ((SecCopyErrorMessageString(status, nil) as String?) ?? "error \(status)")
+        }
     }
 }
 

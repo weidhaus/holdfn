@@ -100,26 +100,35 @@ enum Uninstall {
     /// The registry's models' folders outside HoldFn's own, relative to
     /// `home`: FluidAudio's, and the Hub's old tree's — each Whisper model's
     /// weights and download records there. `ours` for the models HoldFn
-    /// downloaded (`downloaded`), with their tokenizers; `others` for the
-    /// rest, whose tokenizers another app's models may load. Only what lies
-    /// inside `home`.
+    /// downloaded (`downloaded`) and, for Whisper, has not got in its own
+    /// folder: one there was moved out of the old tree or downloaded again,
+    /// so what the old tree holds of it now is another app's. `others` for
+    /// the rest. No tokenizer either way: another app's models may load it.
+    /// Only what lies inside `home`.
     static func modelFolders(
         home: URL = FileManager.default.homeDirectoryForCurrentUser, downloaded: Set<String> = DownloadedModels.read()
     ) -> (ours: [String], others: [String]) {
         let root = home.standardized.path + "/"
-        let old = ModelStore.legacyWhisperBase(home: home)
-        func folders(_ models: [TranscriptionModel], tokenizers: Bool) -> [String] {
-            models.flatMap { model -> [URL] in
-                guard let hub = model.hubFolders(base: old) else { return model.weightsURL.map { [$0] } ?? [] }
-                return tokenizers ? [hub.weights, hub.cache, hub.tokenizer] : [hub.weights, hub.cache]
+        let (old, new) = (ModelStore.legacyWhisperBase(home: home), ModelStore.whisperBase(home: home))
+        var ours: [URL] = []
+        var others: [URL] = []
+        for model in ModelRegistry.shared {
+            guard let hub = model.hubFolders(base: old), let own = model.hubFolders(base: new) else {
+                if let weights = model.weightsURL {
+                    if downloaded.contains(model.id) { ours.append(weights) } else { others.append(weights) }
+                }
+                continue
             }
-            .map(\.standardized.path)
-            .filter { $0.hasPrefix(root) }
-            .map { String($0.dropFirst(root.count)) }
+            if downloaded.contains(model.id), !FileManager.default.fileExists(atPath: own.weights.path) {
+                ours += [hub.weights, hub.cache]
+            } else {
+                others += [hub.weights, hub.cache]
+            }
         }
-        let ours = ModelRegistry.shared.filter { downloaded.contains($0.id) }
-        return (folders(ours, tokenizers: true),
-                folders(ModelRegistry.shared.filter { !downloaded.contains($0.id) }, tokenizers: false))
+        func relative(_ urls: [URL]) -> [String] {
+            urls.map(\.standardized.path).filter { $0.hasPrefix(root) }.map { String($0.dropFirst(root.count)) }
+        }
+        return (relative(ours), relative(others))
     }
 
     /// The confirmation's lines: each item there is something of, with its

@@ -180,6 +180,8 @@ struct DictationPane: View {
     @State private var phrase = Config.stopPhrase() ?? "over and out"
     /// Read again when HoldFn comes forward, as from Accessibility settings.
     @State private var stickyKeys = StickyKeys.isOn
+    /// Why the last switch was not saved (`save`).
+    @State private var failure: String?
 
     /// The current values are read here rather than assigned in `onAppear`:
     /// an assignment there fires each `onChange` below, and every one of
@@ -277,6 +279,12 @@ struct DictationPane: View {
             } else {
                 notRunning
             }
+
+            if let failure {
+                Label(failure, systemImage: "exclamationmark.triangle")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Studio.errorInk)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         // Another pane, or the window closing: the capture must not outlive it.
@@ -367,11 +375,15 @@ struct DictationPane: View {
         if phraseOn && typed.isEmpty { phrase = "over and out" }
     }
 
+    /// A setting that could not be written says so here, as General's do,
+    /// rather than the switch moving while the file stays as it was.
     private func save(_ key: String, _ value: Any) {
         do {
             try Config.set(key, to: value)
+            failure = nil
         } catch {
             FileHandle.standardError.write(Data("could not save \(key): \(error)\n".utf8))
+            failure = error.localizedDescription
         }
     }
 
@@ -761,14 +773,14 @@ struct ModelPane: View {
                     .frame(maxWidth: 240)
                     .accessibilityLabel("oMLX API key")
                 Button("Save") {
-                    OMLXKey.store(typedKey)
+                    storeKey(typedKey)
                     keySource = OMLXKey.source
                     Task { await refresh() }
                 }
                 .disabled(typedKey.isEmpty)
                 if keySource == .typed {
                     Button("Clear") {
-                        OMLXKey.store(nil)
+                        storeKey(nil)
                         typedKey = ""
                         keySource = OMLXKey.source
                         Task { await refresh() }
@@ -776,6 +788,15 @@ struct ModelPane: View {
                 }
                 Spacer(minLength: 0)
             }
+        }
+    }
+
+    private func storeKey(_ key: String?) {
+        do {
+            try OMLXKey.store(key)
+            failure = nil
+        } catch {
+            failure = error.localizedDescription
         }
     }
 

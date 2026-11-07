@@ -48,7 +48,9 @@ extension SelfTest {
         func there(_ model: TranscriptionModel, _ root: URL) -> [Bool] { folders(model, root).map { fm.fileExists(atPath: $0.path) } }
         for model in [base, small, turbo] {
             guard let hub = model.hubFolders(base: old) else { continue }
-            try write(hub.weights.appendingPathComponent("AudioEncoder.mlmodelc/weights/weight.bin"), bytes: 300_000)
+            // Its whole size, as a download leaves it: a move takes nothing less.
+            try sparse(hub.weights.appendingPathComponent("AudioEncoder.mlmodelc/weights/weight.bin"),
+                       bytes: UInt64(model.sizeMB) * 1_000_000)
             try write(hub.weights.appendingPathComponent("config.json"), bytes: 1_000)
             try write(hub.cache.appendingPathComponent("AudioEncoder.mlmodelc/weights/weight.bin.metadata"), bytes: 120)
             try write(hub.tokenizer.appendingPathComponent("tokenizer.json"), bytes: 2_000)
@@ -72,15 +74,23 @@ extension SelfTest {
                  "the evicted one untouched, nothing of it in HoldFn's folder: it downloads fresh when used")
         c.expect([sizes(turbo, old) == turboWas] + theirs.map { fm.fileExists(atPath: $0.path) }, [true, true, true],
                  "the unrecorded one and other apps' files stay where they are")
+        func relative(_ url: URL) -> String { String(url.standardized.path.dropFirst(home.path.count + 1)) }
+        if let smallOld = small.hubFolders(base: old), let baseOld = base.hubFolders(base: old) {
+            let early = Uninstall.modelFolders(home: home, downloaded: [base.id, small.id]).ours
+            c.expect([smallOld.weights, smallOld.cache, smallOld.tokenizer, baseOld.weights].map { early.contains(relative($0)) },
+                     [true, true, false, false],
+                     "Uninstall then: a recorded model still in ~/Documents is HoldFn's, its tokenizer not; a moved one, nothing there")
+        }
         c.expect(try new.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true,
                  "HoldFn's models folder is left out of backups")
 
         // Another volume: copied beside where it goes, then renamed in.
         let otherVolume: (URL, URL) -> Bool = { _, _ in false }
+        let roomy: (URL) -> Int64? = { _ in .max }
         func staging() -> [String] {
             (fm.enumerator(atPath: new.path)?.allObjects as? [String] ?? []).filter { $0.hasSuffix(".moving") }
         }
-        let cut = ModelMove(home: home, sameVolume: otherVolume, copy: { from, to in
+        let cut = ModelMove(home: home, sameVolume: otherVolume, freeSpace: roomy, copy: { from, to in
             guard from.lastPathComponent == small.whisperKitID else { return try fm.copyItem(at: from, to: to) }
             try fm.createDirectory(at: to, withIntermediateDirectories: true)
             try Data(count: 10).write(to: to.appendingPathComponent("config.json"))
@@ -90,17 +100,19 @@ extension SelfTest {
         c.expect([sizes(small, old) == smallWas, there(small, new) == [false, false, false], staging().isEmpty],
                  [true, true, true],
                  "and leaves the model whole in ~/Documents, nothing of it in HoldFn's folder, no half copy")
-        let short = ModelMove(home: home, sameVolume: otherVolume, copy: { from, to in
+        let short = ModelMove(home: home, sameVolume: otherVolume, freeSpace: roomy, copy: { from, to in
             try fm.copyItem(at: from, to: to)
             let weights = to.appendingPathComponent("AudioEncoder.mlmodelc/weights/weight.bin")
             if fm.fileExists(atPath: weights.path) { try Data(count: 5).write(to: weights) }
         }).run()
         c.expect([short == [small.id: .failed], sizes(small, old) == smallWas, there(small, new) == [false, false, false]],
                  [true, true, true], "a copy whose sizes do not match the original's is not put in place")
-        let copied = ModelMove(home: home, sameVolume: otherVolume).run()
+        let mover = ModelMove(home: home, sameVolume: otherVolume, freeSpace: roomy)
+        c.expect(mover.tries(), [small.id: 2], "each copy begun is counted")
+        let copied = mover.run()
         c.expect([copied == [small.id: .moved], sizes(small, new) == smallWas, there(small, old) == [false, false, false],
-                  staging().isEmpty], [true, true, true, true],
-                 "the next launch copies it whole, renames it in, then removes the original")
+                  staging().isEmpty, mover.tries().isEmpty], [true, true, true, true, true],
+                 "the next launch copies it whole, renames it in, then removes the original, and the count goes")
 
         let settled = ModelMove.sizes(in: home)
         c.expect([ModelMove(home: home).run().isEmpty, ModelMove.sizes(in: home) == settled], [true, true],
@@ -111,22 +123,78 @@ extension SelfTest {
         c.expect([ModelMove(home: home).run() == [turbo.id: .shared], sizes(turbo, old) == turboWas], [true, true],
                  "a model whose tokenizer another model in that tree loads stays, with its tokenizer")
 
+        // Whole, or it stays: an empty folder, then half of it, then all of it.
+        let gate = scratchHome("gate")
+        defer { try? fm.removeItem(at: gate) }
+        if let from = base.hubFolders(base: ModelStore.legacyWhisperBase(home: gate)),
+            let to = base.hubFolders(base: ModelStore.whisperBase(home: gate))
+        {
+            DownloadedModels.add(base.id, at: DownloadedModels.url(home: gate))
+            try fm.createDirectory(at: from.weights, withIntermediateDirectories: true)
+            let empty = ModelMove(home: gate).run()
+            let weights = from.weights.appendingPathComponent("weight.bin")
+            try sparse(weights, bytes: UInt64(base.sizeMB) * 500_000)
+            let half = ModelMove(home: gate).run()
+            let neither = !fm.fileExists(atPath: to.weights.path)
+            try sparse(weights, bytes: UInt64(base.sizeMB) * 1_000_000)
+            let whole = ModelMove(home: gate).run()
+            c.expect([empty, half, whole], [[base.id: .partial], [base.id: .partial], [base.id: .moved]],
+                     "a recorded model's folder empty, or half of it there: it stays; all of it: moved")
+            c.expect([neither, fm.fileExists(atPath: to.weights.appendingPathComponent("weight.bin").path)], [true, true],
+                     "nothing of the first two in HoldFn's folder")
+        }
+
+        // Another volume, and a copy that fails every time: never begun
+        // without room for it, and tried three times at most.
+        let tries = scratchHome("tries")
+        defer { try? fm.removeItem(at: tries) }
+        if let from = base.hubFolders(base: ModelStore.legacyWhisperBase(home: tries)) {
+            DownloadedModels.add(base.id, at: DownloadedModels.url(home: tries))
+            try sparse(from.weights.appendingPathComponent("weight.bin"), bytes: UInt64(base.sizeMB) * 1_000_000)
+            var copies = 0
+            func launch(free: Int64) -> [String: ModelMove.Outcome] {
+                ModelMove(home: tries, sameVolume: otherVolume, freeSpace: { _ in free }, copy: { _, _ in
+                    copies += 1
+                    throw CocoaError(.fileWriteUnknown)
+                }).run()
+            }
+            let tight = launch(free: Int64(base.sizeMB) * 1_100_000)
+            c.expect([tight == [base.id: .noRoom], copies == 0], [true, true],
+                     "room on HoldFn's volume for the model but not a fifth again: no copy begun, and none counted")
+            let launches = (0..<4).map { _ in launch(free: .max) }
+            c.expect(launches, [[base.id: .failed], [base.id: .failed], [base.id: .failed], [:]],
+                     "a copy that fails: tried at three launches, then left where it is")
+            c.expect(copies, 3, "and the fourth begins no copy")
+        }
+
         print("\nUninstall.plan, after the move")
+        guard let baseOld = base.hubFolders(base: old), let baseNew = base.hubFolders(base: new) else { return }
+        // Another app downloads base.en into the old tree once HoldFn's copy has left it.
+        let later = baseOld.weights.appendingPathComponent("config.json")
+        try write(later, bytes: 1_000)
         let split = Uninstall.modelFolders(home: home, downloaded: [base.id, small.id])
         let plan = Uninstall.plan(home: home, uid: 501, modelFolders: split.ours, otherModels: split.others)
         let planned = plan.items[1].paths.map { String($0.dropFirst(home.path.count + 1)) }
-        c.expect(planned.first, ModelStore.whisperBasePath, "HoldFn's models folder, whole")
-        c.expect(planned.contains("Documents/huggingface/models/openai/whisper-base.en")
-                 && planned.contains("Documents/huggingface/models/argmaxinc/whisperkit-coreml/openai_whisper-base.en"), true,
-                 "and the old paths of the models it recorded, tokenizer too, for a move that left something behind")
-        c.expect(split.others.contains { $0.contains("models/openai") }, false,
-                 "an unrecorded model's tokenizer may be another app's: not offered")
+        c.expect(planned, [ModelStore.whisperBasePath],
+                 "HoldFn's models folder, whole, and nothing in ~/Documents of the models it moved: what is there now is another app's")
+        c.expect([split.others.contains(relative(baseOld.weights)), split.others.contains { $0.contains("models/openai") }],
+                 [true, false], "that later copy is in the unticked row; no tokenizer is offered at all")
+
+        // Removed in the Model pane (`removeWeights`): its record goes with it.
+        try fm.removeItem(at: baseNew.weights)
+        DownloadedModels.remove(base.id, at: record)
+        c.expect([DownloadedModels.read(at: record).contains(base.id), ModelMove(home: home).run()[base.id] == nil,
+                  fm.fileExists(atPath: later.path)], [false, true, true],
+                 "a model's weights removed: no longer recorded, so the next launch never moves another app's copy in")
+        c.expect(Uninstall.modelFolders(home: home, downloaded: DownloadedModels.read(at: record)).ours.contains(relative(baseOld.weights)),
+                 false, "nor does Uninstall tick it")
+
         var ticked = plan
         ticked.optedIn = true
         c.expect(ticked.paths.filter { !ticked.allows($0) }, [], "every path passes the plan's own checks")
         c.expect(Uninstall.removeFiles(plan, fileManager: fm), [], "carried out in the scratch home")
-        c.expect([fm.fileExists(atPath: new.path)] + theirs.map { fm.fileExists(atPath: $0.path) }, [false, true, true],
-                 "HoldFn's models are gone; other apps' files stay")
+        c.expect([fm.fileExists(atPath: new.path), fm.fileExists(atPath: later.path)] + theirs.map { fm.fileExists(atPath: $0.path) },
+                 [false, true, true, true], "HoldFn's models are gone; other apps' files stay, the later copy too")
     }
 
     /// An evicted file is not a model on disk.
@@ -143,12 +211,29 @@ extension SelfTest {
         c.expect(M.isWhole(M.arriving(in: folder, isLocal: { $0.lastPathComponent != "weight.bin" }), sizeMB: 1), false,
                  "the weights evicted to iCloud, their size still on the file: not whole")
         let sparse = home.appendingPathComponent("sparse.bin")
-        fm.createFile(atPath: sparse.path, contents: nil)
-        let handle = try FileHandle(forWritingTo: sparse)
-        try handle.truncate(atOffset: 10_000_000)
+        try self.sparse(sparse, bytes: 10_000_000)
+        // APFS-compressed, as the reviewer's 2 MB file was: 16 KB on disk.
+        let plain = home.appendingPathComponent("plain.txt")
+        let compressed = home.appendingPathComponent("compressed.txt")
+        try Data(repeating: 0x41, count: 2_000_000).write(to: plain)
+        let ditto = Process()
+        ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        ditto.arguments = ["--hfsCompression", plain.path, compressed.path]
+        try ditto.run()
+        ditto.waitUntilExit()
+        let blocks = (try? compressed.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?.totalFileAllocatedSize ?? 0
+        c.expect([M.isLocal(home.appendingPathComponent("w/weight.bin")), M.isLocal(sparse), blocks < 1_000_000,
+                  M.isLocal(compressed), M.isLocal(home.appendingPathComponent("gone.bin"))], [true, true, true, true, false],
+                 "on disk: local, sparse or compressed to a fraction of its size too; only iCloud or the dataless flag say evicted")
+    }
+
+    /// A file of `bytes` that takes next to no disk: a model's size without writing it.
+    private func sparse(_ url: URL, bytes: UInt64) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: url.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.truncate(atOffset: bytes)
         try handle.close()
-        c.expect([M.isLocal(home.appendingPathComponent("w/weight.bin")), M.isLocal(sparse)], [true, false],
-                 "a file whose bytes are on disk is local; one with fewer allocated than its size is not")
     }
 
     /// The record of HoldFn's downloads is never lost to one that does not read.
@@ -207,6 +292,9 @@ extension SelfTest {
                  true, "and the refusal says so in plain words")
         try Data("{\"hotkey\": \"right-option\"}".utf8).write(to: Config.path)
         c.expect([Config.isUnreadable, (try? Config.set("overlay", to: true)) != nil], [false, true], "fixed, it reads and writes again")
+        try Data().write(to: Config.path)
+        c.expect([Config.isUnreadable, (try? Config.set("overlay", to: true)) != nil, Config.bool("overlay") == true],
+                 [false, true, true], "an emptied file is no settings, not unreadable ones: it reads, and writes")
     }
 
     /// The vocabulary read whatever it was saved as, and never written over.
@@ -223,7 +311,11 @@ extension SelfTest {
             VocabularyText.decode(Data([0xFE, 0xFF]) + (terms.data(using: .utf16BigEndian) ?? Data())),
             VocabularyText.decode(terms.data(using: .isoLatin1) ?? Data()),
         ]
-        c.expect(decoded, [terms, terms, terms, terms], "UTF-8, UTF-16 either way round by its mark, and Latin-1 by macOS's guess")
+        c.expect(decoded, [terms, terms, terms, terms], "UTF-8, UTF-16 either way round by its mark, and Latin-1")
+        let quoted = Data("It".utf8) + Data([0x92]) + ("s Müller\n".data(using: .isoLatin1) ?? Data())
+        c.expect(VocabularyText.decode(quoted), "It’s Müller\n", "Windows Latin 1, its curly apostrophe included")
+        let macRoman = ["Müller\nZürich\n", "Bär\nKönig\n", "Café\n"].map { VocabularyText.decode($0.data(using: .macOSRoman) ?? Data()) }
+        c.expect(macRoman, [nil, nil, nil], "Mac Roman's ü, ä, ö, é: refused, never read as MŸller")
         c.expect(VocabularyText.decode(Data([0x00, 0xFF, 0x00, 0xD8, 0x00])), nil, "bytes that are no text do not read")
 
         let url = home.appendingPathComponent("vocabulary.txt")
@@ -237,6 +329,14 @@ extension SelfTest {
         try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
         c.expect([refused.hasPrefix("Could not add it"), failedSave, try VocabularyText.read(url).text == terms + "Canton\n"],
                  [true, true, true], "a file that does not read: Add Selection and Save refuse, and it is left as it was")
+
+        let roman = home.appendingPathComponent("roman.txt")
+        let romanBytes = terms.data(using: .macOSRoman) ?? Data()
+        try romanBytes.write(to: roman)
+        let romanAdded = MainActor.assumeIsolated { VocabularyAddition.add("Canton", to: roman) }
+        let romanSaved = (try? VocabularyText.save("x\n", editedFrom: .init(text: "", modified: nil), to: roman)) != nil
+        c.expect([romanAdded.hasPrefix("Could not add it"), romanSaved, try Data(contentsOf: roman) == romanBytes],
+                 [true, false, true], "a Mac Roman file: Add Selection and Save refuse, and its bytes stay as they were")
 
         let opened = try VocabularyText.read(url)
         try Data((opened.text + "Zürich\n").utf8).write(to: url)
@@ -266,10 +366,13 @@ extension SelfTest {
                 defer { UpdateAttempt.clear(at: file) }
                 return UpdateAttempt.read(at: file) != nil
             }
-            return [quits { $0.poweringOff = true }, quits { $0.comebackBooked = true }, quits { _ in }]
+            let cancelled = ProcessInfo.processInfo.systemUptime - Updater.powerOffLapse - 1
+            return [quits { $0.poweringOff = true }, quits { $0.comebackBooked = true }, quits { _ in },
+                    quits { $0.poweredOffAt = cancelled }]
         }
-        c.expect(written, [false, false, true],
-                 "logging out or shutting down, or booked to come back: nothing written; an ordinary quit: written")
+        c.expect(written, [false, false, true, true],
+                 "logging out or shutting down, or booked to come back: nothing written; an ordinary quit: written; "
+                    + "and so is one a minute after a logout that another app must have cancelled")
         c.expect([LicenceStore.remembersPro(noticed: false, undecided: true), LicenceStore.remembersPro(noticed: true, undecided: true),
                   LicenceStore.remembersPro(noticed: true, undecided: false)], [true, false, true],
                  "Pro ended: remembered at once with nothing to say; after the notice only once macOS has answered")
