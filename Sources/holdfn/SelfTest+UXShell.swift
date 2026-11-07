@@ -1791,10 +1791,26 @@ extension SelfTest {
         c.expect(ours.filter { fm.fileExists(atPath: home.appendingPathComponent($0).path) }, [], "HoldFn's files are gone")
         c.expect(theirs.filter { !fm.fileExists(atPath: home.appendingPathComponent($0).path) }, [],
                  "the trial, other apps' models in the shared trees, and everything else stay")
-        var ran: [[String]] = []
-        Uninstall.stopAgent(plan) { ran.append($0) }
-        c.expect(ran, [["remove", "com.holdfn.HoldFn.relaunch"], ["bootout", "gui/501/com.holdfn.HoldFn"]],
+        // launchctl stood in for by sleeps: the remove takes 0.3 s, the
+        // bootout waits for a quit that has not come.
+        var ran: [(arguments: [String], at: TimeInterval)] = []
+        var running: [Process] = []
+        let began = Date()
+        Uninstall.stopAgent(plan, wait: 0.8) { arguments in
+            ran.append((arguments, Date().timeIntervalSince(began)))
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: "/bin/sleep")
+            task.arguments = [arguments[0] == "remove" ? "0.3" : "10"]
+            try? task.run()
+            running.append(task)
+            return task
+        }
+        let stopped = Date().timeIntervalSince(began)
+        running.forEach { $0.terminate() }
+        c.expect(ran.map(\.arguments), [["remove", "com.holdfn.HoldFn.relaunch"], ["bootout", "gui/501/com.holdfn.HoldFn"]],
                  "then launchctl: the comeback job, and the LaunchAgent last")
+        c.expect([ran.last.map { $0.at >= 0.3 } ?? false, (1.0..<3.0).contains(stopped)], [true, true],
+                 "the remove waited for, the bootout only for its bound, before HoldFn quits (\(String(format: "%.1f", stopped)) s)")
 
         // A plan that names what it must not: refused, and left standing.
         let bad = Uninstall.plan(home: home, uid: 501, modelFolders: [

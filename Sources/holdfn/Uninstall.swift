@@ -144,9 +144,19 @@ enum Uninstall {
     }
 
     /// The comeback job, then the LaunchAgent: last, because booting it out
-    /// ends this very process when launchd started it.
-    static func stopAgent(_ plan: Plan, launchctl: ([String]) -> Void) {
-        plan.launchctl.forEach(launchctl)
+    /// ends this very process when launchd started it. Each launchctl
+    /// `start` returns is waited for, `wait` seconds at most: quitting at
+    /// once, launchd took the launchctl it had just started down with the
+    /// job, and the bootout could be lost. The bootout may wait for this
+    /// very process to go, so the bound is what ends that wait.
+    static func stopAgent(_ plan: Plan, wait: TimeInterval = 2, start: ([String]) -> Process?) {
+        for arguments in plan.launchctl {
+            guard let task = start(arguments) else { continue }
+            let deadline = Date().addingTimeInterval(wait)
+            while task.isRunning, Date() < deadline {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            }
+        }
     }
 
     // MARK: - On this Mac
@@ -175,8 +185,7 @@ enum Uninstall {
         }
     }
 
-    /// Stop the LaunchAgent and quit. Not waited for: booting the agent out
-    /// sends this process SIGTERM, which quits it the same way.
+    /// Stop the LaunchAgent, then quit.
     @MainActor
     static func quit(_ plan: Plan) {
         stopAgent(plan) { arguments in
@@ -185,7 +194,7 @@ enum Uninstall {
             task.arguments = arguments
             task.standardOutput = FileHandle.nullDevice
             task.standardError = FileHandle.nullDevice
-            try? task.run()
+            return (try? task.run()) == nil ? nil : task
         }
         NSApp.terminate(nil)
     }
