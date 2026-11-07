@@ -144,7 +144,7 @@ enum OMLX {
         request.httpMethod = "POST"
         request.timeoutInterval = 300
         authorize(&request)
-        _ = try? await URLSession.shared.data(for: request)
+        _ = try? await URLSession.noRedirects.data(for: request)
     }
 
     /// Send one take and get the words back.
@@ -215,9 +215,12 @@ enum OMLX {
     /// the https default survivable: the commonest way to meet it is a server
     /// on the LAN that only speaks cleartext, and the message has to say so
     /// rather than claim nothing is listening.
-    private static func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+    ///
+    /// A redirect is not followed (`URLSession.noRedirects`): it would send
+    /// the take and the key on to a host nobody typed.
+    static func send(_ request: URLRequest, session: URLSession = .noRedirects) async throws -> (Data, URLResponse) {
         do {
-            return try await URLSession.shared.data(for: request)
+            return try await session.data(for: request)
         } catch let error as URLError where isTLSFailure(error.code) {
             throw Trouble.untrusted
         } catch {
@@ -357,14 +360,32 @@ enum OMLXKey {
         return text
     }
 
-    /// Store a key, or clear it by passing nil or an empty string.
-    static func store(_ key: String?) {
-        SecItemDelete(query() as CFDictionary)
-        guard let key, !key.isEmpty else { return }
-        var item = query()
-        item[kSecValueData as String] = Data(key.utf8)
-        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        SecItemAdd(item as CFDictionary, nil)
+    /// Store a key, or clear it by passing nil or an empty string. A new key
+    /// replaces the old one in place, and is added only where there was
+    /// none: deleting first lost the working key whenever the add failed.
+    /// Throws what the keychain refused (locked, a prompt declined), so the
+    /// pane says so rather than seem to have saved it; none there to clear
+    /// is no error.
+    static func store(_ key: String?) throws {
+        guard let key, !key.isEmpty else {
+            let status = SecItemDelete(query() as CFDictionary)
+            guard status == errSecSuccess || status == errSecItemNotFound else { throw Refused(status: status) }
+            return
+        }
+        let value: [String: Any] = [
+            kSecValueData as String: Data(key.utf8),
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
+        ]
+        var status = SecItemUpdate(query() as CFDictionary, value as CFDictionary)
+        if status == errSecItemNotFound { status = SecItemAdd(query().merging(value) { $1 } as CFDictionary, nil) }
+        guard status == errSecSuccess else { throw Refused(status: status) }
+    }
+
+    struct Refused: LocalizedError {
+        let status: OSStatus
+        var errorDescription: String? {
+            "The keychain refused the oMLX key: " + ((SecCopyErrorMessageString(status, nil) as String?) ?? "error \(status)")
+        }
     }
 }
 

@@ -34,12 +34,18 @@ actor WhisperKitTranscriber: Transcriber {
         guard let whisperKitID = model.whisperKitID else {
             throw TranscriberError.missingEngineID
         }
+        // Still on its way out of ~/Documents: loaded once it has arrived,
+        // or downloaded again if it could not move.
+        await ModelMove.atLaunch.value
         FileHandle.standardError.write(Data("loading \(model.id)...\n".utf8))
         // Not whole on disk yet: the download is HoldFn's, and once it is
         // whole, Uninstall's to remove — whether or not it then loads.
         let fetches = !model.isWhole
         defer { if fetches, model.isWhole { DownloadedModels.add(model.id) } }
-        let config = WhisperKitConfig(model: whisperKitID, verbose: false, prewarm: true, load: true)
+        // HoldFn's own folder, not the Hub's ~/Documents (`ModelStore`). The
+        // tokenizer goes there too: WhisperKit's default for it is this.
+        let config = WhisperKitConfig(
+            model: whisperKitID, downloadBase: try ModelStore.prepare(), verbose: false, prewarm: true, load: true)
         pipeline = try await WhisperKit(config)
         ready.store(true, ordering: .releasing)
         FileHandle.standardError.write(Data("✓ \(model.id) ready\n".utf8))

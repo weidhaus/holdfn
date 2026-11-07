@@ -201,6 +201,8 @@ struct SelfTest: ParsableCommand {
             ("omlxKey", omlxKey),
             ("modelWeights", modelWeights),
             ("hotkeyRecording", hotkeyRecording),
+            ("r7Text", r7Text),
+            ("r7Storage", r7Storage),
         ]
     }
 

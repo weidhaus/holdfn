@@ -151,30 +151,28 @@ enum TextInjector {
 
     /// Paste the transcript: onto the pasteboard as a transient, concealed
     /// item, ⌘V, and what was there before put back after `restoreAfter`
-    /// (see `TranscriptRecall.Ledger`). With `keepCopy` the transcript is an
-    /// ordinary copy and stays, and nothing is read. Only reached where
-    /// reading is silent (`insertion`). False when nothing could be pasted;
-    /// true is no proof it landed.
+    /// (see `TranscriptRecall.Ledger`) — or at quit, if that comes first.
+    /// With `keepCopy` the transcript is an ordinary copy and stays, and
+    /// nothing is read. Only reached where reading is silent (`insertion`).
+    /// False when nothing could be pasted; true is no proof it landed.
     @MainActor
     static func paste(_ text: String, keepCopy: Bool) -> Bool {
         let text = typeable(text)
         guard !text.isEmpty else { return true }
-        guard !keepCopy else { return TranscriptRecall.copy(text, recovery: false) && postCommandV() }
-        let board = NSPasteboard.general
+        guard !keepCopy else { return TranscriptRecall.copy(text, as: .ordinary) && postCommandV() }
+        let board = TranscriptRecall.board
         let now = board.changeCount
         var restore = TranscriptRecall.ledger.owed(now: now) ?? snapshot(board, ours: TranscriptRecall.ledger.isOwn(now))
-        guard TranscriptRecall.copy(text, recovery: true) else { return false }
+        guard TranscriptRecall.copy(text, as: .paste) else { return false }
         restore.written = board.changeCount
-        // Not posted: the caller leaves it on the clipboard for ⌘V.
+        // Not posted: the caller puts it on the clipboard for ⌘V.
         guard postCommandV() else { return false }
         TranscriptRecall.ledger.pasted(restore)
+        TranscriptRecall.settlesOnQuit
         let written = restore.written
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(restoreAfter))
-            guard let due = TranscriptRecall.ledger.due(written: written, now: board.changeCount) else { return }
-            board.clearContents()
-            if !due.saved.isEmpty { board.writeObjects(due.saved) }
-            TranscriptRecall.ledger.restored(board.changeCount, ours: due.ours)
+            TranscriptRecall.putBack(written: written)
         }
         return true
     }

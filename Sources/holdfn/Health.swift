@@ -191,9 +191,11 @@ final class Health {
 /// push to the phone — for the moments the person is not looking at the Mac.
 /// The push goes out whether or not notifications are allowed: refusing
 /// banners on the Mac is not refusing the phone, which was set up on purpose.
+/// It says only that something needs a look (`Push.message`).
+@MainActor
 func alertUser(title: String, body: String, urgent: Bool = true, category: String? = nil, duringTake: Bool = false) {
     notifyUser(title: title, body: body, category: category, duringTake: duringTake)
-    Push.send(title: title, body: body, urgent: urgent)
+    Push.send(urgent: urgent)
 }
 
 /// ntfy push. `alerts_ntfy_url` is the topic URL (https://host/topic);
@@ -201,9 +203,19 @@ func alertUser(title: String, body: String, urgent: Bool = true, category: Strin
 /// token. Published as JSON to the server root, because ntfy's Title header
 /// cannot carry "—" or umlauts.
 enum Push {
+    /// What the phone is told: that something needs a look, never what. An
+    /// alert's own words name microphones, apps and Macs, and whatever
+    /// reaches an ntfy server stays there for its operator to read. The Mac's
+    /// notification and the menu say what it is.
+    static func message(urgent: Bool) -> (title: String, body: String) {
+        urgent
+            ? ("HoldFn needs a look", "Something on your Mac needs your attention. The HoldFn menu says what.")
+            : ("HoldFn is working again", "A problem HoldFn told you about has cleared.")
+    }
+
     static func request(title: String, body: String, urgent: Bool, url: URL, token: String?) -> URLRequest? {
         let topic = url.lastPathComponent
-        guard url.scheme == "https" || url.scheme == "http", !topic.isEmpty, topic != "/" else { return nil }
+        guard allows(url), !topic.isEmpty, topic != "/" else { return nil }
         var request = URLRequest(url: url.deletingLastPathComponent(), timeoutInterval: 15)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -218,16 +230,99 @@ enum Push {
         return request
     }
 
-    static func send(title: String, body: String, urgent: Bool) {
-        guard let url = Config.alertsNtfyURL(),
-              let request = request(
-                title: title, body: body, urgent: urgent, url: url, token: Config.alertsNtfyToken())
-        else { return }
-        URLSession.shared.dataTask(with: request) { _, response, error in
+    /// https anywhere. Plain http only where the token and the alert cannot
+    /// cross the internet: this Mac, a private network, a tailnet, or a name
+    /// only the local network resolves (`isPrivate`). An ntfy server on the
+    /// home LAN or over Tailscale keeps working as it was set up.
+    static func allows(_ url: URL) -> Bool {
+        switch url.scheme?.lowercased() {
+        case "https": return true
+        // Decoded: ntfy%2Eexample%2Ecom is a name with dots in it.
+        case "http": return url.host(percentEncoded: false).map(isPrivate) ?? false
+        default: return false
+        }
+    }
+
+    /// Loopback, 10/8, 172.16/12, 192.168/16, Tailscale's 100.64/10, fc00::/7;
+    /// `*.ts.net`, `*.local` and single-label names with a letter in them.
+    /// An address is read as the resolver reads it, where 134744072 and
+    /// 0x08080808 are 8.8.8.8, and as inet_aton does, where 010.0.0.1 is
+    /// octal: private only when the resolver takes it as an address and
+    /// each reading is. Pure.
+    static func isPrivate(_ host: String) -> Bool {
+        var name = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        if name.hasSuffix(".") { name.removeLast() }
+        var v4 = in_addr()
+        let aton = inet_aton(name, &v4) == 1 ? withUnsafeBytes(of: v4) { Array($0) } : nil
+        let resolved = address(name)
+        if aton != nil || resolved != nil {
+            guard let resolved else { return false }
+            return isPrivate(address: resolved) && aton.map(isPrivate(address:)) ?? true
+        }
+        return name.hasSuffix(".ts.net") || name.hasSuffix(".local")
+            || (!name.contains(".") && name.contains(where: \.isLetter))
+    }
+
+    /// The address `name` is to getaddrinfo, without a lookup: four bytes,
+    /// or sixteen. nil for a name.
+    private static func address(_ name: String) -> [UInt8]? {
+        var hints = addrinfo()
+        hints.ai_flags = AI_NUMERICHOST
+        var found: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(name, nil, &hints, &found) == 0, let found else { return nil }
+        defer { freeaddrinfo(found) }
+        guard let address = found.pointee.ai_addr else { return nil }
+        switch found.pointee.ai_family {
+        case AF_INET:
+            return address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { withUnsafeBytes(of: $0.pointee.sin_addr) { Array($0) } }
+        case AF_INET6:
+            return address.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { withUnsafeBytes(of: $0.pointee.sin6_addr) { Array($0) } }
+        default:
+            return nil
+        }
+    }
+
+    private static func isPrivate(address bytes: [UInt8]) -> Bool {
+        guard bytes.count == 4 else { return bytes == Array(repeating: 0, count: 15) + [1] || bytes[0] & 0xFE == 0xFC }
+        let (first, second) = (bytes[0], bytes[1])
+        return first == 127 || first == 10 || (first == 172 && (16...31).contains(second))
+            || (first == 192 && second == 168) || (first == 100 && (64...127).contains(second))
+    }
+
+    /// A refused address is said once a run, not at every alert.
+    @MainActor private static var refusalSaid = false
+
+    /// Push the generic message, when an address is set and allowed. The
+    /// task is returned so `selftest` can wait for it.
+    @MainActor @discardableResult
+    static func send(urgent: Bool, session: URLSession = .noRedirects) -> URLSessionDataTask? {
+        guard let url = Config.alertsNtfyURL() else { return nil }
+        guard allows(url) else {
+            refuse(url)
+            return nil
+        }
+        let message = message(urgent: urgent)
+        guard let request = request(
+            title: message.title, body: message.body, urgent: urgent, url: url, token: Config.alertsNtfyToken())
+        else { return nil }
+        let task = session.dataTask(with: request) { _, response, error in
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard error != nil || !(200..<300).contains(status) else { return }
-            logStamped("push failed: \(error.map { "\($0)" } ?? "HTTP \(status)") — \(title)")
-        }.resume()
+            logStamped("push failed: \(error.map { "\($0)" } ?? "HTTP \(status)") — \(message.title)")
+        }
+        task.resume()
+        return task
+    }
+
+    @MainActor
+    private static func refuse(_ url: URL) {
+        guard !refusalSaid else { return }
+        refusalSaid = true
+        logStamped("push not sent: \(url.host() ?? "the ntfy address") is plain http outside this network")
+        notifyUser(
+            title: "HoldFn can’t send alerts to your phone",
+            body: "Your ntfy address starts with http:// and is not on your own network, so your alerts and access "
+                + "token would cross the internet unencrypted. Change it to https:// in HoldFn’s settings file.")
     }
 }
 

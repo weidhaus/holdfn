@@ -14,7 +14,11 @@ struct VocabularyPane: View {
     /// The file as last read or written. Unsaved is a difference from it, not
     /// an edit event — `onChange` fired for the load itself.
     @State private var savedText = ""
+    /// The file as read, to tell an edit made elsewhere since (`VocabularyText.save`).
+    @State private var read: VocabularyText.Read?
     @State private var failure: String?
+    /// The last Save took in changes made to the file elsewhere.
+    @State private var merged = false
 
     private var saved: Bool { text == savedText }
 
@@ -66,7 +70,7 @@ struct VocabularyPane: View {
             HStack(spacing: Studio.Space.s) {
                 Button("Save") { save() }
                     .buttonStyle(.borderedProminent)
-                    .disabled(saved)
+                    .disabled(saved || read == nil)
                 Button("Show in Finder") {
                     NSWorkspace.shared.activateFileViewerSelecting([url])
                 }
@@ -77,7 +81,7 @@ struct VocabularyPane: View {
                         .font(.system(size: 12))
                         .foregroundStyle(Studio.errorInk)
                 } else {
-                    Text(saved ? status : "Unsaved")
+                    Text(saved ? (merged ? "Saved, with the changes made elsewhere" : status) : "Unsaved")
                         .font(.system(size: 12))
                         .foregroundStyle(Studio.textSecondary)
                 }
@@ -120,25 +124,116 @@ struct VocabularyPane: View {
         return count == 1 ? "1 term" : "\(count) terms"
     }
 
+    /// A file that does not read is not shown as empty: saving that would
+    /// write every term in it away. Save stays off until it reads.
     private func load() {
         guard !loaded else { return }
-        text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
-        savedText = text
         loaded = true
+        merged = false
+        do {
+            let file = try VocabularyText.read(url)
+            read = file
+            text = file.text
+            savedText = file.text
+            failure = nil
+        } catch {
+            read = nil
+            failure = VocabularyText.unreadable
+        }
     }
 
     private func save() {
+        guard let read else { return }
         do {
-            try FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data(text.utf8).write(to: url, options: .atomic)
+            let written = try VocabularyText.save(text, editedFrom: read, to: url)
             // Parsed now, so the next take's key-down finds it parsed.
             VocabularyCache.prepare(url)
-            savedText = text
+            merged = written.text != text
+            text = written.text
+            savedText = written.text
+            self.read = written
             failure = nil
         } catch {
             failure = "\(error.localizedDescription)"
         }
+    }
+}
+
+/// The vocabulary file, read whatever it was saved as and written back as
+/// UTF-8, without losing what was written to it from elsewhere.
+enum VocabularyText {
+    struct Read: Equatable {
+        let text: String
+        /// nil when there is no file yet.
+        let modified: Date?
+    }
+
+    static let unreadable = "HoldFn can't read vocabulary.txt, so it changes nothing in it. Open it in TextEdit and save it as plain text (UTF-8)."
+
+    struct Unreadable: LocalizedError {
+        var errorDescription: String? { VocabularyText.unreadable }
+    }
+
+    /// The text and its modification date; empty when there is no file.
+    /// Throws when it is there and does not read.
+    static func read(_ url: URL) throws -> Read {
+        let modified = VocabularyCache.modified(url)
+        guard FileManager.default.fileExists(atPath: url.path) else { return Read(text: "", modified: nil) }
+        guard let text = decode(try Data(contentsOf: url)) else { throw Unreadable() }
+        return Read(text: text, modified: modified)
+    }
+
+    /// UTF-8; then UTF-16 by its byte-order mark; then Windows Latin 1,
+    /// which reads Latin-1 as well. Nothing else is guessed: macOS's guess
+    /// read Mac Roman as Chinese, and that was written back as UTF-8. Nor
+    /// is Windows Latin 1 taken where Mac Roman is likelier: its letters
+    /// at 0x80–0x9F (Š š Ž ž Œ œ Ÿ ƒ) are where Mac Roman keeps ä ö ü é
+    /// å, and "Müller" read "MŸller". A control character is no text.
+    /// Pure.
+    ///
+    /// ponytail: Mac Roman whose only accents land on Windows Latin 1's
+    /// punctuation (í ñ ó read as ’ – —) still reads; ask which it is if
+    /// that is ever seen.
+    static func decode(_ data: Data) -> String? {
+        if let text = String(data: data, encoding: .utf8) { return text }
+        if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) {
+            return String(data: data, encoding: .utf16)
+        }
+        let macRomanLetters: Set<UInt8> = [0x83, 0x8A, 0x8C, 0x8E, 0x9A, 0x9C, 0x9E, 0x9F]
+        guard !data.contains(where: { macRomanLetters.contains($0) || ($0 < 0x20 && ![0x09, 0x0A, 0x0D].contains($0)) })
+        else { return nil }
+        return String(data: data, encoding: .windowsCP1252)
+    }
+
+    /// Write `text`, edited from `base`. When the file changed since `base`
+    /// was read — Add Selection, or another editor — what is there now is
+    /// kept, with this edit's lines added and removed (`merge`). Throws,
+    /// writing nothing, when what is there does not read. Returns what was
+    /// written.
+    ///
+    /// ponytail: a change landing between the read here and the write is
+    /// lost; a lock across processes if that is ever seen.
+    static func save(_ text: String, editedFrom base: Read, to url: URL) throws -> Read {
+        let now = try read(url)
+        let out = now.modified == base.modified ? text : merge(base: base.text, mine: text, theirs: now.text)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(out.utf8).write(to: url, options: .atomic)
+        return Read(text: out, modified: VocabularyCache.modified(url))
+    }
+
+    /// `theirs`, without the lines `mine` removed from `base` and with the
+    /// lines it added, after them. Line by line, as the file is read. Pure.
+    static func merge(base: String, mine: String, theirs: String) -> String {
+        func lines(_ text: String) -> [String] {
+            var all = text.components(separatedBy: "\n")
+            if all.last == "" { all.removeLast() }
+            return all
+        }
+        let (was, now, there) = (lines(base), lines(mine), lines(theirs))
+        let removed = Set(was).subtracting(now)
+        let added = now.filter { !was.contains($0) && !there.contains($0) }
+        let kept = there.filter { !removed.contains($0) } + added
+        return kept.isEmpty ? "" : kept.joined(separator: "\n") + "\n"
     }
 }
 
@@ -212,10 +307,14 @@ enum VocabularyAddition: Equatable {
         return add(selection)
     }
 
+    /// Appended to the file as it is now, written whole and atomically.
+    /// A file that does not read is left alone: as empty, the write would
+    /// have been this one term.
     @MainActor
-    private static func add(_ selection: String) -> String {
-        let url = VocabularyCorrector.resolvedURL
-        let current = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+    static func add(_ selection: String, to url: URL = VocabularyCorrector.resolvedURL) -> String {
+        guard let current = try? VocabularyText.read(url).text else {
+            return "Could not add it: HoldFn can't read vocabulary.txt"
+        }
         switch adding(selection, to: current) {
         case .notATerm:
             return "Select a name or a few words, not a passage"

@@ -14,6 +14,12 @@ struct GeneralPane: View {
     @State private var launchAtLogin = LoginItem.isEnabled
     @State private var commandQQuits = Config.commandQQuits()
     @State private var failure: String?
+
+    /// A setting that could not be written says so here, rather than the
+    /// switch moving while the file stays as it was.
+    private func saveSetting(_ write: () throws -> Void) {
+        do { try write() } catch { failure = error.localizedDescription }
+    }
     /// Uninstall HoldFn…'s confirmation, while it is up.
     @State private var uninstall: Uninstall.Plan?
     @State private var uninstallRows: [(title: String, bytes: Int64, optIn: Bool)] = []
@@ -51,7 +57,7 @@ struct GeneralPane: View {
                 .labelsHidden()
                 .onChange(of: theme) {
                     Studio.current = Studio.Theme.named(theme)
-                    try? Config.set("theme", to: theme)
+                    saveSetting { try Config.set("theme", to: theme) }
                     onThemeChange()
                 }
             }
@@ -65,7 +71,7 @@ struct GeneralPane: View {
                 .pickerStyle(.inline)
                 .labelsHidden()
                 .onChange(of: appearance) {
-                    try? Config.set("appearance", to: appearance.rawValue)
+                    saveSetting { try Config.set("appearance", to: appearance.rawValue) }
                 }
             }
 
@@ -77,7 +83,7 @@ struct GeneralPane: View {
                 .pickerStyle(.radioGroup)
                 .labelsHidden()
                 .onChange(of: commandQQuits) {
-                    try? Config.set("cmd_q_quits", to: commandQQuits)
+                    saveSetting { try Config.set("cmd_q_quits", to: commandQQuits) }
                 }
                 hubNote("Quitting takes the push-to-talk key down with it. ⌘W always just closes the window.")
             }
@@ -169,10 +175,13 @@ struct DictationPane: View {
     @State private var preview = Config.bool("preview") ?? true
     @State private var removeFillers = !(Config.bool("keep_fillers") ?? false)
     @State private var clipboard = Config.bool("clipboard") ?? false
+    @State private var recall = Config.bool("transcript_recall") ?? true
     @State private var phraseOn = Config.stopPhrase() != nil
     @State private var phrase = Config.stopPhrase() ?? "over and out"
     /// Read again when HoldFn comes forward, as from Accessibility settings.
     @State private var stickyKeys = StickyKeys.isOn
+    /// Why the last switch was not saved (`save`).
+    @State private var failure: String?
 
     /// The current values are read here rather than assigned in `onAppear`:
     /// an assignment there fires each `onChange` below, and every one of
@@ -269,6 +278,12 @@ struct DictationPane: View {
             } else {
                 notRunning
             }
+
+            if let failure {
+                Label(failure, systemImage: "exclamationmark.triangle")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Studio.errorInk)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         // Another pane, or the window closing: the capture must not outlive it.
@@ -307,8 +322,12 @@ struct DictationPane: View {
         HubSection(title: "After a take", note: "Changes apply from the next take.") {
             Toggle("Also copy each transcript to the clipboard", isOn: $clipboard)
                 .onChange(of: clipboard) { save("clipboard", clipboard) }
-            hubNote("Off, HoldFn leaves your clipboard alone. A take it could not type — it failed, another app blocked it, or the focus moved — is copied either way, so ⌘V puts it where you meant. Copy Last Transcript in the menu works either way too.")
+            hubNote("Off, HoldFn leaves your clipboard alone. A take it could not type — it failed, another app blocked it, or the focus moved — is copied either way, so ⌘V puts it where you meant, and cleared again after two minutes if it is still there. HoldFn’s copies stay on this Mac: they are not offered to your iPhone or iPad.")
             PasteAccessRow(clipboard: clipboard)
+            Divider().overlay(Studio.lineSubtle).padding(.vertical, Studio.Space.xs)
+            Toggle("Keep the last transcript for 24 hours", isOn: $recall)
+                .onChange(of: recall) { keepRecall() }
+            hubNote("So Copy Last Transcript in the menu can bring back a take that went astray. Only the latest one, never a history, on this Mac only. Off, it is deleted now and none is kept.")
             if LicenceStore.allowsPro {
                 Toggle("Clean up fillers", isOn: $removeFillers)
                     .onChange(of: removeFillers) { save("keep_fillers", !removeFillers) }
@@ -342,17 +361,28 @@ struct DictationPane: View {
         hubNote("Said at the end of a hands-free take, it finishes it and is left out of the text.")
     }
 
+    private func keepRecall() {
+        save("transcript_recall", recall)
+        guard !recall else { return }
+        try? TranscriptRecall.clear()
+        menuBar?.refreshLastTake()
+    }
+
     private func savePhrase() {
         let typed = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
         save("stop_phrase", phraseOn ? (typed.isEmpty ? "over and out" : typed) : "")
         if phraseOn && typed.isEmpty { phrase = "over and out" }
     }
 
+    /// A setting that could not be written says so here, as General's do,
+    /// rather than the switch moving while the file stays as it was.
     private func save(_ key: String, _ value: Any) {
         do {
             try Config.set(key, to: value)
+            failure = nil
         } catch {
             FileHandle.standardError.write(Data("could not save \(key): \(error)\n".utf8))
+            failure = error.localizedDescription
         }
     }
 
@@ -742,14 +772,14 @@ struct ModelPane: View {
                     .frame(maxWidth: 240)
                     .accessibilityLabel("oMLX API key")
                 Button("Save") {
-                    OMLXKey.store(typedKey)
+                    storeKey(typedKey)
                     keySource = OMLXKey.source
                     Task { await refresh() }
                 }
                 .disabled(typedKey.isEmpty)
                 if keySource == .typed {
                     Button("Clear") {
-                        OMLXKey.store(nil)
+                        storeKey(nil)
                         typedKey = ""
                         keySource = OMLXKey.source
                         Task { await refresh() }
@@ -757,6 +787,15 @@ struct ModelPane: View {
                 }
                 Spacer(minLength: 0)
             }
+        }
+    }
+
+    private func storeKey(_ key: String?) {
+        do {
+            try OMLXKey.store(key)
+            failure = nil
+        } catch {
+            failure = error.localizedDescription
         }
     }
 
@@ -930,7 +969,7 @@ struct AboutPane: View {
                 }
             }
 
-            Text("Dictation and audio stay on this Mac, unless you point HoldFn at a transcription server on another machine. It uses the network for: activating a licence and checking it with Polar about once a week; checking for updates; downloading speech models; and sending alerts to your phone, if you set up ntfy. It keeps the last transcript so a lost take can be recovered, and no history beyond that.")
+            Text("Dictation and audio stay on this Mac, unless you point HoldFn at a transcription server on another machine. It uses the network for: activating a licence and checking it with Polar about once a week; checking for updates; downloading speech models; and sending alerts to your phone, if you set up ntfy. It keeps the last transcript for 24 hours so a lost take can be recovered — no history, and you can turn it off under Dictation.")
                 .font(.system(size: 12))
                 .foregroundStyle(Studio.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)

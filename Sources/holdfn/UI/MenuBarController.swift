@@ -895,6 +895,8 @@ final class MenuBarController: NSObject {
             }
         } catch {
             FileHandle.standardError.write(Data("could not save \(key): \(error)\n".utf8))
+            // The menu has closed: said in the pill, as Copy Last Transcript is.
+            notice(error.localizedDescription)
         }
     }
 

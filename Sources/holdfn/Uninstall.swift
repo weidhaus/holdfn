@@ -5,12 +5,13 @@ import AppKit
 ///
 /// Kept, on purpose: the trial file and its keychain item, so a reinstall
 /// does not start a fresh trial, and the licence's keychain item, so it
-/// keeps Pro. The speech models go folder by folder, and only those HoldFn
-/// downloaded (`DownloadedModels`): the Hub's tree under
-/// ~/Documents/huggingface and FluidAudio's are shared with any other app
-/// built on the same libraries. The registry's other models found there —
-/// another app's, or downloaded by a build that kept no record — have a
-/// row of their own, unticked.
+/// keeps Pro. Whisper's models go with HoldFn's own folder for them
+/// (`ModelStore`); elsewhere the speech models go folder by folder, and only
+/// those HoldFn downloaded (`DownloadedModels`): the Hub's old tree under
+/// ~/Documents/huggingface, where a move cut short may have left one, and
+/// FluidAudio's are shared with any other app built on the same libraries.
+/// The registry's other models found there — another app's, or downloaded
+/// by a build that kept no record — have a row of their own, unticked.
 ///
 /// The plan is pure — paths and launchctl commands from the roots it is
 /// given — and is carried out through the file manager and launchctl it is
@@ -65,7 +66,7 @@ enum Uninstall {
         let id = LoginItem.label
         let items = [
             Item(title: "Open at login (HoldFn's LaunchAgent)", paths: [at("Library/LaunchAgents/\(id).plist")]),
-            Item(title: "Speech models HoldFn downloaded", paths: modelFolders.map(at)),
+            Item(title: "Speech models HoldFn downloaded", paths: [at(ModelStore.whisperBasePath)] + modelFolders.map(at)),
             Item(title: "Caches, including the last transcript", paths: [
                 at("Library/Caches/holdfn"), at("Library/Caches/\(id)"), at("Library/HTTPStorages/\(id)"),
             ]),
@@ -81,7 +82,7 @@ enum Uninstall {
         let whisperKit = "Documents/huggingface/models/argmaxinc/whisperkit-coreml"
         let shared = [
             "", "Documents", "Documents/huggingface", "Documents/huggingface/models",
-            "Documents/huggingface/models/argmaxinc", whisperKit, whisperKit + "/.cache",
+            "Documents/huggingface/models/argmaxinc", "Documents/huggingface/models/openai", whisperKit, whisperKit + "/.cache",
             whisperKit + "/.cache/huggingface", whisperKit + "/.cache/huggingface/download", "Library",
             "Library/Application Support", "Library/Application Support/HoldFn",
             "Library/Application Support/FluidAudio", "Library/Application Support/FluidAudio/Models",
@@ -96,27 +97,38 @@ enum Uninstall {
 
     static let otherModelsTitle = "Other speech models in shared folders (may be used by other apps)"
 
-    /// The registry's models' folders, and the Hub's download cache for
-    /// each, relative to `home`: `ours` for the models HoldFn downloaded
-    /// (`downloaded`), `others` for the rest. Only what lies inside it.
+    /// The registry's models' folders outside HoldFn's own, relative to
+    /// `home`: FluidAudio's, and the Hub's old tree's — each Whisper model's
+    /// weights and download records there. `ours` for the models HoldFn
+    /// downloaded (`downloaded`) and, for Whisper, has not got in its own
+    /// folder: one there was moved out of the old tree or downloaded again,
+    /// so what the old tree holds of it now is another app's. `others` for
+    /// the rest. No tokenizer either way: another app's models may load it.
+    /// Only what lies inside `home`.
     static func modelFolders(
         home: URL = FileManager.default.homeDirectoryForCurrentUser, downloaded: Set<String> = DownloadedModels.read()
     ) -> (ours: [String], others: [String]) {
         let root = home.standardized.path + "/"
-        func folders(_ models: [TranscriptionModel]) -> [String] {
-            models.flatMap { model -> [URL] in
-                guard let weights = model.weightsURL else { return [] }
-                guard model.engine == .whisperKit else { return [weights] }
-                return [weights, weights.deletingLastPathComponent()
-                    .appendingPathComponent(".cache/huggingface/download")
-                    .appendingPathComponent(weights.lastPathComponent)]
+        let (old, new) = (ModelStore.legacyWhisperBase(home: home), ModelStore.whisperBase(home: home))
+        var ours: [URL] = []
+        var others: [URL] = []
+        for model in ModelRegistry.shared {
+            guard let hub = model.hubFolders(base: old), let own = model.hubFolders(base: new) else {
+                if let weights = model.weightsURL {
+                    if downloaded.contains(model.id) { ours.append(weights) } else { others.append(weights) }
+                }
+                continue
             }
-            .map(\.standardized.path)
-            .filter { $0.hasPrefix(root) }
-            .map { String($0.dropFirst(root.count)) }
+            if downloaded.contains(model.id), !FileManager.default.fileExists(atPath: own.weights.path) {
+                ours += [hub.weights, hub.cache]
+            } else {
+                others += [hub.weights, hub.cache]
+            }
         }
-        let ours = ModelRegistry.shared.filter { downloaded.contains($0.id) }
-        return (folders(ours), folders(ModelRegistry.shared.filter { !downloaded.contains($0.id) }))
+        func relative(_ urls: [URL]) -> [String] {
+            urls.map(\.standardized.path).filter { $0.hasPrefix(root) }.map { String($0.dropFirst(root.count)) }
+        }
+        return (relative(ours), relative(others))
     }
 
     /// The confirmation's lines: each item there is something of, with its
@@ -192,13 +204,56 @@ enum Uninstall {
         return plan(home: home, uid: getuid(), modelFolders: models.ours, otherModels: models.others)
     }
 
-    /// The files, off the main thread, then the app bundle to the Trash.
-    /// `finished` gets false when the bundle could not go (an
+    /// Why the last `perform` removed nothing, or nil: it went ahead.
+    @MainActor static var refused: String?
+
+    static let busyRefusal = "HoldFn is still finishing a take. Wait a moment, then choose Uninstall again."
+
+    /// The longest `perform` waits for an interrupted take to land.
+    static let takeWait: TimeInterval = 3
+
+    /// A take under way is ended first, its words copied rather than lost,
+    /// and waited for, `takeWait` at most: one landing after the files had
+    /// gone would write its transcript back. Still going then, nothing is
+    /// removed, `refused` says why, and `finished` gets false.
+    ///
+    /// Then the files, off the main thread, then the app bundle to the
+    /// Trash. `finished` gets false when the bundle could not go (an
     /// endpoint-security tool may refuse it): everything else is gone by
     /// then. Quitting meanwhile waits for the files, rather than leave
     /// HoldFn half removed.
     @MainActor
     static func perform(_ plan: Plan, finished: @escaping @MainActor (Bool) -> Void) {
+        refused = nil
+        afterTake(isBusy: Updater.shared.isBusy, interrupt: Updater.shared.interruptTake) { idle in
+            guard idle else {
+                refused = busyRefusal
+                logStamped("uninstall: refused, a take is still going")
+                return finished(false)
+            }
+            remove(plan, finished: finished)
+        }
+    }
+
+    /// `then(true)` once no take is under way — at once when none is,
+    /// otherwise after interrupting it, polled until `wait` is up — or
+    /// `then(false)` if one still is.
+    @MainActor
+    static func afterTake(
+        isBusy: @escaping () -> Bool, interrupt: () -> Void, wait: TimeInterval = takeWait,
+        then: @escaping @MainActor (Bool) -> Void
+    ) {
+        guard isBusy() else { return then(true) }
+        interrupt()
+        let deadline = Date().addingTimeInterval(wait)
+        Task { @MainActor in
+            while isBusy(), Date() < deadline { try? await Task.sleep(for: .milliseconds(100)) }
+            then(!isBusy())
+        }
+    }
+
+    @MainActor
+    private static func remove(_ plan: Plan, finished: @escaping @MainActor (Bool) -> Void) {
         done = true
         let removing = DispatchGroup()
         removing.enter()

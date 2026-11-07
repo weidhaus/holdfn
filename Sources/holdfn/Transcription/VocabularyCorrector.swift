@@ -39,7 +39,10 @@ struct VocabularyCorrector {
     }
 
     init?(url: URL = VocabularyCorrector.resolvedURL) {
-        guard let contents = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        // UTF-16 and Latin-1 files too, as the pane reads them.
+        guard FileManager.default.fileExists(atPath: url.path),
+            let contents = try? VocabularyText.read(url).text
+        else { return nil }
 
         var terms: [Term] = []
         var exact: [String: String] = [:]

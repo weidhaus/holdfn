@@ -9,7 +9,7 @@
 	<key>CFBundleName</key>
 	<string>HoldFn</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.2.18</string>
+	<string>1.2.19</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -22,13 +22,13 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>29</string>
+	<string>30</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>26.0</string>
 	<key>NSInputMonitoringUsageDescription</key>
-	<string>HoldFn watches for the push-to-talk key so dictation can start while you work in another app. It reads no other keystrokes, and nothing leaves this Mac.</string>
+	<string>HoldFn listens for the push-to-talk key so you can dictate in any app. It looks at other keys only to tell a shortcut from dictation, and never stores or sends what you type.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>HoldFn records your microphone while you hold the push-to-talk key so it can transcribe your dictation. Audio never leaves this Mac.</string>
+	<string>HoldFn uses the microphone while you dictate, and keeps it open briefly after so the next take starts at once. Audio is not kept, and stays on this Mac unless you choose your own transcription server.</string>
 	<key>SUFeedURL</key>
 	<string>https://updates.holdfn.com/appcast.xml</string>
 	<key>SUPublicEDKey</key>

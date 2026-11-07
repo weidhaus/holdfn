@@ -10,7 +10,7 @@ import Network
 /// anything else still says what the loader said.
 enum ModelFailure {
     enum Kind: Equatable {
-        case offline, diskFull, notAllowed, other
+        case offline, unreachable, diskFull, notAllowed, other
     }
 
     /// Read off the error and everything under it: NSError's underlying
@@ -19,13 +19,18 @@ enum ModelFailure {
     static func kind(_ error: Error) -> Kind {
         for cause in causes(error) {
             switch (cause.domain, cause.code) {
+            // Only no network at all: that is what coming back online
+            // retries (`DownloadRetry`).
             case (NSURLErrorDomain, NSURLErrorNotConnectedToInternet), (NSURLErrorDomain, NSURLErrorNetworkConnectionLost),
-                (NSURLErrorDomain, NSURLErrorTimedOut), (NSURLErrorDomain, NSURLErrorCannotFindHost),
-                (NSURLErrorDomain, NSURLErrorCannotConnectToHost), (NSURLErrorDomain, NSURLErrorDNSLookupFailed),
-                (NSURLErrorDomain, NSURLErrorDataNotAllowed), (NSURLErrorDomain, NSURLErrorInternationalRoamingOff),
-                (NSPOSIXErrorDomain, Int(ENETDOWN)), (NSPOSIXErrorDomain, Int(ENETUNREACH)),
-                (NSPOSIXErrorDomain, Int(EHOSTUNREACH)):
+                (NSURLErrorDomain, NSURLErrorDataNotAllowed):
                 return .offline
+            // A network, and no answer: nothing comes back online to retry
+            // it, so it is the person's to try again.
+            case (NSURLErrorDomain, NSURLErrorTimedOut), (NSURLErrorDomain, NSURLErrorCannotFindHost),
+                (NSURLErrorDomain, NSURLErrorCannotConnectToHost), (NSURLErrorDomain, NSURLErrorDNSLookupFailed),
+                (NSURLErrorDomain, NSURLErrorInternationalRoamingOff), (NSPOSIXErrorDomain, Int(ENETDOWN)),
+                (NSPOSIXErrorDomain, Int(ENETUNREACH)), (NSPOSIXErrorDomain, Int(EHOSTUNREACH)):
+                return .unreachable
             case (NSCocoaErrorDomain, NSFileWriteOutOfSpaceError), (NSPOSIXErrorDomain, Int(ENOSPC)),
                 (NSPOSIXErrorDomain, Int(EDQUOT)):
                 return .diskFull
@@ -45,14 +50,17 @@ enum ModelFailure {
     static func text(_ error: Error) -> String {
         switch kind(error) {
         case .offline: return offline
+        case .unreachable: return unreachable
         case .diskFull: return diskFull(size: nil)
         case .notAllowed:
-            return "macOS did not let HoldFn save it. If HoldFn asked to use your Documents folder, allow it in System Settings › Privacy & Security › Files & Folders, then try again."
+            return "macOS did not let HoldFn save it in ~/Library/Application Support. Check that your account can write there, or ask whoever manages this Mac, then try again."
         case .other: return error.localizedDescription
         }
     }
 
     static let offline = "this Mac is offline. HoldFn downloads it as soon as the Mac is back online."
+
+    static let unreachable = "couldn't reach Hugging Face. Try again in a moment."
 
     static func diskFull(size: String?) -> String {
         "there is not enough free space on this Mac\(size.map { " for its \($0)" } ?? ""). Free some up, then try again."
@@ -77,8 +85,11 @@ enum ModelFailure {
 /// app built on them shares, so Uninstall removes these and asks about the
 /// rest (`Uninstall.modelFolders`).
 enum DownloadedModels {
-    static let url = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/HoldFn/downloaded-models.json")
+    static let url = DownloadedModels.url(home: ModelStore.home)
+
+    static func url(home: URL) -> URL {
+        home.appendingPathComponent("Library/Application Support/HoldFn/downloaded-models.json")
+    }
 
     /// Two models may finish loading at once.
     private static let lock = NSLock()
@@ -89,14 +100,218 @@ enum DownloadedModels {
         return Set(ids)
     }
 
+    /// Nothing after Uninstall: the record is among what it removes.
     static func add(_ id: String, at url: URL = url) {
+        change(at: url) { $0.insert(id).inserted }
+    }
+
+    /// Its weights removed (`TranscriptionModel.removeWeights`).
+    static func remove(_ id: String, at url: URL = url) {
+        change(at: url) { $0.remove(id) != nil }
+    }
+
+    /// Written back when `edit` says it changed something.
+    private static func change(at url: URL, _ edit: (inout Set<String>) -> Bool) {
+        guard !Uninstall.done else { return }
         lock.withLock {
-            var ids = read(at: url)
-            guard ids.insert(id).inserted, let data = try? JSONEncoder().encode(ids.sorted()) else { return }
+            var ids = recorded(at: url)
+            guard edit(&ids), let data = try? JSONEncoder().encode(ids.sorted()) else { return }
             try? FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? data.write(to: url, options: .atomic)
         }
+    }
+
+    /// What is recorded, to add to. A record that does not read is set
+    /// aside rather than written over with one id, and rebuilt from the
+    /// models in HoldFn's own folder beside it (`ModelStore`), which nothing
+    /// else downloads to. FluidAudio's folder is shared, so a Parakeet
+    /// model's record is lost with it: Uninstall then asks about that one.
+    private static func recorded(at url: URL) -> Set<String> {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: url.path) else { return [] }
+        if let data = try? Data(contentsOf: url), let ids = try? JSONDecoder().decode([String].self, from: data) {
+            return Set(ids)
+        }
+        try? fm.moveItem(at: url, to: Config.badCopy(of: url))
+        let models = url.deletingLastPathComponent().appendingPathComponent("Models")
+        return Set(ModelRegistry.shared.filter { model in
+            model.hubFolders(base: models).map { fm.fileExists(atPath: $0.weights.path) } ?? false
+        }.map(\.id))
+    }
+}
+
+/// Whisper's models, out of ~/Documents/huggingface and into HoldFn's own
+/// folder (`ModelStore`), at launch.
+///
+/// Only what is certainly HoldFn's, and certainly whole, moves: a model
+/// recorded as HoldFn's download (`DownloadedModels`), every file of it on
+/// this Mac rather than evicted to iCloud and all of its size there
+/// (`TranscriptionModel.isWhole`), and its tokenizer used by no other
+/// model in that tree. Its tokenizer and the Hub's download records go with
+/// it. Everything else stays where it is, other apps' copies included, and
+/// HoldFn downloads its own the next time the model is used.
+///
+/// Each folder moves by a rename on the same volume. Otherwise all of them
+/// are copied beside where they go first, each copy's file sizes checked
+/// against the original's, then renamed into place, the weights last, and
+/// only then are the originals removed: a copy cut short leaves the model
+/// whole where it was and nothing of it in HoldFn's folder, and the next
+/// launch tries again — `copyTries` times in all, and only with room on
+/// HoldFn's volume for the model and a margin: a copy that cannot work
+/// must not fill the disk at every launch. A Whisper load waits for it
+/// (`atLaunch`).
+struct ModelMove {
+    enum Outcome: Equatable {
+        case moved
+        /// A file of it is in iCloud only.
+        case evicted
+        /// Less of it there than the registry's size: an empty folder, or
+        /// a download stopped part way.
+        case partial
+        /// Another model in the old tree loads the same tokenizer.
+        case shared
+        /// On another volume, and too little room on HoldFn's for a copy.
+        case noRoom
+        case failed
+    }
+
+    var home: URL
+    var isLocal: (URL) -> Bool = TranscriptionModel.isLocal
+    var sameVolume: (URL, URL) -> Bool = ModelMove.sameVolume
+    var freeSpace: (URL) -> Int64? = ModelMove.freeSpace
+    var copy: (URL, URL) throws -> Void = { try FileManager.default.copyItem(at: $0, to: $1) }
+
+    /// Copies begun, by model, that have not moved it yet: counted as each
+    /// begins, so one the process died in counts too.
+    static let copyTries = 3
+
+    var triesURL: URL { ModelStore.whisperBase(home: home).appendingPathComponent(".copies-tried.json") }
+
+    func tries() -> [String: Int] {
+        (try? JSONDecoder().decode([String: Int].self, from: Data(contentsOf: triesURL))) ?? [:]
+    }
+
+    private func setTries(_ id: String, _ count: Int?) {
+        var all = tries()
+        all[id] = count
+        try? JSONEncoder().encode(all).write(to: triesURL, options: .atomic)
+    }
+
+    /// This launch's move, off the main thread. Started by `Run`, and by the
+    /// first Whisper load if nothing has started it.
+    static let atLaunch = Task.detached(priority: .userInitiated) {
+        let outcomes = ModelMove(home: ModelStore.home).run()
+        guard !outcomes.isEmpty else { return }
+        logStamped("models in ~/Documents: " + outcomes.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }
+            .joined(separator: ", "))
+    }
+
+    /// What became of each recorded model found in the old tree. Only a
+    /// model recorded as HoldFn's and not yet in its folder is looked for
+    /// there: ~/Documents has a permission of its own, which looking for
+    /// nothing would ask for. One already in HoldFn's folder leaves the old
+    /// tree alone, whatever is in it.
+    func run() -> [String: Outcome] {
+        let fm = FileManager.default
+        let old = ModelStore.legacyWhisperBase(home: home)
+        let new = ModelStore.whisperBase(home: home)
+        let recorded = DownloadedModels.read(at: DownloadedModels.url(home: home))
+        let tried = tries()
+        var outcomes: [String: Outcome] = [:]
+        for model in ModelRegistry.shared where recorded.contains(model.id) && tried[model.id, default: 0] < Self.copyTries {
+            guard let from = model.hubFolders(base: old), let to = model.hubFolders(base: new),
+                !fm.fileExists(atPath: to.weights.path), fm.fileExists(atPath: from.weights.path)
+            else { continue }
+            outcomes[model.id] = move(model, from: from, to: to)
+        }
+        return outcomes
+    }
+
+    private func move(
+        _ model: TranscriptionModel, from: TranscriptionModel.HubFolders, to: TranscriptionModel.HubFolders
+    ) -> Outcome {
+        let fm = FileManager.default
+        let repo = from.weights.deletingLastPathComponent()
+        if let stem = model.tokenizerName,
+            ((try? fm.contentsOfDirectory(atPath: repo.path)) ?? []).contains(where: {
+                $0 != model.whisperKitID && !$0.hasPrefix(".") && $0.contains(stem)
+            })
+        {
+            return .shared
+        }
+        let pairs = [(from.tokenizer, to.tokenizer), (from.cache, to.cache), (from.weights, to.weights)]
+            .filter { fm.fileExists(atPath: $0.0.path) && !fm.fileExists(atPath: $0.1.path) }
+        // Whole, as a load would take it: every file on this Mac, and the
+        // registry's size reached. Of an empty folder, every file is local.
+        let found = TranscriptionModel.arriving(in: [from.weights, from.cache], isLocal: isLocal)
+        guard TranscriptionModel.isWhole(found, sizeMB: model.sizeMB) else { return found.evicted ? .evicted : .partial }
+        guard pairs.flatMap({ Self.files(in: $0.0) }).allSatisfy(isLocal) else { return .evicted }
+        var staged: [URL] = []
+        do {
+            let base = try ModelStore.prepare(home: home)
+            let copies = !sameVolume(from.weights, base)
+            if copies {
+                guard let free = freeSpace(base), ModelSpace.fits(sizeMB: model.sizeMB, available: free) else { return .noRoom }
+                setTries(model.id, tries()[model.id, default: 0] + 1)
+            }
+            // Copied first, all of it, where a rename cannot do it: a copy
+            // cut short leaves the old place whole and the new one empty.
+            let steps = try pairs.map { source, destination -> (from: URL, to: URL) in
+                let parent = destination.deletingLastPathComponent()
+                try fm.createDirectory(at: parent, withIntermediateDirectories: true)
+                guard !sameVolume(source, parent) else { return (source, destination) }
+                let staging = parent.appendingPathComponent(".\(destination.lastPathComponent).moving")
+                try? fm.removeItem(at: staging)
+                staged.append(staging)
+                try copy(source, staging)
+                guard Self.sizes(in: staging) == Self.sizes(in: source) else { throw CocoaError(.fileWriteUnknown) }
+                return (staging, destination)
+            }
+            // Then into place, by renames, the weights last; then the
+            // originals of what was copied.
+            for step in steps { try fm.moveItem(at: step.from, to: step.to) }
+            for (step, pair) in zip(steps, pairs) where step.from != pair.0 {
+                if (try? fm.removeItem(at: pair.0)) == nil { logStamped("\(model.id): could not remove \(pair.0.path)") }
+            }
+            if copies { setTries(model.id, nil) }
+            return .moved
+        } catch {
+            for staging in staged { try? fm.removeItem(at: staging) }
+            let last = tries()[model.id, default: 0] >= Self.copyTries ? ", and is not copied again" : ""
+            logStamped("\(model.id) stays in ~/Documents and downloads again when used\(last): \(error.localizedDescription)")
+            return .failed
+        }
+    }
+
+    /// Every regular file under `folder`.
+    static func files(in folder: URL) -> [URL] {
+        sizes(in: folder).keys.map { folder.appendingPathComponent($0) }
+    }
+
+    /// Each regular file's size, by its path under `folder`.
+    static func sizes(in folder: URL) -> [String: Int] {
+        var sizes: [String: Int] = [:]
+        guard let walk = FileManager.default.enumerator(atPath: folder.path) else { return sizes }
+        while let relative = walk.nextObject() as? String {
+            guard let attributes = walk.fileAttributes, attributes[.type] as? FileAttributeType == .typeRegular
+            else { continue }
+            sizes[relative] = (attributes[.size] as? NSNumber)?.intValue ?? -1
+        }
+        return sizes
+    }
+
+    static func freeSpace(_ url: URL) -> Int64? {
+        try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            .volumeAvailableCapacityForImportantUsage
+    }
+
+    static func sameVolume(_ a: URL, _ b: URL) -> Bool {
+        let key: Set<URLResourceKey> = [.volumeIdentifierKey]
+        guard let one = try? a.resourceValues(forKeys: key).volumeIdentifier,
+            let other = try? b.resourceValues(forKeys: key).volumeIdentifier
+        else { return false }
+        return one.isEqual(other)
     }
 }
 

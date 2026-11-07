@@ -109,9 +109,12 @@ enum Config {
     /// ntfy access token for that topic, sent as a bearer token.
     static func alertsNtfyToken() -> String? { string("alerts_ntfy_token") }
 
-    /// Write a single key, preserving everything else in the file.
+    /// Write a single key, preserving everything else in the file. Throws,
+    /// writing nothing, when the file is there and does not read
+    /// (`Unreadable`): written back, it would be this one key and nothing
+    /// of the hotkey, the token or the host somebody set by hand.
     static func set(_ key: String, to value: Any) throws {
-        var object = load() ?? [:]
+        var object = try current()
         object[key] = value
         try FileManager.default.createDirectory(
             at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -122,13 +125,75 @@ enum Config {
     }
 
     /// Remove a key entirely, so it falls back to the built-in default.
+    /// Throws, as `set` does, when the file does not read.
     static func remove(_ key: String) throws {
-        guard var object = load() else { return }
-        object.removeValue(forKey: key)
+        var object = try current()
+        guard object.removeValue(forKey: key) != nil else { return }
         let data = try JSONSerialization.data(
             withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
         try data.write(to: path, options: .atomic)
         try ownerOnly()
+    }
+
+    /// The file is there and is not settings HoldFn can read: a stray
+    /// smart quote, a missing comma.
+    struct Unreadable: LocalizedError {
+        var errorDescription: String? {
+            "HoldFn can't read its settings file, so it didn't change it. Fix the mistake in \(Config.path.path), or delete the file to start again."
+        }
+    }
+
+    /// The settings to write back with one key changed: none when there is
+    /// no file yet. A file that is there and does not read throws, and a
+    /// copy of it is kept beside it (`setAside`).
+    private static func current() throws -> [String: Any] {
+        guard FileManager.default.fileExists(atPath: path.path) else { return [:] }
+        guard let object = load() else {
+            setAside()
+            throw Unreadable()
+        }
+        return object
+    }
+
+    /// The file is there and does not read, so HoldFn runs on its defaults
+    /// and changes nothing in it. Checked every minute for the menu, which
+    /// says so; a copy is kept aside the first time.
+    static var isUnreadable: Bool {
+        guard FileManager.default.fileExists(atPath: path.path), load() == nil else { return false }
+        setAside()
+        return true
+    }
+
+    /// The menu's problem row while `isUnreadable`.
+    static let unreadableTitle = "HoldFn can't read its settings file"
+    static var unreadableDetail: String {
+        "Something in \(path.path) isn't right, so HoldFn is using its built-in settings and won't change the file. A copy is kept beside it. Fix the mistake, or delete the file to start again."
+    }
+
+    /// A copy of the unreadable file beside it, `config.json.bad-<date>`,
+    /// unless one already holds these very bytes: whatever happens to the
+    /// file next, what somebody typed into it is kept.
+    private static func setAside() {
+        let fm = FileManager.default
+        guard let data = try? Data(contentsOf: path) else { return }
+        let folder = path.deletingLastPathComponent()
+        let prefix = path.lastPathComponent + ".bad-"
+        let kept = ((try? fm.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasPrefix(prefix) }
+        guard !kept.contains(where: { (try? Data(contentsOf: folder.appendingPathComponent($0))) == data }) else { return }
+        let copy = badCopy(of: path)
+        // 0600 from its first byte: it may hold the ntfy token.
+        guard !fm.fileExists(atPath: copy.path), (try? PrivateFile.write(data, to: copy)) != nil else { return }
+        FileHandle.standardError.write(Data("warning: kept a copy of the unreadable settings at \(copy.path)\n".utf8))
+    }
+
+    /// Where a file HoldFn could not read is kept rather than written over:
+    /// its name, then ".bad-" and the date and time.
+    static func badCopy(of url: URL, at date: Date = Date()) -> URL {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.dateFormat = "yyyy-MM-dd-HHmmss"
+        return url.deletingLastPathComponent()
+            .appendingPathComponent(url.lastPathComponent + ".bad-" + format.string(from: date))
     }
 
     /// The file can hold an ntfy token, and an atomic write lands with the
@@ -141,6 +206,8 @@ enum Config {
     /// this would buy nothing and cost a lock under strict concurrency.
     static func load() -> [String: Any]? {
         guard let data = try? Data(contentsOf: path) else { return nil }
+        // Emptied, it holds no settings, rather than broken ones.
+        if data.allSatisfy({ [0x20, 0x09, 0x0A, 0x0D].contains($0) }) { return [:] }
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             FileHandle.standardError.write(Data(
                 "warning: \(path.path) is not valid JSON — ignoring it\n".utf8))

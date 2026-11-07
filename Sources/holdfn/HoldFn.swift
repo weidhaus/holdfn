@@ -34,7 +34,7 @@ struct Run: ParsableCommand {
     @Flag(name: .long, help: "Print every keyboard event the tap sees (debug).")
     var debugHotkey: Bool = false
 
-    @Flag(name: .long, help: "Write each capture to ~/Library/Caches/holdfn/last-capture.wav for inspection.")
+    @Flag(name: .long, help: "Write each capture to ~/Library/Caches/holdfn/last-capture.wav for inspection (owner-only; deleted at the next launch).")
     var dumpWav: Bool = false
 
     @Flag(name: .long, help: "Disable the on-screen recording overlay.")
@@ -52,7 +52,7 @@ struct Run: ParsableCommand {
     @Flag(name: .long, help: "Keep filler words (um, uh) instead of stripping them.")
     var keepFillers: Bool = false
 
-    @Flag(name: .long, help: "Log each transcript to stderr. Off by default — under the LaunchAgent stderr is a file on disk, and transcripts are the most sensitive thing holdfn touches.")
+    @Flag(name: .long, help: "Log each transcript to ~/Library/Caches/holdfn/transcripts.log (owner-only, capped). Off by default, and never to stderr: under the LaunchAgent that is a world-readable file, and transcripts are the most sensitive thing holdfn touches. \"log_transcripts\": true in the settings file does the same.")
     var logTranscripts: Bool = false
 
     @Option(name: .long, help: "Model id to use. Defaults to the recommended model.")
@@ -151,6 +151,10 @@ struct Run: ParsableCommand {
         reportStartupChecks(hotkey: settings.key, deviceUID: settings.deviceUID)
 
         let chosenModel = try Self.resolveModel(settings.modelID)
+        // Whisper's models out of ~/Documents, off the main thread; a
+        // Whisper load, and the look below at whether the model is here,
+        // wait for it.
+        _ = ModelMove.atLaunch
         let transcriber = TranscriberFactory.make(for: chosenModel)
         let transcribers = TranscriberHolder(transcriber, modelID: chosenModel.id)
 
@@ -230,22 +234,27 @@ struct Run: ParsableCommand {
         Self.noteLastInstall(menuBar)
 
         let warmingID = chosenModel.id
-        menuBar.setModelLoading(chosenModel)
-        // A download that cannot fit is not started: it would fail, minutes
-        // in, with the disk full for everything else as well.
-        if let short = ModelSpace.shortfall(for: chosenModel) {
-            menuBar.setModel(warmingID, failure: short)
-        } else {
-            Task.detached { [weak menuBar] in
-                do {
-                    try await transcriber.warmUp()
-                    await MainActor.run { menuBar?.setModel(warmingID) }
-                } catch {
-                    FileHandle.standardError.write(Data(
-                        "model \(warmingID) failed to load: \(error.localizedDescription)\n".utf8))
-                    let why = ModelFailure.text(error)
-                    await MainActor.run { menuBar?.setModel(warmingID, failure: why) }
-                }
+        Task.detached { [weak menuBar] in
+            // Whether the model is here is asked once it has left
+            // ~/Documents: one on its way is neither a download nor short
+            // of room.
+            await ModelMove.atLaunch.value
+            // A download that cannot fit is not started: it would fail, minutes
+            // in, with the disk full for everything else as well.
+            let short = ModelSpace.shortfall(for: chosenModel)
+            await MainActor.run {
+                menuBar?.setModelLoading(chosenModel)
+                if let short { menuBar?.setModel(warmingID, failure: short) }
+            }
+            guard short == nil else { return }
+            do {
+                try await transcriber.warmUp()
+                await MainActor.run { menuBar?.setModel(warmingID) }
+            } catch {
+                FileHandle.standardError.write(Data(
+                    "model \(warmingID) failed to load: \(error.localizedDescription)\n".utf8))
+                let why = ModelFailure.text(error)
+                await MainActor.run { menuBar?.setModel(warmingID, failure: why) }
             }
         }
 
@@ -412,6 +421,8 @@ struct Run: ParsableCommand {
             }
             menuBar?.refreshFnUsage()
             readStickyKeys()
+            // At launch too: a last transcript a day old goes.
+            TranscriptRecall.expire()
             // At launch and after a hand edit, the vocabulary is parsed here,
             // off the main thread, rather than as the next key goes down.
             if settings.take.pro { VocabularyCache.prepare() }
@@ -786,16 +797,21 @@ struct Run: ParsableCommand {
         }
         let workspace = NSWorkspace.shared.notificationCenter
         let distributed = DistributedNotificationCenter.default()
+        // A recovery copy's two minutes run only while someone can paste it.
+        let noted: @MainActor (Notification.Name) -> Void = { name in
+            TranscriptRecall.onScreen.note(name, at: ProcessInfo.processInfo.systemUptime)
+            Absence(name).map(absent)
+        }
         for name in Absence.workspaceNames {
             workspace.addObserver(forName: name, object: nil, queue: .main) { note in
                 let name = note.name
-                MainActor.assumeIsolated { Absence(name).map(absent) }
+                MainActor.assumeIsolated { noted(name) }
             }
         }
         for name in Absence.distributedNames {
             distributed.addObserver(forName: name, object: nil, queue: .main) { note in
                 let name = note.name
-                MainActor.assumeIsolated { Absence(name).map(absent) }
+                MainActor.assumeIsolated { noted(name) }
             }
         }
     }
@@ -909,6 +925,13 @@ struct Run: ParsableCommand {
                     health.report("doctor.secure input", wording.title, detail: wording.detail)
                 }
                 secureHolder = holder
+            }
+            // Changes made since would not be saved, and the file's own
+            // settings are not in use.
+            if Config.isUnreadable {
+                health.report("config.unreadable", Config.unreadableTitle, detail: Config.unreadableDetail)
+            } else {
+                health.clear("config.unreadable", resolved: "its settings file reads again")
             }
             // A quiet return that has lasted a minute is news after all.
             health.releaseDeferred()
