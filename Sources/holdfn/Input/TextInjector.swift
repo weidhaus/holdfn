@@ -93,6 +93,9 @@ enum TextInjector {
 
     enum Insertion: Equatable {
         case type, paste
+        /// Pasted with nothing read or put back: the clipboard is left
+        /// holding the text (`insertion`, `lines`).
+        case replace
     }
 
     /// Chromium browsers, lowercased — bundle ids compare without case —
@@ -123,14 +126,16 @@ enum TextInjector {
     /// transcript's by the person's choice: nothing is read or put back.
     ///
     /// `lines`: a rewrite with line breaks to keep — an email — which is
-    /// pasted in any app on the same terms, because a line break typed is
-    /// Return, which sends a chat message or a form. Where it may not be
-    /// pasted it is typed, its breaks as spaces (`typeable`).
+    /// always pasted, because a line break typed is Return, which sends a
+    /// chat message or a form. Where the clipboard cannot be put back
+    /// without the alert it replaces what was there: the owner's choice,
+    /// for a rewrite asked for, and said in the pill. Pure.
     static func insertion(
         bundleID: String?, electron: Bool, keepCopy: Bool, readsSilently: Bool, lines: Bool = false
     ) -> Insertion {
         let chromium = electron || bundleID.map { chromiumBrowsers.contains($0.lowercased()) } == true
-        return (chromium || lines) && (keepCopy || readsSilently) ? .paste : .type
+        if (chromium || lines) && (keepCopy || readsSilently) { return .paste }
+        return lines ? .replace : .type
     }
 
     @MainActor
@@ -167,13 +172,17 @@ enum TextInjector {
     /// (see `TranscriptRecall.Ledger`) — or at quit, if that comes first.
     /// With `keepCopy` the transcript is an ordinary copy and stays, and
     /// nothing is read. Only reached where reading is silent (`insertion`).
-    /// `lines` keeps a rewrite's line breaks. False when nothing could be
-    /// pasted; true is no proof it landed.
+    /// `lines` keeps a rewrite's line breaks. `replaces`: nothing is read —
+    /// the read is what puts up the alert — and nothing put back; the text
+    /// goes on as a paste's does, this Mac's only, transient and concealed,
+    /// then ⌘V. False when nothing could be pasted; true is no proof it
+    /// landed.
     @MainActor
-    static func paste(_ text: String, keepCopy: Bool, lines: Bool = false) -> Bool {
+    static func paste(_ text: String, keepCopy: Bool, lines: Bool = false, replaces: Bool = false) -> Bool {
         let text = typeable(text, lines: lines)
         guard !text.isEmpty else { return true }
         guard !keepCopy else { return TranscriptRecall.copy(text, as: .ordinary) && postCommandV() }
+        guard !replaces else { return TranscriptRecall.copy(text, as: .paste) && postCommandV() }
         let board = TranscriptRecall.board
         let now = board.changeCount
         var restore = TranscriptRecall.ledger.owed(now: now) ?? snapshot(board, ours: TranscriptRecall.ledger.isOwn(now))

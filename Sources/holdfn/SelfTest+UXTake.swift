@@ -458,10 +458,44 @@ extension SelfTest {
         c.expect(
             insert("com.google.Chrome", keep: true, silent: false), .paste,
             "unless the person keeps each transcript there anyway: nothing to read or put back")
-        c.expect(insert("com.apple.mail", lines: true), .paste, "a rewrite with line breaks is pasted into a native app")
-        c.expect(insert("com.apple.mail", keep: true, silent: false, lines: true), .paste, "with the clipboard kept, too")
-        c.expect(insert("com.apple.mail", silent: false, lines: true), .type,
-                 "but never at the price of the paste alert: typed then, its breaks as spaces")
+        c.expect(insert("com.apple.mail", keep: true, silent: false, lines: true), .paste,
+                 "a rewrite with line breaks, the clipboard kept: pasted, nothing read")
+
+        print("\nHow a take goes in: its kind × whether the clipboard can be put back")
+        let email = "Hi Tom,\n\nThanks for the slides.", oneLine = "Thanks for the slides."
+        let kinds: [(label: String, text: String, rewritten: Bool, code: Bool)] = [
+            ("a multi-line rewrite", email, true, false), ("a single-line rewrite", oneLine, true, false),
+            ("dictation with a line break", email, false, false), ("a multi-line rewrite into a code editor", email, true, true),
+        ]
+        let expected: [String: (restores: TextInjector.Insertion, cannot: TextInjector.Insertion)] = [
+            "a multi-line rewrite": (.paste, .replace), "a single-line rewrite": (.type, .type),
+            "dictation with a line break": (.type, .type), "a multi-line rewrite into a code editor": (.type, .type),
+        ]
+        for kind in kinds {
+            let lines = TakeSession.keepsLines(kind.text, rewritten: kind.rewritten, code: kind.code)
+            c.expect(insert("com.apple.mail", silent: true, lines: lines), expected[kind.label]?.restores,
+                     "\(kind.label), the clipboard put back after")
+            c.expect(insert("com.apple.mail", silent: false, lines: lines), expected[kind.label]?.cannot,
+                     "\(kind.label), the clipboard not to be read")
+        }
+        c.expect(insert("com.google.Chrome", silent: false, lines: true), .replace, "Chrome the same, for a multi-line rewrite")
+        c.expect(TakeSession.replacedNote(.email), "As email · pasted, clipboard replaced", "and the tip says the clipboard holds it")
+        let replaced: (text: String?, types: Set<NSPasteboard.PasteboardType>) = MainActor.assumeIsolated {
+            let general = TranscriptRecall.board, ledger = TranscriptRecall.ledger
+            let board = NSPasteboard(name: .init("holdfn-selftest-\(UUID().uuidString)"))
+            TranscriptRecall.board = board
+            defer {
+                TranscriptRecall.board = general
+                TranscriptRecall.ledger = ledger
+                board.releaseGlobally()
+            }
+            board.setString("the person’s", forType: .string)
+            _ = TranscriptRecall.copy(TextInjector.typeable(email, lines: true), as: .paste)
+            return (board.string(forType: .string), Set(board.types ?? []))
+        }
+        c.expect(replaced.text, email, "replaced: the rewrite, its lines kept, as TextInjector.paste writes it with nothing read")
+        c.expect(replaced.types.isSuperset(of: [TranscriptRecall.transientType, TranscriptRecall.concealedType]), true,
+                 "marked transient and concealed, so clipboard managers skip it")
 
         print("\nTranscriptRecall.Ledger")
         typealias Ledger = TranscriptRecall.Ledger

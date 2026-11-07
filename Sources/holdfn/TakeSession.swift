@@ -881,7 +881,7 @@ final class TakeSession {
         let rewrite = await rephrased(text, style: prepared.style, request: rephrase, take: take)
         // Only the model's text may keep line breaks; a take as spoken is
         // typed as dictation always was.
-        let rewritten = rewrite.text != text
+        let rewritten = rewrite.text != text ? prepared.style : nil
         text = rewrite.text
         if !text.isEmpty {
             if take > interruptedThrough { await keyReleased() }
@@ -890,7 +890,7 @@ final class TakeSession {
                 delivery = .interrupted(copied: TranscriptRecall.copy(text, recovery: true))
                 tellInterrupted(copied: delivery.copied, recall: live.recall)
             } else {
-                delivery = deliver(text, focus: baseline(focus, take: take), keepCopy: live.clipboard, rewritten: rewritten)
+                delivery = deliver(text, focus: baseline(focus, take: take), keepCopy: live.clipboard, rewrite: rewritten)
             }
             LastTake.outcome = delivery.outcome
         }
@@ -1062,6 +1062,20 @@ final class TakeSession {
         }
     }
 
+    /// Whether `text` goes in with its line breaks: only a rewrite's — an
+    /// email's layout — and never into a terminal or code editor, where a
+    /// line break is a command. Dictation is as it always was. Pure, so
+    /// `selftest` can drive it.
+    nonisolated static func keepsLines(_ text: String, rewritten: Bool, code: Bool) -> Bool {
+        rewritten && !code && text.contains(where: \.isNewline)
+    }
+
+    /// The tip after a rewrite pasted over a clipboard that could not be put
+    /// back (`TextInjector.Insertion.replace`).
+    nonisolated static func replacedNote(_ style: RephraseStyle) -> String {
+        "\(style.title) · pasted, clipboard replaced"
+    }
+
     /// Whether to type at all, given where focus was when the key went down
     /// and where it is now. Pure, so `selftest` can drive it.
     nonisolated static func shouldType(from start: FocusTarget?, to end: FocusTarget?) -> Bool {
@@ -1145,19 +1159,19 @@ final class TakeSession {
     /// put it on the clipboard, whatever the clipboard setting, because the
     /// alternative is losing it. The clipboard is otherwise left alone unless
     /// the person asked for a copy of each transcript.
-    private func deliver(_ text: String, focus: FocusTarget?, keepCopy: Bool, rewritten: Bool = false) -> Delivery {
+    /// `rewrite`: the style that rewrote `text`, nil for a take as spoken.
+    private func deliver(_ text: String, focus: FocusTarget?, keepCopy: Bool, rewrite: RephraseStyle? = nil) -> Delivery {
         let holder = SecureInput.holderName()
         if holder == nil { health.clear("take.secureInput") }
         let now = FocusTarget.current()
         let code = Self.writesCode(bundleID: now.flatMap { NSRunningApplication(processIdentifier: $0.pid) }?.bundleIdentifier)
-        // A rewrite's line breaks — an email's layout — stay, except in a
-        // terminal or code editor, by paste where it is open (`insertion`).
-        let lines = rewritten && !code && text.contains(where: \.isNewline)
+        let lines = Self.keepsLines(text, rewritten: rewrite != nil, code: code)
         // Chromium drops characters typed this fast, and ⌘V cannot fire a
         // shortcut, so there it pastes — without asking Accessibility whether
         // a text field has focus: Chromium only builds its tree once a screen
         // reader asks for it. Any other app pasting a rewrite is asked.
-        let pastes = now.map { TextInjector.insertion(for: $0.pid, keepCopy: keepCopy, lines: lines) == .paste } ?? false
+        let insertion = now.map { TextInjector.insertion(for: $0.pid, keepCopy: keepCopy, lines: lines) } ?? .type
+        let pastes = insertion != .type
         let asks = !pastes || !(now.map { TextInjector.dropsTyping($0.pid) } ?? false)
         let canPost = CGPreflightPostEventAccess()
         let moved = !Self.shouldType(from: focus, to: now)
@@ -1186,10 +1200,14 @@ final class TakeSession {
             // The space is typed and only the words pasted: no copy of the
             // transcript, kept or put back, ever starts with it.
             if typing != text { TextInjector.inject(" ") }
-            guard TextInjector.paste(text, keepCopy: keepCopy, lines: lines) else {
+            guard TextInjector.paste(text, keepCopy: keepCopy, lines: lines, replaces: insertion == .replace) else {
                 let copied = TranscriptRecall.copy(text, recovery: true)
                 logStamped("  pasting failed — " + (copied ? "the transcript is on the clipboard" : "copying it failed too"))
                 return .failed(copied: copied)
+            }
+            if insertion == .replace, let rewrite {
+                logStamped("  pasted with its line breaks; the clipboard could not be put back, and holds it now")
+                overlay?.showWhenFree { .tip(Self.replacedNote(rewrite)) }
             }
             remember(typing, in: now, inputs: inputs)
             return .typed
