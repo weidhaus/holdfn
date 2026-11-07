@@ -37,8 +37,12 @@ final class MenuBarController: NSObject {
     /// Observable, so the hub's Model pane follows it while it is open.
     let model = ModelStatus()
 
-    private let statusItem: NSStatusItem
-    private let menu = NSMenu()
+    /// nil in `selftest`, which walks the menu without putting it on screen.
+    private let statusItem: NSStatusItem?
+    let menu = NSMenu()
+    /// The licence record and when the trial began, as stored. `selftest`
+    /// gives its own: it must not read the real keychain items.
+    private let storedLicence: @MainActor () -> (record: LicenceRecord?, trialStarted: Date?)
     /// What HoldFn is doing, with the key, mic and model under it.
     private let header = MenuHeaderModel()
     private let headerItem = NSMenuItem()
@@ -122,12 +126,18 @@ final class MenuBarController: NSObject {
         ("Always on (indicator stays lit)", nil, true),
     ]
 
-    init(settings: Settings) {
+    init(
+        settings: Settings, statusBar: NSStatusBar? = .system,
+        storedLicence: @escaping @MainActor () -> (record: LicenceRecord?, trialStarted: Date?) = {
+            (LicenceStore.record(), Trial.started())
+        }
+    ) {
         self.settings = settings
+        self.storedLicence = storedLicence
         // A fixed length, wide enough for the widest state: sized to each
         // image, a badge appearing shifted every item to HoldFn's left. The
         // glyph is centred in it, as an item's image always is.
-        self.statusItem = NSStatusBar.system.statusItem(withLength: BrandMark.widestGlyph + 8)
+        self.statusItem = statusBar?.statusItem(withLength: BrandMark.widestGlyph + 8)
         // Every stored property is set; the menu items below take `self` as
         // their target, which is only legal once super.init has run.
         super.init()
@@ -163,6 +173,7 @@ final class MenuBarController: NSObject {
 
         restartItem.action = #selector(restartClicked)
         restartItem.target = self
+        restartItem.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: nil)
         restartItem.isHidden = true
         menu.addItem(restartItem)
 
@@ -244,7 +255,7 @@ final class MenuBarController: NSObject {
         quit.target = self
         menu.addItem(quit)
 
-        statusItem.menu = menu
+        statusItem?.menu = menu
         menu.delegate = self
         rebuildSubmenus()
         refresh()
@@ -254,8 +265,19 @@ final class MenuBarController: NSObject {
 
     /// The header's view, sized to what it says: its state line takes one
     /// line or two.
-    private func sizeHeader() {
-        if let view = headerItem.view { view.frame = NSRect(origin: .zero, size: view.fittingSize) }
+    private func sizeHeader(keepingWidth: Bool = true) {
+        if let view = headerItem.view { view.frame.size = Self.headerSize(view, keepingWidth: keepingWidth) }
+    }
+
+    /// The menu stretches the header to its own width (`autoresizingMask`),
+    /// and a refresh while it is open — a download's progress, a flash, a
+    /// take starting — keeps that: back at 344 pt, it left a gap at the
+    /// right. As the menu opens it asks for 344 again, so a menu a long item
+    /// had widened can narrow once the item is gone. Pure, but for the view.
+    static func headerSize(_ view: NSView, keepingWidth: Bool) -> NSSize {
+        NSSize(
+            width: keepingWidth ? max(view.frame.width, MenuHeaderView.width) : MenuHeaderView.width,
+            height: view.fittingSize.height)
     }
 
     // MARK: - What the hub window changes
@@ -420,6 +442,8 @@ final class MenuBarController: NSObject {
                 keyEquivalent: "")
             forget.target = self
             forget.representedObject = ""
+            // Beside the warning's icon, one of its own, or it sat indented.
+            forget.image = NSImage(systemSymbolName: "arrow.uturn.backward", accessibilityDescription: nil)
             items.append(forget)
         }
         return items
@@ -613,20 +637,27 @@ final class MenuBarController: NSObject {
         header.model = name(row.id)
         header.modelNote = row.note
         modelLabel.isHidden = false
+        // An icon, as every item beside it has: without one it sat indented
+        // over the empty column, on every first run.
+        let symbol: String
         if let loading = model.loading {
             let size = ModelRegistry.find(loading).map { ModelStatus.size($0) } ?? ""
+            symbol = model.downloading ? "arrow.down.circle" : "hourglass"
             modelLabel.title = !model.downloading ? "Model: loading \(name(loading))…"
                 : model.downloadFraction.map { "Model: downloading \(name(loading)) · \(ModelStatus.percent($0)) of \(size)" }
                 ?? "Model: downloading \(name(loading)) (\(size))…"
         } else if let failed = model.failed {
             // Lasting, until a load works: the line someone opens the menu
             // to read an hour later must still say it.
+            symbol = "exclamationmark.triangle.fill"
             modelLabel.title = model.active.map { "Model: \(name($0)) · \(name(failed)) did not load" }
                 ?? "Model: \(name(failed)) did not load"
         } else {
             // Steady: the header has it, and there is nothing to fix.
             modelLabel.isHidden = true
+            return
         }
+        modelLabel.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
     }
 
     @objc private func devicePicked(_ sender: NSMenuItem) {
@@ -694,7 +725,8 @@ final class MenuBarController: NSObject {
     func openMicCheck() {
         // After the menu that asked has finished closing.
         DispatchQueue.main.async { [self] in
-            guard let button = statusItem.button, let meter = soundCheckMenu.items.first else { return }
+            guard let statusItem, let button = statusItem.button, let meter = soundCheckMenu.items.first
+            else { return }
             let popup = NSMenu()
             popup.delegate = self
             popup.autoenablesItems = false
@@ -743,8 +775,7 @@ final class MenuBarController: NSObject {
     }
 
     /// The last take's row and the copy command follow what is stored.
-    private func refreshLastTake() {
-        let stored = TranscriptRecall.load()
+    func refreshLastTake(_ stored: String? = TranscriptRecall.load()) {
         copyLastItem.isEnabled = stored != nil
         lastTakeItem.isHidden = stored == nil
         guard let stored else { return }
@@ -826,11 +857,12 @@ final class MenuBarController: NSObject {
     /// update the glyph and forget the line under it.
     private func refresh() {
         // Problems first: the state line says when one stops dictation.
-        refreshProblems()
+        let stored = storedLicence()
+        refreshProblems(licence: stored.record)
         refreshStateLabel()
         refreshModelLabel()
         refreshGlyph()
-        refreshTrialItem()
+        refreshTrialItem(stored)
         refreshHeaderSettings()
         restartItem.isHidden = !(Relaunch.proChanged && LicenceStore.allowsPro)
         if !restartItem.isHidden {
@@ -848,10 +880,11 @@ final class MenuBarController: NSObject {
         header.microphoneNote = settings.deviceUID != nil && deviceMissing ? MicrophoneNote.missing : nil
     }
 
-    private func refreshTrialItem() {
+    private func refreshTrialItem(_ stored: (record: LicenceRecord?, trialStarted: Date?)) {
+        let now = Date()
         let row = TrialReminder.menuRow(
-            LicenceStore.entitlement(), trialStarted: Trial.started(),
-            hasLicence: LicenceStore.record() != nil, now: Date())
+            Entitlement.resolve(record: stored.record, trialStarted: stored.trialStarted, now: now),
+            trialStarted: stored.trialStarted, hasLicence: stored.record != nil, now: now)
         trialItem.isHidden = row == nil
         trialItem.title = row?.title ?? ""
         trialItem.subtitle = row?.detail
@@ -889,7 +922,7 @@ final class MenuBarController: NSObject {
     }
 
     /// What is wrong, in fixing order.
-    private var problems: [MenuProblem] {
+    private func problems(licence: LicenceRecord?) -> [MenuProblem] {
         var found: [MenuProblem] = []
         if let blocked, let wording = DoctorReport.appWording(blocked.checkName) {
             found.append(MenuProblem(
@@ -904,7 +937,7 @@ final class MenuBarController: NSObject {
                 detail: "Recording through \(fallback) until it is back.", action: .micCheck))
         }
         if let fn = MenuProblem.fnUsage(hotkey: settings.hotkey, usage: fnUsage) { found.append(fn) }
-        if let warning = LicenceStore.offlineWarning() {
+        if let warning = LicenceStore.offlineWarning(for: licence) {
             found.append(MenuProblem(
                 id: "licence.offline", title: "Pro needs to reach Polar soon", detail: warning,
                 action: .hub(.licence)))
@@ -912,10 +945,10 @@ final class MenuBarController: NSObject {
         return MenuProblem.ordered(found)
     }
 
-    private func refreshProblems() {
+    private func refreshProblems(licence: LicenceRecord?) {
         for item in problemItems { menu.removeItem(item) }
         problemItems = []
-        shownProblems = problems
+        shownProblems = problems(licence: licence)
         let current = shownProblems
         guard !current.isEmpty else { return }
         let symbol = NSImage(
@@ -1003,8 +1036,8 @@ final class MenuBarController: NSObject {
         let image = BrandMark.glyphImage(state)
         let description = Self.glyphDescription(state, problems: current.map(\.title))
         image.accessibilityDescription = description
-        statusItem.button?.image = image
-        statusItem.button?.toolTip = description
+        statusItem?.button?.image = image
+        statusItem?.button?.toolTip = description
     }
 
     @objc private func dictationClicked() {
@@ -1124,7 +1157,7 @@ extension MenuBarController: NSMenuDelegate {
         rebuildSubmenus()
         refresh()
         refreshLastTake()
-        sizeHeader()
+        sizeHeader(keepingWidth: false)
     }
 
     /// The meter stops reading — and a mic it opened closes — the moment the

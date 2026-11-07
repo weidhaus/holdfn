@@ -1297,6 +1297,7 @@ extension SelfTest {
     func roundFive(_ c: Checks) throws {
         print("\nUX · shell, round 5")
         try storedHotkeys(c)
+        try menuSections(c)
     }
 
     /// The settings file is edited by hand: a value no recording makes is the
@@ -1328,5 +1329,105 @@ extension SelfTest {
         }
         try Data(#"{"hotkey": {"name": "right-option", "keyCode": 61, "flag": -1}}"#.utf8).write(to: Config.path)
         c.expect(Config.hotkey() ?? .default, .default, "read from the file at launch, a negative flag is Fn, the default")
+    }
+
+    /// Sections of `menu`, and of its submenus, whose items are neither all
+    /// with an image nor all without: the menu sets a section's titles past
+    /// an image column if any item has one, so one without sits indented
+    /// over nothing. Visible items only, or every one with `hidden`.
+    @MainActor
+    private static func unevenSections(_ menu: NSMenu, hidden: Bool = false, path: String = "") -> [String] {
+        var found: [String] = []
+        var section: [NSMenuItem] = []
+        func close() {
+            let shown = section.filter { (hidden || !$0.isHidden) && $0.view == nil }
+            if shown.contains(where: { $0.image != nil }), shown.contains(where: { $0.image == nil }) {
+                found.append(path + shown.map { ($0.image == nil ? "no icon: " : "") + $0.title }.joined(separator: " | "))
+            }
+            section = []
+        }
+        for item in menu.items {
+            if item.isSeparatorItem { close() } else { section.append(item) }
+            if let sub = item.submenu { found += unevenSections(sub, hidden: hidden, path: path + item.title + " › ") }
+        }
+        close()
+        return found
+    }
+
+    /// The status menu, built as the daemon builds it but with no status
+    /// item, a sandboxed settings file and a licence of the test's own,
+    /// walked section by section in each state an item comes and goes in.
+    private func menuSections(_ c: Checks) throws {
+        print("\nMenuBarController, icons by section and the header's width")
+        let sandbox = FileManager.default.temporaryDirectory.appendingPathComponent("holdfn-r5-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: sandbox, withIntermediateDirectories: true)
+        setenv("HOLDFN_CONFIG", sandbox.appendingPathComponent("config.json").path, 1)
+        defer {
+            unsetenv("HOLDFN_CONFIG")
+            try? FileManager.default.removeItem(at: sandbox)
+        }
+        typealias Step = (actual: [String], label: String)
+        let (steps, widths): ([Step], [CGFloat]) = MainActor.assumeIsolated {
+            nonisolated(unsafe) var trialStarted: Date?
+            @MainActor func make(_ device: String?) -> MenuBarController {
+                MenuBarController(
+                    settings: .init(hotkey: .default, deviceUID: device, idleSeconds: 30, alwaysOn: false,
+                                    modelID: "parakeet-tdt-0.6b"),
+                    statusBar: nil, storedLicence: { (nil, trialStarted) })
+            }
+            let menu = make(nil)
+            var steps: [Step] = []
+            @MainActor func look(_ label: String) { steps.append((Self.unevenSections(menu.menu), label)) }
+            look("as launched")
+            let status = menu.model
+            status.loading = "parakeet-tdt-0.6b"
+            status.downloading = true
+            status.downloadFraction = 0.42
+            menu.setHealthProblems([])
+            look("first run, the model downloading: Model: downloading has its icon beside Start Dictation's")
+            status.downloading = false
+            status.downloadFraction = nil
+            menu.setHealthProblems([])
+            look("loading")
+            status.loading = nil
+            status.failed = "parakeet-tdt-0.6b"
+            status.failure = "no weights"
+            menu.setHealthProblems([])
+            look("its first load failed")
+            status.active = "parakeet-tdt-0.6b-v2"
+            menu.setHealthProblems([])
+            look("a swap failed, the old model serving")
+            status.failed = nil
+            status.failure = nil
+            menu.refreshLastTake("Meet me at the station at six")
+            trialStarted = Date().addingTimeInterval(-Double(Trial.days - 2) * 86_400)
+            menu.setUpdateAvailable("9.9.9")
+            menu.setHealthProblems([Health.Problem(
+                id: "take.failed", text: "HoldFn heard nothing", detail: "Check the mic", title: "HoldFn heard nothing",
+                since: Date())])
+            look("the last take, the trial's last days, an update and a problem shown")
+            menu.setBlocked(.microphone)
+            menu.setRecording(true)
+            look("microphone access off, a take listening")
+            steps.append((Self.unevenSections(menu.menu, hidden: true), "every item, shown or not: none can come in without its icon"))
+            steps.append((Self.unevenSections(make("r5-no-such-microphone").menu),
+                          "a chosen microphone gone: Forget It has an icon beside the warning's"))
+
+            // The menu stretches the header to its width; a refresh while it
+            // is open must not take that back.
+            guard let header = menu.menu.items.first?.view else { return (steps, []) }
+            header.frame.size.width = 460
+            menu.setRecording(false)
+            let kept = header.frame.width
+            let opening = MenuBarController.headerSize(header, keepingWidth: false).width
+            header.frame.size.width = 200
+            let floor = MenuBarController.headerSize(header, keepingWidth: true).width
+            return (steps, [kept, opening, floor, header.frame.height, header.fittingSize.height])
+        }
+        for step in steps { c.expect(step.actual, [], step.label) }
+        c.expect(widths.first, 460, "a refresh while the menu is open keeps the width the menu gave the header")
+        c.expect(widths.dropFirst().first, MenuHeaderView.width, "as the menu opens, it asks for 344 again, so the menu can narrow")
+        c.expect(widths.dropFirst(2).first, MenuHeaderView.width, "and never less than 344")
+        c.expect(widths.count == 5 && widths[3] == widths[4], true, "its height is what its lines need")
     }
 }
