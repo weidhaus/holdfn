@@ -87,7 +87,8 @@ enum Rephrase {
         let result = await race.run(timeout: timeout) {
             do {
                 let reply = clean(try await attempt())
-                return reply.isEmpty ? .failure(.empty) : .success(reply)
+                if reply.isEmpty { return .failure(.empty) }
+                return declines(reply, original: text) ? .failure(.refused) : .success(reply)
             } catch let fallback as RephraseFallback {
                 return .failure(fallback)
             } catch {
@@ -132,6 +133,19 @@ enum Rephrase {
         text = text.replacingOccurrences(of: #"(?m)^#{1,6}[ \t]+"#, with: "", options: .regularExpression)
         text = text.replacingOccurrences(of: "`", with: "")
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// A reply that is the model declining in prose — "I'm sorry, but I
+    /// can't help with that" — rather than with an error: typed, it would
+    /// land in the email. Not when the speaker said those words themselves.
+    /// ponytail: a list of openings, which is how a small model words every
+    /// refusal; widen it if one gets through.
+    static func declines(_ reply: String, original: String) -> Bool {
+        let opening = #"(?i)^(?:i'm sorry|i am sorry|sorry, but i|i can't|i cannot|i'm (?:not able|unable)|i am (?:not able|unable)|as an ai|es tut mir leid|leider kann ich|ich kann (?:dir|ihnen) (?:dabei |hier )?nicht)"#
+        func folded(_ text: String) -> String { text.replacingOccurrences(of: "’", with: "'").lowercased() }
+        let reply = folded(reply)
+        guard let found = reply.range(of: opening, options: .regularExpression) else { return false }
+        return !folded(original).contains(reply[found])
     }
 
     /// One attempt with the chosen model.

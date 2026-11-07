@@ -281,6 +281,15 @@ extension SelfTest {
         let failed = outcome { throw URLError(.cannotConnectToHost) }
         c.expect(failed.text, spoken, "any other error: the original")
         c.expect(failed.fallback.map { if case .failed = $0 { return true } else { return false } }, true, "as failed")
+        let declined = outcome { "I’m sorry, but I can’t help with that request." }
+        c.expect(declined.text, spoken, "a refusal in prose, not an error: the original")
+        c.expect(declined.fallback, .refused, "as refused")
+        c.expect(Rephrase.declines("I'm sorry I missed your call.", original: "Um, so, I’m sorry I missed your call"), false,
+                 "the speaker's own apology is theirs, wherever they said it")
+        c.expect(Rephrase.declines("I cannot attend on Friday.", original: "I, um, I cannot attend on Friday"), false,
+                 "and so is their own I cannot")
+        c.expect(Rephrase.declines("Es tut mir leid, dabei kann ich nicht helfen.", original: "Also das Angebot ist zu teuer"), true,
+                 "and a German refusal")
         let worked = outcome { "Here is the rewritten text:\n\n\"The build failed again.\"" }
         c.expect(worked.text, "The build failed again.", "a rewrite: cleaned, and typed")
         c.expect(worked.fallback, nil, "with no note")
