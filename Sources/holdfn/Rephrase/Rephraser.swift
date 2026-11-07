@@ -12,6 +12,8 @@ final class Rephraser {
     private var modifier: RephraseModifier?
     private var held = false
     private var warm: AppleRephrase.Warm?
+    /// The rewrite running now, if any (`cancel`).
+    private var race: RephraseRace?
 
     /// The key went down. Pro and the switch decide whether this take can
     /// be rephrased at all; without Pro a trigger word is typed as said.
@@ -52,11 +54,11 @@ final class Rephraser {
     }
 
     /// The text to type, and the pill's note when it is the take as spoken.
-    /// Esc, while this runs, types it as spoken at once.
+    /// `cancel`, while this runs, makes it the take as spoken at once.
     func rewrite(_ text: String, style: RephraseStyle, request: RephraseRequest) async -> (text: String, note: String?) {
         let race = RephraseRace()
-        EscapeKey.watch { race.finish(.failure(.cancelled)) }
-        defer { EscapeKey.stop() }
+        self.race = race
+        defer { self.race = nil }
         let started = Date()
         let model = request.settings.model
         let warm = request.warm
@@ -75,21 +77,28 @@ final class Rephraser {
         logStamped("  rephrased (\(style.rawValue)) in \(took) · \(text.count) → \(result.text.count) chars")
         return (result.text, nil)
     }
+
+    /// End the rewrite running now, if any, as `.cancelled`: the take as
+    /// spoken lands at once. Esc, while the pill says so.
+    func cancel() {
+        race?.finish(.failure(.cancelled))
+    }
 }
 
-/// Esc, as a hot key held only while a rewrite runs. Not through the hotkey
-/// tap, which reads a keyDown only with the push-to-talk key's modifier down
-/// and stays that way; and taken, not passed on, so the Esc meant for HoldFn
-/// does not also close or cancel something in the app the text is going to.
+/// Esc, as a hot key held only while a rewrite's pill shows
+/// (`TakeSession.rephrased`). Not through the hotkey tap, which reads a
+/// keyDown only with the push-to-talk key's modifier down and stays that
+/// way; and taken, not passed on, so the Esc meant for HoldFn does not also
+/// close or cancel something in the app the text is going to.
 @MainActor
 enum EscapeKey {
     private static var hotKey: EventHotKeyRef?
     private static var handler: EventHandlerRef?
     private static var pressed: (() -> Void)?
 
-    /// Listen for Esc until `stop`. False when macOS would not register it;
-    /// the timeout still ends the rewrite.
-    @discardableResult
+    /// Listen for Esc until `stop`. False, holding nothing, when macOS would
+    /// not register it — another app holds Esc as its own hot key — and the
+    /// pill then does not offer it; the timeout still ends the rewrite.
     static func watch(_ action: @escaping () -> Void) -> Bool {
         stop()
         pressed = action
@@ -102,7 +111,11 @@ enum EscapeKey {
         let registered = RegisterEventHotKey(
             UInt32(kVK_Escape), 0, EventHotKeyID(signature: 0x484F_4C44, id: 1),  // "HOLD"
             GetApplicationEventTarget(), 0, &hotKey)
-        return installed == noErr && registered == noErr
+        guard installed == noErr, registered == noErr else {
+            stop()
+            return false
+        }
+        return true
     }
 
     static func stop() {

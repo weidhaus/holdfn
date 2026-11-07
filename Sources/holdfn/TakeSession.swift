@@ -211,6 +211,9 @@ final class TakeSession {
             // here, before the second key can be tapped. Not under a take
             // locked from the menu: a new latch lets go of a locked take.
             if pro, !options.pro, !monitor.isLocked { monitor.latch = Config.latch(for: monitor.hotkey) }
+            // An earlier take's rewrite has lost the pill to this one, and
+            // with it Esc, which belongs to whatever is in front again.
+            EscapeKey.stop()
             openedMic = try capture.start()
             generation.advance()
             handsFree = false
@@ -1325,7 +1328,14 @@ final class TakeSession {
         _ text: String, style: RephraseStyle?, request: RephraseRequest?, take: Int
     ) async -> (text: String, note: String?) {
         guard let style, let request, !text.isEmpty, take > interruptedThrough else { return (text, nil) }
-        if generation.isCurrent(take) { present(.rephrasing(style.working)) }
+        // Esc only while this take's pill is up to say so: not with the pill
+        // off, not once a newer take has it (`begin`), and not offered when
+        // another app holds Esc.
+        if generation.isCurrent(take) {
+            let escape = overlay != nil && live.overlay && EscapeKey.watch { [rephraser] in rephraser.cancel() }
+            present(.rephrasing(style.working, escape: escape))
+        }
+        defer { EscapeKey.stop() }
         return await rephraser.rewrite(text, style: style, request: request)
     }
 

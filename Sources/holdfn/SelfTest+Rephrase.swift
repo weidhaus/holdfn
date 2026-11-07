@@ -462,10 +462,13 @@ extension SelfTest {
 
     private func rephraseOverlay(_ c: Checks) {
         print("\nRecordingOverlay.State.rephrasing")
-        let state = RecordingOverlay.State.rephrasing(RephraseStyle.email.working)
+        let state = RecordingOverlay.State.rephrasing(RephraseStyle.email.working, escape: true)
         c.expect(state.lines(preview: "the live words").main, "As email…", "the style, not the live words")
         c.expect(state.lines(preview: "").helper, "Esc types it as spoken", "and how to skip it")
-        c.expect(RecordingOverlay.State.rephrasing(RephraseStyle.rephrase.working).lines(preview: "").main, "Rephrasing…", "Rephrasing…")
+        c.expect(RecordingOverlay.State.rephrasing(RephraseStyle.email.working, escape: false).lines(preview: "").helper, nil,
+                 "but not when Esc could not be had: another app holds it")
+        c.expect(RecordingOverlay.State.rephrasing(RephraseStyle.rephrase.working, escape: true).lines(preview: "").main,
+                 "Rephrasing…", "Rephrasing…")
         c.expect(state.isTake, true, "a take still going: a notice waits for it")
         c.expect(state.isListening, false, "with the mic closed")
         c.expect(state.stage, .transcribing, "Try It still sees transcribing")
@@ -473,10 +476,6 @@ extension SelfTest {
         c.expect(TakeSession.showsInPill(state, pillOn: false), false, "the overlay switched off shows none of it")
         let note = RecordingOverlay.State.tip(RephraseFallback.timedOut.line)
         c.expect(TakeSession.showsInPill(note, pillOn: false), true, "but the note after a fallback, briefly, all the same")
-        c.expect(MainActor.assumeIsolated { () -> Bool in
-            defer { EscapeKey.stop() }
-            return EscapeKey.watch {}
-        }, true, "Esc can be held as a hot key while a rewrite runs, and let go")
     }
 
     /// With `--model`: Apple's on-device model, for real, on rambles in

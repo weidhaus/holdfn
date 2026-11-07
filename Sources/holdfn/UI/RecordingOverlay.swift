@@ -19,8 +19,9 @@ final class RecordingOverlay {
         /// loading, so the transcript waits for it.
         case waitingForModel
         /// The transcript is being rewritten before it is typed, by the
-        /// style's name ("As email…"). Esc types it as spoken.
-        case rephrasing(String)
+        /// style's name ("As email…"). `escape`: Esc is held for it, and
+        /// types it as spoken.
+        case rephrasing(String, escape: Bool)
         /// Nothing was typed, and why. Shown briefly, then the pill goes.
         case failed(String)
         /// Why the transcript was not typed, and where it went instead
@@ -457,8 +458,8 @@ extension RecordingOverlay.State {
                 "Downloading the speech model · \(Int((min(1, max(0, $0)) * 100).rounded(.down)))%"
             } ?? "Waiting for the speech model…"
             return words.map { ($0, waiting) } ?? (waiting, nil)
-        case .rephrasing(let style):
-            return (style, "Esc types it as spoken")
+        case .rephrasing(let style, let escape):
+            return (style, escape ? "Esc types it as spoken" : nil)
         case .failed(let text), .ready(let text), .notice(let text), .tip(let text):
             return (text, nil)
         }
