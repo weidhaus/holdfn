@@ -281,10 +281,11 @@ enum LicenceStore {
     /// the trial over, or the licence no longer granting it. Remembered, so
     /// the next launch says nothing more (`ProEnded`).
     ///
-    /// Waits for the launch's re-check first: a Mac back online after a month
-    /// gets Pro back from it (`refreshInBackground`), and must not be told
-    /// Pro is off a second before. Then for macOS's answer on notifications,
-    /// which arrives after launch: posted before it, the banner is dropped.
+    /// Waits for the launch's re-check first, however long it takes after
+    /// launch stopped waiting for it: a Mac back online after a month gets
+    /// Pro back from it (`refreshInBackground`), and must not be told Pro is
+    /// off a second before. Then for macOS's answer on notifications, which
+    /// arrives after launch: posted before it, the banner is dropped.
     @MainActor
     static func noteProEndedIfNeeded() {
         let check = launchCheck
@@ -466,13 +467,19 @@ enum LicenceStore {
     /// The UI renders the cached entitlement immediately and this updates it
     /// underneath; nothing the user can press waits on the network. A check
     /// that finds the licence good again turns Pro on for this run there and
-    /// then, as an activation does.
+    /// then, as an activation does — at launch as well, when the answer comes
+    /// after `Run.settleLicence` has stopped waiting for it. The semaphore is
+    /// signalled once the answer is stored, for that wait.
     @MainActor
-    static func refreshInBackground() {
-        launchCheck = Task.detached(priority: .utility) {
+    @discardableResult
+    static func refreshInBackground(priority: TaskPriority = .utility) -> DispatchSemaphore {
+        let stored = DispatchSemaphore(value: 0)
+        launchCheck = Task.detached(priority: priority) {
             let after = await refreshIfDue()
+            stored.signal()
             await turnOnProForThisRun(after.allowsPro)
         }
+        return stored
     }
 
     /// The launch's re-check, for `noteProEndedIfNeeded` to wait on.

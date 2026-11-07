@@ -557,25 +557,24 @@ struct Run: ParsableCommand {
                 logTranscripts: logTranscripts, useClipboard: useClipboard, useRecall: useRecall))
     }
 
-    /// The licence is past its offline limit: Pro, decided next and kept
-    /// for the run, would be decided off before the check that may well
-    /// renew it had a word in — a paying customer losing Pro for a month
-    /// because the Mac was away. So that check goes first, for ten seconds
-    /// at most, the main run loop turning meanwhile. Otherwise it is kicked
-    /// off and left, as before.
+    /// The licence is past its offline limit: Pro, decided next, would be
+    /// decided off before the check that may well renew it had a word in —
+    /// a paying customer losing Pro because the Mac was away. So that check
+    /// goes first, for ten seconds at most, the main run loop turning
+    /// meanwhile. Polar's timeout bounds a silence, not the whole request,
+    /// so the answer can come later: it then turns Pro on as it lands, and
+    /// the Pro-ended notice waits for it (`LicenceStore.refreshInBackground`).
+    /// Otherwise the check is kicked off and left, as before.
     @MainActor
     static func settleLicence(wait: TimeInterval = 10) {
         guard waitsForLicence(LicenceStore.record(), now: Date()) else {
-            return LicenceStore.refreshInBackground()
+            LicenceStore.refreshInBackground()
+            return
         }
         logStamped("licence: past its offline limit — asking Polar before deciding Pro")
-        let done = DispatchSemaphore(value: 0)
-        Task.detached(priority: .userInitiated) {
-            _ = await LicenceStore.refreshIfDue()
-            done.signal()
-        }
+        let stored = LicenceStore.refreshInBackground(priority: .userInitiated)
         let deadline = Date().addingTimeInterval(wait)
-        while done.wait(timeout: .now() + 0.05) == .timedOut, Date() < deadline {
+        while stored.wait(timeout: .now() + 0.05) == .timedOut, Date() < deadline {
             RunLoop.main.run(until: Date())
         }
     }
