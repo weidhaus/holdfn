@@ -4,11 +4,11 @@
 
 ### Privacy
 
-- Dictated text that goes through the clipboard stays on this Mac: it is never offered to your iPhone or iPad through Universal Clipboard, clipboard managers are told not to keep it, and HoldFn clears its own fallback copy after two minutes.
+- Dictated text that goes through the clipboard stays on this Mac: it is never offered to your iPhone or iPad through Universal Clipboard, clipboard managers are told not to keep it, and HoldFn clears its own fallback copy after two minutes, not counting time the Mac is locked or asleep.
 - The last transcript is kept for 24 hours, then deleted. Turn it off under Dictation › After a take, which deletes it straight away.
 - HoldFn never follows a redirect to another server with your audio or keys (oMLX, Polar, ntfy).
 - Alerts sent to your ntfy server carry a generic text, and go only over HTTPS or to this Mac, your local network or Tailscale.
-- Input Monitoring: HoldFn now drops every key press that can't be part of your hotkey before reading it, and the permission texts say exactly what HoldFn sees.
+- Input Monitoring: HoldFn now passes on, unread, every key press made without your hotkey's modifier. Of the rest it reads only which key it was, and keeps nothing; with Fn as the hotkey, those include the arrow keys, function keys, Home and End, which macOS always marks as Fn keys. The permission texts say exactly what HoldFn sees.
 - An emptied licence label no longer falls back to your Mac's name.
 
 ### Your files
