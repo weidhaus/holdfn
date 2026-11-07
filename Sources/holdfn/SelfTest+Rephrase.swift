@@ -150,22 +150,31 @@ extension SelfTest {
     }
 
     /// A take driven through the real state machine, each event's flags
-    /// handed on while the take is open — as `HoldFn` wires `onFlags` to
-    /// `TakeSession.flagsChanged`. Whether the modifier was held, as the
-    /// take ended; nil when no take ended.
+    /// handed on as `HotkeyMonitor.handle` hands them to `onFlags`, which
+    /// `HoldFn` wires to `TakeSession.flagsChanged` while the take is open.
+    /// `fromMenu`: started from the menu, locked from the first. Whether the
+    /// modifier was held, as the take ended; nil when no take ended.
     private func heldThrough(
-        _ hotkey: Hotkey, latch: LatchKey?, sticky: Bool = false, _ events: [(code: Int64, flags: CGEventFlags, at: Double)]
+        _ hotkey: Hotkey, latch: LatchKey?, sticky: Bool = false, fromMenu: Bool = false,
+        _ events: [(code: Int64, flags: CGEventFlags, at: Double)]
     ) -> Bool? {
         MainActor.assumeIsolated {
             let rephraser = Rephraser()
             var state = HotkeyMonitor.State()
-            var open = false
+            var open = fromMenu
+            if fromMenu {
+                state.mode = .locked
+                rephraser.begin(pro: true, hotkey: hotkey, latch: latch)
+            }
             var held: Bool?
             let start = Date()
             for event in events {
+                let was = state.mode
                 let edge = HotkeyMonitor.step(
                     state: &state, hotkey: hotkey, latch: latch, keyCode: event.code, flags: event.flags, sticky: sticky,
                     now: start.addingTimeInterval(event.at))
+                let counts = HotkeyMonitor.modifierCounts(event.flags, hotkey: hotkey, was: was, now: state.mode)
+                if counts, was == .locked, open { rephraser.flagsChanged(event.flags) }
                 if edge == .pressed {
                     open = true
                     rephraser.begin(pro: true, hotkey: hotkey, latch: latch)
@@ -174,7 +183,7 @@ extension SelfTest {
                     open = false
                     held = rephraser.request()?.modifierHeld
                 }
-                if open { rephraser.flagsChanged(event.flags) }
+                if counts, was != .locked, open { rephraser.flagsChanged(event.flags) }
             }
             return held
         }
@@ -208,18 +217,35 @@ extension SelfTest {
                  false, "⌥ after the take ended does not count")
         c.expect(heldThrough(fn, latch: shift, [(63, fnDown, 0), (56, [.maskSecondaryFn, .maskShift], 1), (56, fnDown, 1.1), (63, up, 2)]),
                  nil, "⇧ is the hands-free key: it locks the take, and the release ends nothing")
-        // Hands-free: the latch, then ⌥ while talking, then a tap to finish.
+        c.expect(heldThrough(fn, latch: shift, [(63, fnDown, 0), (58, [.maskAlternate], 0.5), (63, [.maskAlternate], 2)]),
+                 false, "held: ⌥ on an event without Fn's flag does not count")
+        // Hands-free: the latch, then the take runs with no key held, then a
+        // tap to finish. ⌥ counts only on that tap.
         c.expect(heldThrough(fn, latch: shift, [
             (63, fnDown, 0), (56, [.maskSecondaryFn, .maskShift], 1), (56, fnDown, 1.1), (63, up, 1.2),
             (58, [.maskAlternate], 5), (58, up, 5.2), (63, fnDown, 8), (63, up, 8.1),
-        ]), true, "hands-free: ⌥ with no key held at all")
+        ]), false, "hands-free: ⌥ typed while talking (⌥L for @, ⌥E for €) asks for nothing")
+        c.expect(heldThrough(fn, latch: shift, [
+            (63, fnDown, 0), (56, [.maskSecondaryFn, .maskShift], 1), (56, fnDown, 1.1), (63, up, 1.2),
+            (58, [.maskAlternate], 7.8), (63, [.maskSecondaryFn, .maskAlternate], 8), (63, [.maskAlternate], 8.1),
+        ]), true, "hands-free: ⌥ held as the tap that finishes it")
         c.expect(heldThrough(fn, latch: shift, [
             (63, fnDown, 0), (56, [.maskSecondaryFn, .maskShift], 1), (56, fnDown, 1.1), (63, up, 1.2), (63, fnDown, 8),
         ]), false, "hands-free without ⌥: the latch's ⇧ is no rephrase")
         // Sticky Keys: a tap starts the take, the next ends it.
         c.expect(heldThrough(fn, latch: shift, sticky: true, [(63, fnDown, 0), (58, [.maskSecondaryFn, .maskAlternate], 2), (63, up, 4)]),
-                 true, "Sticky Keys: ⌥ tapped during a tapped take")
+                 false, "Sticky Keys: ⌥ tapped during a tapped take asks for nothing")
+        c.expect(heldThrough(fn, latch: nil, sticky: true, [
+            (63, fnDown, 0), (56, [.maskSecondaryFn, .maskShift], 2), (56, fnDown, 2.1), (63, up, 4),
+        ]), false, "Sticky Keys: nor does ⇧ for a capital letter, with ⇧ as the modifier")
+        c.expect(heldThrough(fn, latch: shift, sticky: true, [(63, fnDown, 0), (58, [.maskSecondaryFn, .maskAlternate], 3.9), (63, [.maskAlternate], 4)]),
+                 true, "Sticky Keys: ⌥ latched as the tap that ends it")
         c.expect(heldThrough(fn, latch: shift, sticky: true, [(63, fnDown, 0), (63, up, 4)]), false, "Sticky Keys without it")
+        // Started from the menu: locked from the first.
+        c.expect(heldThrough(fn, latch: shift, fromMenu: true, [(58, [.maskAlternate], 1), (58, up, 1.2), (63, fnDown, 3)]),
+                 false, "from the menu: ⌥ while talking asks for nothing")
+        c.expect(heldThrough(fn, latch: shift, fromMenu: true, [(63, [.maskSecondaryFn, .maskAlternate], 3)]),
+                 true, "from the menu: ⌥ held as the key ends it")
         // A modifier-only hotkey that is itself ⌥: ⌃ is the modifier, and the
         // left ⌥ (the hotkey's twin) means nothing.
         c.expect(heldThrough(rightOption, latch: shift, [(61, [.maskAlternate], 0), (58, [.maskAlternate], 1), (61, up, 2)]),
@@ -243,10 +269,25 @@ extension SelfTest {
         }
         press(63, fnDown)
         press(58, [.maskSecondaryFn, .maskAlternate])
-        c.expect(seen.map { $0.contains(.maskAlternate) }, [false, true], "every flagsChanged reaches it, the take's own press included")
+        c.expect(seen.map { $0.contains(.maskAlternate) }, [false, true], "a held take's events reach it, its own press included")
         c.expect(monitor.isLocked, false, "and ⌥ during a held take neither locks nor ends it")
         press(58, fnDown)
         press(63, up)
+        c.expect(seen.count, 3, "the release, without Fn's flag, does not")
+
+        // Sticky Keys, a stand-in: no latch dwell to wait out.
+        monitor.stickyKeysOn = { true }
+        monitor.readSticky(now: ProcessInfo.processInfo.systemUptime + 10)
+        var order: [String] = []
+        monitor.onFlags = { order.append($0.contains(.maskAlternate) ? "⌥" : "flags") }
+        monitor.onEvent = { order.append($0 == .pressed ? "pressed" : "released") }
+        press(63, fnDown)
+        press(58, [.maskSecondaryFn, .maskAlternate])
+        press(63, [.maskAlternate])
+        c.expect(order, ["pressed", "⌥", "released"],
+                 "a locked take hears only the event that ends it, and before it ends")
+        monitor.onEvent = nil
+        monitor.reset()
     }
 
     private func rephraseProGate(_ c: Checks) {

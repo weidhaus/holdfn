@@ -57,9 +57,10 @@ enum RephraseStyle: String, CaseIterable, Sendable {
     var key: String { "rephrase_words_\(rawValue)" }
 }
 
-/// The modifier that, held at any moment of a take, has it rephrased with
-/// nothing said. Read from the hotkey tap's flagsChanged events, which it
-/// already reads; never a keyDown.
+/// The modifier that, held with the key at any moment of a take — or as
+/// the tap that ends a locked one — has it rephrased with nothing said.
+/// Read from the hotkey tap's flagsChanged events, which it already reads;
+/// never a keyDown (`HotkeyMonitor.modifierCounts`).
 enum RephraseModifier: String, CaseIterable, Sendable {
     case shift, option, control
 

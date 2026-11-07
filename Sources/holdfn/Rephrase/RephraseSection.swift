@@ -92,7 +92,7 @@ struct RephraseSection: View {
                 }
             }
             .fixedSize()
-            hubNote("Held at any moment of a take, with nothing said, it rephrases that take. Your push-to-talk key and the hands-free key are left out.")
+            hubNote("Held with your key at any moment of a take, with nothing said, it rephrases that take. In a hands-free take, hold it as you tap the key to finish. Your push-to-talk key and the hands-free key are left out.")
 
             Picker("Model", selection: $model) {
                 Text("Apple Intelligence, on this Mac").tag(RephraseModel.apple.stored)

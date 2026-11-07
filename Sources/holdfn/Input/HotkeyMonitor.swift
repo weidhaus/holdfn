@@ -101,14 +101,16 @@ final class HotkeyMonitor {
     /// ends nothing.
     var onChord: (() -> Void)?
 
-    /// Every modifier event's flags, after the state machine has had it —
-    /// a take's own press included. Rephrase reads its modifier from these:
-    /// flagsChanged only, which the tap already takes, so no keyDown is
-    /// read for it.
+    /// The flags of each modifier event Rephrase may read its modifier from
+    /// (`modifierCounts`): flagsChanged only, which the tap already takes,
+    /// so no keyDown is read for it. A held take's events come after the
+    /// state machine has had them, its own press included; the press that
+    /// ends a locked take comes before, while the take can still hear it.
     var onFlags: ((CGEventFlags) -> Void)?
 
     fileprivate let debug: Bool
-    fileprivate var onEvent: ((Event) -> Void)?
+    /// Set by `start`. Internal, so `selftest` can listen with no tap.
+    var onEvent: ((Event) -> Void)?
     fileprivate var tap: EventTap?
     private var state = State()
 
@@ -243,7 +245,7 @@ final class HotkeyMonitor {
             return
         }
 
-        let wasLocked = isLocked
+        let was = state.mode
         let emitted = Self.step(
             state: &state,
             hotkey: hotkey,
@@ -251,9 +253,21 @@ final class HotkeyMonitor {
             keyCode: keyCode,
             flags: event.flags,
             sticky: sticky)
+        let counts = Self.modifierCounts(event.flags, hotkey: hotkey, was: was, now: state.mode)
+        if counts, was == .locked { onFlags?(event.flags) }
         if let emitted { onEvent?(emitted) }
-        if isLocked, !wasLocked { onLock?() }
-        onFlags?(event.flags)
+        if isLocked, was != .locked { onLock?() }
+        if counts, was != .locked { onFlags?(event.flags) }
+    }
+
+    /// Whether an event's flags may ask for Rephrase. In a held take only
+    /// with the hotkey's own flag, the hand still on the key. In a locked
+    /// one — the latch, Sticky Keys, the menu — only the press that ends
+    /// it: ⌥L for @, ⌥E for €, or ⇧ for a capital typed while it runs asks
+    /// for nothing. Pure.
+    static func modifierCounts(_ flags: CGEventFlags, hotkey: Hotkey, was: Mode, now: Mode) -> Bool {
+        if was == .locked { return now == .idle }
+        return now == .holding && flags.contains(hotkey.flag)
     }
 
     /// The whole hotkey decision, as a pure function of (previous state, key

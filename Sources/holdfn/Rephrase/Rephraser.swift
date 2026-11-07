@@ -29,8 +29,9 @@ final class Rephraser {
         warm = nil
     }
 
-    /// A modifier went up or down during the take (`HotkeyMonitor.onFlags`).
-    /// Held once is enough, and warms the model at once.
+    /// A modifier event the take may hear it from (`HotkeyMonitor.onFlags`,
+    /// which decides which). Held once is enough, and warms the model at
+    /// once.
     func flagsChanged(_ flags: CGEventFlags) {
         guard let modifier, !held, flags.contains(modifier.flag) else { return }
         held = true
