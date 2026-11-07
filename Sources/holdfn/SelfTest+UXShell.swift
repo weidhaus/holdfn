@@ -1811,7 +1811,10 @@ extension SelfTest {
         let whisper = "Documents/huggingface/models/argmaxinc/whisperkit-coreml"
         let models = [whisper + "/openai_whisper-large-v3-v20240930_turbo",
                       "Library/Application Support/FluidAudio/Models/parakeet-tdt-0.6b-v3"]
-        let plan = Uninstall.plan(home: home, uid: 501, modelFolders: models)
+        // The registry's models with no record: another app's, or downloaded
+        // before HoldFn kept one.
+        let others = [whisper + "/openai_whisper-small.en", "Library/Application Support/FluidAudio/Models/parakeet-tdt-0.6b-v2"]
+        let plan = Uninstall.plan(home: home, uid: 501, modelFolders: models, otherModels: others)
         func make(_ relative: String, bytes: Int = 4_096) throws {
             let url = home.appendingPathComponent(relative)
             try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -1822,6 +1825,7 @@ extension SelfTest {
             models[1] + "/Decoder.mlmodelc/weights.bin", "Library/Caches/holdfn/last-transcript.txt",
             "Library/Caches/com.holdfn.HoldFn/sparkle.dmg", ".config/holdfn/config.json",
             "Library/Application Support/HoldFn/vocabulary.txt", "Library/Application Support/holdfn/heartbeat.json",
+            "Library/Application Support/HoldFn/downloaded-models.json",
             "Library/Preferences/com.holdfn.HoldFn.plist", "Library/Logs/holdfn.err.log",
         ]
         let theirs = [
@@ -1834,15 +1838,30 @@ extension SelfTest {
         let rows = Uninstall.present(plan, fileManager: fm)
         c.expect(rows.map(\.title), ["Open at login (HoldFn's LaunchAgent)", "Speech models HoldFn downloaded",
                                      "Caches, including the last transcript", "Settings and vocabulary", "Preferences", "Logs"],
-                 "the confirmation lists everything there is of HoldFn's")
-        c.expect(rows.allSatisfy { $0.bytes > 0 } && (rows.first { $0.title.hasPrefix("Speech") }?.bytes ?? 0) >= 2_000_000,
+                 "only the models HoldFn recorded on disk: the confirmation lists everything there is of HoldFn's")
+        c.expect(rows.allSatisfy { $0.bytes > 0 && !$0.optIn } && (rows.first { $0.title.hasPrefix("Speech") }?.bytes ?? 0) >= 2_000_000,
                  true, "each with its size, the models' the largest")
+
+        let otherFiles = others.map { $0 + "/MelSpectrogram.mlmodelc/weights.bin" }
+        for path in otherFiles { try make(path, bytes: 1_000_000) }
+        let shared = Uninstall.present(plan, fileManager: fm).last
+        c.expect([shared?.title, shared.map { "\($0.optIn)" }, shared.map { "\($0.bytes >= 2_000_000)" }],
+                 [Uninstall.otherModelsTitle, "true", "true"],
+                 "the registry's other models in the shared folders: a row of their own, to tick, with their size")
 
         let left = Uninstall.removeFiles(plan, fileManager: fm)
         c.expect(left, [], "carried out in the scratch home, nothing refused")
         c.expect(ours.filter { fm.fileExists(atPath: home.appendingPathComponent($0).path) }, [], "HoldFn's files are gone")
         c.expect(theirs.filter { !fm.fileExists(atPath: home.appendingPathComponent($0).path) }, [],
                  "the trial, other apps' models in the shared trees, and everything else stay")
+        c.expect(otherFiles.filter { !fm.fileExists(atPath: home.appendingPathComponent($0).path) }, [],
+                 "the other speech models too, left unticked")
+        var ticked = plan
+        ticked.optedIn = true
+        c.expect(Uninstall.removeFiles(ticked, fileManager: fm), [], "ticked, carried out again")
+        c.expect(otherFiles.filter { fm.fileExists(atPath: home.appendingPathComponent($0).path) }
+                 + theirs.filter { !fm.fileExists(atPath: home.appendingPathComponent($0).path) }, [],
+                 "they go as well, and nothing else does")
         // launchctl stood in for by sleeps: the remove takes 0.3 s, the
         // bootout waits for a quit that has not come.
         var ran: [(arguments: [String], at: TimeInterval)] = []
@@ -1877,8 +1896,14 @@ extension SelfTest {
         c.expect(theirs.filter { !fm.fileExists(atPath: home.appendingPathComponent($0).path) }, [], "and all still there")
         c.expect(bad.allows("/Applications/HoldFn.app"), false, "nothing outside the home, nothing it does not name")
 
-        let real = Uninstall.modelFolders()
-        let elsewhere = Uninstall.plan(home: fm.homeDirectoryForCurrentUser, uid: 501, modelFolders: real)
+        let real = Uninstall.modelFolders(downloaded: Set(ModelRegistry.shared.map(\.id))).ours
+        let split = Uninstall.modelFolders(downloaded: ["parakeet-tdt-0.6b"])
+        c.expect([split.ours, split.others.sorted()],
+                 [["Library/Application Support/FluidAudio/Models/parakeet-tdt-0.6b-v3"], real.filter { !$0.hasSuffix("v3") }.sorted()],
+                 "the recorded model's folder is HoldFn's; the registry's others are asked about")
+        var elsewhere = Uninstall.plan(
+            home: fm.homeDirectoryForCurrentUser, uid: 501, modelFolders: split.ours, otherModels: split.others)
+        elsewhere.optedIn = true
         c.expect(!real.isEmpty && real.allSatisfy { $0.split(separator: "/").count >= 5 }, true,
                  "the registry's model folders are each model's own (\(real.count) of them)")
         c.expect(elsewhere.paths.filter { !elsewhere.allows($0) }, [], "and every path of the real plan passes its own checks")

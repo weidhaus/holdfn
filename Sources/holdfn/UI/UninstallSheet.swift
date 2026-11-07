@@ -4,16 +4,19 @@ import SwiftUI
 /// stays — and, should the app not go to the Trash, what to do instead.
 struct UninstallSheet: View {
     /// `Uninstall.present`, worked out as the sheet opened.
-    let rows: [(title: String, bytes: Int64)]
+    let rows: [(title: String, bytes: Int64, optIn: Bool)]
     /// A licence is stored, so the sheet says it stays.
     let hasLicence: Bool
     let onCancel: () -> Void
-    /// Carry it out; the answer is whether the app went to the Trash.
-    let onUninstall: (@escaping @MainActor (Bool) -> Void) -> Void
+    /// Carry it out, the opt-in rows too when ticked; the answer is whether
+    /// the app went to the Trash.
+    let onUninstall: (Bool, @escaping @MainActor (Bool) -> Void) -> Void
     let onQuit: () -> Void
-    /// The app could not go to the Trash. Settable for a drawn check.
-    @State var stuck = false
+    /// The app could not go to the Trash.
+    @State private var stuck = false
     @State private var working = false
+    /// The opt-in rows, unticked until someone ticks them.
+    @State private var optedIn = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: Studio.Space.m) {
@@ -31,26 +34,40 @@ struct UninstallSheet: View {
                     .font(.system(size: 13))
                     .foregroundStyle(Studio.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
+                let planned = rows.filter { !$0.optIn }
                 VStack(spacing: 0) {
-                    ForEach(rows.indices, id: \.self) { i in
+                    ForEach(planned.indices, id: \.self) { i in
                         HStack {
-                            Text(rows[i].title)
+                            Text(planned[i].title)
                                 .foregroundStyle(Studio.textPrimary)
                             Spacer(minLength: Studio.Space.m)
-                            Text(ByteCountFormatter.string(fromByteCount: rows[i].bytes, countStyle: .file))
-                                .monospacedDigit()
-                                .foregroundStyle(Studio.textSecondary)
+                            size(planned[i].bytes)
                         }
                         .font(.system(size: 13))
                         .padding(.vertical, 6)
                         .accessibilityElement(children: .combine)
-                        if i < rows.count - 1 { Divider().overlay(Studio.lineSubtle) }
+                        if i < planned.count - 1 { Divider().overlay(Studio.lineSubtle) }
                     }
                 }
                 .padding(.horizontal, Studio.Space.m)
                 .padding(.vertical, Studio.Space.xs)
                 .background(Studio.raised, in: RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Studio.lineSubtle))
+                ForEach(rows.indices.filter { rows[$0].optIn }, id: \.self) { i in
+                    HStack(alignment: .firstTextBaseline) {
+                        Toggle(isOn: $optedIn) {
+                            Text(rows[i].title)
+                                .foregroundStyle(Studio.textPrimary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .toggleStyle(.checkbox)
+                        .disabled(working)
+                        Spacer(minLength: Studio.Space.m)
+                        size(rows[i].bytes)
+                    }
+                    .font(.system(size: 13))
+                    .padding(.horizontal, Studio.Space.m)
+                }
                 if hasLicence {
                     Label {
                         Text("Your licence stays on this Mac, so reinstalling keeps Pro. To move it to another Mac, remove it in Settings › Licence first.")
@@ -72,7 +89,7 @@ struct UninstallSheet: View {
                         .keyboardShortcut(.cancelAction)
                     Button("Uninstall", role: .destructive) {
                         working = true
-                        onUninstall { gone in
+                        onUninstall(optedIn) { gone in
                             working = false
                             if gone { onQuit() } else { stuck = true }
                         }
@@ -85,5 +102,11 @@ struct UninstallSheet: View {
         .padding(Studio.Space.l)
         .frame(width: 440)
         .background(Studio.surface)
+    }
+
+    private func size(_ bytes: Int64) -> some View {
+        Text(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
+            .monospacedDigit()
+            .foregroundStyle(Studio.textSecondary)
     }
 }

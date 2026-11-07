@@ -5,9 +5,12 @@ import AppKit
 ///
 /// Kept, on purpose: the trial file and its keychain item, so a reinstall
 /// does not start a fresh trial, and the licence's keychain item, so it
-/// keeps Pro. The speech models go folder by folder, HoldFn's own: the
-/// Hub's tree under ~/Documents/huggingface and FluidAudio's are shared with
-/// any other app built on the same libraries.
+/// keeps Pro. The speech models go folder by folder, and only those HoldFn
+/// downloaded (`DownloadedModels`): the Hub's tree under
+/// ~/Documents/huggingface and FluidAudio's are shared with any other app
+/// built on the same libraries. The registry's other models found there —
+/// another app's, or downloaded by a build that kept no record — have a
+/// row of their own, unticked.
 ///
 /// The plan is pure — paths and launchctl commands from the roots it is
 /// given — and is carried out through the file manager and launchctl it is
@@ -17,6 +20,8 @@ enum Uninstall {
     struct Item: Equatable {
         let title: String
         let paths: [String]
+        /// Removed only when ticked (`Plan.optedIn`): it may be another app's.
+        var optIn = false
     }
 
     struct Plan: Equatable {
@@ -28,8 +33,10 @@ enum Uninstall {
         let kept: [String]
         /// Folders other things live in or share. Never removed whole.
         let shared: [String]
+        /// The opt-in items were ticked.
+        var optedIn = false
 
-        var paths: [String] { items.flatMap(\.paths) }
+        var paths: [String] { items.filter { !$0.optIn || optedIn }.flatMap(\.paths) }
 
         /// Whether `path` may be removed: one this plan names, written
         /// plainly (no `..`, no trailing slash), inside the home it was
@@ -46,9 +53,10 @@ enum Uninstall {
     /// Set once the files are gone, so quitting writes none of them back.
     nonisolated(unsafe) static var done = false
 
-    /// Everything, from `home`. `modelFolders` are HoldFn's models'
-    /// folders relative to it (`modelFolders()`). Pure.
-    static func plan(home: URL, uid: uid_t, modelFolders: [String]) -> Plan {
+    /// Everything, from `home`. `modelFolders` are the folders of the models
+    /// HoldFn downloaded, relative to it, and `otherModels` those of the
+    /// registry's other models (`modelFolders()`). Pure.
+    static func plan(home: URL, uid: uid_t, modelFolders: [String], otherModels: [String] = []) -> Plan {
         let root = home.standardized.path
         func at(_ relative: String) -> String { root + "/" + relative }
         let id = LoginItem.label
@@ -61,9 +69,11 @@ enum Uninstall {
             Item(title: "Settings and vocabulary", paths: [
                 at(".config/holdfn"), at("Library/Application Support/HoldFn/vocabulary.txt"),
                 at("Library/Application Support/holdfn/heartbeat.json"),
+                at("Library/Application Support/HoldFn/downloaded-models.json"),
             ]),
             Item(title: "Preferences", paths: [at("Library/Preferences/\(id).plist")]),
             Item(title: "Logs", paths: [at("Library/Logs/holdfn.out.log"), at("Library/Logs/holdfn.err.log")]),
+            Item(title: otherModelsTitle, paths: otherModels.map(at), optIn: true),
         ]
         let whisperKit = "Documents/huggingface/models/argmaxinc/whisperkit-coreml"
         let shared = [
@@ -81,28 +91,37 @@ enum Uninstall {
             kept: [at("Library/Application Support/HoldFn/trial")], shared: shared)
     }
 
+    static let otherModelsTitle = "Other speech models in shared folders (may be used by other apps)"
+
     /// The registry's models' folders, and the Hub's download cache for
-    /// each, relative to `home`. Only what lies inside it.
-    static func modelFolders(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> [String] {
+    /// each, relative to `home`: `ours` for the models HoldFn downloaded
+    /// (`downloaded`), `others` for the rest. Only what lies inside it.
+    static func modelFolders(
+        home: URL = FileManager.default.homeDirectoryForCurrentUser, downloaded: Set<String> = DownloadedModels.read()
+    ) -> (ours: [String], others: [String]) {
         let root = home.standardized.path + "/"
-        return ModelRegistry.shared.flatMap { model -> [URL] in
-            guard let weights = model.weightsURL else { return [] }
-            guard model.engine == .whisperKit else { return [weights] }
-            return [weights, weights.deletingLastPathComponent()
-                .appendingPathComponent(".cache/huggingface/download")
-                .appendingPathComponent(weights.lastPathComponent)]
+        func folders(_ models: [TranscriptionModel]) -> [String] {
+            models.flatMap { model -> [URL] in
+                guard let weights = model.weightsURL else { return [] }
+                guard model.engine == .whisperKit else { return [weights] }
+                return [weights, weights.deletingLastPathComponent()
+                    .appendingPathComponent(".cache/huggingface/download")
+                    .appendingPathComponent(weights.lastPathComponent)]
+            }
+            .map(\.standardized.path)
+            .filter { $0.hasPrefix(root) }
+            .map { String($0.dropFirst(root.count)) }
         }
-        .map(\.standardized.path)
-        .filter { $0.hasPrefix(root) }
-        .map { String($0.dropFirst(root.count)) }
+        let ours = ModelRegistry.shared.filter { downloaded.contains($0.id) }
+        return (folders(ours), folders(ModelRegistry.shared.filter { !downloaded.contains($0.id) }))
     }
 
     /// The confirmation's lines: each item there is something of, with its
-    /// size on disk.
-    static func present(_ plan: Plan, fileManager: FileManager) -> [(title: String, bytes: Int64)] {
+    /// size on disk, and whether it goes only when ticked.
+    static func present(_ plan: Plan, fileManager: FileManager) -> [(title: String, bytes: Int64, optIn: Bool)] {
         plan.items.compactMap { item in
             let sizes = item.paths.compactMap { size(of: $0, fileManager: fileManager) }
-            return sizes.isEmpty ? nil : (item.title, sizes.reduce(0, +))
+            return sizes.isEmpty ? nil : (item.title, sizes.reduce(0, +), item.optIn)
         }
     }
 
@@ -164,7 +183,8 @@ enum Uninstall {
     @MainActor
     static func live() -> Plan {
         let home = FileManager.default.homeDirectoryForCurrentUser
-        return plan(home: home, uid: getuid(), modelFolders: modelFolders(home: home))
+        let models = modelFolders(home: home)
+        return plan(home: home, uid: getuid(), modelFolders: models.ours, otherModels: models.others)
     }
 
     /// The files, then the app bundle to the Trash. `finished` gets false

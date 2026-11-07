@@ -16,7 +16,7 @@ struct GeneralPane: View {
     @State private var failure: String?
     /// Uninstall HoldFn…'s confirmation, while it is up.
     @State private var uninstall: Uninstall.Plan?
-    @State private var uninstallRows: [(title: String, bytes: Int64)] = []
+    @State private var uninstallRows: [(title: String, bytes: Int64, optIn: Bool)] = []
     @State private var hasLicence = false
 
     var body: some View {
@@ -123,7 +123,11 @@ struct GeneralPane: View {
             if let plan = uninstall {
                 UninstallSheet(
                     rows: uninstallRows, hasLicence: hasLicence, onCancel: { uninstall = nil },
-                    onUninstall: { answer in Uninstall.perform(plan, finished: answer) },
+                    onUninstall: { others, answer in
+                        var plan = plan
+                        plan.optedIn = others
+                        Uninstall.perform(plan, finished: answer)
+                    },
                     onQuit: {
                         // The sheet down first: AppKit will not quit under one.
                         uninstall = nil
