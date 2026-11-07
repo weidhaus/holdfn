@@ -73,7 +73,7 @@ enum BrandMark {
             }
         }
 
-        /// A 7 pt SF Symbol 2 pt right of the glyph, as Chronato's pause badge.
+        /// A 7 pt SF Symbol 2 pt right of the mark (`badgeX`), as Chronato's pause badge.
         /// Attention has one too: its "!" alone changed 9 pixels of the idle
         /// glyph at 1x, and a problem that cannot be seen is not reported.
         var badge: String? {
@@ -124,15 +124,21 @@ enum BrandMark {
             .withSymbolConfiguration(.init(pointSize: 7, weight: .heavy))
     }
 
-    /// The widest state's image: the glyph, and the widest badge 2 pt to its
-    /// right, to a whole even width, so the image centred in the status item
+    /// Where a badge begins: 2 pt right of the mark's ink, which ends with the
+    /// upper line at 16 pt (the symbol draws 1 pt inside its own box). Measured
+    /// from the 18 pt box instead, it stood 5 pt off, and the warning sign
+    /// read as a separate item.
+    static let badgeX: CGFloat = 17
+
+    /// The widest state's image: the glyph, and the widest badge at `badgeX`,
+    /// to a whole even width, so the image centred in the status item
     /// stays on whole pixels at 1x — the attention badge is 9 pt wide, the
     /// others 8. The status item is given this much room in every state
     /// (MenuBarController), because one sized to its image moved every
     /// menu-bar item to the left of HoldFn's each time a take locked or a
     /// model began loading.
     static let widestGlyph: CGFloat = State.allCases.map { state in
-        ((18 + (badgeImage(state).map { 2 + $0.size.width } ?? 0)) / 2).rounded(.up) * 2
+        (max(18, badgeImage(state).map { badgeX + $0.size.width } ?? 0) / 2).rounded(.up) * 2
     }.max() ?? 18
 
     /// The glyph as one template image, its badge included, never tinted.
@@ -149,7 +155,7 @@ enum BrandMark {
             ctx.setFillColor(.black)
             ctx.fillPath()
             if let badge = badgeImage(state) {
-                badge.draw(in: NSRect(origin: NSPoint(x: 20, y: ((18 - badge.size.height) / 2).rounded()),
+                badge.draw(in: NSRect(origin: NSPoint(x: badgeX, y: ((18 - badge.size.height) / 2).rounded()),
                                       size: badge.size))
             }
             return true

@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Foundation
 
 /// Checks for the UX round's shell work. Kept in its own file so the two
@@ -1018,6 +1019,21 @@ extension SelfTest {
                  "the mark starts at the same x in every state, transcribing's bolder lines aside: it no longer jumps as a take starts over a problem")
         c.expect(inked.map { ($0.max() ?? 0) >= 19 }, BrandMark.State.allCases.map { $0.badge != nil },
                  "hands-free, loading and needs attention carry their badge, the others none")
+        // The mark's ink ends at 16 pt (the upper line); at 20 the warning
+        // sign stood apart from it, "weird spacing" in the menu bar.
+        let badgeStarts = zip(BrandMark.State.allCases, inked).filter { $0.0.badge != nil }
+            .map { $0.1.filter { $0 >= 16 }.min() ?? 99 }
+        c.expect(badgeStarts.allSatisfy { $0 <= 18 }, true,
+                 "each badge's ink starts 2 pt after the mark's: columns \(badgeStarts)")
+        let header = MainActor.assumeIsolated { () -> CGFloat in
+            let model = MenuHeaderModel()
+            model.state = String(repeating: "Downloading the speech model · ", count: 6)
+            model.microphone = String(repeating: "Jabra Evolve2 65 Flex ", count: 4)
+            model.microphoneNote = MicrophoneNote.missing
+            return NSHostingView(rootView: MenuHeaderView(header: model)).fittingSize.width
+        }
+        c.expect(header, MenuHeaderView.width,
+                 "the header asks for its 344 pt however long its lines: the menu sets the width, and the header takes it")
         c.expect(BrandMark.State.allCases.map { BrandMark.glyphImage($0).size.width.truncatingRemainder(dividingBy: 2) },
                  BrandMark.State.allCases.map { _ in 0 }, "every glyph an even width: centred, it stays on whole pixels")
     }

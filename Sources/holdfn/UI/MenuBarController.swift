@@ -133,7 +133,11 @@ final class MenuBarController: NSObject {
         super.init()
 
         menu.autoenablesItems = false
-        headerItem.view = NSHostingView(rootView: MenuHeaderView(header: header))
+        let headerView = NSHostingView(rootView: MenuHeaderView(header: header))
+        // As wide as the menu, which a long item makes wider than the header.
+        headerView.frame.size = headerView.fittingSize
+        headerView.autoresizingMask = [.width]
+        headerItem.view = headerView
         // Each row opens the place that changes it, once the menu is gone.
         header.onRow = { [weak self] row in
             self?.pendingRow = row
@@ -840,7 +844,8 @@ final class MenuBarController: NSObject {
         // The system default by its name: "System default" says nothing
         // about which microphone is listening.
         header.microphone = settings.deviceUID == nil ? AudioDevices.defaultInput()?.name ?? "System default"
-            : "\(rememberedName ?? "Chosen microphone")\(deviceMissing ? " · not connected" : "")"
+            : rememberedName ?? "Chosen microphone"
+        header.microphoneNote = settings.deviceUID != nil && deviceMissing ? MicrophoneNote.missing : nil
     }
 
     private func refreshTrialItem() {
@@ -1039,6 +1044,10 @@ final class MenuBarController: NSObject {
         dictationItem.title = item.title
         dictationItem.isEnabled = item.enabled && onDictation != nil
         dictationItem.subtitle = item.note
+        // The menu lines its title up with the last transcript's beside it,
+        // icon or not: without one of its own it sat indented over nothing.
+        dictationItem.image = NSImage(
+            systemSymbolName: item.title == "Stop Dictation" ? "stop.circle" : "mic", accessibilityDescription: nil)
     }
 
     /// The glyph's tooltip and VoiceOver name: what it shows. During a take

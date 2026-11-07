@@ -14,6 +14,8 @@ final class MenuHeaderModel {
     var attention = false
     var key = ""
     var microphone = ""
+    /// "Not connected", beside the chosen microphone's name while it is so.
+    var microphoneNote: String?
     var model = ""
     /// "Loading…", "42 %", "Did not load": beside the model's name, while it is so.
     var modelNote: String?
@@ -66,13 +68,17 @@ struct MenuHeaderView: View {
             // "·" said as the pause it is, as the pill says it.
             .accessibilityLabel("HoldFn, " + HeaderLine.spoken(header.state))
             row(.key, "Shortcut", header.key, hint: "Opens Settings, Dictation")
-            row(.microphone, "Microphone", header.microphone, hint: "Opens Mic Check and the microphone choice")
+            row(.microphone, "Microphone", header.microphone, note: header.microphoneNote,
+                hint: "Opens Mic Check and the microphone choice")
             row(.model, "Model", header.model, note: header.modelNote, hint: "Opens Settings, Model")
         }
         .padding(.horizontal, Self.inset)
         .padding(.top, 8)
         .padding(.bottom, 4)
-        .frame(width: Self.width, alignment: .leading)
+        // `width` asked for, the menu's width taken (MenuBarController sets
+        // the view to resize with it): fixed at 344, the rows and their
+        // dividers stopped short of a menu a longer item had widened.
+        .frame(minWidth: Self.width, idealWidth: Self.width, maxWidth: .infinity, alignment: .leading)
     }
 
     private func row(
@@ -91,7 +97,8 @@ struct MenuHeaderView: View {
                         .truncationMode(.middle)
                     if let note {
                         Text(note)
-                            .foregroundStyle(note == ModelNote.failed ? AnyShapeStyle(Studio.errorInk) : AnyShapeStyle(.secondary))
+                            .foregroundStyle([ModelNote.failed, MicrophoneNote.missing].contains(note)
+                                ? AnyShapeStyle(Studio.errorInk) : AnyShapeStyle(.secondary))
                             .lineLimit(1)
                             .fixedSize()
                     }
@@ -256,6 +263,12 @@ enum DictationItem {
 
 enum ModelNote {
     static let failed = "Did not load"
+}
+
+enum MicrophoneNote {
+    /// Its own column, never cut: inside the name, a middle truncation made
+    /// "Chosen microp…· not connected" of it.
+    static let missing = "Not connected"
 }
 
 /// The last take's row: its opening words, and how it ended.
