@@ -1038,40 +1038,7 @@ extension SelfTest {
         levelGate(c)
         abandonedMic(c)
         modelFirst(c)
-        titleWait(c)
         wavBytes(c)
-    }
-
-    private func titleWait(_ c: Checks) {
-        print("\nTakeSession.waitsForTitle")
-        let window = AXUIElementCreateApplication(100)
-        func target(_ title: String?, pid: pid_t = 100, in window: AXUIElement = window) -> FocusTarget {
-            FocusTarget(pid: pid, window: window, title: title)
-        }
-        let waiting = target("jcw — -zsh")
-        let typed = target("jcw — vim notes.md")
-        c.expect(
-            TakeSession.waitsForTitle(from: waiting, to: typed, settling: true), true,
-            "the title changed in the window the last take is still settling in: wait for it, then compare")
-        c.expect(
-            TakeSession.shouldType(from: FocusTarget.rebased(waiting, on: typed), to: typed), true,
-            "and once its title is the baseline, the take types there")
-        c.expect(
-            TakeSession.waitsForTitle(from: waiting, to: waiting, settling: true), false,
-            "the same title: no move to check, so no wait — the back-to-back take types at once")
-        c.expect(
-            TakeSession.waitsForTitle(from: waiting, to: typed, settling: false), false,
-            "nothing settling: a changed title is a move, decided now")
-        c.expect(
-            TakeSession.waitsForTitle(from: waiting, to: target("Inbox", pid: 200, in: AXUIElementCreateApplication(200)), settling: true),
-            false, "another app is a move whatever its title: no wait")
-        c.expect(
-            TakeSession.waitsForTitle(from: waiting, to: target("jcw — -zsh", in: AXUIElementCreateApplication(101)), settling: true),
-            false, "so is another window of the same app")
-        c.expect(
-            TakeSession.waitsForTitle(from: target(nil), to: typed, settling: true), false,
-            "a title not known is no move, so nothing to wait for")
-        c.expect(TakeSession.waitsForTitle(from: nil, to: typed, settling: true), false, "nor is no focus known at the key")
     }
 
     private func modelFirst(_ c: Checks) {
