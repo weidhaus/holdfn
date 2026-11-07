@@ -19,8 +19,8 @@ import Foundation
 @MainActor
 final class TakeSession {
     /// What a take is allowed to do. Resolved once at startup, so no take
-    /// re-reads a flag or the licence; the settings in `Live` are re-read
-    /// from the config file at each take.
+    /// re-reads a flag; the settings in `Live` are re-read from the config
+    /// file at each take, and Pro from the run (`takesPro`).
     struct Options {
         let pro: Bool
         let wantPreview: Bool
@@ -145,6 +145,14 @@ final class TakeSession {
         if !options.useRecall { try? TranscriptRecall.clear() }
     }
 
+    /// Pro for a take: as the run started, or since turned on for it — a key
+    /// activated, or a licence found good again, mid-run
+    /// (`LicenceStore.turnOnProForThisRun`). Read as each take starts, so it
+    /// applies from the next one with no restart. Never off mid-run.
+    static func takesPro(launchedWith pro: Bool) -> Bool { pro || Relaunch.runsPro }
+
+    private var pro: Bool { Self.takesPro(launchedWith: options.pro) }
+
     /// The settings that may change between takes, re-read from the config
     /// file each time the key goes down, so the hub's switches apply to the
     /// next take instead of the next launch.
@@ -189,7 +197,12 @@ final class TakeSession {
         do {
             pressBegan = ProcessInfo.processInfo.systemUptime
             self.monitor = monitor
-            live = Live.resolve(launch: launchLive, fileAtLaunch: fileAtLaunch, fileNow: .fromFile(pro: options.pro))
+            live = Live.resolve(launch: launchLive, fileAtLaunch: fileAtLaunch, fileNow: .fromFile(pro: pro))
+            // Hands-free is gated where the latch is set, at launch and on a
+            // settings change (`Run.apply`); Pro turned on since then sets it
+            // here, before the second key can be tapped. Not under a take
+            // locked from the menu: a new latch lets go of a locked take.
+            if pro, !options.pro, !monitor.isLocked { monitor.latch = Config.latch(for: monitor.hotkey) }
             openedMic = try capture.start()
             generation.advance()
             handsFree = false
@@ -200,7 +213,7 @@ final class TakeSession {
             showListening(take: generation.current)
             watchLiveness(take: generation.current)
             teachHandsFree(take: generation.current)
-            if options.pro { refreshVocabulary() }
+            if pro { refreshVocabulary() }
             if live.preview { startPreview() }
         } catch {
             FileHandle.standardError.write(Data("capture failed: \(error)\n".utf8))
@@ -1261,7 +1274,7 @@ final class TakeSession {
     /// vocabulary pass only exists on Pro at all.
     private func polish(_ raw: String, keepFillers: Bool? = nil) -> String {
         var text = keepFillers ?? live.keepFillers ? raw : TextCleaner.removeFillers(raw)
-        if options.pro, let vocabulary = vocabulary.corrector { text = vocabulary.correct(text) }
+        if pro, let vocabulary = vocabulary.corrector { text = vocabulary.correct(text) }
         return text
     }
 }

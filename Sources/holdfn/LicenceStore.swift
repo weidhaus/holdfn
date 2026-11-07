@@ -281,8 +281,9 @@ enum LicenceStore {
     /// the trial over, or the licence no longer granting it. Remembered, so
     /// the next launch says nothing more (`ProEnded`).
     ///
-    /// Waits for the launch's re-check first, so it speaks about the licence
-    /// as Polar last answered. Then for macOS's answer on notifications,
+    /// Waits for the launch's re-check first: a Mac back online after a month
+    /// gets Pro back from it (`refreshInBackground`), and must not be told
+    /// Pro is off a second before. Then for macOS's answer on notifications,
     /// which arrives after launch: posted before it, the banner is dropped.
     @MainActor
     static func noteProEndedIfNeeded() {
@@ -451,14 +452,32 @@ enum LicenceStore {
     /// Kick a re-check off without waiting for it.
     ///
     /// The UI renders the cached entitlement immediately and this updates it
-    /// underneath; nothing the user can press waits on the network.
+    /// underneath; nothing the user can press waits on the network. A check
+    /// that finds the licence good again turns Pro on for this run there and
+    /// then, as an activation does.
     @MainActor
     static func refreshInBackground() {
-        launchCheck = Task.detached(priority: .utility) { _ = await refreshIfDue() }
+        launchCheck = Task.detached(priority: .utility) {
+            let after = await refreshIfDue()
+            await turnOnProForThisRun(after.allowsPro)
+        }
     }
 
     /// The launch's re-check, for `noteProEndedIfNeeded` to wait on.
     @MainActor private static var launchCheck: Task<Void, Never>?
+
+    /// Pro, on for this run from the moment the licence grants it: a key
+    /// just activated, or a re-check that found the licence good again. Every
+    /// take reads it as it starts (`TakeSession`), so there is nothing to
+    /// restart. Only ever on — Pro that ends mid-run stays until the next
+    /// launch, rather than taking dictation apart under somebody.
+    ///
+    /// Nothing for a process that is not the daemon, which has no run.
+    @MainActor
+    static func turnOnProForThisRun(_ granted: Bool) {
+        guard granted, Relaunch.launchedWithPro == false else { return }
+        Relaunch.launchedWithPro = true
+    }
 
     /// The title on the notification the licence path posts and on the menu's
     /// row. Names what happened rather than the app, because the body is the

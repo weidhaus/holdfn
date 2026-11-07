@@ -1141,6 +1141,65 @@ extension SelfTest {
 
 // MARK: - Round 6: the licence and Pro
 
+/// Polar, answered from a script: keyed by the endpoint's last path
+/// component, remembering what was sent. No check may reach Polar.
+private struct LicenceStub: PolarTransport {
+    var answers: [String: PolarResponse]
+    var sent: SentBodies? = nil
+
+    func post(_ url: URL, body: Data) async -> PolarResponse {
+        sent?.store(url.lastPathComponent, body)
+        return answers[url.lastPathComponent] ?? .unreachable("no stub for \(url.lastPathComponent)")
+    }
+}
+
+private final class SentBodies: @unchecked Sendable {
+    private let lock = NSLock()
+    private var bodies: [String: Data] = [:]
+
+    func store(_ name: String, _ data: Data) {
+        lock.lock()
+        defer { lock.unlock() }
+        bodies[name] = data
+    }
+
+    func fields(_ name: String) -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let data = bodies[name], let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return [] }
+        return object.keys.sorted()
+    }
+}
+
+/// The vault, without the keychain: the real licence is never read or written.
+private final class StubVault: LicenceVault, @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: LicenceRecord?
+
+    init(_ record: LicenceRecord? = nil) { stored = record }
+
+    func read() -> LicenceRecord? {
+        lock.lock()
+        defer { lock.unlock() }
+        return stored
+    }
+
+    @discardableResult
+    func write(_ record: LicenceRecord) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        stored = record
+        return true
+    }
+
+    func clear() {
+        lock.lock()
+        defer { lock.unlock() }
+        stored = nil
+    }
+}
+
 extension SelfTest {
     fileprivate static let r6t0 = Date(timeIntervalSince1970: 1_790_000_000)
     fileprivate static let r6day: TimeInterval = 86_400
@@ -1155,6 +1214,10 @@ extension SelfTest {
                 benefitID: benefit, customerName: "Ada Example", customerEmail: "ada@example.com",
                 licenceCreated: created, expiresAt: nil),
             label: "Ada's MacBook", now: r6t0)
+    }
+
+    fileprivate static func r6json(_ status: Int, _ object: [String: Any]) -> PolarResponse {
+        .json(status, (try? JSONSerialization.data(withJSONObject: object)) ?? Data())
     }
 
     /// Every licence state the menu, the pane and the Pro-ended notice tell
@@ -1184,6 +1247,7 @@ extension SelfTest {
         licenceProblemRow(c)
         trialRowWhileProRuns(c)
         proEndedOnce(c)
+        liveProFlip(c)
         noUpdateCutoff(c)
     }
 
@@ -1284,6 +1348,56 @@ extension SelfTest {
             ProEnded.atLaunch(
                 hadPro: true, runsPro: false, record: states[1].record, trialStarted: start, now: states[1].now),
             nil, "a licence that still grants Pro is not announced")
+    }
+
+    private func liveProFlip(_ c: Checks) {
+        print("\nAn activation turns Pro on for this run, and the next take has it")
+        let was: Bool? = MainActor.assumeIsolated { Relaunch.launchedWithPro }
+        defer { MainActor.assumeIsolated { Relaunch.launchedWithPro = was } }
+        MainActor.assumeIsolated { Relaunch.launchedWithPro = false }
+        let before = MainActor.assumeIsolated { TakeSession.takesPro(launchedWith: false) }
+        c.expect(before, false, "a run started without Pro: the take is free")
+
+        let vault = StubVault()
+        let stub = LicenceStub(answers: [
+            "activate": SelfTest.r6json(200, ["id": "ACT-9"]),
+            "validate": SelfTest.r6json(200, [
+                "status": "granted", "benefit_id": PolarConfig.holdfnBenefitID,
+                "created_at": "2026-11-07T10:00:00Z", "customer": ["name": "Ada", "email": "ada@example.com"],
+            ]),
+        ])
+        let key = "HOLDFN-\(SelfTest.r6uuid)"
+        let now = Date()
+        let result = try? runBlocking {
+            await LicenceStore.activate(
+                key: key, label: "Ada's MacBook", version: "0.0.0", transport: stub, vault: vault,
+                configured: true, now: now)
+        }
+        guard case .success(let stored) = result else { return c.expect("\(String(describing: result))", "success", "the stub activation") }
+        c.expect(vault.read()?.activationID, "ACT-9", "activated into the stand-in vault")
+        let after: [Bool] = MainActor.assumeIsolated {
+            LicenceStore.turnOnProForThisRun(stored.grantsPro(now: now))
+            return [Relaunch.runsPro, TakeSession.takesPro(launchedWith: false)]
+        }
+        c.expect(after, [true, true], "the run's Pro is on, and TakeSession's gate sees it on the next take")
+
+        typealias Live = TakeSession.Live
+        let freeAtLaunch = Live(preview: false, keepFillers: true, stopPhrase: nil, clipboard: false, overlay: true)
+        let fileWithPro = Live(preview: true, keepFillers: false, stopPhrase: "over and out", clipboard: false, overlay: true)
+        c.expect(Live.resolve(launch: freeAtLaunch, fileAtLaunch: freeAtLaunch, fileNow: fileWithPro), fileWithPro,
+                 "and that take's preview, fillers and stop phrase follow the file, not the free launch")
+
+        let kept: Bool = MainActor.assumeIsolated {
+            LicenceStore.turnOnProForThisRun(false)
+            return Relaunch.runsPro
+        }
+        c.expect(kept, true, "Pro ending mid-run is left to the next launch")
+        let notDaemon: Bool? = MainActor.assumeIsolated {
+            Relaunch.launchedWithPro = nil
+            LicenceStore.turnOnProForThisRun(true)
+            return Relaunch.launchedWithPro
+        }
+        c.expect(notDaemon, nil, "a process that is not the daemon has no run to turn on")
     }
 
     private func noUpdateCutoff(_ c: Checks) {

@@ -49,7 +49,7 @@ struct LicencePane: View {
             // Fire-and-forget on open, so somebody who has just been told
             // their licence lapsed can fix it by looking at this screen
             // rather than by relaunching.
-            _ = await LicenceStore.refreshIfDue()
+            LicenceStore.turnOnProForThisRun(await LicenceStore.refreshIfDue().allowsPro)
             reload()
         }
         .confirmationDialog(
@@ -87,7 +87,7 @@ struct LicencePane: View {
                     .padding(.leading, 20)
                 hubNote("Polar's checkout opens in your browser. The key arrives by email; paste it below.")
             }
-            RestartForPro()
+            RestartForPro(allowsPro: entitlement.allowsPro)
             ForEach(diagnostics, id: \.self) { line in
                 Label(line, systemImage: "info.circle")
                     .font(.system(size: 12))
@@ -348,9 +348,12 @@ struct LicencePane: View {
             let result = await LicenceStore.activate(key: key, label: label)
             await MainActor.run {
                 switch result {
-                case .success:
+                case .success(let stored):
                     typed = ""
                     clipboardKey = nil
+                    // On for this run at once: the next take has it, with
+                    // no restart.
+                    LicenceStore.turnOnProForThisRun(stored.grantsPro(now: Date()))
                 case .failure(let problem): failure = problem.message
                 }
                 busy = false
@@ -363,8 +366,9 @@ struct LicencePane: View {
         busy = true
         failure = nil
         Task {
-            _ = await LicenceStore.refreshIfDue(force: true)
+            let after = await LicenceStore.refreshIfDue(force: true)
             await MainActor.run {
+                LicenceStore.turnOnProForThisRun(after.allowsPro)
                 busy = false
                 reload()
             }

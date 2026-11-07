@@ -162,7 +162,8 @@ launch says so: `LicenceStore.noteProEndedIfNeeded` posts one notification on
 the first launch without Pro after a launch with it — the trial over, or the
 licence no longer granting it — and remembers it posted (`ProEnded`, one
 `ranWithPro` bit in the defaults). It waits for the launch's re-check first, so
-it speaks about the licence as Polar last answered. Remove Licence clears the bit: a licence removed on purpose is not
+a Mac back online is not told Pro is off a second before the check turns it on
+again. Remove Licence clears the bit: a licence removed on purpose is not
 announced. `refreshIfDue` no longer posts anything; it used to, over a run that
 still had Pro, and the next launch would have said it again.
 
