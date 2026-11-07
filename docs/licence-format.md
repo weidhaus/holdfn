@@ -18,9 +18,9 @@ the organisation id, this Mac's activation id, the app name and version, and
 the Mac's visible name. The licence pane shows that list before the first
 call.
 
-## The two calls
+## The calls
 
-Both endpoints are unauthenticated and documented by Polar as safe for a
+All three endpoints are unauthenticated and documented by Polar as safe for a
 public desktop client. **No API secret ships in the app.** If a change here
 seems to need one, stop.
 
@@ -55,6 +55,19 @@ POST https://api.polar.sh/v1/customer-portal/license-keys/validate
 | `403`/`404` with anything else | An outage — see [Who sent that refusal?](#who-sent-that-refusal) |
 | `400` | Unreachable in principle — we never send `increment_usage`. Reported as our bug and treated as an outage. |
 | `5xx`, timeout, DNS failure, unparseable body | An outage. **The entitlement does not change.** |
+
+### Deactivate — Remove Licence
+
+```
+POST https://api.polar.sh/v1/customer-portal/license-keys/deactivate
+{ "key": "…", "organization_id": "…", "activation_id": "…" }
+```
+
+| Answer | What the app does |
+|---|---|
+| `204` | The activation is freed: the key can go on another Mac. |
+| `404` **with a Polar JSON error body** | Nothing left to free — treated as freed. |
+| anything else / no answer | The record is removed anyway; the pane says the activation may still count against the key's limit until it is removed in the customer portal. |
 
 ## Where each old field went
 

@@ -1247,6 +1247,7 @@ extension SelfTest {
         licenceProblemRow(c)
         trialRowWhileProRuns(c)
         proEndedOnce(c)
+        deactivation(c)
         liveProFlip(c)
         noUpdateCutoff(c)
     }
@@ -1348,6 +1349,41 @@ extension SelfTest {
             ProEnded.atLaunch(
                 hadPro: true, runsPro: false, record: states[1].record, trialStarted: start, now: states[1].now),
             nil, "a licence that still grants Pro is not announced")
+    }
+
+    private func deactivation(_ c: Checks) {
+        print("\nRemove Licence frees the activation at Polar")
+        let stored = SelfTest.r6record()
+        func remove(_ answer: PolarResponse?, sent: SentBodies? = nil) -> (PolarDeactivateResult?, Bool) {
+            let vault = StubVault(stored)
+            let stub = LicenceStub(answers: answer.map { ["deactivate": $0] } ?? [:], sent: sent)
+            let outcome = try? runBlocking {
+                let result = await LicenceStore.deactivate(stored, transport: stub)
+                LicenceStore.remove(in: vault)
+                return result
+            }
+            return (outcome, vault.read() == nil)
+        }
+        let sent = SentBodies()
+        let online = remove(.http(status: 204, contentType: nil, body: Data()), sent: sent)
+        c.expect(online.0, .deactivated, "204: the activation is freed")
+        c.expect(online.1, true, "and the licence is gone from this Mac")
+        c.expect(sent.fields("deactivate"), ["activation_id", "key", "organization_id"],
+                 "sending the key, the organisation and this Mac's activation, nothing else")
+        c.expect(remove(SelfTest.r6json(404, ["error": "ResourceNotFound", "detail": "Not found"])).0, .deactivated,
+                 "Polar's 404: nothing left to free, which is what was asked for")
+        let offline = remove(nil)
+        c.expect(offline.0, .unreachable("no stub for deactivate"), "offline: not freed")
+        c.expect(offline.1, true, "and removed from this Mac anyway")
+        c.expect(remove(.html(404)).0, .unreachable(PolarClient.notFromPolar(404)),
+                 "a proxy's 404 is not Polar's, so the slot may still be held")
+        c.expect(remove(SelfTest.r6json(403, ["error": "NotPermitted", "detail": "No"])).0,
+                 .unreachable("Polar answered 403"), "a 403 frees nothing")
+        c.expect(remove(.json(500, Data())).0, .unreachable("Polar answered 500"), "nor does an outage")
+        c.expect(LicenceMessage.removed(.deactivated).contains("ready for another Mac"), true,
+                 "freed: the pane says the key can move")
+        c.expect(LicenceMessage.removed(.unreachable("offline")).contains("may still count against the key's limit"),
+                 true, "not freed: it says the slot may still be in use")
     }
 
     private func liveProFlip(_ c: Checks) {

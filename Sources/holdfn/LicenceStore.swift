@@ -327,6 +327,15 @@ enum LicenceStore {
         vault.clear()
     }
 
+    /// Free this Mac's activation at Polar, so the key can go on another Mac
+    /// without this one counting against its limit. Remove Licence calls it
+    /// before clearing the record, and clears it whatever the answer.
+    static func deactivate(
+        _ stored: LicenceRecord, transport: PolarTransport = PolarURLSessionTransport()
+    ) async -> PolarDeactivateResult {
+        await PolarClient(transport: transport).deactivate(key: stored.key, activationID: stored.activationID)
+    }
+
     // MARK: - Talking to Polar
 
     enum ActivationFailure: Error, Equatable {
