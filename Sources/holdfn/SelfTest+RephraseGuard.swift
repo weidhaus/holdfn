@@ -88,7 +88,7 @@ extension SelfTest {
                 let shown = out.text.replacingOccurrences(of: "\n", with: " ⏎ ")
                 if let fallback = out.fallback {
                     failed += 1
-                    print("  [\(index + 1)] \(run): \(fallback.line)")
+                    print("  [\(index + 1)] \(run): \(fallback.line())")
                 } else if let miss = RephraseGuard.verdict(original: ramble, rewrite: out.text, style: style) {
                     guarded += 1
                     print("  [\(index + 1)] \(run): ✋ \(miss.note) · \(miss.log)\n      \(shown)")

@@ -883,7 +883,7 @@ final class TakeSession {
         // typed as dictation always was.
         let rewritten = rewrite.text != text
         text = rewrite.text
-        defer { sayTypedAsSpoken(rewrite.note) }
+        defer { sayAsSpoken(rewrite.fallback, delivery: delivery) }
         if !text.isEmpty {
             if take > interruptedThrough { await keyReleased() }
             // Asked again after the wait: the Mac may have locked during it.
@@ -1334,7 +1334,7 @@ final class TakeSession {
     /// in the recall either way. Not for a take the Mac locked on.
     private func rephrased(
         _ text: String, style: RephraseStyle?, request: RephraseRequest?, take: Int
-    ) async -> (text: String, note: String?) {
+    ) async -> (text: String, fallback: RephraseFallback?) {
         guard let style, let request, !text.isEmpty, take > interruptedThrough else { return (text, nil) }
         // Esc only while this take's pill is up to say so: not with the pill
         // off, not once a newer take has it (`begin`), and not offered when
@@ -1347,10 +1347,14 @@ final class TakeSession {
         return await rephraser.rewrite(text, style: style, request: request)
     }
 
-    /// Once the take's own pill has had its say, as the paste tip is: shown
-    /// with the pill switched off too, and never hidden by the take's end.
-    private func sayTypedAsSpoken(_ note: String?) {
-        guard let note else { return }
+    /// Why the take was not rewritten, once its own pill has had its say,
+    /// as the paste tip is: shown with the pill switched off too, and never
+    /// hidden by the take's end. "copied" when it went to the clipboard —
+    /// focus moved, the Mac locked — and nothing when it went nowhere: its
+    /// own pill says so.
+    private func sayAsSpoken(_ fallback: RephraseFallback?, delivery: Delivery) {
+        guard let fallback, delivery == .typed || delivery.copied else { return }
+        let note = fallback.line(copied: delivery.copied)
         overlay?.showWhenFree { .tip(note) }
     }
 }

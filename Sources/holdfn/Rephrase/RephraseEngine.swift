@@ -18,21 +18,25 @@ enum RephraseFallback: Error, Equatable, Sendable {
     case empty
     /// It ran out of room before it finished (`finish_reason` "length").
     case truncated
-    /// Esc, while it worked.
+    /// Esc, while it worked, or the take interrupted.
     case cancelled
     case failed(String)
+    /// The rewrite dropped or made up a fact (`RephraseGuard`): its note.
+    case kept(String)
 
-    /// The pill's note, after the take is typed.
-    var line: String {
-        let typed = " · typed as spoken"
+    /// The pill's note, once the take as spoken has landed: typed, or
+    /// `copied` when it could not be.
+    func line(copied: Bool = false) -> String {
+        let landed = copied ? " · copied" : " · typed as spoken"
         switch self {
-        case .timedOut: return "Rephrasing took too long" + typed
-        case .unavailable(let why): return why + typed
-        case .refused: return "The model declined to rewrite this" + typed
-        case .empty: return "The model sent nothing back" + typed
-        case .truncated: return "The rewrite was cut short" + typed
-        case .cancelled: return "Rephrase cancelled" + typed
-        case .failed(let why): return "Couldn’t rephrase: \(why)" + typed
+        case .timedOut: return "Rephrasing took too long" + landed
+        case .unavailable(let why): return why + landed
+        case .refused: return "The model declined to rewrite this" + landed
+        case .empty: return "The model sent nothing back" + landed
+        case .truncated: return "The rewrite was cut short" + landed
+        case .cancelled: return "Rephrase cancelled" + landed
+        case .failed(let why): return "Couldn’t rephrase: \(why)" + landed
+        case .kept(let note): return note
         }
     }
 }

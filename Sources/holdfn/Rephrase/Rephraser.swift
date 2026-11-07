@@ -58,9 +58,9 @@ final class Rephraser {
         return settings.map { RephraseRequest(settings: $0, modifierHeld: held, warm: warm) }
     }
 
-    /// The text to type, and the pill's note when it is the take as spoken.
-    /// `cancel`, while this runs, makes it the take as spoken at once.
-    func rewrite(_ text: String, style: RephraseStyle, request: RephraseRequest) async -> (text: String, note: String?) {
+    /// The text to land, and why when it is the take as spoken. `cancel`,
+    /// while this runs, makes it the take as spoken at once.
+    func rewrite(_ text: String, style: RephraseStyle, request: RephraseRequest) async -> (text: String, fallback: RephraseFallback?) {
         let race = RephraseRace()
         running = (race, text)
         defer { running = nil }
@@ -74,11 +74,11 @@ final class Rephraser {
         let took = String(format: "%.2fs", Date().timeIntervalSince(started))
         if let fallback = result.fallback {
             logStamped("  rephrase (\(style.rawValue)) fell back after \(took): \(fallback) — typing the take as spoken")
-            return (text, fallback.line)
+            return (text, fallback)
         }
         if let miss = RephraseGuard.verdict(original: text, rewrite: result.text, style: style) {
             logStamped("  rephrase (\(style.rawValue)) kept as spoken after \(took): \(miss.log)")
-            return (text, miss.note)
+            return (text, .kept(miss.note))
         }
         logStamped("  rephrased (\(style.rawValue)) in \(took) · \(text.count) → \(result.text.count) chars")
         return (result.text, nil)

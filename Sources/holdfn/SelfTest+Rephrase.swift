@@ -387,8 +387,11 @@ extension SelfTest {
         c.expect(worked.text, "The build failed again.", "a rewrite: cleaned, and typed")
         c.expect(worked.fallback, nil, "with no note")
         for fallback in [RephraseFallback.timedOut, .unavailable("Apple Intelligence is off"), .refused, .empty, .truncated, .cancelled, .failed("x")] {
-            c.expect(fallback.line.hasSuffix("· typed as spoken"), true, "the note for \(fallback) says the take was typed as spoken")
+            c.expect(fallback.line().hasSuffix("· typed as spoken"), true, "the note for \(fallback) says the take was typed as spoken")
+            c.expect(fallback.line(copied: true).hasSuffix("· copied"), true, "or copied, when it was (focus moved, the Mac locked)")
         }
+        c.expect(RephraseFallback.kept("kept as spoken: the rewrite dropped 3").line(copied: true),
+                 "kept as spoken: the rewrite dropped 3", "the guard's note is the same either way")
         #if canImport(FoundationModels)
             typealias G = LanguageModelSession.GenerationError
             let context = G.Context(debugDescription: "selftest")
@@ -410,9 +413,9 @@ extension SelfTest {
     /// named pasteboard, never the person's.
     private func rephraseInterrupted(_ c: Checks) {
         print("\nRephraser — interrupted while the model never answers")
-        final class Box: @unchecked Sendable { var out: (text: String, note: String?)? }
+        final class Box: @unchecked Sendable { var out: (text: String, fallback: RephraseFallback?)? }
         let spoken = "Hi Tom, thanks for the slides"
-        let (out, took, copied): ((text: String, note: String?)?, Double, String?) = MainActor.assumeIsolated {
+        let (out, took, copied): ((text: String, fallback: RephraseFallback?)?, Double, String?) = MainActor.assumeIsolated {
             let general = TranscriptRecall.board, ledger = TranscriptRecall.ledger
             let board = NSPasteboard(name: .init("holdfn-selftest-\(UUID().uuidString)"))
             TranscriptRecall.board = board
@@ -444,7 +447,7 @@ extension SelfTest {
             return (box.out, Date().timeIntervalSince(cut), copied)
         }
         c.expect(out?.text, spoken, "interrupted: the take as spoken")
-        c.expect(out?.note, RephraseFallback.cancelled.line, "as cancelled")
+        c.expect(out?.fallback, .cancelled, "as cancelled")
         c.expect(took < 0.5, true, "at once, not after the timeout")
         c.expect(copied, spoken, "and quitting while it ran copied it to the clipboard")
     }
@@ -579,7 +582,7 @@ extension SelfTest {
         c.expect(state.stage, .transcribing, "Try It still sees transcribing")
         c.expect(state.lingers, nil, "it stays until the text is typed")
         c.expect(TakeSession.showsInPill(state, pillOn: false), false, "the overlay switched off shows none of it")
-        let note = RecordingOverlay.State.tip(RephraseFallback.timedOut.line)
+        let note = RecordingOverlay.State.tip(RephraseFallback.timedOut.line())
         c.expect(TakeSession.showsInPill(note, pillOn: false), true, "but the note after a fallback, briefly, all the same")
     }
 
