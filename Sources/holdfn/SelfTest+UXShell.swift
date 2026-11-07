@@ -1299,6 +1299,7 @@ extension SelfTest {
         try storedHotkeys(c)
         try menuSections(c)
         try vocabularyCache(c)
+        hubNavigation(c)
     }
 
     /// The settings file is edited by hand: a value no recording makes is the
@@ -1477,5 +1478,37 @@ extension SelfTest {
         try FileManager.default.removeItem(at: url)
         c.expect([file.refresh(url: url) ? "dropped" : "kept", file.corrector == nil ? "none" : "some"], ["dropped", "none"],
                  "a deleted file still drops the dictionary")
+    }
+
+    /// The window keeps its hosting view; an open sets the pane, and builds
+    /// it again only when what it is made from changed.
+    private func hubNavigation(_ c: Checks) {
+        print("\nHubNavigation")
+        let seen: [String] = MainActor.assumeIsolated {
+            let nav = HubNavigation()
+            var inputs = HubNavigation.Inputs(
+                settings: Date(timeIntervalSince1970: 1), vocabulary: nil, loginItem: true, pro: true, voiceOver: false)
+            var seen: [String] = []
+            @MainActor func open(_ pane: HubView.Pane?) {
+                nav.open(pane, inputs: inputs)
+                seen.append("\(nav.pane.rawValue) \(nav.opened)")
+            }
+            open(nil)
+            open(nil)
+            inputs.settings = Date(timeIntervalSince1970: 2)
+            open(.general)
+            inputs.loginItem = false
+            open(.dictation)
+            open(.dictation)
+            inputs.pro = false
+            open(.about)
+            open(.model)
+            open(.licence)
+            open(.licence)
+            return seen
+        }
+        c.expect(seen, ["General 1", "General 1", "General 2", "Dictation 3", "Dictation 3", "About 4", "Model 5",
+                        "Licence 6", "Licence 7"],
+                 "General by default; built again after the settings file, the login item or Pro changed, not otherwise; Model and Licence every time")
     }
 }
