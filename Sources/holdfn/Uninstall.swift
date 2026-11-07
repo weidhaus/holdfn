@@ -40,13 +40,15 @@ enum Uninstall {
 
         /// Whether `path` may be removed: one this plan names, written
         /// plainly (no `..`, no trailing slash), inside the home it was
-        /// made for, and neither a shared folder nor one holding what is
-        /// kept.
+        /// made for, which is not `/`, and neither a shared folder nor one
+        /// holding what is kept. Compared without case, as APFS does:
+        /// Application Support/holdfn is Application Support/HoldFn.
         func allows(_ path: String) -> Bool {
-            guard paths.contains(path), URL(fileURLWithPath: path).standardized.path == path,
-                path.hasPrefix(home + "/"), !shared.contains(path)
+            let folded = path.lowercased()
+            guard home != "/", paths.contains(path), URL(fileURLWithPath: path).standardized.path == path,
+                folded.hasPrefix(home.lowercased() + "/"), !shared.contains(where: { $0.lowercased() == folded })
             else { return false }
-            return !kept.contains { $0 == path || $0.hasPrefix(path + "/") }
+            return !kept.contains { $0.lowercased() == folded || $0.lowercased().hasPrefix(folded + "/") }
         }
     }
 

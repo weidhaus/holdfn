@@ -1886,15 +1886,21 @@ extension SelfTest {
         // A plan that names what it must not: refused, and left standing.
         let bad = Uninstall.plan(home: home, uid: 501, modelFolders: [
             "", whisper, "Library/Application Support/HoldFn", "Library/Application Support/HoldFn/trial",
-            "Library/Caches/holdfn/../..", "Documents",
+            "Library/Caches/holdfn/../..", "Documents", "library/application support/holdfn/trial",
+            "Library/Application Support/holdfn", "documents/HuggingFace",
         ])
         try make("Library/Caches/holdfn/again.txt")
         let refused = Uninstall.removeFiles(bad, fileManager: fm).map { String($0.dropFirst(home.path.count)) }
         c.expect(refused, ["/", "/" + whisper, "/Library/Application Support/HoldFn",
-                           "/Library/Application Support/HoldFn/trial", "/Library/Caches/holdfn/../..", "/Documents"],
-                 "the home, a shared model tree, the trial's folder, the trial, a path climbing out, a shared folder: refused")
+                           "/Library/Application Support/HoldFn/trial", "/Library/Caches/holdfn/../..", "/Documents",
+                           "/library/application support/holdfn/trial", "/Library/Application Support/holdfn",
+                           "/documents/HuggingFace"],
+                 "the home, a shared model tree, the trial's folder, the trial, a path climbing out, a shared folder, "
+                    + "and the same written in other case, as APFS reads it: refused")
         c.expect(theirs.filter { !fm.fileExists(atPath: home.appendingPathComponent($0).path) }, [], "and all still there")
         c.expect(bad.allows("/Applications/HoldFn.app"), false, "nothing outside the home, nothing it does not name")
+        let root = Uninstall.plan(home: URL(fileURLWithPath: "/"), uid: 501, modelFolders: ["Library/Caches/holdfn"])
+        c.expect(root.paths.filter(root.allows), [], "a plan made for / allows nothing")
 
         let real = Uninstall.modelFolders(downloaded: Set(ModelRegistry.shared.map(\.id))).ours
         let split = Uninstall.modelFolders(downloaded: ["parakeet-tdt-0.6b"])
