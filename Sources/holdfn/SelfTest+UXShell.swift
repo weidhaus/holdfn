@@ -26,6 +26,7 @@ extension SelfTest {
         try roundThree(c)
         roundFour(c)
         try roundFive(c)
+        try roundSixLife(c)
     }
 
     /// Health's alert policy, on a clock the steps move by hand.
@@ -1510,5 +1511,308 @@ extension SelfTest {
         c.expect(seen, ["General 1", "General 1", "General 2", "Dictation 3", "Dictation 3", "About 4", "Model 5",
                         "Licence 6", "Licence 7"],
                  "General by default; built again after the settings file, the login item or Pro changed, not otherwise; Model and Licence every time")
+    }
+}
+
+// MARK: - Round 6: the first hour and updates (lifecycle)
+
+extension SelfTest {
+    func roundSixLife(_ c: Checks) throws {
+        print("\nUX · shell, round 6: lifecycle")
+        try failedUpdate(c)
+        try comeback(c)
+        reopenSignal(c)
+        diskImage(c)
+        licenceWait(c)
+        modelFailures(c)
+        try onboardingResume(c)
+        try uninstallPlan(c)
+    }
+
+    /// The copy that starts after an install compares itself with what was
+    /// being installed.
+    private func failedUpdate(_ c: Checks) throws {
+        print("\nUpdateAttempt.verdict, the failed-update row")
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let hour: TimeInterval = 3_600
+        let attempt = UpdateAttempt(
+            version: "1.2.18", build: "120", download: URL(string: "https://updates.holdfn.com/HoldFn-1.2.18.dmg"),
+            at: now - hour)
+        var said = attempt
+        said.announced = true
+        func verdict(_ a: UpdateAttempt?, _ build: String, at: Date = now) -> UpdateAttempt.Verdict {
+            UpdateAttempt.verdict(a, runningBuild: build, now: at)
+        }
+        c.expect(verdict(nil, "119"), .none, "nothing attempted: nothing to say")
+        c.expect(verdict(attempt, "119"), .announce, "still the old build an hour later: the install failed, say so")
+        c.expect(verdict(said, "119"), .show, "said already: the menu row only, no second notification")
+        c.expect([verdict(attempt, "120"), verdict(attempt, "121")], [.clear, .clear],
+                 "the new build, or a later one, running: it worked, forget it")
+        c.expect(verdict(attempt, "119.9"), .announce, "builds compare as versions, not as text")
+        c.expect([verdict(attempt, "119", at: now + 22 * hour), verdict(attempt, "119", at: now + 23 * hour)],
+                 [.announce, .clear], "within the day it is news; after it, forgotten")
+        c.expect(verdict(attempt, "119", at: now - 2 * hour), .clear, "an attempt dated ahead of the clock is not believed")
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("holdfn-r6-update-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("update-attempt.json")
+        said.write(to: file)
+        c.expect(UpdateAttempt.read(at: file), said, "written as Sparkle starts installing, read back by the next copy")
+        UpdateAttempt.clear(at: file)
+        c.expect(UpdateAttempt.read(at: file), nil, "and cleared")
+
+        let row = MenuProblem.failedUpdate(attempt)
+        c.expect([row.title, row.detail?.contains("download") == true ? "download" : "?"],
+                 ["HoldFn couldn't install 1.2.18", "download"], "the row names the version and offers the download")
+        c.expect([row.blocksDictation, row.action == .failedUpdate], [false, true], "and stops nothing")
+        var bare = attempt
+        bare.download = nil
+        c.expect(MenuProblem.failedUpdate(bare).detail?.contains("try again"), true, "with no download to offer, it checks again")
+
+        let titles: [String] = MainActor.assumeIsolated {
+            let menu = MenuBarController(
+                settings: .init(hotkey: .default, deviceUID: nil, idleSeconds: 30, alwaysOn: false, modelID: "parakeet-tdt-0.6b"),
+                statusBar: nil, storedLicence: { (nil, nil) })
+            var seen = [menu.menu.items.contains { $0.title == "Check for Updates…" && !$0.isHidden } ? "check" : "-"]
+            menu.setUpdateFailed(attempt)
+            seen.append(menu.menu.items.contains { $0.title == attempt.title && !$0.isHidden } ? "row" : "-")
+            menu.setUpdateAvailable("1.2.18")
+            seen.append(menu.menu.items.contains { $0.title == "Update to 1.2.18 — Install…" } ? "update" : "-")
+            seen.append(menu.menu.items.contains { $0.title == "Check for Updates…" } ? "both" : "one")
+            return seen
+        }
+        c.expect(titles, ["check", "row", "update", "one"],
+                 "Check for Updates… is always in the menu, the failed install has its row, and a found update takes the item's place")
+    }
+
+    /// The job that brings HoldFn back after a quit it did not choose.
+    private func comeback(_ c: Checks) throws {
+        print("\nUpdater.comeback")
+        let bundle = "/Users/x/My Apps/HoldFn.app"
+        c.expect(Updater.comeback(agent: true, after: 60, uid: 501, pid: 4242, bundle: bundle),
+                 ["/bin/sh", "-c",
+                  "/bin/sleep 60; /bin/launchctl kickstart -k gui/501/com.holdfn.HoldFn; /bin/launchctl remove com.holdfn.HoldFn.relaunch",
+                  "sh", "4242", bundle],
+                 "with the LaunchAgent: kickstart it, as before, then remove the job")
+        let open = Updater.comeback(agent: false, after: 60, uid: 501, pid: 4242, bundle: bundle)
+        c.expect(open.dropFirst(3).map { $0 }, ["sh", "4242", bundle], "without: the pid and the bundle travel as arguments")
+        c.expect([open[2].contains(#"/usr/bin/open -g "$2""#), open[2].contains("kickstart"), open[2].contains(bundle)],
+                 [true, false, false], "and the script opens the bundle in the background, never parsing its path as shell")
+
+        // Run the script for real, but with `open` and `launchctl` swapped
+        // for echoes: it waits for the process to go, then opens.
+        let sleeper = Process()
+        sleeper.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        sleeper.arguments = ["0.6"]
+        try sleeper.run()
+        let script = open[2].replacingOccurrences(of: "/usr/bin/open -g", with: "echo opened")
+            .replacingOccurrences(of: "/bin/launchctl remove", with: "echo removed")
+            .replacingOccurrences(of: "/bin/sleep 60", with: "/bin/sleep 0")
+        let shell = Process()
+        shell.executableURL = URL(fileURLWithPath: "/bin/sh")
+        shell.arguments = ["-c", script, "sh", String(sleeper.processIdentifier), bundle]
+        let out = Pipe()
+        shell.standardOutput = out
+        let began = Date()
+        try shell.run()
+        let printed = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        shell.waitUntilExit()
+        sleeper.waitUntilExit()
+        c.expect(printed, "opened \(bundle)\nremoved com.holdfn.HoldFn.relaunch\n",
+                 "run: it opens the bundle, path and all, then removes itself")
+        c.expect(Date().timeIntervalSince(began) >= 0.4, true, "only once the old process has exited")
+    }
+
+    /// A second copy speaks up when a person opened it.
+    private func reopenSignal(_ c: Checks) {
+        print("\nReopen.signals")
+        let exe = "/Applications/HoldFn.app/Contents/MacOS/holdfn"
+        let agent = LoginItem.plist(executable: exe, outLog: "/tmp/o", errLog: "/tmp/e")["ProgramArguments"] as? [String] ?? []
+        c.expect(Reopen.signals(arguments: [exe]), true, "opened from Finder or the Dock: ask the running copy for its window")
+        c.expect(Reopen.signals(arguments: [exe, "-psn_0_12345"]), true, "with Launch Services' argument too")
+        c.expect(Reopen.signals(arguments: agent), false, "launchd starting the LaunchAgent beside a copy opened by hand: no window")
+    }
+
+    /// Running from the disk image, or translocated.
+    private func diskImage(_ c: Checks) {
+        print("\nAppLocation.isTemporary")
+        c.expect(AppLocation.isTemporary(path: "/Volumes/HoldFn/HoldFn.app", readOnlyVolume: true), true,
+                 "the mounted disk image: read-only")
+        c.expect(AppLocation.isTemporary(
+            path: "/private/var/folders/x1/abc/T/AppTranslocation/6F1E/d/HoldFn.app", readOnlyVolume: false), true,
+                 "App Translocation's copy, by its path")
+        c.expect(AppLocation.isTemporary(path: "/Applications/HoldFn.app", readOnlyVolume: false), false,
+                 "Applications: where it belongs")
+        let alert: [String] = MainActor.assumeIsolated {
+            let alert = AppLocation.alert()
+            return [alert.messageText, alert.buttons.first?.title ?? ""]
+        }
+        c.expect(alert, ["Move HoldFn to Applications first", "Quit HoldFn"], "one alert, saying what to do")
+    }
+
+    /// Launch waits for the licence check only past the offline limit.
+    private func licenceWait(_ c: Checks) {
+        print("\nRun.waitsForLicence")
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func record(validatedDaysAgo days: Double) -> LicenceRecord {
+            LicenceRecord.make(
+                key: "TEST-KEY", activationID: "ACT-6",
+                validation: PolarValidation(
+                    benefitID: PolarConfig.holdfnBenefitID, customerName: "T", customerEmail: "t@example.com",
+                    licenceCreated: now - 400 * 86_400, expiresAt: nil),
+                label: "Test Mac", now: now - days * 86_400)
+        }
+        c.expect(Run.waitsForLicence(nil, now: now), false, "no licence: nothing to wait for")
+        c.expect(Run.waitsForLicence(record(validatedDaysAgo: 3), now: now), false, "a licence checked this week: decided at once")
+        c.expect(Run.waitsForLicence(record(validatedDaysAgo: Double(PolarConfig.graceDays) - 1), now: now), false,
+                 "a day inside the offline limit: still decided at once")
+        c.expect(Run.waitsForLicence(record(validatedDaysAgo: Double(PolarConfig.graceDays) + 1), now: now), true,
+                 "past it: Polar is asked before Pro is decided off")
+    }
+
+    /// Model failures in words, and the download that waits for the network
+    /// and for room.
+    private func modelFailures(_ c: Checks) {
+        print("\nModelFailure, ModelSpace, NetworkReturn")
+        enum Carried: Error { case network(URLError) }
+        let full = NSError(domain: "WhisperKit", code: 3, userInfo: [
+            NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC)),
+        ])
+        let kinds = [
+            ModelFailure.kind(URLError(.notConnectedToInternet)), ModelFailure.kind(Carried.network(URLError(.timedOut))),
+            ModelFailure.kind(NSError(domain: NSCocoaErrorDomain, code: NSFileWriteOutOfSpaceError)), ModelFailure.kind(full),
+            ModelFailure.kind(NSError(domain: NSCocoaErrorDomain, code: NSFileWriteNoPermissionError)),
+            ModelFailure.kind(NSError(domain: "x", code: 7)),
+        ]
+        c.expect(kinds, [.offline, .offline, .diskFull, .diskFull, .notAllowed, .other],
+                 "offline (as a URLError, or carried in a library's own error), disk full (as is, or underneath), not allowed, other")
+        let odd = NSError(domain: "x", code: 7, userInfo: [NSLocalizedDescriptionKey: "The weights are damaged."])
+        c.expect(ModelFailure.text(odd), "The weights are damaged.", "anything else still says what the loader said")
+        c.expect(ModelFailure.text(NSError(domain: NSCocoaErrorDomain, code: NSFileWriteNoPermissionError))
+            .contains("System Settings › Privacy & Security › Files & Folders"), true, "not allowed names where to allow it")
+        let shown: String? = MainActor.assumeIsolated {
+            let menu = MenuBarController(
+                settings: .init(hotkey: .default, deviceUID: nil, idleSeconds: 30, alwaysOn: false, modelID: "parakeet-tdt-0.6b"),
+                statusBar: nil, storedLicence: { (nil, nil) })
+            menu.setModel("parakeet-tdt-0.6b", failure: ModelFailure.text(URLError(.notConnectedToInternet)))
+            return menu.model.failure
+        }
+        c.expect(shown?.hasSuffix("could not load: this Mac is offline. HoldFn downloads it as soon as the Mac is back online."),
+                 true, "and it reads as one sentence after the model's name")
+        c.expect([ModelSpace.fits(sizeMB: 1_600, available: 1_900_000_000), ModelSpace.fits(sizeMB: 1_600, available: 1_920_000_000)],
+                 [false, true], "a 1.6 GB model needs 1.92 GB free before it starts")
+        c.expect(ModelFailure.diskFull(size: "1.6 GB"),
+                 "there is not enough free space on this Mac for its 1.6 GB. Free some up, then try again.", "and says so")
+
+        var network = NetworkReturn()
+        c.expect([true, false, true, true, false, false, true].map { network.update(online: $0) },
+                 [false, false, true, false, false, false, true], "only a return to online from offline is news")
+        var cold = NetworkReturn()
+        c.expect([false, true].map { cold.update(online: $0) }, [false, true], "started offline, the first route counts")
+
+        c.expect(TryItStage.line(nil, key: "Fn", downloaded: 0.42, size: "1.6 GB")?.text,
+                 "Downloading the speech model · 42 % of 1.6 GB", "Try It says how big the download is")
+    }
+
+    /// Where an unfinished welcome window opens again.
+    private func onboardingResume(_ c: Checks) throws {
+        print("\nOnboardingView.resumeIndex, isNeeded, denied")
+        typealias S = OnboardingView.Step
+        func at(_ steps: [S], _ reached: S?) -> S { steps[OnboardingView.resumeIndex(steps, reached: reached)] }
+        let all = S.allCases
+        let granted: [S] = [.welcome, .globeKey, .micCheck, .tryIt, .done]
+        c.expect(at(all, nil), .welcome, "never begun: from the start")
+        c.expect(at(granted, .inputMonitoring), .globeKey,
+                 "Input Monitoring granted, then System Settings' Quit & Reopen: on to the next screen, not the welcome")
+        c.expect(at([.welcome, .microphone, .micCheck, .tryIt, .done], .tryIt), .microphone,
+                 "a permission taken away since: back to it first")
+        c.expect(at(granted, .micCheck), .micCheck, "a screen put off with Not Now stays put off")
+        c.expect(at(granted, .done), .done, "closed on the last screen: the last screen")
+
+        let sandbox = FileManager.default.temporaryDirectory.appendingPathComponent("holdfn-r6-onb-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: sandbox, withIntermediateDirectories: true)
+        setenv("HOLDFN_CONFIG", sandbox.appendingPathComponent("config.json").path, 1)
+        defer {
+            unsetenv("HOLDFN_CONFIG")
+            try? FileManager.default.removeItem(at: sandbox)
+        }
+        try Config.set("onboarding_step", to: "tryIt")
+        let begun = MainActor.assumeIsolated { [OnboardingWindowController.isNeeded, OnboardingWindowController.reached == .tryIt] }
+        try Config.set("onboarded", to: true)
+        let finished = MainActor.assumeIsolated { OnboardingWindowController.isNeeded }
+        c.expect(begun + [finished], [true, true, false],
+                 "begun and closed: shown again, at the screen it was on, every permission granted or not; Done ends it")
+
+        c.expect(OnboardingView.deniedText(.microphone)?.hasSuffix("System Settings › Privacy & Security › Microphone."), true,
+                 "the microphone refused: its screen names where to turn it on")
+        c.expect(OnboardingView.deniedText(.inputMonitoring)?.hasSuffix("System Settings › Privacy & Security › Input Monitoring."),
+                 true, "Input Monitoring the same")
+        c.expect(OnboardingView.deniedText(.accessibility), nil, "Accessibility is never refused, only not yet on")
+    }
+
+    /// Uninstall's plan, made for a scratch home and carried out there.
+    private func uninstallPlan(_ c: Checks) throws {
+        print("\nUninstall.plan")
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appendingPathComponent("holdfn-r6-uninstall-\(UUID().uuidString)").standardized
+        defer { try? fm.removeItem(at: home) }
+        let whisper = "Documents/huggingface/models/argmaxinc/whisperkit-coreml"
+        let models = [whisper + "/openai_whisper-large-v3-v20240930_turbo",
+                      "Library/Application Support/FluidAudio/Models/parakeet-tdt-0.6b-v3"]
+        let plan = Uninstall.plan(home: home, uid: 501, modelFolders: models)
+        func make(_ relative: String, bytes: Int = 4_096) throws {
+            let url = home.appendingPathComponent(relative)
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(count: bytes).write(to: url)
+        }
+        let ours = [
+            "Library/LaunchAgents/com.holdfn.HoldFn.plist", models[0] + "/AudioEncoder.mlmodelc/weights.bin",
+            models[1] + "/Decoder.mlmodelc/weights.bin", "Library/Caches/holdfn/last-transcript.txt",
+            "Library/Caches/com.holdfn.HoldFn/sparkle.dmg", ".config/holdfn/config.json",
+            "Library/Application Support/HoldFn/vocabulary.txt", "Library/Application Support/holdfn/heartbeat.json",
+            "Library/Preferences/com.holdfn.HoldFn.plist", "Library/Logs/holdfn.err.log",
+        ]
+        let theirs = [
+            "Library/Application Support/HoldFn/trial", whisper + "/openai_whisper-base/weights.bin",
+            "Library/Application Support/FluidAudio/Models/other-model/weights.bin", "Library/Caches/com.other.App/x",
+            "Library/LaunchAgents/com.other.App.plist", "Documents/notes.txt",
+        ]
+        for path in ours + theirs { try make(path, bytes: path.contains("weights") ? 1_000_000 : 4_096) }
+
+        let rows = Uninstall.present(plan, fileManager: fm)
+        c.expect(rows.map(\.title), ["Open at login (HoldFn's LaunchAgent)", "Speech models HoldFn downloaded",
+                                     "Caches, including the last transcript", "Settings and vocabulary", "Preferences", "Logs"],
+                 "the confirmation lists everything there is of HoldFn's")
+        c.expect(rows.allSatisfy { $0.bytes > 0 } && (rows.first { $0.title.hasPrefix("Speech") }?.bytes ?? 0) >= 2_000_000,
+                 true, "each with its size, the models' the largest")
+
+        let left = Uninstall.removeFiles(plan, fileManager: fm)
+        c.expect(left, [], "carried out in the scratch home, nothing refused")
+        c.expect(ours.filter { fm.fileExists(atPath: home.appendingPathComponent($0).path) }, [], "HoldFn's files are gone")
+        c.expect(theirs.filter { !fm.fileExists(atPath: home.appendingPathComponent($0).path) }, [],
+                 "the trial, other apps' models in the shared trees, and everything else stay")
+        var ran: [[String]] = []
+        Uninstall.stopAgent(plan) { ran.append($0) }
+        c.expect(ran, [["remove", "com.holdfn.HoldFn.relaunch"], ["bootout", "gui/501/com.holdfn.HoldFn"]],
+                 "then launchctl: the comeback job, and the LaunchAgent last")
+
+        // A plan that names what it must not: refused, and left standing.
+        let bad = Uninstall.plan(home: home, uid: 501, modelFolders: [
+            "", whisper, "Library/Application Support/HoldFn", "Library/Application Support/HoldFn/trial",
+            "Library/Caches/holdfn/../..", "Documents",
+        ])
+        try make("Library/Caches/holdfn/again.txt")
+        let refused = Uninstall.removeFiles(bad, fileManager: fm).map { String($0.dropFirst(home.path.count)) }
+        c.expect(refused, ["/", "/" + whisper, "/Library/Application Support/HoldFn",
+                           "/Library/Application Support/HoldFn/trial", "/Library/Caches/holdfn/../..", "/Documents"],
+                 "the home, a shared model tree, the trial's folder, the trial, a path climbing out, a shared folder: refused")
+        c.expect(theirs.filter { !fm.fileExists(atPath: home.appendingPathComponent($0).path) }, [], "and all still there")
+        c.expect(bad.allows("/Applications/HoldFn.app"), false, "nothing outside the home, nothing it does not name")
+
+        let real = Uninstall.modelFolders()
+        let elsewhere = Uninstall.plan(home: fm.homeDirectoryForCurrentUser, uid: 501, modelFolders: real)
+        c.expect(!real.isEmpty && real.allSatisfy { $0.split(separator: "/").count >= 5 }, true,
+                 "the registry's model folders are each model's own (\(real.count) of them)")
+        c.expect(elsewhere.paths.filter { !elsewhere.allows($0) }, [], "and every path of the real plan passes its own checks")
     }
 }
