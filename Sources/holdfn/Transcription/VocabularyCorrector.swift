@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// User dictionary in ~/Library/Application Support/HoldFn — one term per line,
 /// optionally "Term: alias1, alias2" (# for comments). Recognized words that
@@ -185,9 +186,13 @@ struct VocabularyCorrector {
         String(s.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) })
     }
 
+    /// Compiled once: compiled per call, it was most of the 24 ms 300 terms
+    /// took to load, twice per term with aliases.
+    private static let word = try? NSRegularExpression(pattern: #"[\p{L}\p{N}'’-]+"#)
+
     /// The words of `text` as `correct` reads them, and where each one is.
     private static func words(in text: String) -> [(range: NSRange, text: String)] {
-        guard let re = try? NSRegularExpression(pattern: #"[\p{L}\p{N}'’-]+"#) else { return [] }
+        guard let re = word else { return [] }
         let ns = text as NSString
         return re.matches(in: text, range: NSRange(location: 0, length: ns.length))
             .map { ($0.range, ns.substring(with: $0.range)) }
@@ -214,17 +219,69 @@ struct VocabularyFile {
     private var loaded: (url: URL, modified: Date)?
     private(set) var corrector: VocabularyCorrector?
 
-    /// True when the dictionary in play changed.
+    /// True when the dictionary in play changed. Runs as the key goes down,
+    /// so a changed file is taken parsed from `VocabularyCache`, and only
+    /// parsed here when nothing has yet: an edit made outside HoldFn that a
+    /// take follows before the minute check has seen it.
     @discardableResult
     mutating func refresh(url: URL = VocabularyCorrector.resolvedURL) -> Bool {
-        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
-        guard let modified = attributes?[.modificationDate] as? Date else {
+        guard let modified = VocabularyCache.modified(url) else {
             defer { loaded = nil; corrector = nil }
             return loaded != nil
         }
         if let loaded, loaded.url == url, loaded.modified == modified { return false }
         loaded = (url, modified)
-        corrector = VocabularyCorrector(url: url)
+        corrector = VocabularyCache.corrector(url, modified: modified)
         return true
+    }
+}
+
+/// The dictionary parsed ahead of the take that needs it, by file and
+/// modification date. Parsed as the key went down, an edit cost that take
+/// 24 ms before it could start listening. The pane's Save and Add Selection
+/// parse what they wrote, the daemon its file at launch and once a minute
+/// (`prepare`), all off the main thread.
+enum VocabularyCache {
+    private struct State {
+        var url: URL?
+        var modified: Date?
+        var corrector: VocabularyCorrector?
+        /// How many times a file was parsed: how `selftest` sees that a key
+        /// going down after `prepare` parsed nothing.
+        var parses = 0
+    }
+
+    private static let state = Mutex(State())
+
+    static var parses: Int { state.withLock { $0.parses } }
+
+    static func modified(_ url: URL) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+    }
+
+    /// The file as of `modified`: parsed already, or parsed now and kept.
+    /// Stat before reading, so content newer than its date is only ever
+    /// parsed again, never kept under a newer date than it has.
+    static func corrector(_ url: URL, modified: Date) -> VocabularyCorrector? {
+        let kept: VocabularyCorrector?? = state.withLock {
+            $0.url == url && $0.modified == modified ? .some($0.corrector) : nil
+        }
+        if let kept { return kept }
+        let parsed = VocabularyCorrector(url: url)
+        state.withLock {
+            $0 = State(url: url, modified: modified, corrector: parsed, parses: $0.parses + 1)
+        }
+        return parsed
+    }
+
+    /// Parse the file in play now, off the main thread, unless it already is.
+    static func prepare(_ url: URL = VocabularyCorrector.resolvedURL) {
+        DispatchQueue.global(qos: .utility).async { warm(url) }
+    }
+
+    /// `prepare`, on the calling thread.
+    static func warm(_ url: URL) {
+        guard let modified = modified(url) else { return }
+        _ = corrector(url, modified: modified)
     }
 }
