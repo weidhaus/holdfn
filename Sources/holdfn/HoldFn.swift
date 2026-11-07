@@ -3,6 +3,7 @@ import IOKit.hid
 import AppKit
 import ArgumentParser
 import Foundation
+import UserNotifications
 
 @main
 struct HoldFn: ParsableCommand {
@@ -100,6 +101,36 @@ struct Run: ParsableCommand {
             .first { $0 != getpid() }
     }
 
+    /// Exits when another copy should run instead of this one.
+    @MainActor
+    private static func giveWay() throws {
+        // One menu bar, one hotkey tap. Launching a second copy beside the
+        // LaunchAgent one puts two icons up and registers two event taps for
+        // the same key. First, so a second copy goes before it waits on
+        // anything.
+        if let running = otherRunningInstance() {
+            FileHandle.standardError.write(Data(
+                "holdfn is already running (pid \(running)) — leaving it alone\n".utf8))
+            throw ExitCode(0)
+        }
+
+        // Sparkle relaunches the app through Launch Services after an update,
+        // and Finder opens it the same way; neither copy is the one launchd
+        // supervises. Give way to the LaunchAgent when there is one.
+        let agent = Updater.agentDescription()
+        if Updater.shouldHandOff(agent: agent, pid: getpid(), executable: Bundle.main.executablePath) {
+            // Started for holdfn://licence: the agent's copy opens it.
+            if LaunchLink.caughtAtLaunch() { LaunchLink.Pending.leave() }
+            FileHandle.standardError.write(Data("handing over to the LaunchAgent \(LoginItem.label)\n".utf8))
+            // Exit only if launchd will start the agent; otherwise this copy
+            // carries on rather than leaving nothing running.
+            if Updater.handOffToAgent() { throw ExitCode(0) }
+        }
+        // No LaunchAgent: an update's relaunch, or the comeback itself, got
+        // here, and the job booked to open HoldFn again is not needed.
+        if agent == nil { Updater.cancelComeback() }
+    }
+
     /// Everything `run` resolves before it can bring the daemon up.
     struct Settings {
         let key: Hotkey
@@ -112,29 +143,8 @@ struct Run: ParsableCommand {
 
     @MainActor
     private func runMain() throws {
+        try Self.giveWay()
         let settings = try resolveSettings()
-
-        // One menu bar, one hotkey tap. Launching a second copy beside the
-        // LaunchAgent one puts two icons up and registers two event taps for
-        // the same key.
-        if let running = Self.otherRunningInstance() {
-            FileHandle.standardError.write(Data(
-                "holdfn is already running (pid \(running)) — leaving it alone\n".utf8))
-            throw ExitCode(0)
-        }
-
-        // Sparkle relaunches the app through Launch Services after an update,
-        // and Finder opens it the same way; neither copy is the one launchd
-        // supervises. Give way to the LaunchAgent when there is one.
-        if Updater.shouldHandOff(
-            agent: Updater.agentDescription(), pid: getpid(), executable: Bundle.main.executablePath) {
-            // Started for holdfn://licence: the agent's copy opens it.
-            if LaunchLink.caughtAtLaunch() { LaunchLink.Pending.leave() }
-            FileHandle.standardError.write(Data("handing over to the LaunchAgent \(LoginItem.label)\n".utf8))
-            // Exit only if launchd will start the agent; otherwise this copy
-            // carries on rather than leaving nothing running.
-            if Updater.handOffToAgent() { throw ExitCode(0) }
-        }
 
         reportStartupChecks(hotkey: settings.key, deviceUID: settings.deviceUID)
 
@@ -207,13 +217,15 @@ struct Run: ParsableCommand {
         // started during the download waits for it rather than failing.
         // A found update is announced in two places on purpose: the menu item
         // persists until it is installed, the notification is the one moment
-        // the user is likely to notice it.
+        // the user is likely to notice it. Clicked, it opens Sparkle's window.
         Updater.shared.onUpdateFound = { [weak menuBar] version in
             menuBar?.setUpdateAvailable(version)
             notifyUser(
                 title: "HoldFn \(version) is available",
-                body: "Choose “Update to \(version)” from the HoldFn menu to install it.")
+                body: "Click to install it, or choose “Update to \(version)” from the HoldFn menu.",
+                category: Notifications.updateCategory)
         }
+        Self.noteLastInstall(menuBar)
 
         let warmingID = chosenModel.id
         menuBar.setModelLoading(chosenModel)
@@ -287,10 +299,7 @@ struct Run: ParsableCommand {
         menuBar.soundCheckLevel = { [weak capture] in capture?.monitorLevel ?? 0 }
 
         health.onChange = { [weak menuBar] in menuBar?.setHealthProblems(health.problems) }
-        // A failed take's notification offers Mic Check.
-        Notifications.onAction = { [weak menuBar] action in
-            if action == Notifications.openMicCheckAction { menuBar?.openMicCheck() }
-        }
+        Notifications.onAction = { [weak menuBar] in Self.notificationAction($0, category: $1, menuBar: menuBar) }
 
         let session = TakeSession(
             capture: capture, transcribers: transcribers, menuBar: menuBar, overlay: overlay,
@@ -504,6 +513,46 @@ struct Run: ParsableCommand {
                 pro: pro, wantPreview: wantPreview, phraseText: phraseText,
                 wantStopPhrase: wantStopPhrase, keepFillers: keepFillers, dumpWav: dumpWav,
                 logTranscripts: logTranscripts, useClipboard: useClipboard, useRecall: useRecall))
+    }
+
+    /// A failed take's notification offers Mic Check. An update's, clicked,
+    /// opens Sparkle's window; a failed install's, the download.
+    @MainActor
+    private static func notificationAction(_ action: String, category: String, menuBar: MenuBarController?) {
+        if action == Notifications.openMicCheckAction { menuBar?.openMicCheck() }
+        guard action == UNNotificationDefaultActionIdentifier else { return }
+        if category == Notifications.updateCategory { Updater.shared.checkForUpdates() }
+        if category == Notifications.updateFailedCategory { menuBar?.takeFailedUpdate() }
+    }
+
+    /// An update the last copy began installing (`UpdateAttempt`): said once
+    /// if it did not happen, and kept in the menu with its download until
+    /// clicked, within the day; forgotten once it did.
+    @MainActor
+    private static func noteLastInstall(_ menuBar: MenuBarController) {
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"
+        guard var attempt = UpdateAttempt.read() else { return }
+        switch UpdateAttempt.verdict(attempt, runningBuild: build, now: Date()) {
+        case .none:
+            return
+        case .clear:
+            UpdateAttempt.clear()
+        case .announce:
+            attempt.announced = true
+            attempt.write()
+            menuBar.setUpdateFailed(attempt)
+            logStamped("update: \(attempt.version) did not install — this is still \(build)")
+            // After the notification delegate is in place, as at a crash.
+            let said = attempt
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                notifyUser(
+                    title: said.title,
+                    body: "Something on this Mac stopped the update. Click to download it, then drag HoldFn into Applications.",
+                    category: Notifications.updateFailedCategory)
+            }
+        case .show:
+            menuBar.setUpdateFailed(attempt)
+        }
     }
 
     /// The model this run will use: the one named, or the recommended default.

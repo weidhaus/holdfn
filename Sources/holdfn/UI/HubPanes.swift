@@ -836,6 +836,10 @@ private extension View {
 // MARK: - About
 
 struct AboutPane: View {
+    /// Sparkle's switches, as it keeps them (`Updater.automaticallyChecks`).
+    @State private var checks = Updater.shared.automaticallyChecks
+    @State private var installs = Updater.shared.automaticallyInstalls
+
     private var version: String {
         let info = Bundle.main.infoDictionary
         let short = info?["CFBundleShortVersionString"] as? String ?? "—"
@@ -861,12 +865,23 @@ struct AboutPane: View {
             }
 
             HubSection(title: "Updates") {
+                Toggle("Check for updates automatically", isOn: $checks)
+                    .onChange(of: checks) {
+                        Updater.shared.automaticallyChecks = checks
+                        installs = Updater.shared.automaticallyInstalls
+                    }
+                hubNote("Once a day, from updates.holdfn.com.")
+                Toggle("Download and install updates automatically", isOn: $installs)
+                    .onChange(of: installs) { Updater.shared.automaticallyInstalls = installs }
+                    .disabled(!checks)
+                hubNote("An update installs when HoldFn next quits or restarts. Off, HoldFn asks first.")
                 Button {
                     Updater.shared.checkForUpdates()
                 } label: {
                     Label("Check for Updates…", systemImage: "arrow.down.circle")
                 }
             }
+            .disabled(!Updater.shared.canCheck)
 
             HubSection(
                 title: "Acknowledgements",

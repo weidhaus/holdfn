@@ -59,7 +59,12 @@ final class MenuBarController: NSObject {
     /// this is the way to the pane that can do something about it.
     private let modelLabel = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let restartItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    private let updateItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    /// Check for Updates…, or the update it found. Always there: Sparkle's
+    /// own question about automatic checks says it is in this menu.
+    private let updateItem = NSMenuItem(title: "Check for Updates…", action: nil, keyEquivalent: "")
+    /// An update the last copy began installing and this one is not
+    /// (`UpdateAttempt`): a problem row, with the download.
+    private var failedUpdate: UpdateAttempt?
     /// The trial's last days, and its end (`TrialReminder`).
     private let trialItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     /// Names the hands-free combination. Not a control — the place it is set
@@ -185,7 +190,6 @@ final class MenuBarController: NSObject {
 
         updateItem.action = #selector(checkForUpdatesClicked)
         updateItem.target = self
-        updateItem.isHidden = true
 
         menu.addItem(.separator())
 
@@ -455,7 +459,13 @@ final class MenuBarController: NSObject {
     /// a notification is a moment, this is a state.
     func setUpdateAvailable(_ version: String) {
         updateItem.title = "Update to \(version) — Install…"
-        updateItem.isHidden = false
+    }
+
+    /// The last copy began installing an update that this one is not
+    /// (`UpdateAttempt.verdict`). The row stays until it is clicked.
+    func setUpdateFailed(_ attempt: UpdateAttempt?) {
+        failedUpdate = attempt
+        refresh()
     }
 
     /// Why the hotkey cannot work, when it cannot.
@@ -867,9 +877,7 @@ final class MenuBarController: NSObject {
         refreshTrialItem(stored)
         refreshHeaderSettings()
         restartItem.isHidden = !(Relaunch.proChanged && LicenceStore.allowsPro)
-        if !restartItem.isHidden {
-            restartItem.title = Relaunch.canRestart ? "Restart HoldFn to Turn On Pro" : "Quit HoldFn to Turn On Pro"
-        }
+        restartItem.title = Relaunch.canRestart ? "Restart HoldFn to Turn On Pro" : "Quit HoldFn to Turn On Pro"
     }
 
     /// The key and the microphone, as the header shows them.
@@ -942,6 +950,7 @@ final class MenuBarController: NSObject {
         if let row = LicenceStore.licenceProblem(for: licence) {
             found.append(MenuProblem(id: row.id, title: row.title, detail: row.detail, action: .hub(.licence)))
         }
+        if let failedUpdate { found.append(.failedUpdate(failedUpdate)) }
         return MenuProblem.ordered(found)
     }
 
@@ -984,7 +993,22 @@ final class MenuBarController: NSObject {
             openHub(pane)
         case .keyboardSettings:
             NSWorkspace.shared.open(MenuProblem.keyboardSettings)
+        case .failedUpdate:
+            takeFailedUpdate()
         }
+    }
+
+    /// The failed update's download, from its row or its notification. Gone
+    /// once taken: the download is in hand, and the next check offers the
+    /// update again in any case.
+    func takeFailedUpdate() {
+        if let url = failedUpdate?.download ?? UpdateAttempt.read()?.download {
+            NSWorkspace.shared.open(url)
+        } else {
+            Updater.shared.checkForUpdates()
+        }
+        UpdateAttempt.clear()
+        setUpdateFailed(nil)
     }
 
     func setRecording(_ recording: Bool) {
@@ -1182,6 +1206,18 @@ struct MenuProblem: Equatable {
         case secureInput
         case hub(HubView.Pane)
         case keyboardSettings
+        /// An update that did not install: its download.
+        case failedUpdate
+    }
+
+    /// "HoldFn couldn't install 1.2.18", and how to get it anyway. Pure.
+    static func failedUpdate(_ attempt: UpdateAttempt) -> MenuProblem {
+        MenuProblem(
+            id: "update.failed", title: attempt.title,
+            detail: attempt.download == nil
+                ? "Something on this Mac stopped the update. Click to try again."
+                : "Something on this Mac stopped the update. Click to download it, then drag HoldFn into Applications.",
+            action: .failedUpdate)
     }
 
     static let keyboardSettings = URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!
@@ -1202,7 +1238,7 @@ struct MenuProblem: Equatable {
     var blocksDictation: Bool {
         switch action {
         case .permission, .secureInput: return true
-        case .micCheck, .hub, .keyboardSettings: return false
+        case .micCheck, .hub, .keyboardSettings, .failedUpdate: return false
         }
     }
 
@@ -1252,7 +1288,7 @@ struct MenuProblem: Equatable {
         case .micCheck where id.hasPrefix("take."): return 1
         case .secureInput: return 2
         case .micCheck, .keyboardSettings: return 3
-        case .hub: return 4
+        case .hub, .failedUpdate: return 4
         }
     }
 
