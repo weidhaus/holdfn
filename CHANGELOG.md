@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.2.19 — 2026-11-07
+
+### Privacy
+
+- Dictated text that goes through the clipboard stays on this Mac: it is never offered to your iPhone or iPad through Universal Clipboard, clipboard managers are told not to keep it, and HoldFn clears its own fallback copy after two minutes.
+- The last transcript is kept for 24 hours, then deleted. Turn it off under Dictation › After a take, which deletes it straight away.
+- HoldFn never follows a redirect to another server with your audio or keys (oMLX, Polar, ntfy).
+- Alerts sent to your ntfy server carry a generic text, and go only over HTTPS or to this Mac, your local network or Tailscale.
+- Input Monitoring: HoldFn now drops every key press that can't be part of your hotkey before reading it, and the permission texts say exactly what HoldFn sees.
+- An emptied licence label no longer falls back to your Mac's name.
+
+### Your files
+
+- Whisper models are kept in HoldFn's own folder, excluded from backup, instead of your iCloud-synced Documents folder. Models HoldFn downloaded are moved there at launch when they're fully on disk; others are downloaded again when first used.
+- A settings file that can't be read is set aside and reported in the menu instead of being overwritten by the next change.
+- The vocabulary reads in any common encoding, and saving it no longer overwrites terms added elsewhere in the meantime.
+
+### Fixed
+
+- After a shutdown or logout with an update waiting, HoldFn no longer claims the update failed.
+- Uninstall waits for a take in progress before removing anything.
+- "Pro has ended" is no longer lost when HoldFn quits before it could be shown.
+- A model download that only timed out says it couldn't reach Hugging Face, with Try Again, instead of calling the Mac offline.
+- After an update that didn't install, HoldFn is back within seconds instead of a minute.
+
 ## 1.2.18 — 2026-11-07
 
 ### New
