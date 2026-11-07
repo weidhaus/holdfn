@@ -260,6 +260,11 @@ extension SelfTest {
         c.expect(try mode(log), 0o600, "an existing file is made owner-only too")
         c.expect(TranscriptLog.url.path.hasSuffix("Library/Caches/holdfn/transcripts.log"), true,
                  "kept with the caches, which Uninstall removes")
+        try fm.removeItem(at: log)
+        Uninstall.done = true
+        TranscriptLog.append("during Uninstall", took: 1, to: log)
+        Uninstall.done = false
+        c.expect(fm.fileExists(atPath: log.path), false, "and a take landing while it does writes none back")
     }
 
     /// The last transcript: a day, then gone; 0600 from its first byte; and

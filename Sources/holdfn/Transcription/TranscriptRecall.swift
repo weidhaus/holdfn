@@ -323,6 +323,8 @@ enum TranscriptLog {
     static let cap = 256 * 1024
 
     static func append(_ text: String, took: Double, at now: Date = Date(), to url: URL = url) {
+        // A take landing while Uninstall removes the caches must not start the log again.
+        guard !Uninstall.done else { return }
         let line = "\(now.ISO8601Format()) \(String(format: "%.2fs", took)) \(text)\n"
         do {
             let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int ?? 0
