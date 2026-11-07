@@ -308,7 +308,11 @@ extension SelfTest {
             VocabularyText.decode(Data([0xFE, 0xFF]) + (terms.data(using: .utf16BigEndian) ?? Data())),
             VocabularyText.decode(terms.data(using: .isoLatin1) ?? Data()),
         ]
-        c.expect(decoded, [terms, terms, terms, terms], "UTF-8, UTF-16 either way round by its mark, and Latin-1 by macOS's guess")
+        c.expect(decoded, [terms, terms, terms, terms], "UTF-8, UTF-16 either way round by its mark, and Latin-1")
+        let quoted = Data("It".utf8) + Data([0x92]) + ("s Müller\n".data(using: .isoLatin1) ?? Data())
+        c.expect(VocabularyText.decode(quoted), "It’s Müller\n", "Windows Latin 1, its curly apostrophe included")
+        let macRoman = ["Müller\nZürich\n", "Bär\nKönig\n", "Café\n"].map { VocabularyText.decode($0.data(using: .macOSRoman) ?? Data()) }
+        c.expect(macRoman, [nil, nil, nil], "Mac Roman's ü, ä, ö, é: refused, never read as MŸller")
         c.expect(VocabularyText.decode(Data([0x00, 0xFF, 0x00, 0xD8, 0x00])), nil, "bytes that are no text do not read")
 
         let url = home.appendingPathComponent("vocabulary.txt")
@@ -322,6 +326,14 @@ extension SelfTest {
         try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
         c.expect([refused.hasPrefix("Could not add it"), failedSave, try VocabularyText.read(url).text == terms + "Canton\n"],
                  [true, true, true], "a file that does not read: Add Selection and Save refuse, and it is left as it was")
+
+        let roman = home.appendingPathComponent("roman.txt")
+        let romanBytes = terms.data(using: .macOSRoman) ?? Data()
+        try romanBytes.write(to: roman)
+        let romanAdded = MainActor.assumeIsolated { VocabularyAddition.add("Canton", to: roman) }
+        let romanSaved = (try? VocabularyText.save("x\n", editedFrom: .init(text: "", modified: nil), to: roman)) != nil
+        c.expect([romanAdded.hasPrefix("Could not add it"), romanSaved, try Data(contentsOf: roman) == romanBytes],
+                 [true, false, true], "a Mac Roman file: Add Selection and Save refuse, and its bytes stay as they were")
 
         let opened = try VocabularyText.read(url)
         try Data((opened.text + "Zürich\n").utf8).write(to: url)

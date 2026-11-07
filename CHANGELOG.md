@@ -15,7 +15,7 @@
 
 - Whisper models are kept in HoldFn's own folder, excluded from backup, instead of your iCloud-synced Documents folder. Models HoldFn downloaded are moved there at launch when they're fully on disk; others are downloaded again when first used.
 - A settings file that can't be read is set aside and reported in the menu instead of being overwritten by the next change.
-- The vocabulary reads in any common encoding, and saving it no longer overwrites terms added elsewhere in the meantime.
+- The vocabulary reads as UTF-8, UTF-16 or Latin-1, and a file in another encoding is left as it is rather than rewritten; saving it no longer overwrites terms added elsewhere in the meantime.
 
 ### Fixed
 

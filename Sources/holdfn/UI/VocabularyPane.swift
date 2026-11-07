@@ -183,18 +183,26 @@ enum VocabularyText {
         return Read(text: text, modified: modified)
     }
 
-    /// UTF-8; then UTF-16 by its byte-order mark; then macOS's guess,
-    /// lossless. Pure.
+    /// UTF-8; then UTF-16 by its byte-order mark; then Windows Latin 1,
+    /// which reads Latin-1 as well. Nothing else is guessed: macOS's guess
+    /// read Mac Roman as Chinese, and that was written back as UTF-8. Nor
+    /// is Windows Latin 1 taken where Mac Roman is likelier: its letters
+    /// at 0x80–0x9F (Š š Ž ž Œ œ Ÿ ƒ) are where Mac Roman keeps ä ö ü é
+    /// å, and "Müller" read "MŸller". A control character is no text.
+    /// Pure.
+    ///
+    /// ponytail: Mac Roman whose only accents land on Windows Latin 1's
+    /// punctuation (í ñ ó read as ’ – —) still reads; ask which it is if
+    /// that is ever seen.
     static func decode(_ data: Data) -> String? {
         if let text = String(data: data, encoding: .utf8) { return text }
         if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) {
             return String(data: data, encoding: .utf16)
         }
-        var guessed: NSString?
-        var lossy = ObjCBool(false)
-        let found = NSString.stringEncoding(
-            for: data, encodingOptions: [.allowLossyKey: false], convertedString: &guessed, usedLossyConversion: &lossy)
-        return found == 0 || lossy.boolValue ? nil : guessed as String?
+        let macRomanLetters: Set<UInt8> = [0x83, 0x8A, 0x8C, 0x8E, 0x9A, 0x9C, 0x9E, 0x9F]
+        guard !data.contains(where: { macRomanLetters.contains($0) || ($0 < 0x20 && ![0x09, 0x0A, 0x0D].contains($0)) })
+        else { return nil }
+        return String(data: data, encoding: .windowsCP1252)
     }
 
     /// Write `text`, edited from `base`. When the file changed since `base`
