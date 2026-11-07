@@ -1037,7 +1037,31 @@ extension SelfTest {
     fileprivate func roundFiveTake(_ c: Checks) {
         levelGate(c)
         abandonedMic(c)
+        modelFirst(c)
         wavBytes(c)
+    }
+
+    private func modelFirst(_ c: Checks) {
+        print("\nTakeSession.inTurn, the main thread busy")
+        // Written off the main thread, read once the take has landed.
+        final class Stamp: @unchecked Sendable { var at: Double? }
+        let stamp = Stamp()
+        let freed: Double = MainActor.assumeIsolated {
+            var landed = false
+            _ = TakeSession.inTurn(after: nil) { () -> Int in
+                stamp.at = ProcessInfo.processInfo.systemUptime
+                return 0
+            } land: { _ in landed = true }
+            // The pill being placed over an app slow to answer Accessibility.
+            Thread.sleep(forTimeInterval: 0.2)
+            let freed = ProcessInfo.processInfo.systemUptime
+            let deadline = Date().addingTimeInterval(2)
+            while !landed, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+            return freed
+        }
+        c.expect(
+            stamp.at.map { $0 < freed } ?? false, true,
+            "the model starts on release, not once the main thread has placed the pill")
     }
 
     private func abandonedMic(_ c: Checks) {

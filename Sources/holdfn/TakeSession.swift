@@ -429,13 +429,15 @@ final class TakeSession {
             capture.shutdown()
             takeFailed(failure, device: device, standIn: standIn)
         case .transcribe(let realAudio):
+            // The model first: placing the pill asks Accessibility where the
+            // caret is, which a slow app can hold up for half a second.
+            transcribe(samples, seconds: seconds, realAudio: realAudio, device: device)
             // First run downloads the model, which can take minutes: say so,
             // rather than "Transcribing" for all of them.
             presentTranscribing()
             // Audio arrived, but the input fell over part-way and could not be
             // brought back: transcribe what there is, and say what happened.
             if let problem = capture.takeProblem { takeFailed(.unstable(problem), device: device, inPill: false) }
-            transcribe(samples, seconds: seconds, realAudio: realAudio, device: device)
         }
     }
 
@@ -518,8 +520,8 @@ final class TakeSession {
             menuBar.setRecording(false)
             return
         }
-        presentTranscribing()
         transcribe(samples, seconds: seconds, realAudio: realAudio, device: capture.deviceName)
+        presentTranscribing()
     }
 
     /// When the newest take's key went down, on the uptime clock; 0 before
@@ -753,13 +755,16 @@ final class TakeSession {
         let took: TimeInterval
     }
 
-    /// `work` starts at once; `land` gets its result only once `earlier` has
+    /// `work` starts at once, off the main thread — not once the main
+    /// thread is next free; `land` gets its result only once `earlier` has
     /// landed. Takes land in the order they were spoken, one at a time,
     /// however long each one's transcription took.
     static func inTurn<T: Sendable>(
-        after earlier: Task<Void, Never>?, _ work: @escaping () async -> T, land: @escaping (T) async -> Void
+        after earlier: Task<Void, Never>?, _ work: @escaping @Sendable () async -> T,
+        land: @escaping (T) async -> Void
     ) -> Task<Void, Never> {
-        let result = Task { await work() }
+        // Above the preview's utility passes, as the main thread's task was.
+        let result = Task.detached(priority: .userInitiated) { await work() }
         return Task {
             let value = await result.value
             await earlier?.value
