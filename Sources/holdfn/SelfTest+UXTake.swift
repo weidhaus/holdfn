@@ -1156,12 +1156,17 @@ private struct LicenceStub: PolarTransport {
 private final class SentBodies: @unchecked Sendable {
     private let lock = NSLock()
     private var bodies: [String: Data] = [:]
+    private var requests = 0
 
     func store(_ name: String, _ data: Data) {
         lock.lock()
         defer { lock.unlock() }
         bodies[name] = data
+        requests += 1
     }
+
+    /// Requests sent, to any endpoint.
+    var count: Int { lock.withLock { requests } }
 
     func fields(_ name: String) -> [String] {
         lock.lock()
@@ -1176,8 +1181,12 @@ private final class SentBodies: @unchecked Sendable {
 private final class StubVault: LicenceVault, @unchecked Sendable {
     private let lock = NSLock()
     private var stored: LicenceRecord?
+    private var written = 0
 
     init(_ record: LicenceRecord? = nil) { stored = record }
+
+    /// Writes made, as many as the keychain would have taken.
+    var writes: Int { lock.withLock { written } }
 
     func read() -> LicenceRecord? {
         lock.lock()
@@ -1190,6 +1199,7 @@ private final class StubVault: LicenceVault, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         stored = record
+        written += 1
         return true
     }
 
@@ -1251,6 +1261,40 @@ extension SelfTest {
         deactivation(c)
         liveProFlip(c)
         noUpdateCutoff(c)
+        hourlyRefresh(c)
+    }
+
+    private func hourlyRefresh(_ c: Checks) {
+        print("\nLicenceStore.refreshIfDue, called every hour")
+        let t0 = SelfTest.r6t0, day = SelfTest.r6day
+        /// Hourly calls for `hours` hours after `start`: the keychain writes
+        /// they made, and the requests to Polar.
+        func hourly(_ record: LicenceRecord, from start: Date, hours: Int) -> [Int] {
+            let vault = StubVault(record)
+            let sent = SentBodies()
+            let stub = LicenceStub(answers: [:], sent: sent)
+            for hour in 1...hours {
+                _ = try? runBlocking {
+                    await LicenceStore.refreshIfDue(
+                        transport: stub, vault: vault, now: start + Double(hour) * 3_600, trialStarted: nil)
+                }
+            }
+            return [vault.writes, sent.count]
+        }
+        let good = SelfTest.r6record()
+        c.expect(hourly(good, from: t0, hours: 23), [0, 0], "a working licence, hourly for a day: no keychain write, no request")
+        c.expect(hourly(good, from: t0, hours: 48), [2, 0], "for two days: the clock anchor written once a day")
+        var revoked = good
+        revoked.apply(.refused(.notFound), now: t0)
+        c.expect(hourly(revoked, from: t0, hours: 3), [3, 3], "a refusal not yet confirmed: asked at every call, as before")
+        c.expect(hourly(revoked, from: t0 + 3 * day, hours: 24), [1, 1],
+                 "a confirmed revocation, which grants nothing until Polar says otherwise: asked once a day")
+        c.expect(hourly(SelfTest.r6record(benefit: "some-other-benefit"), from: t0, hours: 24), [1, 1],
+                 "another app's licence: once a day")
+        var offline = good
+        offline.apply(.unreachable("offline"), now: t0 + day)
+        c.expect(hourly(offline, from: t0 + 31 * day, hours: 3), [3, 3],
+                 "past the offline limit, where one good answer brings Pro back: still every hour")
     }
 
     private func licenceProblemRow(_ c: Checks) {

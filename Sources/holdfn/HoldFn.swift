@@ -401,7 +401,8 @@ struct Run: ParsableCommand {
         // The licence is asked about again within the day of falling due
         // (weekly, `LicenceRecord.isDueForCheck`), not only at a launch an
         // agent may not see for a month. Hourly here, because a call that is
-        // not due still reads the keychain and writes the record back.
+        // not due still reads the keychain, and writes the record back once
+        // its clock anchor has moved a day.
         var licenceAsked = Date()
         startHealthChecks(health, hotkey: settings.key) { [weak menuBar] in
             modelRetry.tick(transcribers, menuBar: menuBar)

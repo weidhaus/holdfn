@@ -229,16 +229,20 @@ extension LicenceRecord {
     ///
     /// Once a week for a working licence. Also whenever the cached state is
     /// no longer granting Pro — somebody who has just reconnected after a
-    /// month offline, or who has re-bought after a refund, should not have to
-    /// wait out the rest of the week to get their app back.
+    /// month offline should not have to wait out the rest of the week to get
+    /// their app back. A record that grants nothing until Polar changes its
+    /// mind — a confirmed refusal, another app's benefit — is asked daily,
+    /// not at every hourly call; Check Now asks at once.
     func isDueForCheck(now: Date, every days: Int = PolarConfig.revalidateEveryDays) -> Bool {
-        if !grantsPro(now: now) { return true }
-        // An unconfirmed refusal still grants Pro, so the rule above would let
+        let sinceCheck = lastCheck.map { Elapsed.days(from: $0, to: max(now, clockAnchor)) }
+        if refusalIsConfirmed(now: now) || !PolarConfig.acceptedBenefitIDs.contains(benefitID) {
+            return (sinceCheck ?? 1) >= 1
+        }
+        // An unconfirmed refusal still grants Pro, so the weekly rule would let
         // it sit for a week. The whole point of the confirmation window is that
-        // the next launch settles it.
-        if refusedSince != nil { return true }
-        guard let lastCheck else { return true }
-        return Elapsed.days(from: lastCheck, to: max(now, clockAnchor)) >= days
+        // the next call settles it.
+        if !grantsPro(now: now) || refusedSince != nil { return true }
+        return (sinceCheck ?? days) >= days
     }
 
     /// Days since the grace window started running.
