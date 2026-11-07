@@ -1009,29 +1009,6 @@ struct SelfTest: ParsableCommand {
             LicenceStore.product, "holdfn",
             "this build asks about itself, not about the other app")
 
-        print("\nThe update year")
-        var old = grantedRecord()
-        old.lastValidated = t0 + 400 * day
-        old.clockAnchor = t0 + 400 * day
-        c.expect(
-            Entitlement.resolve(record: old, trialStarted: nil, now: t0 + 400 * day), .lapsed,
-            "past the update year the licence lapses")
-        c.expect(Entitlement.lapsed.allowsPro, true, "which still allows every Pro feature")
-        let licensed = MemoryVault()
-        licensed.write(good)
-        c.expect(
-            LicenceStore.mayInstall(
-                publishedOn: t0 + 400 * day, securityFix: false, now: t0, in: licensed),
-            false, "a release published after the update year is not offered")
-        c.expect(
-            LicenceStore.mayInstall(
-                publishedOn: t0 + 400 * day, securityFix: true, now: t0, in: licensed), true,
-            "but a security fix always is")
-        c.expect(
-            LicenceStore.mayInstall(
-                publishedOn: t0 + 400 * day, securityFix: false, now: t0, in: MemoryVault()),
-            true, "and the free tier tracks the newest build, since it bought no update year")
-
         print("\nPolar's expires_at")
         // Never used as the licence end. The terms say "yours to keep", so a
         // date here is a misconfigured product on our side.

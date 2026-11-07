@@ -99,7 +99,7 @@ struct LicencePane: View {
 
     private var symbol: String {
         switch entitlement {
-        case .pro, .lapsed: return "checkmark.seal"
+        case .pro: return "checkmark.seal"
         case .trial: return "clock"
         case .free: return "circle"
         }
@@ -108,7 +108,6 @@ struct LicencePane: View {
     private var headline: String {
         switch entitlement {
         case .pro: return "Pro"
-        case .lapsed: return "Pro — update year ended"
         case .trial(let days): return days == 1 ? "Trial — 1 day left" : "Trial — \(days) days left"
         case .free:
             return trialEnded.map { "Trial ended on \(LicenceMessage.day($0))" } ?? "Free"
@@ -123,13 +122,7 @@ struct LicencePane: View {
         switch entitlement {
         case .pro:
             guard let record else { return "" }
-            let who = record.customerEmail.isEmpty ? "this Mac" : record.customerEmail
-            return "Licensed to \(who). Updates included until "
-                + "\(LicenceMessage.day(updatesUntil(record)))."
-        case .lapsed:
-            // The distinction people get wrong, and the one that generates
-            // refund requests when it is not said out loud.
-            return "Everything you bought keeps working, forever. Only new releases stop — security fixes still arrive."
+            return "Licensed to \(record.customerEmail.isEmpty ? "this Mac" : record.customerEmail)."
         case .trial:
             return "Every Pro feature, with nothing to sign up for. When it ends, dictation keeps working and the features below switch off."
         case .free:
@@ -284,7 +277,6 @@ struct LicencePane: View {
                 // name to anybody who had typed something else — on the one
                 // screen whose job is saying exactly what left the Mac.
                 row("This Mac", record.label ?? PolarConfig.deviceLabel)
-                row("Updates until", LicenceMessage.day(updatesUntil(record)))
                 row("Last checked", lastChecked(record))
             }
             HStack(spacing: Studio.Space.s) {
@@ -340,12 +332,6 @@ struct LicencePane: View {
     }
 
     // MARK: -
-
-    /// Computed here rather than taken from Polar's `expires_at`: the terms
-    /// say the licence is yours to keep, and only the update year ends.
-    private func updatesUntil(_ record: LicenceRecord) -> Date {
-        record.licenceCreated.addingTimeInterval(Double(PolarConfig.updateYearDays) * 86_400)
-    }
 
     private func lastChecked(_ record: LicenceRecord) -> String {
         guard let last = record.lastCheck else { return "never" }
