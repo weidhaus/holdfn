@@ -131,7 +131,7 @@ enum Notifications {
                     // common case — so say where to change it rather than
                     // leaving a sentence nobody can act on.
                     FileHandle.standardError.write(Data(
-                        "notifications: \(error.localizedDescription) — System Settings → Notifications → HoldFn. The menu and any ntfy push still carry alerts.\n"
+                        "notifications: \(error.localizedDescription) — System Settings → Notifications → HoldFn. The menu still carries alerts.\n"
                             .utf8))
                 } else if !ok {
                     FileHandle.standardError.write(Data(
@@ -252,7 +252,7 @@ private func postBanner(_ banner: BannerHold.Banner) {
     // an answer to respect, not a reason to post as Script Editor — which is
     // what put blank-icon banners over the welcome window before anyone had
     // been asked anything. Health holds alerts until the answer is in, and
-    // the menu and the ntfy push carry them either way.
+    // the menu carries them either way.
     guard Notifications.isBundled else {
         notifyViaAppleScript(title: title, body: body)
         return
@@ -278,9 +278,8 @@ private func postBanner(_ banner: BannerHold.Banner) {
 /// aloud, into the take — and a long hands-free take is just where the
 /// minute's checks, an earlier take's failure or Sparkle's update notice
 /// land. Posted once the microphone closes, or after `longest` whatever:
-/// nothing is held for good. The menu row is not held, nor the push to the
-/// phone, which is not the Mac's microphone. Pure, so `selftest` can drive
-/// it; `Banners` keeps the one in use.
+/// nothing is held for good. The menu row is not held. Pure, so `selftest`
+/// can drive it; `Banners` keeps the one in use.
 struct BannerHold {
     struct Banner: Equatable, Sendable {
         let title: String

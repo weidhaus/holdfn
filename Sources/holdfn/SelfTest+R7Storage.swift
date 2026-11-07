@@ -272,7 +272,7 @@ extension SelfTest {
         }
         try Config.set("overlay", to: false)
         c.expect(Config.bool("overlay"), false, "no file yet: written")
-        let typed = Data("{\"hotkey\": \u{201C}right-option\u{201D}, \"alerts_ntfy_token\": \"tk_1\"}".utf8)
+        let typed = Data("{\"hotkey\": \u{201C}right-option\u{201D}, \"omlx_host\": \"studio.local\"}".utf8)
         try typed.write(to: Config.path)
         func refuses(_ change: () throws -> Void) -> Bool {
             do { try change() } catch is Config.Unreadable { return true } catch { return false }

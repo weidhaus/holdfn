@@ -9,6 +9,10 @@
 - If the model is slow, can't run or declines, the take is typed as you said it and the overlay says why. Esc while it says "Rephrasing…" does that at once, and Copy Last Transcript always has what you said.
 - Choose the words, the key, the model and how long to wait in Settings › Dictation › Rephrase.
 
+### Changed
+
+- Removed: pushing alerts to an ntfy server. Alerts stay on the Mac.
+
 ## 1.2.19 — 2026-11-07
 
 ### Privacy
