@@ -256,7 +256,7 @@ enum DoctorReport {
     }
 
     static func appWording(_ name: String) -> AppWording? {
-        func pane(_ pane: String) -> String { "System Settings → Privacy & Security → \(pane) → HoldFn" }
+        func pane(_ pane: String) -> String { "System Settings › Privacy & Security › \(pane) › HoldFn" }
         switch name {
         case "microphone":
             return AppWording(

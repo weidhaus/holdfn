@@ -1,11 +1,19 @@
 # Changelog
 
+## 1.2.21 — 2026-11-07
+
+### Changed
+
+- Clearer wording in the menu, Settings, setup, licence messages and notifications.
+- A new blue for buttons, switches, selections and the recording overlay, and a navy app icon with an amber caret.
+- In dark mode, blue buttons have dark text, which is easier to read.
+
 ## 1.2.20 — 2026-11-07
 
 ### New
 
-- **Rephrase** (Pro): pause, then say "rephrase", "as email" or "shorter" (or "umformulieren", "als E-Mail", "kürzer") to end a take, and a language model tidies it, lays it out as an email, or condenses it before it is typed. Said without a pause, as in "send me the invoice as an email", they are typed as words. Or hold a modifier with your key to rephrase a take with nothing said: ⌥ by default, ⇧ when Fn is your key without hands-free, ⌃ when your key is ⌥. In a hands-free take, hold it as you tap the key to finish. Text you already typed is never touched.
-- An email from "as email" keeps its lines. Where HoldFn may not restore your clipboard, the email replaces what was on it.
+- **Rephrase** (Pro): pause, then say "rephrase", "as email" or "shorter" (or "umformulieren", "als E-Mail", "kürzer") to end a take, and a language model tidies it, lays it out as an email, or condenses it before it is typed. Said without a pause, as in "send me the invoice as an email", they are typed as words. Or hold a modifier with your key to rephrase a take without saying any of them: ⌥ by default, ⇧ when Fn is your key without hands-free, ⌃ when your key is ⌥. In a hands-free take, hold it as you tap the key to finish. Text you already typed is never touched.
+- An email from "as email" keeps its lines. Where HoldFn can't restore your clipboard, the email replaces what was on it.
 - Apple's on-device model does the rewriting by default, so nothing leaves your Mac. A text model on your oMLX server can do it instead, which sends the take's text to that server.
 - If a rewrite leaves out a number, time, date or name you said, or adds one you didn't, the take is typed as you said it.
 - If the model is slow, can't run or declines, the take is typed as you said it and the overlay says why. Esc while it says "Rephrasing…" does that at once, and Copy Last Transcript always has what you said.
@@ -20,9 +28,9 @@
 ### Privacy
 
 - Dictated text that goes through the clipboard stays on this Mac: it is never offered to your iPhone or iPad through Universal Clipboard, clipboard managers are told not to keep it, and HoldFn clears its own fallback copy after two minutes, not counting time the Mac is locked or asleep.
-- The last transcript is kept for 24 hours, then deleted. Turn it off under Dictation › After a take, which deletes it straight away.
+- The last transcript is kept for 24 hours, then deleted. Turning it off under Dictation › After a take deletes it straight away.
 - HoldFn never follows a redirect to another server with your audio or keys (oMLX, Polar, ntfy).
-- Alerts sent to your ntfy server carry a generic text, and go only over HTTPS or to this Mac, your local network or Tailscale.
+- Alerts sent to your ntfy server carry generic text and go only over HTTPS or to this Mac, your local network or Tailscale.
 - Input Monitoring: HoldFn now passes on, unread, every key press made without your hotkey's modifier. Of the rest it reads only which key it was, and keeps nothing; with Fn as the hotkey, those include the arrow keys, function keys, Home and End, which macOS always marks as Fn keys. The permission texts say exactly what HoldFn sees.
 - An emptied licence label no longer falls back to your Mac's name.
 
@@ -30,13 +38,13 @@
 
 - Whisper models are kept in HoldFn's own folder, excluded from backup, instead of your iCloud-synced Documents folder. Models HoldFn downloaded are moved there at launch when they're fully on disk; others are downloaded again when first used.
 - A settings file that can't be read is set aside and reported in the menu instead of being overwritten by the next change.
-- The vocabulary reads as UTF-8, UTF-16 or Latin-1, and a file in another encoding is left as it is rather than rewritten; saving it no longer overwrites terms added elsewhere in the meantime.
+- The vocabulary reads as UTF-8, UTF-16 or Latin-1, and a file in another encoding is left as it is rather than rewritten. Saving the vocabulary no longer overwrites terms added elsewhere in the meantime.
 
 ### Fixed
 
 - After a shutdown or logout with an update waiting, HoldFn no longer claims the update failed.
 - Uninstall waits for a take in progress before removing anything.
-- "Pro has ended" is no longer lost when HoldFn quits before it could be shown.
+- "Pro has ended" is no longer lost when HoldFn quits before it can be shown.
 - A model download that only timed out says it couldn't reach Hugging Face, with Try Again, instead of calling the Mac offline.
 - After an update that didn't install, HoldFn is back within seconds instead of a minute.
 
@@ -45,7 +53,7 @@
 ### New
 
 - **Uninstall HoldFn…** in Settings › General removes the app, its login agent, the speech models it downloaded, caches, settings, vocabulary and logs, and shows how much space each frees. Speech models in shared folders, which other apps may use, stay unless you tick them. Your licence and trial stay, so a reinstall picks up where you left off.
-- Updates never stop: a licence of any age gets every update, and the "Updates until" date is gone.
+- A licence of any age gets every update, and the "Updates until" date is gone.
 - Check for Updates is always in the menu, and About › Updates has the automatic check and download switches.
 - If an update downloads but doesn't install, HoldFn says so and links the download.
 

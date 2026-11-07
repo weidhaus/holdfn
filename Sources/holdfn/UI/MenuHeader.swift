@@ -301,7 +301,7 @@ enum LastTakeRow {
     }
 
     static func subtitle(_ outcome: TakeOutcome?) -> String {
-        "\(Self.outcome(outcome)) · Click to copy"
+        "\(Self.outcome(outcome)) · click to copy"
     }
 
     /// Copy Last Transcript's word in the pill: "copied" only when the

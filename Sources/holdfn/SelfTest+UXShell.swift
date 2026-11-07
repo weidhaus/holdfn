@@ -390,7 +390,7 @@ extension SelfTest {
                  "secure input, by the app holding it")
         c.expect(LastTakeRow.outcome(.copiedFailed), "Copied, typing failed", "typing failed")
         c.expect(LastTakeRow.outcome(nil), "Last transcript", "a transcript from an earlier run claims no outcome")
-        c.expect(LastTakeRow.subtitle(.typed), "Typed · Click to copy", "and says what a click does")
+        c.expect(LastTakeRow.subtitle(.typed), "Typed · click to copy", "and says what a click does")
         c.expect(LastTakeRow.title("Let’s move the review."), "“Let’s move the review.”", "short: whole, quoted")
         c.expect(LastTakeRow.title("Let’s move the review to Thursday afternoon, after the deck is done."),
                  "“Let’s move the review to Thursday…”", "long: cut at a word, with an ellipsis")
@@ -454,7 +454,7 @@ extension SelfTest {
     /// The welcome window's last screens: the take as it happens, and hands-free.
     private func onboardingCopy(_ c: Checks) {
         print("\nTryItStage, HandsFreeTip")
-        c.expect(TryItStage.line(.listening, key: "Fn")?.text, "Listening — let go of Fn when you are done",
+        c.expect(TryItStage.line(.listening, key: "Fn")?.text, "Listening · let go of Fn when you are done",
                  "listening names the key to let go of")
         c.expect(TryItStage.line(.copied, key: "Fn")?.text.contains("⌘V"), true, "a copied take says how to paste it")
         c.expect(HandsFreeTip.text(key: .default, latch: .default, phrase: "over and out"),
@@ -1209,7 +1209,7 @@ extension SelfTest {
                  ["Ready · tap Fn to dictate", "Getting ready · tap Fn to dictate", "Downloading the speech model · tap Fn to dictate"],
                  "the menu says tap with Sticky Keys on")
         c.expect(ready(.ready, sticky: false), "Ready · hold Fn to dictate", "and hold with it off")
-        c.expect(TryItStage.line(.listening, key: "Fn", sticky: true)?.text, "Listening — tap Fn again when you are done",
+        c.expect(TryItStage.line(.listening, key: "Fn", sticky: true)?.text, "Listening · tap Fn again when you are done",
                  "Try It says to tap again, not to let go")
     }
 
@@ -1599,7 +1599,7 @@ extension SelfTest {
             menu.setUpdateFailed(attempt)
             seen.append(menu.menu.items.contains { $0.title == attempt.title && !$0.isHidden } ? "row" : "-")
             menu.setUpdateAvailable("1.2.18")
-            seen.append(menu.menu.items.contains { $0.title == "Update to 1.2.18 — Install…" } ? "update" : "-")
+            seen.append(menu.menu.items.contains { $0.title == "Update to 1.2.18…" } ? "update" : "-")
             seen.append(menu.menu.items.contains { $0.title == "Check for Updates…" } ? "both" : "one")
             return seen
         }

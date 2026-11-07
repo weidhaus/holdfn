@@ -26,13 +26,12 @@ typealias Mark = BrandMark
 let rgb = BrandMark.color
 
 enum Palette {
-    static let ocean: UInt32 = 0x5E9BF5         // the caret on the tile and on dark backgrounds
-    static let oceanTop: UInt32 = 0x78ADFA      // top of the caret's soft light
-    static let oceanOnLight: UInt32 = 0x3A78D6  // the caret on light backgrounds
-    static let studioOcean: UInt32 = 0xB5D1FF   // Studio's Ocean fill and dark ink: the app's UI, never the mark
-    static let graphite: UInt32 = 0x1E1F22      // one-colour mark on light
-    static let silver: UInt32 = 0xC9CCD1        // one-colour mark on dark
-    static let arc: UInt32 = 0xD9DCE0           // the lines' satin silver, what the accent rule measures against
+    static let amber: UInt32 = 0xFFB547         // the caret on the tile and on dark backgrounds
+    static let amberOnLight: UInt32 = 0xE08A00  // the caret on light backgrounds (decorative)
+    static let blue: UInt32 = 0x2F5BFF          // Studio's Ocean ink in light mode: the app's UI, never the mark
+    static let blueDark: UInt32 = 0x8EAAFF      // Studio's Ocean ink and fill in dark mode
+    static let ink: UInt32 = 0x0D1020           // one-colour mark on light
+    static let bars: UInt32 = 0xDDE3FF          // the lines on the tile, and the one-colour mark on dark
 }
 
 // MARK: - Checks
@@ -66,7 +65,9 @@ let box = Mark.master.lines.boundingBoxOfPath.union(Mark.master.caretPath.boundi
 /// The optical centre: the long upper line carries the weight, so the box sits 1.25 below the grid's centre.
 let opticalY: CGFloat = 30.75
 let smallBox = Mark.small.lines.boundingBoxOfPath.union(Mark.small.caretPath.boundingBoxOfPath)
-let accentTop = contrast(Palette.oceanTop, Palette.arc), accentBottom = contrast(Palette.ocean, Palette.arc)
+/// The caret against the lines. Palette C (2026-11-07) parts them by hue, amber on pale blue; by
+/// brightness they are close, so this is printed rather than enforced (Branding/brand.md, Colours).
+let caretOnBars = contrast(Palette.amber, Palette.bars)
 
 /// The rules, so a change that breaks one stops here instead of shipping.
 func check() {
@@ -78,10 +79,11 @@ func check() {
                   Mark.small.lower.cut, Mark.small.caret.minX, Mark.small.caret.minY, Mark.small.caret.width, Mark.small.caret.height] {
         precondition(value == value.rounded(), "16 px redraw off the pixel grid: \(value)")
     }
-    precondition(accentTop >= 1.4 && accentBottom >= 1.95, "accent rule: \(accentTop) → \(accentBottom) against the silver")
-    print(String(format: "master %.1f x %.2f at (%.2f, %.2f) · ink %.1f u² = %.2f %% (Chronato %.1f) · accent %.2f → %.2f : 1",
+    precondition(Mark.Look.dark.caret == (Palette.amber, Palette.amber) && Mark.Look.dark.lines == (Palette.bars, Palette.bars),
+                 "the icon's caret and lines are not the palette's")
+    print(String(format: "master %.1f x %.2f at (%.2f, %.2f) · ink %.1f u² = %.2f %% (Chronato %.1f) · caret %.2f : 1 on the lines",
                  box.width, box.height, box.midX, box.midY, inkArea(Mark.master), inkArea(Mark.master) / 40.96, chronatoInk,
-                 accentTop, accentBottom))
+                 caretOnBars))
 }
 
 // MARK: - Drawing
@@ -163,11 +165,11 @@ let markSVG = """
 let logoSVG = """
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="256" height="256" role="img" aria-label="HoldFn">
       <!-- \(geometryNote)
-           The lines are graphite on light backgrounds and silver on dark; the caret is ocean, deeper on light. -->
+           The lines are ink on light backgrounds and pale blue on dark; the caret is amber, deeper on light. -->
       <style>
-        .lines { fill: #1E1F22 }
-        .caret { fill: #3A78D6 }
-        @media (prefers-color-scheme: dark) { .lines { fill: #C9CCD1 } .caret { fill: #5E9BF5 } }
+        .lines { fill: #0D1020 }
+        .caret { fill: #E08A00 }
+        @media (prefers-color-scheme: dark) { .lines { fill: #DDE3FF } .caret { fill: #FFB547 } }
       </style>
       <path class="lines" d="\(svgPath(m.lines))"/>
       <path class="caret" d="\(svgPath(m.caretPath))"/>
@@ -267,12 +269,12 @@ func drawBoard() -> CGImage {
     ctx.fill(CGRect(x: 0, y: 0, width: W, height: H))
     let ink: UInt32 = 0x1E1F22
     let tw = text(ctx, "HOLDFN", at: CGPoint(x: 60, y: 1148), size: 15, weight: .semibold, color: ink, kern: 1.5)
-    text(ctx, "The line continues · two lines of text, and the ocean caret where the words go on",
+    text(ctx, "The line continues · two lines of text, and the amber caret where the words go on",
          at: CGPoint(x: 60 + tw + 14, y: 1148), size: 15, weight: .medium)
 
     // Hero: the default icon as the system masks it.
     Mark.drawIcon(ctx, in: CGRect(x: 60, y: 610, width: 480, height: 480))
-    text(ctx, "App icon · default: dark graphite tile", at: CGPoint(x: 100, y: 610), size: 14, weight: .medium)
+    text(ctx, "App icon · default: dark navy tile", at: CGPoint(x: 100, y: 610), size: 14, weight: .medium)
 
     // Sizes, real pixels; 16 is the pixel redraw.
     var x: CGFloat = 620
@@ -318,8 +320,8 @@ func drawBoard() -> CGImage {
          at: CGPoint(x: 620, y: 338), size: 12)
 
     // The flat mark: two colours, then one colour, on light and on dark.
-    let marks: [(UInt32, UInt32, UInt32)] = [(0xFFFFFF, Palette.graphite, Palette.oceanOnLight), (0xFFFFFF, Palette.graphite, Palette.graphite),
-                                             (0x1C1D20, Palette.silver, Palette.ocean), (0x1C1D20, Palette.silver, Palette.silver)]
+    let marks: [(UInt32, UInt32, UInt32)] = [(0xFFFFFF, Palette.ink, Palette.amberOnLight), (0xFFFFFF, Palette.ink, Palette.ink),
+                                             (0x0D1020, Palette.bars, Palette.amber), (0x0D1020, Palette.bars, Palette.bars)]
     for (i, (bg, lines, caret)) in marks.enumerated() {
         let r = CGRect(x: 60 + CGFloat(i) * 122, y: 380, width: 110, height: 110)
         ctx.setFillColor(rgb(bg, 1))
@@ -328,7 +330,7 @@ func drawBoard() -> CGImage {
         fillFlat(ctx, transformed(m.lines, t), lines)
         fillFlat(ctx, transformed(m.caretPath, t), caret)
     }
-    text(ctx, "Flat mark: graphite or silver, the caret ocean (deeper on light) or the same one colour", at: CGPoint(x: 60, y: 356), size: 12)
+    text(ctx, "Flat mark: ink or pale blue, the caret amber (deeper on light) or the same one colour", at: CGPoint(x: 60, y: 356), size: 12)
 
     // Construction: the master on its grid.
     let cbox = CGRect(x: 60, y: 60, width: 200, height: 200)
@@ -343,8 +345,8 @@ func drawBoard() -> CGImage {
         ctx.move(to: CGPoint(x: cbox.minX, y: cbox.minY + v)); ctx.addLine(to: CGPoint(x: cbox.maxX, y: cbox.minY + v))
     }
     ctx.strokePath()
-    ctx.addPath(transformed(m.lines, ct)); ctx.setFillColor(rgb(Palette.graphite, 0.85)); ctx.fillPath()
-    ctx.addPath(transformed(m.caretPath, ct)); ctx.setFillColor(rgb(Palette.oceanOnLight, 1)); ctx.fillPath()
+    ctx.addPath(transformed(m.lines, ct)); ctx.setFillColor(rgb(Palette.ink, 0.85)); ctx.fillPath()
+    ctx.addPath(transformed(m.caretPath, ct)); ctx.setFillColor(rgb(Palette.amberOnLight, 1)); ctx.fillPath()
     let guides = CGMutablePath()
     for y in [m.upper.y, m.lower.y] { guides.move(to: CGPoint(x: 4, y: y)); guides.addLine(to: CGPoint(x: 60, y: y)) }
     guides.move(to: CGPoint(x: m.lower.cut, y: 6)); guides.addLine(to: CGPoint(x: m.lower.cut, y: 36))
@@ -368,13 +370,13 @@ func drawBoard() -> CGImage {
 
     // Colours, and the accent rule in numbers.
     let swatches: [(String, UInt32, String)] = [
-        ("Ocean", Palette.ocean, String(format: "%.2f : 1 on silver", accentBottom)),
-        ("Ocean top", Palette.oceanTop, String(format: "%.2f : 1 on silver", accentTop)),
-        ("Ocean on light", Palette.oceanOnLight, String(format: "%.1f : 1 on white", contrast(Palette.oceanOnLight, 0xFFFFFF))),
-        ("Studio Ocean", Palette.studioOcean, String(format: "UI only · %.2f : 1", contrast(Palette.studioOcean, Palette.arc))),
-        ("Silver lines", Palette.arc, "bottom of the lines"),
+        ("Amber caret", Palette.amber, String(format: "%.2f : 1 on the lines", caretOnBars)),
+        ("Amber on light", Palette.amberOnLight, String(format: "decorative · %.1f : 1 on white", contrast(Palette.amberOnLight, 0xFFFFFF))),
+        ("Blue", Palette.blue, String(format: "UI, light · %.1f : 1 under white", contrast(Palette.blue, 0xFFFFFF))),
+        ("Blue on dark", Palette.blueDark, String(format: "UI, dark · %.1f : 1 under ink", contrast(Palette.blueDark, Palette.ink))),
+        ("Lines", Palette.bars, "pale blue, flat"),
         ("Tile top", Mark.Look.dark.tile.0, ""), ("Tile bottom", Mark.Look.dark.tile.1, ""),
-        ("Graphite", Palette.graphite, "flat, on light"), ("Silver", Palette.silver, "flat, on dark"),
+        ("Ink", Palette.ink, "flat, on light"), ("Pale blue", Palette.bars, "flat, on dark"),
         ("Paper", Mark.Look.light.tile.0, "light variant"),
     ]
     for (i, (name, hex, note)) in swatches.enumerated() {
@@ -386,9 +388,9 @@ func drawBoard() -> CGImage {
         text(ctx, String(format: "#%06X", hex), at: CGPoint(x: r.minX + 12, y: r.minY + 30), size: 12, color: c, mono: true)
         text(ctx, note, at: CGPoint(x: r.minX + 12, y: r.minY + 12), size: 11, color: c)
     }
-    text(ctx, "Accent rule, all three apps: the accent's top stop at least about 1.4 : 1 against the silver lines, its bottom about 2 : 1,",
+    text(ctx, "Blue leads in the app: buttons, switches, selection and the overlay. Amber is the caret, where the words land,",
          at: CGPoint(x: 620, y: 290), size: 12)
-    text(ctx, "so it parts from them by brightness, not only hue, at 16–32 px. Studio's Ocean is the app's UI colour, never the mark.",
+    text(ctx, "and only the caret: it parts from the pale blue lines by hue. The blue is the app's UI colour, never the mark.",
          at: CGPoint(x: 620, y: 272), size: 12)
     return ctx.makeImage()!
 }
@@ -425,8 +427,8 @@ enum MakeIcon {
         try writePNG(drawBoard(), to: out.appendingPathComponent("brand-board.png"))
         try markSVG.write(to: out.appendingPathComponent("mark.svg"), atomically: true, encoding: .utf8)
         try logoSVG.write(to: out.appendingPathComponent("logo.svg"), atomically: true, encoding: .utf8)
-        try layerSVG(m.lines, fill: "#FFFFFF").write(to: layers.appendingPathComponent("lines.svg"), atomically: true, encoding: .utf8)
-        try layerSVG(m.caretPath, fill: "#5E9BF5").write(to: layers.appendingPathComponent("caret.svg"), atomically: true, encoding: .utf8)
+        try layerSVG(m.lines, fill: "#DDE3FF").write(to: layers.appendingPathComponent("lines.svg"), atomically: true, encoding: .utf8)
+        try layerSVG(m.caretPath, fill: "#FFB547").write(to: layers.appendingPathComponent("caret.svg"), atomically: true, encoding: .utf8)
         print("✓ \(out.path): AppIcon.icns, logo-1024.png, AppIcon-iOS-1024.png, brand-board.png, mark.svg, logo.svg, HoldFn.icon/Assets")
     }
 }

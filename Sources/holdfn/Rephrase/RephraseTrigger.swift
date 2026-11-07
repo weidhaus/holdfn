@@ -37,7 +37,7 @@ enum RephraseStyle: String, CaseIterable, Sendable {
     /// What it does, under its words in Settings.
     var blurb: String {
         switch self {
-        case .rephrase: return "Removes rambling, repeats and false starts and fixes the grammar. Keeps your meaning, tone and language."
+        case .rephrase: return "Removes rambling, repeats and false starts, and fixes the grammar. Keeps your meaning, tone and language."
         case .email: return "Lays it out as an email: greeting, paragraphs, and a sign-off only if you implied one."
         case .shorter: return "Condenses it, keeping every name, number and decision."
         }

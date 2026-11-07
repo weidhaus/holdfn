@@ -542,6 +542,7 @@ struct OnboardingView: View {
                 Text(primaryTitle)
                     .font(.system(size: 14, weight: .semibold))
                     .frame(width: 240, height: 30)
+                    .onAccentLabel()
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
@@ -796,13 +797,13 @@ enum TryItStage {
         guard let stage else { return nil }
         switch stage {
         case .listening:
-            return (sticky ? "Listening — tap \(key) again when you are done" : "Listening — let go of \(key) when you are done",
+            return (sticky ? "Listening · tap \(key) again when you are done" : "Listening · let go of \(key) when you are done",
                     "waveform")
         case .transcribing: return ("Transcribing…", "ellipsis")
         case .waitingForModel: return ("Waiting for the speech model to finish loading…", "arrow.down.circle")
         case .typed: return ("Typed.", "checkmark.circle")
         case .copied: return ("It went to the clipboard instead: click the box and press ⌘V.", "doc.on.clipboard")
-        case .failed: return ("Nothing came through. Check the microphone, and try again.", "exclamationmark.triangle")
+        case .failed: return ("Nothing came through. Check the microphone and try again.", "exclamationmark.triangle")
         }
     }
 }

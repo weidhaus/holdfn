@@ -47,25 +47,23 @@ bundle without `Assets.car`.
 
 | Name | Hex | Use |
 |---|---|---|
-| Ocean | `#5E9BF5` | The caret, and only the caret: the bottom of its gradient on the tile, and flat on dark backgrounds |
-| Ocean top | `#78ADFA` | The top of the caret's soft light |
-| Ocean on light | `#3A78D6` | The caret on light backgrounds (flat mark, web, README): 4.3:1 on white. The light variant's caret runs `#4E89E2` → `#3A78D6` |
-| Graphite tile | `#30333A` → `#141518` | The app icon's tile, top to bottom, as Chronato's |
-| Lines | `#FFFFFF` → `#D9DCE0` | The lines on the graphite tile: white into satin silver |
-| Graphite | `#1E1F22` | The flat mark on light backgrounds |
-| Silver | `#C9CCD1` | The flat mark on dark backgrounds |
+| Amber | `#FFB547` | The caret, and only the caret: flat on the tile and on dark backgrounds |
+| Amber on light | `#E08A00` | The caret on light backgrounds (flat mark, web, README) and the light variant's caret. Decorative: 2.7:1 on white |
+| Navy tile | `#1E2547` → `#11152A` | The app icon's tile, top to bottom: a soft top light |
+| Lines | `#DDE3FF` | The lines on the tile, flat, and the one-colour mark on dark backgrounds |
+| Ink | `#0D1020` | The flat mark on light backgrounds |
 | Paper | `#FBFAF7` → `#E9E7E2` | The light variant's tile; its lines are graphite `#2C2F35` → `#1C1E22` |
 
-- **The icon accent is not the app's UI accent.** The app's Studio themes keep their tokens: Ocean is `accentInk` `#1F4A80` on light and `#B5D1FF` on dark, and `accentFill` `#B5D1FF`. `#B5D1FF` is only 1.13:1 against the silver lines and melts into them, so the mark uses the deeper `#5E9BF5`, and only in the mark.
-- **The family accent rule:** an accent's top stop is at least about 1.4:1 against the silver `#D9DCE0` and its bottom about 2:1, so at 16 to 32 px it parts from the lines by brightness, not only by hue. HoldFn's ocean is 1.67 → 2.04:1, Chronato's tomato 2.1 → 2.7:1. `make icon` checks it.
-- **The app icon is the dark graphite tile** with the white lines and the ocean caret, in both appearances. The light variant (paper tile, graphite lines) is for print and light documents; it is not shipped as an icon.
-- **Ocean is the caret only.** Never the lines, the tile, a large fill or small text.
-- Gradients are a soft top light only: no bevel, no baked shadow. In the Icon Composer icon the fills are flat and the system adds glass, light and shadow.
+- **Blue leads in the app, amber is the caret** (palette C, the owner's choice of 7 November 2026; Meetfacts shares the two hues and leads with amber). Studio's Ocean theme is `accentInk` `#2F5BFF` on light and `#8EAAFF` on dark, and `accentFill` `#8EAAFF`: the tint, buttons, switches, selection, the Pro marks and the recording overlay's waveform. Blue is never in the mark.
+- **The caret parts from the lines by hue.** Amber on pale blue is 1.38:1 by brightness, under the 1.4 → 2:1 the graphite family asked of its accents; the hues carry it. `make icon` prints the ratio and checks that the icon's caret and lines are the palette's.
+- **The app icon is the navy tile** with the pale blue lines and the amber caret, in both appearances. The light variant (paper tile, graphite lines, the deeper amber caret) is for print and light documents; it is not shipped as an icon.
+- **Amber is the caret only.** Never the lines, the tile, a large fill or small text.
+- The tile's soft top light is the only gradient: no bevel, no baked shadow, and the lines and caret are flat. In the Icon Composer icon the fills are flat and the system adds glass, light and shadow.
 
 ## Usage
 
 - **The mark alone**, or the **app icon with the wordmark**: the icon tile, then "HoldFn" in SF Pro Semibold with slight negative tracking, the tile about twice the cap height (the hub's sidebar and About pane do this). Never the bare mark directly before the word: two lines and a caret in front of a name read as a menu button.
-- In a one-colour version (black, white, graphite or silver), lines and caret take the same colour (`mark.svg`, `currentColor`).
+- In a one-colour version (black, white, ink or pale blue), lines and caret take the same colour (`mark.svg`, `currentColor`).
 - Don't rotate, mirror, outline or stretch the mark, round the cuts or square the tails, swap the lines' lengths, move the caret off the lower line or into the gap, or add a third line.
 - Leave clear space of at least a quarter of the mark's height on all sides.
 - The smallest sizes are 16 px for the app icon and the dedicated 18 pt glyph in the menu bar.
@@ -100,16 +98,16 @@ follow Chronato's paused badge: an SF Symbol in the same template image.
 ## The family
 
 HoldFn sits beside **Chronato** (Progress C, tomato dot) and **Meetfacts**
-(an M meeting an amber dot). All three share the graphite tile, the white
-into satin-silver mark, one small accent under the same rule, the grammar of
-round tails and straight cuts, and a template menu-bar glyph that changes by
-shape and weight.
+(an M meeting an amber dot). Meetfacts shares HoldFn's blue and amber and
+leads with the amber. All three share the grammar of round tails and straight
+cuts, one small accent in the mark, and a template menu-bar glyph that changes
+by shape and weight.
 
 ## Files
 
 - `mark.svg`: the flat mark in one colour (`currentColor`).
-- `logo.svg`: the two-colour flat mark for web pages, on its own. Lines graphite in light mode and silver in dark mode; the caret `#3A78D6` on light and `#5E9BF5` on dark.
-- `HoldFn.icon`: the Icon Composer document. `icon.json` holds the graphite gradient fill and two glass layers, `Assets/lines.svg` and `Assets/caret.svg`, so the glass treats the caret as its own piece. It compiles with `actool` (absolute input path, `--app-icon HoldFn`, deployment target 26.0, the app's `LSMinimumSystemVersion`) into an `Assets.car` with the layered icon and its flattened sizes. `holdfn bundle` and `holdfn install` do this themselves when the binary was built in this checkout and Xcode's `actool` is there (`AppIcon.add`): the bundle gets `Contents/Resources/Assets.car` and `CFBundleIconName` `HoldFn`, as Chronato's `build-app.sh` does, so the released app carries it. A copy built anywhere else, or without `actool`, gets only `holdfn.icns`, which macOS 26 shows in its grey legacy tile: a debug `holdfn bundle` says so, and a release one refuses.
+- `logo.svg`: the two-colour flat mark for web pages, on its own. Lines ink `#0D1020` in light mode and pale blue `#DDE3FF` in dark mode; the caret `#E08A00` on light and `#FFB547` on dark.
+- `HoldFn.icon`: the Icon Composer document. `icon.json` holds the navy gradient fill and two glass layers, `Assets/lines.svg` and `Assets/caret.svg`, so the glass treats the caret as its own piece. It compiles with `actool` (absolute input path, `--app-icon HoldFn`, deployment target 26.0, the app's `LSMinimumSystemVersion`) into an `Assets.car` with the layered icon and its flattened sizes. `holdfn bundle` and `holdfn install` do this themselves when the binary was built in this checkout and Xcode's `actool` is there (`AppIcon.add`): the bundle gets `Contents/Resources/Assets.car` and `CFBundleIconName` `HoldFn`, as Chronato's `build-app.sh` does, so the released app carries it. A copy built anywhere else, or without `actool`, gets only `holdfn.icns`, which macOS 26 shows in its grey legacy tile: a debug `holdfn bundle` says so, and a release one refuses.
 - `AppIcon.icns`: every macOS size, 16 px from the pixel redraw, written by `AppIcon.write`, which draws the bundle's `holdfn.icns` (`CFBundleIconFile`) too: the fallback for a bundle without `Assets.car`.
 - `logo-1024.png`: the macOS icon at 1024 px, for presentations and the README.
 - `AppIcon-iOS-1024.png`: the iPhone icon drawn flat, full bleed and opaque (the system rounds it). A 264 px copy is the iPhone app's `Brandmark` image (`iOS/README.md`).
@@ -119,6 +117,6 @@ shape and weight.
 `Sources/holdfn/UI/BrandMark.swift` and `AppIcon.swift` and writes all of them
 except `HoldFn.icon/icon.json`, which is edited by hand or in Icon Composer. It
 checks the rules first (the centring, the ink against Chronato's, the 16 px
-pixel grid, the accent rule) and stops if one breaks. `make test` checks the
+pixel grid, the palette's caret and lines) and stops if one breaks. `make test` checks the
 menu-bar glyph's (its 18 pt box and the caret's 2 pt, at 1x and 2x). The app draws its icon, the menu-bar glyph and the hub's icon
 from the same file, so there is one geometry to change.

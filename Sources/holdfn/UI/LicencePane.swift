@@ -261,7 +261,7 @@ struct LicencePane: View {
             }
 
             HStack(spacing: Studio.Space.s) {
-                Button(busy ? "Activating…" : "Activate") { activate() }
+                Button { activate() } label: { Text(busy ? "Activating…" : "Activate").onAccentLabel() }
                     .buttonStyle(.borderedProminent)
                     .disabled(!canActivate)
                 problem(failure)
@@ -288,9 +288,11 @@ struct LicencePane: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .textSelection(.enabled)
-                Button("Use the Key on Your Clipboard") {
+                Button {
                     typed = key
                     activate()
+                } label: {
+                    Text("Use the Key on Your Clipboard").onAccentLabel()
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(busy)
@@ -340,9 +342,11 @@ struct LicencePane: View {
                 // bought again. Not for one that only needs a check — that
                 // would spend an activation where Check Now spends none.
                 if !grants, record.refusalIsConfirmed(now: Date()) {
-                    Button(busy ? "Activating…" : "Activate Again") { activateAgain(record) }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(busy)
+                    Button { activateAgain(record) } label: {
+                        Text(busy ? "Activating…" : "Activate Again").onAccentLabel()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(busy)
                 }
                 Button(busy ? "Checking…" : "Check Now") { recheck() }
                     .disabled(busy)

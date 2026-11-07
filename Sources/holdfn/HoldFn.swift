@@ -61,7 +61,7 @@ struct Run: ParsableCommand {
     @Option(name: .long, help: "Push-to-talk key. One of: \(Hotkey.names).")
     var hotkey: String?
 
-    @Option(name: .long, help: "Microphone to record from — name or uid. Defaults to the system input. See `holdfn devices`.")
+    @Option(name: .long, help: "Microphone to record from, by name or uid. Defaults to the system input. See `holdfn devices`.")
     var inputDevice: String?
 
     @Option(name: .long, help: "Seconds to keep the mic open after a take, so the next one starts instantly. 0 closes it immediately.")
@@ -1072,7 +1072,7 @@ struct Doctor: ParsableCommand {
     @Flag(name: .long, help: "Open the mic for a few seconds and show the level, to prove it hears you.")
     var mic: Bool = false
 
-    @Option(name: .long, help: "Microphone to test — name or uid. Defaults to the configured or system input.")
+    @Option(name: .long, help: "Microphone to test, by name or uid. Defaults to the configured or system input.")
     var inputDevice: String?
 
     func run() throws {

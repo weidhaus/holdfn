@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="Branding/logo-1024.png" width="128" alt="HoldFn app icon: two white lines of text on a dark graphite tile, the lower one half as long, with an ocean-blue caret just after it">
+  <img src="Branding/logo-1024.png" width="128" alt="HoldFn app icon: two pale blue lines of text on a dark navy tile, the lower one half as long, with an amber caret just after it">
 </p>
 
 <h1 align="center">HoldFn</h1>

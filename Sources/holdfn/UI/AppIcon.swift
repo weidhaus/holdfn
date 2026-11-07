@@ -2,8 +2,8 @@ import AppKit
 import Foundation
 
 /// Builds HoldFn's application icon at install time from `BrandMark`, the
-/// same drawing as Branding/AppIcon.icns: the graphite tile, two silver lines
-/// and the ocean caret, with the 16 px pixel redraw.
+/// same drawing as Branding/AppIcon.icns: the navy tile, two pale blue lines
+/// and the amber caret, with the 16 px pixel redraw.
 ///
 /// Generated rather than shipped so the binary stays self-contained — there is
 /// no resource bundle to install alongside it. Without an icon the .app shows

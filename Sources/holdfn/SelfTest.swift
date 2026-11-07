@@ -2235,7 +2235,7 @@ struct SelfTest: ParsableCommand {
         c.expect(zeros.body.hasSuffix("The next take uses MacBook Pro Microphone."), true, "and say where the next take goes")
         c.expect(zeros.body.localizedCaseInsensitiveContains("you were"), false, "never that the person was silent")
         let denied = TakeSession.message(for: .noSignal, device: "Jabra Link 390", micGranted: false)
-        c.expect(denied.body.contains("Privacy & Security → Microphone"), true, "without the grant, permission is named")
+        c.expect(denied.body.contains("Privacy & Security › Microphone"), true, "without the grant, permission is named")
 
         print("\nAudioCapture.staleReason")
         func stale(pending: Bool = false, running: Bool = true, alive: Bool = true, wanted: AudioDeviceID? = 2) -> String? {

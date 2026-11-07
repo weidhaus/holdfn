@@ -421,15 +421,15 @@ enum ProEnded {
 /// come out of the pane and out of `doctor`.
 enum LicenceMessage {
     static let notConfigured =
-        "This build has no Polar product ids in it yet, so it cannot check a licence. "
-        + "That is our mistake, not yours — the trial and the free tier are unaffected."
+        "This build has no Polar product IDs in it yet, so it cannot check a licence. "
+        + "That is our mistake, not yours. The trial and the free tier are unaffected."
 
     /// A `403` on activate. Polar will not say which of five reasons it is,
     /// so this must cover the likely one without asserting any of them.
     static let activationRefused =
         "Polar would not activate this key on this Mac. The usual reason is that the key is "
-        + "already in use on ten Macs, which is the limit — if you have retired one, remove it "
-        + "from your customer portal and try again. It can also mean the key has been revoked "
+        + "already in use on ten Macs, which is the limit. If you have retired one, remove it "
+        + "from your customer portal and try again. The refusal can also mean the key has been revoked "
         + "or disabled. Polar does not say which, so neither can we."
 
     static let keyNotFound =
@@ -440,7 +440,7 @@ enum LicenceMessage {
     /// code, so the sentence has to hold for both.
     static let revoked =
         "Polar no longer recognises this licence. That normally means it was refunded, revoked "
-        + "or disabled — it can also mean this Mac's activation was removed from your customer "
+        + "or disabled. It can also mean this Mac's activation was removed from your customer "
         + "portal. Pro is off until a working key is activated here again."
 
     static let notActivated =
@@ -456,7 +456,7 @@ enum LicenceMessage {
     /// deadline the gate does not honour.
     static let refusalUnconfirmed =
         "Polar did not accept this licence on the last check. Pro keeps working while HoldFn "
-        + "confirms that — it re-checks every time it opens. If the answer is still the same "
+        + "confirms that. HoldFn re-checks every time it opens. If the answer is still the same "
         + "in a day or two, Pro will switch off and this will say why."
 
     /// The activation worked and the keychain write did not. Says that the
@@ -464,7 +464,7 @@ enum LicenceMessage {
     /// retry, and Polar counts every attempt against their limit.
     static let couldNotSave =
         "Your licence was accepted, but it could not be saved on this Mac, so Pro would be off "
-        + "again next time HoldFn opens. That is usually a locked keychain — unlock it and "
+        + "again next time HoldFn opens. That is usually a locked keychain: unlock it and "
         + "activate again. This attempt has already used one of the key's activations, so if it "
         + "keeps failing, remove this Mac from your Polar customer portal before retrying."
 

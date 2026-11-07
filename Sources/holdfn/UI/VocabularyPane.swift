@@ -68,7 +68,7 @@ struct VocabularyPane: View {
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Studio.controlBorder, lineWidth: 1))
 
             HStack(spacing: Studio.Space.s) {
-                Button("Save") { save() }
+                Button { save() } label: { Text("Save").onAccentLabel() }
                     .buttonStyle(.borderedProminent)
                     .disabled(saved || read == nil)
                 Button("Show in Finder") {

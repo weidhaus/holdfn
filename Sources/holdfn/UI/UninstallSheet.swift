@@ -27,7 +27,7 @@ struct UninstallSheet: View {
                 .foregroundStyle(Studio.textPrimary)
                 .accessibilityAddTraits(.isHeader)
             if stuck {
-                Text("Everything else is gone, but macOS did not let HoldFn move itself to the Trash — something on this Mac may guard Applications. Quit HoldFn, then drag it from Applications to the Trash.")
+                Text("Everything else is gone, but macOS did not let HoldFn move itself to the Trash. Something on this Mac may guard Applications. Quit HoldFn, then drag it from Applications to the Trash.")
                     .font(.system(size: 13))
                     .foregroundStyle(Studio.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)

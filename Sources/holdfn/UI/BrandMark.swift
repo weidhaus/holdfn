@@ -170,10 +170,10 @@ enum BrandMark {
     /// Tile, lines and caret, each a top-to-bottom gradient: a soft top light, no bevel.
     struct Look {
         var tile: (UInt32, UInt32), lines: (UInt32, UInt32), caret: (UInt32, UInt32)
-        /// The app icon: graphite tile, white into satin silver, ocean caret.
-        static let dark = Look(tile: (0x30333A, 0x141518), lines: (0xFFFFFF, 0xD9DCE0), caret: (0x78ADFA, 0x5E9BF5))
-        /// For print and light documents: paper tile, graphite lines, the caret on light.
-        static let light = Look(tile: (0xFBFAF7, 0xE9E7E2), lines: (0x2C2F35, 0x1C1E22), caret: (0x4E89E2, 0x3A78D6))
+        /// The app icon: a navy tile with a soft top light, pale blue lines, the amber caret.
+        static let dark = Look(tile: (0x1E2547, 0x11152A), lines: (0xDDE3FF, 0xDDE3FF), caret: (0xFFB547, 0xFFB547))
+        /// For print and light documents: paper tile, graphite lines, the caret's deeper amber.
+        static let light = Look(tile: (0xFBFAF7, 0xE9E7E2), lines: (0x2C2F35, 0x1C1E22), caret: (0xE08A00, 0xE08A00))
     }
 
     static func color(_ hex: UInt32, _ alpha: CGFloat = 1) -> CGColor {
