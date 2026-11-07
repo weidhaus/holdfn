@@ -144,7 +144,7 @@ enum OMLX {
         request.httpMethod = "POST"
         request.timeoutInterval = 300
         authorize(&request)
-        _ = try? await URLSession.shared.data(for: request)
+        _ = try? await URLSession.noRedirects.data(for: request)
     }
 
     /// Send one take and get the words back.
@@ -215,9 +215,12 @@ enum OMLX {
     /// the https default survivable: the commonest way to meet it is a server
     /// on the LAN that only speaks cleartext, and the message has to say so
     /// rather than claim nothing is listening.
-    private static func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+    ///
+    /// A redirect is not followed (`URLSession.noRedirects`): it would send
+    /// the take and the key on to a host nobody typed.
+    static func send(_ request: URLRequest, session: URLSession = .noRedirects) async throws -> (Data, URLResponse) {
         do {
-            return try await URLSession.shared.data(for: request)
+            return try await session.data(for: request)
         } catch let error as URLError where isTLSFailure(error.code) {
             throw Trouble.untrusted
         } catch {

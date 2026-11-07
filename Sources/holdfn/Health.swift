@@ -223,7 +223,7 @@ enum Push {
               let request = request(
                 title: title, body: body, urgent: urgent, url: url, token: Config.alertsNtfyToken())
         else { return }
-        URLSession.shared.dataTask(with: request) { _, response, error in
+        URLSession.noRedirects.dataTask(with: request) { _, response, error in
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard error != nil || !(200..<300).contains(status) else { return }
             logStamped("push failed: \(error.map { "\($0)" } ?? "HTTP \(status)") — \(title)")

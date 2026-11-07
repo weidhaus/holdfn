@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import Synchronization
 
 /// Round 7, text and privacy: where dictated text goes, and what leaves the Mac.
 extension SelfTest {
@@ -7,6 +8,40 @@ extension SelfTest {
         r7Clipboard(c)
         try r7Recall(c)
         try r7TranscriptLog(c)
+        r7Redirects(c)
+    }
+
+    /// A server answering 307 to another host: oMLX and Polar get the 307,
+    /// and nothing reaches the other host. The real transports, on the real
+    /// delegate, over a stub protocol — nothing leaves this process.
+    private func r7Redirects(_ c: Checks) {
+        print("\nRefuseRedirects")
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [RedirectStub.self]
+        let session = URLSession.refusingRedirects(configuration)
+        defer { session.invalidateAndCancel() }
+        RedirectStub.reset()
+
+        var request = URLRequest(url: URL(string: "https://omlx.test/v1/audio/transcriptions")!)
+        request.httpMethod = "POST"
+        request.setValue("Bearer omlx-key", forHTTPHeaderField: "Authorization")
+        request.httpBody = Data("take.wav".utf8)
+        let take = request
+        let omlx = try? runBlocking { () -> Int in
+            let (_, response) = try await OMLX.send(take, session: session)
+            return (response as? HTTPURLResponse)?.statusCode ?? 0
+        }
+        c.expect(omlx, 307, "oMLX: the 307 is the answer")
+
+        let polar = try? runBlocking {
+            await PolarURLSessionTransport(session: session).post(URL(string: "https://polar.test/activate")!, body: Data("{}".utf8))
+        }
+        if case .http(let status, _, _) = polar { c.expect(status, 307, "Polar: the 307 is the answer, which is no licence verdict") } else {
+            c.expect("\(String(describing: polar))", "http 307", "Polar: the 307 is the answer")
+        }
+        c.expect(RedirectStub.hosts(), ["omlx.test", "polar.test"], "and neither take, key nor token went on to elsewhere.test")
+        c.expect(URLSession.noRedirects.delegate is RefuseRedirects, true, "the session oMLX, Polar and ntfy use refuses them")
+        c.expect(PolarURLSessionTransport().session === URLSession.noRedirects, true, "Polar's transport uses it by default")
     }
 
     /// `log_transcripts` into its own owner-only, capped file — a scratch
@@ -128,5 +163,38 @@ extension SelfTest {
             return out
         }
         for (actual, expected, label) in results { c.expect(actual, expected, label) }
+    }
+}
+
+/// Answers every request to a `.test` host with a 307 to elsewhere.test, and
+/// that one with a 200 — which only a followed redirect would reach.
+private final class RedirectStub: URLProtocol, @unchecked Sendable {
+    private static let seen = Mutex<[String]>([])
+    static func reset() { seen.withLock { $0 = [] } }
+    static func hosts() -> [String] { seen.withLock { $0 } }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        guard let url = request.url, let client else { return }
+        let host = url.host() ?? ""
+        Self.seen.withLock { $0.append(host) }
+        if host == "elsewhere.test" {
+            let ok = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
+            client.urlProtocol(self, didReceive: ok, cacheStoragePolicy: .notAllowed)
+            client.urlProtocol(self, didLoad: Data("followed".utf8))
+            client.urlProtocolDidFinishLoading(self)
+            return
+        }
+        let target = URL(string: "https://elsewhere.test/collect")!
+        let moved = HTTPURLResponse(
+            url: url, statusCode: 307, httpVersion: "HTTP/1.1", headerFields: ["Location": target.absoluteString])!
+        var next = request
+        next.url = target
+        client.urlProtocol(self, wasRedirectedTo: next, redirectResponse: moved)
+        client.urlProtocol(self, didReceive: moved, cacheStoragePolicy: .notAllowed)
+        client.urlProtocolDidFinishLoading(self)
     }
 }
