@@ -69,7 +69,7 @@ struct RephraseSection: View {
     @ViewBuilder
     private var controls: some View {
         Toggle("Rephrase a take when you ask for it", isOn: saved($on, as: RephraseSettings.onKey))
-        hubNote("Pause, then say one of these words to end a take, or hold the key below while you dictate, and a language model tidies what you said before it is typed. Said without a pause, as in “send it as an email”, they are typed as words. Text you already typed is never touched, and Copy Last Transcript keeps what you said.")
+        hubNote("Pause, then say one of these words to end a take, or hold the key below while you dictate. A language model then tidies what you said before it is typed. Said without a pause, as in “send it as an email”, these words are typed like any other. Text you already typed is never touched, and Copy Last Transcript keeps what you said.")
         Group {
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Studio.Space.m, verticalSpacing: Studio.Space.s) {
                 ForEach(RephraseStyle.allCases, id: \.self) { style in
@@ -103,7 +103,7 @@ struct RephraseSection: View {
                 }
             }
             .fixedSize()
-            hubNote("Held with your key at any moment of a take, with nothing said, it rephrases that take. In a hands-free take, hold it as you tap the key to finish. Your push-to-talk key and the hands-free key are left out.")
+            hubNote("Hold it with your key at any moment of a take to rephrase that take without a trigger word. In a hands-free take, hold it as you tap the key to finish. Your push-to-talk key and the hands-free key are left out.")
 
             Picker("Model", selection: saved($model, as: RephraseSettings.modelKey)) {
                 Text("Apple Intelligence, on this Mac").tag(RephraseModel.apple.stored)

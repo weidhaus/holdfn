@@ -200,7 +200,7 @@ struct DictationPane: View {
             if let menuBar {
                 HubSection(
                     title: "Push-to-talk key",
-                    note: "Held down to dictate. A modifier you do not otherwise use is the point — HoldFn only listens while it is down."
+                    note: "Held down to dictate, ideally a modifier you do not otherwise use. HoldFn listens only while it is down."
                 ) {
                     HStack(spacing: Studio.Space.m) {
                         Text(recording ? "Press a key, then let go…" : key.label.prefix(1).uppercased() + key.label.dropFirst())
@@ -227,8 +227,8 @@ struct DictationPane: View {
                         keyProblem(why)
                     }
                     hubNote(recording
-                        ? "Press one modifier key on the keyboard you actually type on, on its own, and let go. Whatever HoldFn hears is what it will listen for — it does not have to be one it has a name for."
-                        : "Record whichever key suits your keyboard. Fn is worth knowing about: macOS only creates it for Apple keyboards, so on a third-party one it is pressed and nothing is sent at all.")
+                        ? "On the keyboard you type on, press one modifier key on its own and let go. HoldFn will listen for whatever key it hears, even one it has no name for."
+                        : "Record whichever key suits your keyboard. macOS creates Fn only for Apple keyboards, so pressing Fn on a third-party keyboard sends nothing at all.")
                     if stickyKeys, !recording { hubNote(StickyKeys.note(key: key)) }
                 }
 
@@ -304,7 +304,7 @@ struct DictationPane: View {
         HubSection(title: "While you speak", note: "Changes apply from the next take.") {
             Toggle("Show the recording overlay", isOn: $overlay)
                 .onChange(of: overlay) { save("overlay", overlay) }
-            hubNote("The pill under your text cursor while you dictate — or at the bottom of the screen, when the app does not say where its cursor is. It never takes the keyboard from the app you are typing in.")
+            hubNote("The pill under your text cursor while you dictate, or at the bottom of the screen when the app does not say where its cursor is. It never takes the keyboard from the app you are typing in.")
             if LicenceStore.allowsPro {
                 Toggle("Live preview", isOn: $preview)
                     .onChange(of: preview) { save("preview", preview) }
@@ -323,7 +323,7 @@ struct DictationPane: View {
         HubSection(title: "After a take", note: "Changes apply from the next take.") {
             Toggle("Also copy each transcript to the clipboard", isOn: $clipboard)
                 .onChange(of: clipboard) { save("clipboard", clipboard) }
-            hubNote("Off, HoldFn leaves your clipboard alone. A take it could not type — it failed, another app blocked it, or the focus moved — is copied either way, so ⌘V puts it where you meant, and cleared again after two minutes if it is still there. HoldFn’s copies stay on this Mac: they are not offered to your iPhone or iPad.")
+            hubNote("Off, HoldFn leaves your clipboard alone. A take it could not type (typing failed, another app blocked it, or the focus moved) is copied either way, so ⌘V puts it where you meant. That copy is cleared after two minutes if it is still there. HoldFn’s copies stay on this Mac: they are not offered to your iPhone or iPad.")
             PasteAccessRow(clipboard: clipboard)
             Divider().overlay(Studio.lineSubtle).padding(.vertical, Studio.Space.xs)
             Toggle("Keep the last transcript for 24 hours", isOn: $recall)
@@ -359,7 +359,7 @@ struct DictationPane: View {
                 .disabled(!phraseOn || phrase.trimmingCharacters(in: .whitespaces) == (Config.stopPhrase() ?? ""))
         }
         .padding(.leading, 20)
-        hubNote("Said at the end of a hands-free take, it finishes it and is left out of the text.")
+        hubNote("Said at the end of a hands-free take, it finishes the take and is left out of the text.")
     }
 
     private func keepRecall() {
@@ -517,7 +517,7 @@ enum PasteAccess {
         if behavior == .alwaysAllow {
             return Row(
                 title: "Pastes instead of typing in Chrome, Slack, VS Code and Notion",
-                detail: "HoldFn may read the clipboard without asking, so in those apps it pastes each take — more reliable than fast typing — and then puts back what you had copied.",
+                detail: "HoldFn may read the clipboard without asking, so in those apps it pastes each take (more reliable than fast typing) and then puts back what you had copied.",
                 pastes: true, notListed: false)
         }
         let listed = behavior == .default ? " HoldFn is listed there once macOS has asked you about it." : ""
