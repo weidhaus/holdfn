@@ -45,7 +45,7 @@ enum ProFeature: String, CaseIterable, Identifiable {
         case .stickyHold:
             return "Tap a second key while you hold, let go, and keep talking with your hands free."
         case .rephrase:
-            return "End a take with “rephrase”, “as email” or “shorter”, and it is cleaned up before it is typed."
+            return "Pause, then say “rephrase”, “as email” or “shorter” to end a take, and it is cleaned up before it is typed."
         }
     }
 }

@@ -844,7 +844,7 @@ final class TakeSession {
             polish($0, keepFillers: live.keepFillers)
         }
         var text = prepared.text
-        logLanded(text, took: heard.took)
+        logLanded(prepared.spoken, took: heard.took)
         // The model heard nothing in real audio. Checked on the raw output:
         // a take that was only the stop phrase, or only fillers, did produce
         // words.
@@ -858,7 +858,9 @@ final class TakeSession {
             if current { menuBar.setRecording(false) }
             return
         }
-        if live.recall { TranscriptRecall.save(text) }
+        // As spoken, a trigger and all: what the take asked for is not
+        // what was said.
+        if live.recall { TranscriptRecall.save(prepared.spoken) }
         failureStreak = 0
         health.clear("take.failed", resolved: "dictation is working again")
         health.clear("take.standIn")

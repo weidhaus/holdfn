@@ -3,8 +3,9 @@ import Foundation
 
 /// How a take is rewritten before it is typed.
 ///
-/// Asked for by a word said at the very end of the take, or by holding a
-/// modifier during it (`RephraseModifier`), which always means `.rephrase`.
+/// Asked for by a word said after a pause at the very end of the take, or
+/// by holding a modifier during it (`RephraseModifier`), which always means
+/// `.rephrase`.
 /// The text already typed is never touched: only this take, before it lands.
 enum RephraseStyle: String, CaseIterable, Sendable {
     /// Rambling, repeats and false starts out, grammar fixed: what was said,
@@ -196,9 +197,10 @@ enum RephraseTrigger {
     }
 
     /// The style the take's last words ask for, and the take without them —
-    /// or nil when they ask for none. Only at the very end, and only with
-    /// something before it: a trigger in mid-sentence is a word, and a take
-    /// that is nothing but one is typed. Pure.
+    /// or nil when they ask for none. Only at the very end, only after a
+    /// pause the transcript shows (`pauses`), and only with something before
+    /// it: "…the invoice as an email?" and "…getting shorter." are what was
+    /// said, and a take that is nothing but a trigger is typed. Pure.
     static func match(_ text: String, words triggers: [RephraseStyle: [String]]) -> (style: RephraseStyle, text: String)? {
         let spoken = words(text)
         // Longest first, so a phrase is never beaten by its own last word.
@@ -208,10 +210,20 @@ enum RephraseTrigger {
         .filter { !$0.1.isEmpty }
         .sorted { $0.1.count > $1.1.count }
         for (style, phrase) in phrases {
-            guard let start = start(of: phrase, endingAt: spoken), start > 0 else { continue }
+            guard let start = start(of: phrase, endingAt: spoken), start > 0,
+                pauses(text[spoken[start - 1].range.upperBound..<spoken[start].range.lowerBound])
+            else { continue }
             return (style, before(spoken[start].range.lowerBound, in: text))
         }
         return nil
+    }
+
+    /// Whether what stands between the take and its trigger is a clause
+    /// break — a comma, full stop, question or exclamation mark, semicolon,
+    /// colon, dash or ellipsis — which is how Parakeet and Whisper write the
+    /// pause before it. A hyphen joining two words is none.
+    private static func pauses(_ gap: Substring) -> Bool {
+        gap.contains { ",.!?;:…–—".contains($0) } || (gap.contains("-") && gap.contains(where: \.isWhitespace))
     }
 
     /// Where `phrase` begins in `spoken` if `spoken` ends with it, an article
@@ -247,30 +259,28 @@ struct RephraseRequest: Sendable {
     let settings: RephraseSettings
     let modifierHeld: Bool
     var warm: AppleRephrase.Warm?
-
-    /// The style asked for, with the trigger taken off `text`; the modifier
-    /// asks for `.rephrase` with nothing said. nil: typed as it is.
-    func style(stripping text: inout String) -> RephraseStyle? {
-        if let found = RephraseTrigger.match(text, words: settings.words) {
-            text = found.text
-            return found.style
-        }
-        return modifierHeld ? .rephrase : nil
-    }
 }
 
 extension TakeSession {
     /// The order a transcript is worked on: the stop phrase off its end,
     /// then a rephrase trigger, and only then `polish` — fillers and the
     /// vocabulary — which would otherwise reach the trigger first and could
-    /// spell it into something that no longer matches. Pure, so `selftest`
-    /// can drive it.
+    /// spell it into something that no longer matches. The modifier asks for
+    /// `.rephrase` with nothing said. `text` loses only a trigger that
+    /// matched, and keeps it when nothing else would be left; `spoken` keeps
+    /// it either way, as Rephrase off would type it — what Copy Last
+    /// Transcript has. Pure, so `selftest` can drive it.
     nonisolated static func prepare(
         _ raw: String, stopPhrase: String?, rephrase: RephraseRequest?, polish: (String) -> String
-    ) -> (text: String, style: RephraseStyle?) {
+    ) -> (text: String, style: RephraseStyle?, spoken: String) {
         var draft = raw
         if let phrase = stopPhrase.flatMap(StopPhrase.init) { draft = phrase.strip(from: draft) }
-        let style = rephrase?.style(stripping: &draft)
-        return (polish(draft), style)
+        let spoken = polish(draft)
+        guard let rephrase else { return (spoken, nil, spoken) }
+        if let found = RephraseTrigger.match(draft, words: rephrase.settings.words) {
+            let text = polish(found.text)
+            if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return (text, found.style, spoken) }
+        }
+        return (spoken, rephrase.modifierHeld ? .rephrase : nil, spoken)
     }
 }

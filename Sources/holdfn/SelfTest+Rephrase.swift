@@ -47,19 +47,31 @@ extension SelfTest {
         c.expect(match("Hi Tom, thanks for the slides. As email."), "email: Hi Tom, thanks for the slides.",
                  "as email: the full stop before it is the sentence's, and stays")
         c.expect(match("Hi Tom, thanks for the slides, shorter"), "shorter: Hi Tom, thanks for the slides", "shorter")
-        c.expect(match("thanks for the slides AS EMAIL!"), "email: thanks for the slides", "any case, trailing punctuation")
+        c.expect(match("thanks for the slides, AS EMAIL!"), "email: thanks for the slides", "any case, trailing punctuation")
         c.expect(match("thanks for the slides, “as email.”"), "email: thanks for the slides", "in quotes")
         c.expect(match("thanks for the slides, as, email,"), "email: thanks for the slides", "Parakeet's commas between the words")
-        c.expect(match("thanks for the slides as an email"), "email: thanks for the slides", "as an email")
-        c.expect(match("thanks for the slides as e-mail"), "email: thanks for the slides", "as e-mail")
-        c.expect(match("thanks for the slides as E Mail."), "email: thanks for the slides", "as E Mail")
-        c.expect(match("thanks for the slides as mail"), "email: thanks for the slides", "as mail")
+        c.expect(match("thanks for the slides. As an email."), "email: thanks for the slides.", "as an email")
+        c.expect(match("thanks for the slides, as e-mail"), "email: thanks for the slides", "as e-mail")
+        c.expect(match("thanks for the slides. As E Mail."), "email: thanks for the slides.", "as E Mail")
+        c.expect(match("thanks for the slides; as mail"), "email: thanks for the slides", "as mail, after a semicolon")
+
+        print("\nRephraseTrigger.match — the pause, as Parakeet and Whisper write it")
+        c.expect(match("Can you send me the invoice. As email."), "email: Can you send me the invoice.", "a full stop")
+        c.expect(match("Can you send me the invoice? As email."), "email: Can you send me the invoice?", "a question mark")
+        c.expect(match("We ship on Friday! Shorter."), "shorter: We ship on Friday!", "an exclamation mark")
+        c.expect(match("We ship on Friday: shorter"), "shorter: We ship on Friday", "a colon")
+        c.expect(match("We ship on Friday... shorter."), "shorter: We ship on Friday...", "Whisper's three dots")
+        c.expect(match("We ship on Friday… shorter"), "shorter: We ship on Friday…", "an ellipsis")
+        c.expect(match("Wir verschieben das Meeting mit Herrn Becker – umformulieren"),
+                 "rephrase: Wir verschieben das Meeting mit Herrn Becker", "an en dash")
+        c.expect(match("We ship on Friday - shorter."), "shorter: We ship on Friday", "Whisper's spaced hyphen")
+        c.expect(match("We ship on Friday — shorter"), "shorter: We ship on Friday", "an em dash")
 
         print("\nRephraseTrigger.match — German")
         c.expect(match("Ich komme morgen um zehn, umformulieren."), "rephrase: Ich komme morgen um zehn", "umformulieren")
         c.expect(match("Hallo Anna, ich komme morgen. Als E-Mail."), "email: Hallo Anna, ich komme morgen.", "als E-Mail")
         c.expect(match("Hallo Anna, ich komme morgen, als Mail"), "email: Hallo Anna, ich komme morgen", "als Mail")
-        c.expect(match("Hallo Anna, ich komme morgen als eine E-Mail"), "email: Hallo Anna, ich komme morgen", "als eine E-Mail")
+        c.expect(match("Hallo Anna, ich komme morgen, als eine E-Mail"), "email: Hallo Anna, ich komme morgen", "als eine E-Mail")
         c.expect(match("Das Meeting war zu lang, Kürzer!"), "shorter: Das Meeting war zu lang", "kürzer")
         c.expect(match("Das Angebot ist zu teuer, as email."), "email: Das Angebot ist zu teuer", "an English trigger in German dictation")
         c.expect(match("We need it by Friday, umformulieren"), "rephrase: We need it by Friday", "and a German one in English")
@@ -68,6 +80,14 @@ extension SelfTest {
         c.expect(match("Please rephrase the second paragraph."), "none", "rephrase mid-sentence is a word")
         c.expect(match("Send it as email tomorrow."), "none", "as email mid-sentence is words")
         c.expect(match("Kannst du das kürzer machen?"), "none", "kürzer mid-sentence")
+        c.expect(match("Can you send me the invoice as an email?"), "none", "as an email at the end, with no pause: words")
+        c.expect(match("The days are getting shorter."), "none", "shorter at the end, with no pause")
+        c.expect(match("Der Weg ist kürzer."), "none", "kürzer at the end, with no pause")
+        c.expect(match("Ich schicke es als E-Mail"), "none", "als E-Mail, with no pause")
+        c.expect(match("Bitte noch einmal umformulieren"), "none", "umformulieren, with no pause")
+        c.expect(match("the follow-up shorter"), "none", "a hyphen inside a word before it is no pause")
+        c.expect(match("the follow-shorter"), "none", "nor one joining the trigger on")
+        c.expect(match("He said “shorter”"), "none", "nor a quote alone")
         c.expect(match("Rephrase."), "none", "a take that is only the trigger is typed")
         c.expect(match("as email"), "none", "and so is one that is only the phrase")
         c.expect(match("thanks, as email a"), "none", "an article after the phrase is no phrase")
@@ -109,6 +129,22 @@ extension SelfTest {
         let held = RephraseRequest(settings: RephraseSettings(), modifierHeld: true)
         c.expect(prepared("so um the build failed", held), "rephrase: So the build failed", "the modifier asks for rephrase")
         c.expect(prepared("thanks, as email", held), "email: Thanks", "and a trigger said as well names the style")
+        c.expect(prepared("Can you send me the invoice as an email?", held), "rephrase: Can you send me the invoice as an Emil?",
+                 "with no pause before it, the modifier rewrites every word said")
+        c.expect(prepared("Can you send me the invoice as an email?"), "none: Can you send me the invoice as an Emil?",
+                 "and without it, every word is typed")
+        c.expect(prepared("Um, rephrase."), "none: Rephrase.", "a trigger with only a filler before it is the whole take, typed")
+
+        print("\nTakeSession.prepare — what Copy Last Transcript keeps")
+        func spoken(_ raw: String, _ rephrase: RephraseRequest? = request) -> String {
+            TakeSession.prepare(raw, stopPhrase: "over and out", rephrase: rephrase, polish: { TextCleaner.removeFillers($0) }).spoken
+        }
+        c.expect(spoken("Um, hi Tom, thanks for the slides, as email, over and out."), "Hi Tom, thanks for the slides, as email",
+                 "the take with its trigger, the stop phrase and fillers gone as for any take")
+        c.expect(spoken("Um, the build failed again. Shorter."), "The build failed again. Shorter.", "shorter, the same")
+        c.expect(spoken("so um the build failed", held), "So the build failed", "the modifier: the take as said")
+        c.expect(spoken("The days are getting shorter."), "The days are getting shorter.", "no trigger: the same as typed")
+        c.expect(spoken("thanks, as email", nil), "Thanks, as email", "and without Pro")
     }
 
     /// A take driven through the real state machine, each event's flags

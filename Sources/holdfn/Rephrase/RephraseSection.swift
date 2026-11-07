@@ -61,7 +61,7 @@ struct RephraseSection: View {
     private var controls: some View {
         Toggle("Rephrase a take when you ask for it", isOn: $on)
             .onChange(of: on) { save(RephraseSettings.onKey, on) }
-        hubNote("Say one of these words at the very end of a take, or hold the key below while you dictate, and a language model tidies what you said before it is typed. Text you already typed is never touched, and Copy Last Transcript keeps what you said.")
+        hubNote("Pause, then say one of these words to end a take, or hold the key below while you dictate, and a language model tidies what you said before it is typed. Said without a pause, as in “send it as an email”, they are typed as words. Text you already typed is never touched, and Copy Last Transcript keeps what you said.")
         Group {
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Studio.Space.m, verticalSpacing: Studio.Space.s) {
                 ForEach(RephraseStyle.allCases, id: \.self) { style in
