@@ -20,11 +20,28 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private var onClose: (() -> Void)?
     private weak var menuBar: MenuBarController?
+    /// Done was clicked: the window closes finished, not just closed.
+    private var finished = false
 
-    /// Never finished, and something it walks through is still missing. An
-    /// existing install that already works is left alone after an update.
+    /// Never finished, and something it walks through is still missing —
+    /// or it was begun and left before its end (`reached`), which System
+    /// Settings' "Quit & Reopen" after a permission does as well as the
+    /// close button. An existing install that already works, and never saw
+    /// this window, is left alone after an update.
     static var isNeeded: Bool {
-        Config.bool("onboarded") != true && !OnboardingView.allGranted
+        Config.bool("onboarded") != true && (!OnboardingView.allGranted || reached != nil)
+    }
+
+    /// The screen it was last on, while it is unfinished.
+    static var reached: OnboardingView.Step? {
+        Config.string("onboarding_step").flatMap(OnboardingView.Step.init(rawValue:))
+    }
+
+    /// The last screen offers to open at login: not set up already (the
+    /// LaunchAgent's plist), an app bundle, and not one running from its
+    /// disk image (`AppLocation`).
+    static var offersLogin: Bool {
+        !LoginItem.isEnabled && !AppLocation.isTemporary && Bundle.main.bundlePath.hasSuffix(".app")
     }
 
     /// On screen now. Alerts wait until it is not (`Health.holdAlerts`).
@@ -41,6 +58,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         self.onClose = onClose
         self.menuBar = menuBar
         self.window?.close()
+        finished = false
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 560, height: 520),
             styleMask: [.titled, .closable, .fullSizeContentView],
@@ -55,9 +73,20 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         window.contentView = NSHostingView(
             rootView: OnboardingView(
                 menuBar: menuBar, startHotkey: startHotkey, preview: preview,
-                finish: { [weak window] in window?.performClose(nil) }))
+                finish: { [weak self, weak window] in
+                    self?.finished = true
+                    window?.performClose(nil)
+                },
+                reached: preview == nil ? Self.reached : nil,
+                offersLogin: preview == nil ? Self.offersLogin : true))
         window.center()
         self.window = window
+        bringForward()
+    }
+
+    /// On screen and in front: opened, or HoldFn opened again while it is up.
+    func bringForward() {
+        guard let window else { return }
         // A regular app while the window is open, as the hub does: an
         // accessory app's window does not come forward or take the keyboard.
         NSApp.setActivationPolicy(.regular)
@@ -81,7 +110,11 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         // A key being recorded is abandoned with the window, as the hub's is;
         // SwiftUI's onDisappear is not a promise for a window managed by hand.
         menuBar?.cancelRecordHotkey()
-        try? Config.set("onboarded", to: true)
+        // Only Done finishes it. Closed, it opens again where it was left.
+        if finished {
+            try? Config.set("onboarded", to: true)
+            try? Config.remove("onboarding_step")
+        }
         NSApp.setActivationPolicy(.accessory)
         window = nil
         onClose?()
@@ -94,9 +127,27 @@ struct OnboardingView: View {
     let startHotkey: () -> Bool
     let preview: Step?
     let finish: () -> Void
+    /// The screen an unfinished window was left on, to open again at
+    /// (`resumeIndex`).
+    var reached: Step?
+    /// The last screen offers to open HoldFn at login
+    /// (`OnboardingWindowController.offersLogin`).
+    var offersLogin = false
+    /// What macOS says about each permission. Read live; a window drawn for
+    /// a check gives its own.
+    var permissions = Permissions()
 
     enum Step: String, CaseIterable {
         case welcome, microphone, accessibility, inputMonitoring, globeKey, micCheck, tryIt, done
+
+        /// The screens it cannot do without: the permissions.
+        var isPermission: Bool { [.microphone, .accessibility, .inputMonitoring].contains(self) }
+    }
+
+    struct Permissions {
+        var microphone: () -> AVAuthorizationStatus = { AVCaptureDevice.authorizationStatus(for: .audio) }
+        var accessibility: () -> Bool = { AXIsProcessTrusted() }
+        var inputMonitoring: () -> IOHIDAccessType = { IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) }
     }
 
     /// Worked out once, when the window opens: a permission already granted
@@ -118,6 +169,11 @@ struct OnboardingView: View {
     /// Sticky Keys is on: the key is tapped, once to start and again to
     /// finish, and the words say so.
     @State private var sticky = false
+    /// The permissions refused already, which no prompt can ask for again:
+    /// their screens name the place to turn them on.
+    @State private var denied: Set<Step> = []
+    /// The last screen's "Open HoldFn when you log in", applied by Done.
+    @State private var openAtLogin = true
     @FocusState private var tryFocused: Bool
     /// VoiceOver's cursor, put on each screen's title as it arrives: the
     /// button it was on may be gone with the screen.
@@ -193,6 +249,8 @@ struct OnboardingView: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { titleFocused = true }
             if old == .micCheck { stopMicCheck() }
             if new == .micCheck { startMicCheck() }
+            // Where to open again, should it be closed before Done.
+            if preview == nil { try? Config.set("onboarding_step", to: new.rawValue) }
             if new == .tryIt {
                 tryFocused = true
                 // A take from an earlier step is not this step's to report.
@@ -221,8 +279,9 @@ struct OnboardingView: View {
         case .microphone:
             screen(
                 symbol: "mic.fill", title: title(.microphone),
-                text: (sticky ? "It transcribes only from one tap of \(keyName) to the next."
-                    : "It transcribes only while you hold \(keyName).") + " Between takes, nothing it hears is kept.")
+                text: denied.contains(.microphone) ? Self.deniedText(.microphone) ?? ""
+                    : (sticky ? "It transcribes only from one tap of \(keyName) to the next."
+                        : "It transcribes only while you hold \(keyName).") + " Between takes, nothing it hears is kept.")
         case .accessibility:
             screen(
                 symbol: "character.cursor.ibeam", title: title(.accessibility),
@@ -230,7 +289,8 @@ struct OnboardingView: View {
         case .inputMonitoring:
             screen(
                 symbol: "keyboard.fill", title: title(.inputMonitoring),
-                text: "Input Monitoring tells it when you press and let go. It reads that one key and nothing you type.")
+                text: denied.contains(.inputMonitoring) ? Self.deniedText(.inputMonitoring) ?? ""
+                    : "Input Monitoring tells it when you press and let go. It reads that one key and nothing you type.")
         case .globeKey:
             screen(
                 symbol: "globe", title: title(.globeKey),
@@ -268,8 +328,28 @@ struct OnboardingView: View {
             screen(
                 symbol: "menubar.arrow.up.rectangle", title: title(.done),
                 text: "Its icon, at the top right of your screen, has your last transcript, the microphone and the settings.") {
-                handsFreeTip
+                VStack(spacing: Studio.Space.m) {
+                    handsFreeTip
+                    if offersLogin {
+                        Toggle("Open HoldFn when you log in", isOn: $openAtLogin)
+                            .toggleStyle(.checkbox)
+                            .font(.system(size: 13))
+                    }
+                }
             }
+        }
+    }
+
+    /// A refused permission's screen: no prompt can ask again, so it says
+    /// where the switch is. Pure.
+    nonisolated static func deniedText(_ step: Step) -> String? {
+        switch step {
+        case .microphone:
+            return "Microphone access is off for HoldFn. Turn on HoldFn in System Settings › Privacy & Security › Microphone."
+        case .inputMonitoring:
+            return "Input Monitoring is off for HoldFn. Turn on HoldFn in System Settings › Privacy & Security › Input Monitoring."
+        default:
+            return nil
         }
     }
 
@@ -290,16 +370,24 @@ struct OnboardingView: View {
         if modelFailure != nil { return "The speech model did not load, so nothing can be typed yet." }
         let use = sticky ? "Tap" : "Hold"
         if !tried.isEmpty { return "That is all there is to it. \(use) \(keyName) in any app." }
+        let size = downloadSize.map { " (\($0))" } ?? ""
         return modelReady
             ? (sticky ? "Tap \(keyName), say anything, and tap it again." : "Hold \(keyName), say anything, and let go.")
-            : "The speech model is downloading, once. \(use) \(keyName) and talk; it types as soon as it is ready."
+            : "The speech model\(size) is downloading, once. \(use) \(keyName) and talk; it types as soon as it is ready."
+    }
+
+    /// The model's size while it downloads: a first run fetches a gigabyte
+    /// or more, and should say so.
+    private var downloadSize: String? {
+        guard menuBar.model.downloading, let id = menuBar.model.loading else { return nil }
+        return ModelRegistry.find(id).map(ModelStatus.size)
     }
 
     /// The take as it happens: listening, transcribing, typed or copied.
     /// Room kept when there is none, so the buttons below never jump.
     private var stageLine: some View {
         let downloaded = menuBar.model.loading != nil ? menuBar.model.downloadFraction : nil
-        let line = TryItStage.line(stage, key: keyName, downloaded: downloaded, sticky: sticky)
+        let line = TryItStage.line(stage, key: keyName, downloaded: downloaded, size: downloadSize, sticky: sticky)
         return Label(line?.text ?? " ", systemImage: line?.symbol ?? "circle")
             .labelStyle(.titleAndIcon)
             .font(.system(size: 12))
@@ -375,7 +463,9 @@ struct OnboardingView: View {
         let latch = Relaunch.runsPro && !sticky ? Config.latch(for: key) : nil
         if let tip = HandsFreeTip.text(key: key, latch: latch, phrase: Config.stopPhrase()) {
             HStack(alignment: .firstTextBaseline, spacing: Studio.Space.s) {
-                Image(systemName: "lock.fill")
+                // Not a lock: the tip shows only when hands-free works, trial
+                // or licence, and a lock read as Pro withheld.
+                Image(systemName: "hand.raised.slash")
                     .foregroundStyle(Studio.accentInk)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
@@ -491,10 +581,9 @@ struct OnboardingView: View {
         switch step {
         case .welcome: return "Continue"
         case .microphone:
-            return AVCaptureDevice.authorizationStatus(for: .audio) == .denied
-                ? "Open System Settings" : "Continue"
+            return denied.contains(.microphone) ? "Open System Settings" : "Continue"
         case .accessibility, .inputMonitoring:
-            return asked.contains(step) ? "Open System Settings" : "Continue"
+            return asked.contains(step) || denied.contains(step) ? "Open System Settings" : "Continue"
         case .globeKey: return "Open Keyboard Settings"
         case .micCheck, .tryIt: return "Continue"
         case .done: return "Done"
@@ -504,7 +593,8 @@ struct OnboardingView: View {
     private var secondaryTitle: String? {
         switch step {
         case .globeKey: return "Not Now"
-        case .micCheck: return "Not Now"
+        // Mic Check has none: its Continue did the same, and there is
+        // nothing here to put off.
         case .tryIt: return tried.isEmpty ? "Not Now" : nil
         default: return nil
         }
@@ -515,6 +605,7 @@ struct OnboardingView: View {
     private func plan() {
         key = menuBar.current.hotkey
         sticky = menuBar.stickyKeys()
+        denied = readDenied()
         if let preview {
             steps = Step.allCases
             index = steps.firstIndex(of: preview) ?? 0
@@ -522,15 +613,37 @@ struct OnboardingView: View {
             if preview == .tryIt { tried = "Hello from HoldFn. This sentence was dictated." }
             return
         }
-        steps = Step.allCases.filter { step in
+        let planned = Step.allCases.filter { step in
             switch step {
-            case .microphone: return AVCaptureDevice.authorizationStatus(for: .audio) != .authorized
-            case .accessibility: return !AXIsProcessTrusted()
-            case .inputMonitoring: return !Self.inputMonitoringGranted
+            case .microphone: return permissions.microphone() != .authorized
+            case .accessibility: return !permissions.accessibility()
+            case .inputMonitoring: return permissions.inputMonitoring() != kIOHIDAccessTypeGranted
             case .globeKey: return usesFn && !Self.fnClean
             default: return true
             }
         }
+        let start = Self.resumeIndex(planned, reached: reached)
+        steps = planned
+        index = start
+        // onChange does not see the first screen.
+        try? Config.set("onboarding_step", to: planned[start].rawValue)
+    }
+
+    /// Where a window left unfinished opens again: the first screen at or
+    /// past the one it was on — or a permission before that, still
+    /// missing, since nothing works without it. A screen skipped with Not
+    /// Now stays skipped. Pure.
+    nonisolated static func resumeIndex(_ steps: [Step], reached: Step?) -> Int {
+        guard let reached, let at = Step.allCases.firstIndex(of: reached) else { return 0 }
+        return steps.firstIndex { $0.isPermission || (Step.allCases.firstIndex(of: $0) ?? 0) >= at }
+            ?? max(steps.count - 1, 0)
+    }
+
+    private func readDenied() -> Set<Step> {
+        var found: Set<Step> = []
+        if [.denied, .restricted].contains(permissions.microphone()) { found.insert(.microphone) }
+        if permissions.inputMonitoring() == kIOHIDAccessTypeDenied { found.insert(.inputMonitoring) }
+        return found
     }
 
     /// `said`: the move happened on its own — a permission granted in
@@ -553,10 +666,19 @@ struct OnboardingView: View {
 
     private func primary() {
         switch step {
-        case .welcome, .micCheck, .tryIt, .done:
+        case .welcome, .micCheck, .tryIt:
+            advance()
+        case .done:
+            if offersLogin, openAtLogin, preview == nil {
+                do {
+                    try LoginItem.set(enabled: true)
+                } catch {
+                    logStamped("open at login was not set up: \(error.localizedDescription)")
+                }
+            }
             advance()
         case .microphone:
-            switch AVCaptureDevice.authorizationStatus(for: .audio) {
+            switch permissions.microphone() {
             case .authorized: advance()
             case .notDetermined:
                 AVCaptureDevice.requestAccess(for: .audio) { _ in }
@@ -564,7 +686,7 @@ struct OnboardingView: View {
                 open(MenuBarController.Blocked.microphone.settingsURL)
             }
         case .accessibility:
-            if AXIsProcessTrusted() { return advance() }
+            if permissions.accessibility() { return advance() }
             if asked.contains(.accessibility) {
                 open(MenuBarController.Blocked.accessibility.settingsURL)
             } else {
@@ -573,9 +695,8 @@ struct OnboardingView: View {
                 _ = AXIsProcessTrustedWithOptions([promptKey: true] as CFDictionary)
             }
         case .inputMonitoring:
-            if Self.inputMonitoringGranted { return advance() }
-            if asked.contains(.inputMonitoring)
-                || IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeDenied {
+            if permissions.inputMonitoring() == kIOHIDAccessTypeGranted { return advance() }
+            if asked.contains(.inputMonitoring) || denied.contains(.inputMonitoring) {
                 open(MenuBarController.Blocked.inputMonitoring.settingsURL)
             } else {
                 asked.insert(.inputMonitoring)
@@ -593,12 +714,16 @@ struct OnboardingView: View {
     private func refresh() {
         sticky = menuBar.stickyKeys()
         guard preview == nil else { return }
-        if AXIsProcessTrusted() && Self.inputMonitoringGranted { _ = startHotkey() }
+        // A prompt just answered no: the screen says where to turn it on.
+        let refused = readDenied()
+        if refused != denied { denied = refused }
+        let inputMonitoring = permissions.inputMonitoring() == kIOHIDAccessTypeGranted
+        if permissions.accessibility() && inputMonitoring { _ = startHotkey() }
         let done: Bool
         switch step {
-        case .microphone: done = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-        case .accessibility: done = AXIsProcessTrusted()
-        case .inputMonitoring: done = Self.inputMonitoringGranted
+        case .microphone: done = permissions.microphone() == .authorized
+        case .accessibility: done = permissions.accessibility()
+        case .inputMonitoring: done = inputMonitoring
         case .globeKey: done = Self.fnClean
         default: done = false
         }
@@ -662,10 +787,11 @@ enum TryItStage {
     /// does: said before a take and while one waits for it, rather than
     /// minutes of "Waiting…". Nothing, before a take, otherwise.
     static func line(
-        _ stage: TakeStage?, key: String, downloaded: Double? = nil, sticky: Bool = false
+        _ stage: TakeStage?, key: String, downloaded: Double? = nil, size: String? = nil, sticky: Bool = false
     ) -> (text: String, symbol: String)? {
         if stage == nil || stage == .waitingForModel, let downloaded {
-            return ("Downloading the speech model · \(ModelStatus.percent(downloaded))", "arrow.down.circle")
+            let of = size.map { " of \($0)" } ?? ""
+            return ("Downloading the speech model · \(ModelStatus.percent(downloaded))\(of)", "arrow.down.circle")
         }
         guard let stage else { return nil }
         switch stage {

@@ -25,22 +25,29 @@ enum Relaunch {
     /// The LaunchAgent runs this very executable, so the Sparkle hand-over
     /// (`Updater.handOffToAgent`) can bring HoldFn back. Asked once: it spawns
     /// `launchctl`, and the answer does not change while the app runs.
-    static let canRestart: Bool = {
+    static let agentRunsThis: Bool = {
         guard let agent = Updater.agentDescription(), let executable = Bundle.main.executablePath
         else { return false }
         return Updater.value(of: "program", in: agent) == executable
     }()
 
-    /// Quit, and let launchd start HoldFn again two seconds later — the same
-    /// hand-over an update's relaunch uses. Without the agent there is nobody
-    /// to start it again, so this only quits; the windows say "open it again"
-    /// in that case rather than offering a Restart that would not come back.
+    /// Something can start HoldFn again after it quits: the LaunchAgent, or
+    /// Launch Services opening the app bundle (`Updater.comeback`). Only a
+    /// bare binary run from a terminal has neither.
+    static var canRestart: Bool { agentRunsThis || Bundle.main.bundlePath.hasSuffix(".app") }
+
+    /// Quit, and come back a moment later: launchd's kickstart when the
+    /// LaunchAgent runs this copy, otherwise `open` of the bundle once this
+    /// process has gone — the same comeback an update's relaunch books.
+    /// Without either there is nobody to start it again, so this only
+    /// quits; the windows say "open it again" in that case rather than
+    /// offering a Restart that would not come back.
     ///
-    /// False, without quitting, when the hand-over could not be arranged:
+    /// False, without quitting, when the comeback could not be arranged:
     /// quitting then would leave HoldFn off with nothing to bring it back.
     @discardableResult
     static func restart() -> Bool {
-        if canRestart, !Updater.handOffToAgent() { return false }
+        if canRestart, !Updater.scheduleComeback(agent: agentRunsThis, after: agentRunsThis ? 2 : 1) { return false }
         NSApp.terminate(nil)
         return true
     }

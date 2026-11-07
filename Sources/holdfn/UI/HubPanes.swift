@@ -14,15 +14,22 @@ struct GeneralPane: View {
     @State private var launchAtLogin = LoginItem.isEnabled
     @State private var commandQQuits = Config.commandQQuits()
     @State private var failure: String?
+    /// Uninstall HoldFn…'s confirmation, while it is up.
+    @State private var uninstall: Uninstall.Plan?
+    @State private var uninstallRows: [(title: String, bytes: Int64)] = []
+    @State private var hasLicence = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: Studio.Space.xl) {
             HubSection(
                 title: "Startup",
-                note: "HoldFn lives in the menu bar. Without this it only runs when you open it."
+                note: AppLocation.isTemporary
+                    ? "HoldFn is running from its disk image. Move it to Applications first, then turn this on."
+                    : "HoldFn lives in the menu bar. Without this it only runs when you open it."
             ) {
                 Toggle("Open HoldFn at login", isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { setLoginItem() }
+                    .disabled(AppLocation.isTemporary && !launchAtLogin)
             }
 
             HubSection(
@@ -93,6 +100,18 @@ struct GeneralPane: View {
                 }
             }
 
+            HubSection(
+                title: "Uninstall",
+                note: "Removes HoldFn, its speech models, settings, caches and logs from this Mac. Your licence and trial stay."
+            ) {
+                Button("Uninstall HoldFn…") {
+                    let plan = Uninstall.live()
+                    uninstallRows = Uninstall.present(plan, fileManager: .default)
+                    hasLicence = LicenceStore.record() != nil
+                    uninstall = plan
+                }
+            }
+
             if let failure {
                 Label(failure, systemImage: "exclamationmark.triangle")
                     .font(.system(size: 12))
@@ -100,6 +119,18 @@ struct GeneralPane: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .sheet(isPresented: Binding(get: { uninstall != nil }, set: { if !$0 { uninstall = nil } })) {
+            if let plan = uninstall {
+                UninstallSheet(
+                    rows: uninstallRows, hasLicence: hasLicence, onCancel: { uninstall = nil },
+                    onUninstall: { answer in Uninstall.perform(plan, finished: answer) },
+                    onQuit: {
+                        // The sheet down first: AppKit will not quit under one.
+                        uninstall = nil
+                        DispatchQueue.main.async { Uninstall.quit(plan) }
+                    })
+            }
+        }
     }
 
     private func setLoginItem() {
@@ -275,7 +306,7 @@ struct DictationPane: View {
             hubNote("Off, HoldFn leaves your clipboard alone. A take it could not type — it failed, another app blocked it, or the focus moved — is copied either way, so ⌘V puts it where you meant. Copy Last Transcript in the menu works either way too.")
             PasteAccessRow(clipboard: clipboard)
             if LicenceStore.allowsPro {
-                Toggle("Remove filler words", isOn: $removeFillers)
+                Toggle("Clean up fillers", isOn: $removeFillers)
                     .onChange(of: removeFillers) { save("keep_fillers", !removeFillers) }
                 hubNote("Removes um, uh, äh and ähm before the text is typed.")
             } else {
@@ -836,6 +867,10 @@ private extension View {
 // MARK: - About
 
 struct AboutPane: View {
+    /// Sparkle's switches, as it keeps them (`Updater.automaticallyChecks`).
+    @State private var checks = Updater.shared.automaticallyChecks
+    @State private var installs = Updater.shared.automaticallyInstalls
+
     private var version: String {
         let info = Bundle.main.infoDictionary
         let short = info?["CFBundleShortVersionString"] as? String ?? "—"
@@ -861,12 +896,23 @@ struct AboutPane: View {
             }
 
             HubSection(title: "Updates") {
+                Toggle("Check for updates automatically", isOn: $checks)
+                    .onChange(of: checks) {
+                        Updater.shared.automaticallyChecks = checks
+                        installs = Updater.shared.automaticallyInstalls
+                    }
+                hubNote("Once a day, from updates.holdfn.com.")
+                Toggle("Download and install updates automatically", isOn: $installs)
+                    .onChange(of: installs) { Updater.shared.automaticallyInstalls = installs }
+                    .disabled(!checks)
+                hubNote("An update installs when HoldFn next quits or restarts. Off, HoldFn asks first.")
                 Button {
                     Updater.shared.checkForUpdates()
                 } label: {
                     Label("Check for Updates…", systemImage: "arrow.down.circle")
                 }
             }
+            .disabled(!Updater.shared.canCheck)
 
             HubSection(
                 title: "Acknowledgements",

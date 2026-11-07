@@ -3,6 +3,7 @@ import IOKit.hid
 import AppKit
 import ArgumentParser
 import Foundation
+import UserNotifications
 
 @main
 struct HoldFn: ParsableCommand {
@@ -100,6 +101,38 @@ struct Run: ParsableCommand {
             .first { $0 != getpid() }
     }
 
+    /// Exits when another copy should run instead of this one.
+    @MainActor
+    private static func giveWay() throws {
+        // One menu bar, one hotkey tap. Launching a second copy beside the
+        // LaunchAgent one puts two icons up and registers two event taps for
+        // the same key. First, so a second copy goes before it waits on
+        // anything; opened by a person, it asks the running one for its
+        // window on the way (`Reopen`).
+        if let running = otherRunningInstance() {
+            FileHandle.standardError.write(Data(
+                "holdfn is already running (pid \(running)) — leaving it alone\n".utf8))
+            if Reopen.signals(arguments: CommandLine.arguments) { Reopen.ask(running) }
+            throw ExitCode(0)
+        }
+
+        // Sparkle relaunches the app through Launch Services after an update,
+        // and Finder opens it the same way; neither copy is the one launchd
+        // supervises. Give way to the LaunchAgent when there is one.
+        let agent = Updater.agentDescription()
+        if Updater.shouldHandOff(agent: agent, pid: getpid(), executable: Bundle.main.executablePath) {
+            // Started for holdfn://licence: the agent's copy opens it.
+            if LaunchLink.caughtAtLaunch() { LaunchLink.Pending.leave() }
+            FileHandle.standardError.write(Data("handing over to the LaunchAgent \(LoginItem.label)\n".utf8))
+            // Exit only if launchd will start the agent; otherwise this copy
+            // carries on rather than leaving nothing running.
+            if Updater.handOffToAgent() { throw ExitCode(0) }
+        }
+        // No LaunchAgent: an update's relaunch, or the comeback itself, got
+        // here, and the job booked to open HoldFn again is not needed.
+        if agent == nil { Updater.cancelComeback() }
+    }
+
     /// Everything `run` resolves before it can bring the daemon up.
     struct Settings {
         let key: Hotkey
@@ -112,29 +145,8 @@ struct Run: ParsableCommand {
 
     @MainActor
     private func runMain() throws {
+        try Self.giveWay()
         let settings = try resolveSettings()
-
-        // One menu bar, one hotkey tap. Launching a second copy beside the
-        // LaunchAgent one puts two icons up and registers two event taps for
-        // the same key.
-        if let running = Self.otherRunningInstance() {
-            FileHandle.standardError.write(Data(
-                "holdfn is already running (pid \(running)) — leaving it alone\n".utf8))
-            throw ExitCode(0)
-        }
-
-        // Sparkle relaunches the app through Launch Services after an update,
-        // and Finder opens it the same way; neither copy is the one launchd
-        // supervises. Give way to the LaunchAgent when there is one.
-        if Updater.shouldHandOff(
-            agent: Updater.agentDescription(), pid: getpid(), executable: Bundle.main.executablePath) {
-            // Started for holdfn://licence: the agent's copy opens it.
-            if LaunchLink.caughtAtLaunch() { LaunchLink.Pending.leave() }
-            FileHandle.standardError.write(Data("handing over to the LaunchAgent \(LoginItem.label)\n".utf8))
-            // Exit only if launchd will start the agent; otherwise this copy
-            // carries on rather than leaving nothing running.
-            if Updater.handOffToAgent() { throw ExitCode(0) }
-        }
 
         reportStartupChecks(hotkey: settings.key, deviceUID: settings.deviceUID)
 
@@ -207,25 +219,33 @@ struct Run: ParsableCommand {
         // started during the download waits for it rather than failing.
         // A found update is announced in two places on purpose: the menu item
         // persists until it is installed, the notification is the one moment
-        // the user is likely to notice it.
+        // the user is likely to notice it. Clicked, it opens Sparkle's window.
         Updater.shared.onUpdateFound = { [weak menuBar] version in
             menuBar?.setUpdateAvailable(version)
             notifyUser(
                 title: "HoldFn \(version) is available",
-                body: "Choose “Update to \(version)” from the HoldFn menu to install it.")
+                body: "Click to install it, or choose “Update to \(version)” from the HoldFn menu.",
+                category: Notifications.updateCategory)
         }
+        Self.noteLastInstall(menuBar)
 
         let warmingID = chosenModel.id
         menuBar.setModelLoading(chosenModel)
-        Task.detached { [weak menuBar] in
-            do {
-                try await transcriber.warmUp()
-                await MainActor.run { menuBar?.setModel(warmingID) }
-            } catch {
-                FileHandle.standardError.write(Data(
-                    "model \(warmingID) failed to load: \(error.localizedDescription)\n".utf8))
-                let why = error.localizedDescription
-                await MainActor.run { menuBar?.setModel(warmingID, failure: why) }
+        // A download that cannot fit is not started: it would fail, minutes
+        // in, with the disk full for everything else as well.
+        if let short = ModelSpace.shortfall(for: chosenModel) {
+            menuBar.setModel(warmingID, failure: short)
+        } else {
+            Task.detached { [weak menuBar] in
+                do {
+                    try await transcriber.warmUp()
+                    await MainActor.run { menuBar?.setModel(warmingID) }
+                } catch {
+                    FileHandle.standardError.write(Data(
+                        "model \(warmingID) failed to load: \(error.localizedDescription)\n".utf8))
+                    let why = ModelFailure.text(error)
+                    await MainActor.run { menuBar?.setModel(warmingID, failure: why) }
+                }
             }
         }
 
@@ -247,6 +267,9 @@ struct Run: ParsableCommand {
             menuBar.onNotice = { [weak overlay] text in overlay?.showNotice(text) }
         }
         menuBar.onModelChange = { [weak menuBar] model in
+            if let short = ModelSpace.shortfall(for: model) {
+                return MainActor.assumeIsolated { menuBar?.setModel(transcribers.modelID, failure: short) }
+            }
             Task.detached {
                 let replacement = TranscriberFactory.make(for: model)
                 do {
@@ -256,13 +279,14 @@ struct Run: ParsableCommand {
                 } catch {
                     FileHandle.standardError.write(Data(
                         "model \(model.id) failed to load: \(error.localizedDescription)\n".utf8))
-                    let why = error.localizedDescription
+                    let why = ModelFailure.text(error)
                     await MainActor.run {
                         menuBar?.setModel(transcribers.modelID, failure: why)
                     }
                 }
             }
         }
+        DownloadRetry().start { [weak menuBar] in Self.downloadAgain(menuBar) }
 
         // holdfn://licence: the handler goes in as launch begins, so the
         // event a link launched HoldFn with is not lost (`LaunchLink`). A link
@@ -287,10 +311,7 @@ struct Run: ParsableCommand {
         menuBar.soundCheckLevel = { [weak capture] in capture?.monitorLevel ?? 0 }
 
         health.onChange = { [weak menuBar] in menuBar?.setHealthProblems(health.problems) }
-        // A failed take's notification offers Mic Check.
-        Notifications.onAction = { [weak menuBar] action in
-            if action == Notifications.openMicCheckAction { menuBar?.openMicCheck() }
-        }
+        Notifications.onAction = { [weak menuBar] in Self.notificationAction($0, category: $1, menuBar: menuBar) }
 
         let session = TakeSession(
             capture: capture, transcribers: transcribers, menuBar: menuBar, overlay: overlay,
@@ -325,15 +346,21 @@ struct Run: ParsableCommand {
         let bringUpHotkey = { [self] () -> Bool in
             tap.bringUp(permitted: Self.tapPermitted, stop: monitor.stop) { startHotkey(monitor, session) }
         }
+        // Making the tap, and opening the mic, each raise their system
+        // prompt when the answer is not in. While the welcome window is
+        // unfinished that is where the prompts are explained, one at a time,
+        // so nothing is asked from here: the menu says what is missing, and
+        // Finish Setting Up HoldFn… goes back to the window.
         let checkPermissions = { [self] in
-            if bringUpHotkey() {
+            let ask = !OnboardingWindowController.isNeeded
+            if (ask || Self.tapPermitted) && bringUpHotkey() {
                 menuBar.clearBlocked()
             } else {
                 FileHandle.standardError.write(Data(
                     "run `holdfn setup` to configure permissions.\n".utf8))
                 menuBar.setBlocked(Self.tapBlocked)
             }
-            requestMicrophoneAccess(menuBar: menuBar)
+            requestMicrophoneAccess(menuBar: menuBar, ask: ask)
         }
 
         menuBar.onRecheck = {
@@ -347,7 +374,9 @@ struct Run: ParsableCommand {
         // time with the reason beside it, instead of raising every system
         // prompt at once before anything has said what HoldFn is. Closing it,
         // finished or not, runs the same checks an ordinary start does.
-        if firstRun {
+        // Closed before its end it comes back, where it was left, at the next
+        // launch and from Finish Setting Up HoldFn… in the menu.
+        let showWelcome = {
             OnboardingWindowController.shared.show(
                 menuBar: menuBar, startHotkey: bringUpHotkey,
                 onClose: {
@@ -355,14 +384,31 @@ struct Run: ParsableCommand {
                     askNotifications()
                     health.releaseDeferred()
                 })
+        }
+        menuBar.onFinishSetup = showWelcome
+        let start = { firstRun ? showWelcome() : checkPermissions() }
+        // Opened from the disk image, it says so before anything else —
+        // before any permission, which would be granted to a copy about to
+        // be thrown away — and sets nothing up to open at login.
+        if AppLocation.isTemporary {
+            DispatchQueue.main.async { if AppLocation.warn() { start() } }
         } else {
-            checkPermissions()
+            start()
         }
         // After the welcome window is up, so its first round is held rather
         // than posted over it.
         let modelRetry = ModelRetry()
+        // The licence is asked about again within the day of falling due
+        // (weekly, `LicenceRecord.isDueForCheck`), not only at a launch an
+        // agent may not see for a month. Hourly here, because a call that is
+        // not due still reads the keychain and writes the record back.
+        var licenceAsked = Date()
         startHealthChecks(health, hotkey: settings.key) { [weak menuBar] in
             modelRetry.tick(transcribers, menuBar: menuBar)
+            if Date().timeIntervalSince(licenceAsked) >= 3_600 {
+                licenceAsked = Date()
+                LicenceStore.refreshInBackground()
+            }
             menuBar?.refreshFnUsage()
             readStickyKeys()
             // At launch and after a hand edit, the vocabulary is parsed here,
@@ -448,8 +494,9 @@ struct Run: ParsableCommand {
         // a week. Detached and unawaited: the answer lands in the keychain
         // and is read on the next launch or the next time the licence pane
         // opens, so nothing on the way to a working microphone waits on a
-        // network that may not be there.
-        LicenceStore.refreshInBackground()
+        // network that may not be there — unless the licence is past its
+        // offline limit, when Pro is decided after it (`settleLicence`).
+        Self.settleLicence()
         // Pro, resolved once here rather than at each use, so there is one
         // place to read to know what this run is allowed to do. The settings
         // themselves are left alone — a licence arriving later must find the
@@ -459,6 +506,9 @@ struct Run: ParsableCommand {
         // grace we already give thirty of.
         let pro = LicenceStore.allowsPro
         Relaunch.launchedWithPro = pro
+        // After the notification delegate is in place (`Notifications.prepare`),
+        // or a banner is accepted and never shown.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { LicenceStore.noteProEndedIfNeeded() }
         let wantPreview = pro && !noPreview && (Config.bool("preview") ?? true)
         // Free keeps the fillers, because removing them is the Pro half.
         // Inverted deliberately: `keepFillers` is the opt-out, so unlicensed
@@ -504,6 +554,88 @@ struct Run: ParsableCommand {
                 pro: pro, wantPreview: wantPreview, phraseText: phraseText,
                 wantStopPhrase: wantStopPhrase, keepFillers: keepFillers, dumpWav: dumpWav,
                 logTranscripts: logTranscripts, useClipboard: useClipboard, useRecall: useRecall))
+    }
+
+    /// The licence is past its offline limit: Pro, decided next and kept
+    /// for the run, would be decided off before the check that may well
+    /// renew it had a word in — a paying customer losing Pro for a month
+    /// because the Mac was away. So that check goes first, for ten seconds
+    /// at most, the main run loop turning meanwhile. Otherwise it is kicked
+    /// off and left, as before.
+    @MainActor
+    static func settleLicence(wait: TimeInterval = 10) {
+        guard waitsForLicence(LicenceStore.record(), now: Date()) else {
+            return LicenceStore.refreshInBackground()
+        }
+        logStamped("licence: past its offline limit — asking Polar before deciding Pro")
+        let done = DispatchSemaphore(value: 0)
+        Task.detached(priority: .userInitiated) {
+            _ = await LicenceStore.refreshIfDue()
+            done.signal()
+        }
+        let deadline = Date().addingTimeInterval(wait)
+        while done.wait(timeout: .now() + 0.05) == .timedOut, Date() < deadline {
+            RunLoop.main.run(until: Date())
+        }
+    }
+
+    /// Whether launch waits for the licence check (`settleLicence`). Pure.
+    static func waitsForLicence(_ record: LicenceRecord?, now: Date) -> Bool {
+        guard let record else { return false }
+        return record.offlineDays(now: now) >= PolarConfig.graceDays
+    }
+
+    /// A failed take's notification offers Mic Check. An update's, clicked,
+    /// opens Sparkle's window; a failed install's, the download.
+    @MainActor
+    private static func notificationAction(_ action: String, category: String, menuBar: MenuBarController?) {
+        if action == Notifications.openMicCheckAction { menuBar?.openMicCheck() }
+        guard action == UNNotificationDefaultActionIdentifier else { return }
+        if category == Notifications.updateCategory { Updater.shared.checkForUpdates() }
+        if category == Notifications.updateFailedCategory { menuBar?.takeFailedUpdate() }
+    }
+
+    /// The first download, failed for want of a network, goes again by
+    /// itself once the Mac is back online (`DownloadRetry`). Only the first:
+    /// a model being swapped to is the person's to try again, and they are
+    /// looking.
+    @MainActor
+    private static func downloadAgain(_ menuBar: MenuBarController?) {
+        guard let menuBar, menuBar.model.active == nil, menuBar.model.loading == nil,
+            let failed = menuBar.model.failed, let model = ModelRegistry.find(failed), !model.isDownloaded
+        else { return }
+        logStamped("back online — downloading \(failed) again")
+        menuBar.choose(modelID: failed)
+    }
+
+    /// An update the last copy began installing (`UpdateAttempt`): said once
+    /// if it did not happen, and kept in the menu with its download until
+    /// clicked, within the day; forgotten once it did.
+    @MainActor
+    private static func noteLastInstall(_ menuBar: MenuBarController) {
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"
+        guard var attempt = UpdateAttempt.read() else { return }
+        switch UpdateAttempt.verdict(attempt, runningBuild: build, now: Date()) {
+        case .none:
+            return
+        case .clear:
+            UpdateAttempt.clear()
+        case .announce:
+            attempt.announced = true
+            attempt.write()
+            menuBar.setUpdateFailed(attempt)
+            logStamped("update: \(attempt.version) did not install — this is still \(build)")
+            // After the notification delegate is in place, as at a crash.
+            let said = attempt
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                notifyUser(
+                    title: said.title,
+                    body: "Something on this Mac stopped the update. Click to download it, then drag HoldFn into Applications.",
+                    category: Notifications.updateFailedCategory)
+            }
+        case .show:
+            menuBar.setUpdateFailed(attempt)
+        }
     }
 
     /// The model this run will use: the one named, or the recommended default.
@@ -693,13 +825,16 @@ struct Run: ParsableCommand {
     /// The daemon runs with --skip-doctor, so nothing else here ever looked at
     /// the microphone. A denied grant does not fail: the engine starts, the
     /// overlay appears, and every take captures zero buffers — holdfn looks
-    /// like it is listening and records silence.
+    /// like it is listening and records silence. Not asked when `ask` is
+    /// false (the welcome window will), and not said either: nothing is
+    /// refused yet.
     @MainActor
-    private func requestMicrophoneAccess(menuBar: MenuBarController) {
+    private func requestMicrophoneAccess(menuBar: MenuBarController, ask: Bool = true) {
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized:
             break
         case .notDetermined:
+            guard ask else { return }
             // Fire and forget: the prompt is the point, and a take before the
             // answer arrives simply captures nothing, as it does today.
             AVCaptureDevice.requestAccess(for: .audio) { granted in
@@ -788,10 +923,14 @@ struct Run: ParsableCommand {
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { _ in MainActor.assumeIsolated { check() } }
         // Every orderly quit — the menu, Sparkle, logout, SIGTERM above — goes
-        // through terminate; a crash does not, which is what the next launch reads.
+        // through terminate; a crash does not, which is what the next launch
+        // reads. Not after Uninstall, which has just removed it.
         NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
-        ) { _ in Heartbeat.write(.init(at: Date(), clean: true)) }
+        ) { _ in
+            guard !Uninstall.done else { return }
+            Heartbeat.write(.init(at: Date(), clean: true))
+        }
     }
 
     /// The one line that says what this run will actually do.
@@ -1103,7 +1242,7 @@ final class ModelRetry {
                 try await engine.warmUp()
                 failure = nil
             } catch {
-                failure = error.localizedDescription
+                failure = ModelFailure.text(error)
             }
             await MainActor.run {
                 // A swap the person started since owns the model line now.
