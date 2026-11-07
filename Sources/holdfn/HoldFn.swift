@@ -913,6 +913,13 @@ struct Run: ParsableCommand {
                 }
                 secureHolder = holder
             }
+            // Changes made since would not be saved, and the file's own
+            // settings are not in use.
+            if Config.isUnreadable {
+                health.report("config.unreadable", Config.unreadableTitle, detail: Config.unreadableDetail)
+            } else {
+                health.clear("config.unreadable", resolved: "its settings file reads again")
+            }
             // A quiet return that has lasted a minute is news after all.
             health.releaseDeferred()
             Heartbeat.write(.init(at: Date(), clean: false))

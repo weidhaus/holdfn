@@ -5,6 +5,9 @@ extension SelfTest {
     func r7Storage(_ c: Checks) throws {
         try modelMove(c)
         try modelOnDisk(c)
+        try downloadRecord(c)
+        try unreadableConfig(c)
+        try vocabularyText(c)
         offlineOrUnreachable(c)
     }
 
@@ -144,6 +147,99 @@ extension SelfTest {
         try handle.close()
         c.expect([M.isLocal(home.appendingPathComponent("w/weight.bin")), M.isLocal(sparse)], [true, false],
                  "a file whose bytes are on disk is local; one with fewer allocated than its size is not")
+    }
+
+    /// The record of HoldFn's downloads is never lost to one that does not read.
+    private func downloadRecord(_ c: Checks) throws {
+        print("\nDownloadedModels.add")
+        let fm = FileManager.default
+        let home = scratchHome("record")
+        defer { try? fm.removeItem(at: home) }
+        let record = DownloadedModels.url(home: home)
+        try write(ModelStore.whisperBase(home: home)
+            .appendingPathComponent("models/argmaxinc/whisperkit-coreml/openai_whisper-base.en/config.json"), bytes: 10)
+        try Data("[\"whisper-base.en\",".utf8).write(to: record)
+        DownloadedModels.add("parakeet-tdt-0.6b", at: record)
+        let aside = (try? fm.contentsOfDirectory(atPath: record.deletingLastPathComponent().path))?
+            .filter { $0.hasPrefix("downloaded-models.json.bad-") } ?? []
+        c.expect(DownloadedModels.read(at: record), ["parakeet-tdt-0.6b", "whisper-base.en"],
+                 "a record that does not read is rebuilt from HoldFn's own folder, not replaced by the one id")
+        c.expect(aside.count, 1, "and the bad one is set aside")
+    }
+
+    /// One settings toggle never wipes a file that does not parse.
+    private func unreadableConfig(_ c: Checks) throws {
+        print("\nConfig, unreadable")
+        let fm = FileManager.default
+        let sandbox = scratchHome("config")
+        try fm.createDirectory(at: sandbox, withIntermediateDirectories: true)
+        setenv("HOLDFN_CONFIG", sandbox.appendingPathComponent("config.json").path, 1)
+        defer {
+            unsetenv("HOLDFN_CONFIG")
+            try? fm.removeItem(at: sandbox)
+        }
+        try Config.set("overlay", to: false)
+        c.expect(Config.bool("overlay"), false, "no file yet: written")
+        let typed = Data("{\"hotkey\": \u{201C}right-option\u{201D}, \"alerts_ntfy_token\": \"tk_1\"}".utf8)
+        try typed.write(to: Config.path)
+        func refuses(_ change: () throws -> Void) -> Bool {
+            do { try change() } catch is Config.Unreadable { return true } catch { return false }
+            return false
+        }
+        c.expect([refuses { try Config.set("overlay", to: true) }, refuses { try Config.remove("hotkey") }], [true, true],
+                 "a smart quote in it: set and remove refuse")
+        c.expect(try Data(contentsOf: Config.path) == typed, true, "and the file is exactly as it was")
+        let kept = try fm.contentsOfDirectory(atPath: sandbox.path).filter { $0.hasPrefix("config.json.bad-") }
+        c.expect(kept.count, 1, "a copy is kept beside it, once however often it is refused")
+        let copy = sandbox.appendingPathComponent(kept.first ?? "none")
+        c.expect([(try? Data(contentsOf: copy)) == typed,
+                  (try? fm.attributesOfItem(atPath: copy.path)[.posixPermissions] as? Int) == 0o600], [true, true],
+                 "holding what was typed, readable by this account only")
+        c.expect(Config.isUnreadable, true, "the minute check sees it, for the menu")
+        c.expect(Config.Unreadable().localizedDescription.hasPrefix("HoldFn can't read its settings file, so it didn't change it."),
+                 true, "and the refusal says so in plain words")
+        try Data("{\"hotkey\": \"right-option\"}".utf8).write(to: Config.path)
+        c.expect([Config.isUnreadable, (try? Config.set("overlay", to: true)) != nil], [false, true], "fixed, it reads and writes again")
+    }
+
+    /// The vocabulary read whatever it was saved as, and never written over.
+    private func vocabularyText(_ c: Checks) throws {
+        print("\nVocabularyText")
+        let fm = FileManager.default
+        let home = scratchHome("vocabulary")
+        try fm.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: home) }
+        let terms = "Müller\nWeidhaus\n"
+        let utf16 = Data([0xFF, 0xFE]) + (terms.data(using: .utf16LittleEndian) ?? Data())
+        let decoded = [
+            VocabularyText.decode(Data([0xEF, 0xBB, 0xBF]) + Data(terms.utf8)), VocabularyText.decode(utf16),
+            VocabularyText.decode(Data([0xFE, 0xFF]) + (terms.data(using: .utf16BigEndian) ?? Data())),
+            VocabularyText.decode(terms.data(using: .isoLatin1) ?? Data()),
+        ]
+        c.expect(decoded, [terms, terms, terms, terms], "UTF-8, UTF-16 either way round by its mark, and Latin-1 by macOS's guess")
+        c.expect(VocabularyText.decode(Data([0x00, 0xFF, 0x00, 0xD8, 0x00])), nil, "bytes that are no text do not read")
+
+        let url = home.appendingPathComponent("vocabulary.txt")
+        try utf16.write(to: url)
+        let added = MainActor.assumeIsolated { VocabularyAddition.add("Canton", to: url) }
+        c.expect([added, try VocabularyText.read(url).text], ["Added “Canton” to Vocabulary", terms + "Canton\n"],
+                 "Add Selection on a UTF-16 file appends to every term in it")
+        try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: url.path)
+        let refused = MainActor.assumeIsolated { VocabularyAddition.add("Zürich", to: url) }
+        let failedSave = (try? VocabularyText.save("x\n", editedFrom: .init(text: "", modified: nil), to: url)) == nil
+        try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
+        c.expect([refused.hasPrefix("Could not add it"), failedSave, try VocabularyText.read(url).text == terms + "Canton\n"],
+                 [true, true, true], "a file that does not read: Add Selection and Save refuse, and it is left as it was")
+
+        let opened = try VocabularyText.read(url)
+        try Data((opened.text + "Zürich\n").utf8).write(to: url)
+        try fm.setAttributes([.modificationDate: Date().addingTimeInterval(5)], ofItemAtPath: url.path)
+        let edited = "Müller\nCanton\nEigenlaut\n"
+        let saved = try VocabularyText.save(edited, editedFrom: opened, to: url)
+        c.expect([saved.text, try VocabularyText.read(url).text], ["Müller\nCanton\nZürich\nEigenlaut\n", saved.text],
+                 "Save after a term was added elsewhere: that term kept, this edit's removal and addition applied")
+        let again = try VocabularyText.save("Müller\n", editedFrom: saved, to: url)
+        c.expect(again.text, "Müller\n", "unchanged since it was read: written as edited")
     }
 
     /// M4: only no network is offline; anything else can be tried again.

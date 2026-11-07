@@ -102,12 +102,30 @@ enum DownloadedModels {
 
     static func add(_ id: String, at url: URL = url) {
         lock.withLock {
-            var ids = read(at: url)
+            var ids = recorded(at: url)
             guard ids.insert(id).inserted, let data = try? JSONEncoder().encode(ids.sorted()) else { return }
             try? FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? data.write(to: url, options: .atomic)
         }
+    }
+
+    /// What is recorded, to add to. A record that does not read is set
+    /// aside rather than written over with one id, and rebuilt from the
+    /// models in HoldFn's own folder beside it (`ModelStore`), which nothing
+    /// else downloads to. FluidAudio's folder is shared, so a Parakeet
+    /// model's record is lost with it: Uninstall then asks about that one.
+    private static func recorded(at url: URL) -> Set<String> {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: url.path) else { return [] }
+        if let data = try? Data(contentsOf: url), let ids = try? JSONDecoder().decode([String].self, from: data) {
+            return Set(ids)
+        }
+        try? fm.moveItem(at: url, to: Config.badCopy(of: url))
+        let models = url.deletingLastPathComponent().appendingPathComponent("Models")
+        return Set(ModelRegistry.shared.filter { model in
+            model.hubFolders(base: models).map { fm.fileExists(atPath: $0.weights.path) } ?? false
+        }.map(\.id))
     }
 }
 
