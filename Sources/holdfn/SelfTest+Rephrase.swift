@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import Synchronization
@@ -29,6 +30,7 @@ extension SelfTest {
         rephraseModifier(c)
         rephraseProGate(c)
         rephraseFallbacks(c)
+        rephraseInterrupted(c)
         rephraseCleaning(c)
         rephraseOMLX(c)
         try rephraseSettings(c)
@@ -346,6 +348,51 @@ extension SelfTest {
                  "off: says where to turn it on")
         c.expect(AppleRephrase.Problem.unsupported.detail.contains("doesn’t support"), true, "unsupported: says so")
         c.expect(AppleRephrase.Problem.downloading.detail.contains("downloading"), true, "downloading: says so")
+    }
+
+    /// A model that never answers, under a timeout of two minutes: the take
+    /// interrupted (`TakeSession.interrupt` cancels the rewrite) lands as
+    /// spoken at once, and HoldFn quitting meanwhile copies it first. On a
+    /// named pasteboard, never the person's.
+    private func rephraseInterrupted(_ c: Checks) {
+        print("\nRephraser — interrupted while the model never answers")
+        final class Box: @unchecked Sendable { var out: (text: String, note: String?)? }
+        let spoken = "Hi Tom, thanks for the slides"
+        let (out, took, copied): ((text: String, note: String?)?, Double, String?) = MainActor.assumeIsolated {
+            let general = TranscriptRecall.board, ledger = TranscriptRecall.ledger
+            let board = NSPasteboard(name: .init("holdfn-selftest-\(UUID().uuidString)"))
+            TranscriptRecall.board = board
+            defer {
+                TranscriptRecall.board = general
+                TranscriptRecall.ledger = ledger
+                board.releaseGlobally()
+            }
+            let rephraser = Rephraser()
+            rephraser.engine = { _, _, _, _ in
+                try await Task.sleep(for: .seconds(600))
+                return "never"
+            }
+            var settings = RephraseSettings()
+            settings.timeout = 120
+            let request = RephraseRequest(settings: settings, modifierHeld: false)
+            let box = Box()
+            Task { @MainActor in box.out = await rephraser.rewrite(spoken, style: .email, request: request) }
+            func spin(_ seconds: Double, until done: () -> Bool = { false }) {
+                let end = Date().addingTimeInterval(seconds)
+                while !done(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+            }
+            spin(0.3)
+            rephraser.quitting()
+            let copied = board.string(forType: .string)
+            let cut = Date()
+            rephraser.cancel()
+            spin(2) { box.out != nil }
+            return (box.out, Date().timeIntervalSince(cut), copied)
+        }
+        c.expect(out?.text, spoken, "interrupted: the take as spoken")
+        c.expect(out?.note, RephraseFallback.cancelled.line, "as cancelled")
+        c.expect(took < 0.5, true, "at once, not after the timeout")
+        c.expect(copied, spoken, "and quitting while it ran copied it to the clipboard")
     }
 
     private func rephraseCleaning(_ c: Checks) {

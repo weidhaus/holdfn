@@ -12,8 +12,12 @@ final class Rephraser {
     private var modifier: RephraseModifier?
     private var held = false
     private var warm: AppleRephrase.Warm?
-    /// The rewrite running now, if any (`cancel`).
-    private var race: RephraseRace?
+    /// The rewrite running now, and the take it is rewriting (`cancel`,
+    /// `quitting`).
+    private var running: (race: RephraseRace, text: String)?
+    /// What does the rewriting: the model the settings name. A stand-in in
+    /// `selftest`.
+    var engine: @Sendable (String, RephraseStyle, RephraseModel, AppleRephrase.Warm?) async throws -> String = Rephrase.attempt
 
     /// The key went down. Pro and the switch decide whether this take can
     /// be rephrased at all; without Pro a trigger word is typed as said.
@@ -57,13 +61,14 @@ final class Rephraser {
     /// `cancel`, while this runs, makes it the take as spoken at once.
     func rewrite(_ text: String, style: RephraseStyle, request: RephraseRequest) async -> (text: String, note: String?) {
         let race = RephraseRace()
-        self.race = race
-        defer { self.race = nil }
+        running = (race, text)
+        defer { running = nil }
         let started = Date()
         let model = request.settings.model
         let warm = request.warm
+        let engine = self.engine
         let result = await Rephrase.outcome(of: text, timeout: request.settings.timeout, race: race) {
-            try await Rephrase.attempt(text, style: style, model: model, warm: warm)
+            try await engine(text, style, model, warm)
         }
         let took = String(format: "%.2fs", Date().timeIntervalSince(started))
         if let fallback = result.fallback {
@@ -79,9 +84,19 @@ final class Rephraser {
     }
 
     /// End the rewrite running now, if any, as `.cancelled`: the take as
-    /// spoken lands at once. Esc, while the pill says so.
+    /// spoken lands at once. Esc, while the pill says so, and
+    /// `TakeSession.interrupt`.
     func cancel() {
-        race?.finish(.failure(.cancelled))
+        running?.race.finish(.failure(.cancelled))
+    }
+
+    /// HoldFn is quitting — the menu, a logout — with a rewrite running,
+    /// and nothing after this runs: the take as spoken goes on the
+    /// clipboard, as an interrupted take's does, not out with the process.
+    func quitting() {
+        guard let text = running?.text else { return }
+        let copied = TranscriptRecall.copy(text, recovery: true)
+        logStamped("  quitting mid-rewrite — " + (copied ? "the take is on the clipboard" : "copying it failed"))
     }
 }
 

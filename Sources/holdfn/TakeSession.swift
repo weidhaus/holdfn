@@ -147,6 +147,9 @@ final class TakeSession {
         if !options.useRecall { try? TranscriptRecall.clear() }
         // The last run's `--dump-wav` capture: kept for that run only.
         try? FileManager.default.removeItem(at: Self.dumpURL)
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { [rephraser] _ in MainActor.assumeIsolated { rephraser.quitting() } }
     }
 
     /// Pro for a take: as the run started, or since turned on for it — a key
@@ -537,9 +540,11 @@ final class TakeSession {
     /// switching user. Stops capture now; whatever was said is transcribed
     /// and put on the clipboard with a notice, never typed — the window it
     /// was meant for is not in front of anyone. So are takes already
-    /// transcribing or waiting their turn. A take too short or too quiet to
-    /// transcribe ends quietly: the Mac cut it short, so it says nothing
-    /// about the microphone.
+    /// transcribing or waiting their turn, and one being rewritten, as
+    /// spoken and at once: its rewrite is cancelled. A take too short or
+    /// too quiet to transcribe ends quietly: the Mac cut it short, so it
+    /// says nothing about the microphone. Updates and Uninstall end a take
+    /// this way too (`Updater.interruptTake`).
     ///
     /// The shell calls it at every sleep, lock and session switch, and again
     /// on wake: with no take in flight it does nothing, and a second call
@@ -549,6 +554,9 @@ final class TakeSession {
     func interrupt(startedBefore cutoff: TimeInterval) {
         guard takeBegan < cutoff else { return }
         interruptedThrough = generation.current
+        // A long timeout would otherwise outlast an update's wait for the
+        // take, and Uninstall's.
+        rephraser.cancel()
         guard capture.isRecording else { return }
         preview.stop()
         previewRunning = false
