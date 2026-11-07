@@ -25,6 +25,7 @@ extension SelfTest {
         pasteInsertion(c)
         roundThreeTake(c)
         roundFourTake(c)
+        roundFiveTake(c)
     }
 
     private func previewTrimming(_ c: Checks) {
@@ -1026,5 +1027,36 @@ extension SelfTest {
         for (name, transport, source, expected, why) in outputs {
             c.expect(AudioDevices.isHeadphones(name: name, transport: transport, dataSource: source), expected, why)
         }
+    }
+}
+
+// MARK: - Round 5
+
+extension SelfTest {
+    fileprivate func roundFiveTake(_ c: Checks) {
+        wavBytes(c)
+    }
+
+    private func wavBytes(_ c: Checks) {
+        print("\nWAVWriter.data, byte for byte")
+        // The writer as it was before it filled one buffer: a sample at a time.
+        func reference(_ samples: [Float], _ rate: Int) -> Data {
+            func le<T: FixedWidthInteger>(_ v: T) -> Data { withUnsafeBytes(of: v.littleEndian) { Data($0) } }
+            var data = Data("RIFF".utf8) + le(UInt32(36 + samples.count * 2)) + Data("WAVEfmt ".utf8)
+            data += le(UInt32(16)) + le(UInt16(1)) + le(UInt16(1)) + le(UInt32(rate)) + le(UInt32(rate * 2))
+            data += le(UInt16(2)) + le(UInt16(16)) + Data("data".utf8) + le(UInt32(samples.count * 2))
+            for s in samples { data += le(UInt16(bitPattern: Int16(max(-1.0, min(1.0, s)) * 32767.0))) }
+            return data
+        }
+        let edges: [Float] = [0, -0.0, 1, -1, 1.5, -1.5, .infinity, -.infinity, .nan, 0.5, -0.5, 1e-6, -1e-6, 0.99999]
+        var seed: UInt32 = 12_345
+        let noise = (0..<48_000).map { _ -> Float in
+            seed = seed &* 1_664_525 &+ 1_013_904_223
+            return Float(Int32(bitPattern: seed)) / Float(Int32.max) * 1.2
+        }
+        c.expect(WAVWriter.data(samples: edges, sampleRate: 16_000), reference(edges, 16_000), "edge values, NaN and ±∞ included")
+        c.expect(WAVWriter.data(samples: noise, sampleRate: 16_000), reference(noise, 16_000), "three seconds of noise, some past full scale")
+        c.expect(WAVWriter.data(samples: [], sampleRate: 48_000), reference([], 48_000), "no samples: the header alone")
+        c.expect(WAVWriter.data(samples: noise, sampleRate: 16_000).count, 44 + noise.count * 2, "44 bytes of header, two a sample")
     }
 }
