@@ -162,12 +162,29 @@ extension SelfTest {
         c.expect(M.isWhole(M.arriving(in: folder, isLocal: { $0.lastPathComponent != "weight.bin" }), sizeMB: 1), false,
                  "the weights evicted to iCloud, their size still on the file: not whole")
         let sparse = home.appendingPathComponent("sparse.bin")
-        fm.createFile(atPath: sparse.path, contents: nil)
-        let handle = try FileHandle(forWritingTo: sparse)
-        try handle.truncate(atOffset: 10_000_000)
+        try self.sparse(sparse, bytes: 10_000_000)
+        // APFS-compressed, as the reviewer's 2 MB file was: 16 KB on disk.
+        let plain = home.appendingPathComponent("plain.txt")
+        let compressed = home.appendingPathComponent("compressed.txt")
+        try Data(repeating: 0x41, count: 2_000_000).write(to: plain)
+        let ditto = Process()
+        ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        ditto.arguments = ["--hfsCompression", plain.path, compressed.path]
+        try ditto.run()
+        ditto.waitUntilExit()
+        let blocks = (try? compressed.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?.totalFileAllocatedSize ?? 0
+        c.expect([M.isLocal(home.appendingPathComponent("w/weight.bin")), M.isLocal(sparse), blocks < 1_000_000,
+                  M.isLocal(compressed), M.isLocal(home.appendingPathComponent("gone.bin"))], [true, true, true, true, false],
+                 "on disk: local, sparse or compressed to a fraction of its size too; only iCloud or the dataless flag say evicted")
+    }
+
+    /// A file of `bytes` that takes next to no disk: a model's size without writing it.
+    private func sparse(_ url: URL, bytes: UInt64) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: url.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.truncate(atOffset: bytes)
         try handle.close()
-        c.expect([M.isLocal(home.appendingPathComponent("w/weight.bin")), M.isLocal(sparse)], [true, false],
-                 "a file whose bytes are on disk is local; one with fewer allocated than its size is not")
     }
 
     /// The record of HoldFn's downloads is never lost to one that does not read.
