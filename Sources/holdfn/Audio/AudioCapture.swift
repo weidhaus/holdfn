@@ -210,6 +210,10 @@ final class AudioCapture: @unchecked Sendable {
         return ProcessInfo.processInfo.systemUptime - borrowed.at < Self.headsetSwitch
     }
 
+    /// The default input is borrowed for a Bluetooth headset, and `stop()`
+    /// has started its hold: closing now would switch it back per take.
+    var isBorrowing: Bool { borrowed != nil }
+
     // MARK: - What a take received
 
     struct TakeSignal: Equatable {
@@ -410,7 +414,7 @@ final class AudioCapture: @unchecked Sendable {
         return latestLevel
     }
 
-    private var isMonitoring: Bool {
+    var isMonitoring: Bool {
         lock.lock()
         defer { lock.unlock() }
         return monitoring

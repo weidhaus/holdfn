@@ -1074,6 +1074,12 @@ extension SelfTest {
             "one that found it warm from a real take leaves it warm")
         c.expect(TakeSession.closesMic(afterAbandon: true, alwaysOn: true), false, "an always-on mic stays on")
         c.expect(TakeSession.closesMic(afterAbandon: false, alwaysOn: true), false, "however it was opened")
+        c.expect(
+            TakeSession.closesMic(afterAbandon: true, alwaysOn: false, borrowing: true), false,
+            "a borrowed headset keeps its hold: a burst of shortcuts switches the default input once")
+        c.expect(
+            TakeSession.closesMic(afterAbandon: true, alwaysOn: false, monitoring: true), false,
+            "an open Mic Check keeps the mic its meter reads")
     }
 
     private func levelGate(_ c: Checks) {

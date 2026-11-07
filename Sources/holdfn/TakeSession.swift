@@ -475,7 +475,12 @@ final class TakeSession {
         previewRunning = false
         guard capture.isRecording else { return }
         _ = capture.stop()
-        if Self.closesMic(afterAbandon: openedMic, alwaysOn: capture.alwaysOn) { capture.shutdown() }
+        if Self.closesMic(
+            afterAbandon: openedMic, alwaysOn: capture.alwaysOn,
+            borrowing: capture.isBorrowing, monitoring: capture.isMonitoring)
+        {
+            capture.shutdown()
+        }
         FileHandle.standardError.write(Data("  a key combination with the key held — not a take, discarded\n".utf8))
         overlay?.hide()
         menuBar.setRecording(false)
@@ -485,10 +490,15 @@ final class TakeSession {
     /// A shortcut made with the key — Right-⌘ is a typing modifier too —
     /// opened a cold mic for nothing: closed at once, not kept warm, and its
     /// recording indicator lit, for the idle wait. A mic an earlier take
-    /// left warm stays warm, and an always-on one stays on. Pure, so
-    /// `selftest` can drive it.
-    nonisolated static func closesMic(afterAbandon openedByTake: Bool, alwaysOn: Bool) -> Bool {
-        openedByTake && !alwaysOn
+    /// left warm stays warm, and an always-on one stays on. So does one a
+    /// borrowed headset holds — `stop()` started its hold, and closing at
+    /// once would switch the default input on every shortcut of a burst —
+    /// and one the Mic Check's meter is reading. Pure, so `selftest` can
+    /// drive it.
+    nonisolated static func closesMic(
+        afterAbandon openedByTake: Bool, alwaysOn: Bool, borrowing: Bool = false, monitoring: Bool = false
+    ) -> Bool {
+        openedByTake && !alwaysOn && !borrowing && !monitoring
     }
 
     /// Ends a take because the Mac is going to sleep, locking the screen or
