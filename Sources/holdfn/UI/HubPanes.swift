@@ -772,14 +772,14 @@ struct ModelPane: View {
                     .frame(maxWidth: 240)
                     .accessibilityLabel("oMLX API key")
                 Button("Save") {
-                    OMLXKey.store(typedKey)
+                    storeKey(typedKey)
                     keySource = OMLXKey.source
                     Task { await refresh() }
                 }
                 .disabled(typedKey.isEmpty)
                 if keySource == .typed {
                     Button("Clear") {
-                        OMLXKey.store(nil)
+                        storeKey(nil)
                         typedKey = ""
                         keySource = OMLXKey.source
                         Task { await refresh() }
@@ -787,6 +787,15 @@ struct ModelPane: View {
                 }
                 Spacer(minLength: 0)
             }
+        }
+    }
+
+    private func storeKey(_ key: String?) {
+        do {
+            try OMLXKey.store(key)
+            failure = nil
+        } catch {
+            failure = error.localizedDescription
         }
     }
 

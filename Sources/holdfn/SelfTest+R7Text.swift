@@ -185,6 +185,9 @@ extension SelfTest {
     /// A new oMLX key replaces the old one in place. The keychain only with
     /// `--keychain`, under a scratch service name.
     private func r7OMLXKey(_ c: Checks) {
+        let refused = OMLXKey.Refused(status: errSecInteractionNotAllowed).localizedDescription
+        c.expect(refused.hasPrefix("The keychain refused the oMLX key: ") && refused.count > 36, true,
+                 "a key the keychain refuses is said in the pane, in the keychain's words")
         guard keychain else {
             print("\nOMLXKey.store — skipped: needs --keychain")
             return
@@ -192,13 +195,13 @@ extension SelfTest {
         print("\nOMLXKey.store")
         setenv("HOLDFN_OMLX_SERVICE", "com.holdfn.selftest.\(UUID().uuidString)", 1)
         defer {
-            OMLXKey.store(nil)
+            try? OMLXKey.store(nil)
             unsetenv("HOLDFN_OMLX_SERVICE")
         }
-        OMLXKey.store("first")
-        OMLXKey.store("second")
+        try? OMLXKey.store("first")
+        try? OMLXKey.store("second")
         c.expect(OMLXKey.typed(), "second", "a new key replaces the old one")
-        OMLXKey.store("")
+        try? OMLXKey.store("")
         c.expect(OMLXKey.typed(), nil, "and an empty one clears it")
     }
 
