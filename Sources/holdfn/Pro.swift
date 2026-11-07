@@ -23,7 +23,7 @@ enum ProFeature: String, CaseIterable, Identifiable {
     var label: String {
         switch self {
         case .vocabulary: return "Vocabulary"
-        case .fillerRemoval: return "Filler removal"
+        case .fillerRemoval: return "Clean up fillers"
         case .stopPhrase: return "Spoken stop phrase"
         case .livePreview: return "Live preview"
         case .stickyHold: return "Hands-free"
