@@ -1041,9 +1041,10 @@ final class MenuBarController: NSObject {
 
     /// The failed update's download, from its row or its notification. Gone
     /// once taken: the download is in hand, and the next check offers the
-    /// update again in any case.
+    /// update again in any case. Only over https: the URL comes from a file
+    /// in Caches.
     func takeFailedUpdate() {
-        if let url = failedUpdate?.download ?? UpdateAttempt.read()?.download {
+        if let url = failedUpdate?.download ?? UpdateAttempt.read()?.download, url.scheme?.lowercased() == "https" {
             NSWorkspace.shared.open(url)
         } else {
             Updater.shared.checkForUpdates()
