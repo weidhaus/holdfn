@@ -48,7 +48,9 @@ extension SelfTest {
         func there(_ model: TranscriptionModel, _ root: URL) -> [Bool] { folders(model, root).map { fm.fileExists(atPath: $0.path) } }
         for model in [base, small, turbo] {
             guard let hub = model.hubFolders(base: old) else { continue }
-            try write(hub.weights.appendingPathComponent("AudioEncoder.mlmodelc/weights/weight.bin"), bytes: 300_000)
+            // Its whole size, as a download leaves it: a move takes nothing less.
+            try sparse(hub.weights.appendingPathComponent("AudioEncoder.mlmodelc/weights/weight.bin"),
+                       bytes: UInt64(model.sizeMB) * 1_000_000)
             try write(hub.weights.appendingPathComponent("config.json"), bytes: 1_000)
             try write(hub.cache.appendingPathComponent("AudioEncoder.mlmodelc/weights/weight.bin.metadata"), bytes: 120)
             try write(hub.tokenizer.appendingPathComponent("tokenizer.json"), bytes: 2_000)
@@ -117,6 +119,27 @@ extension SelfTest {
         try write(repo.appendingPathComponent("openai_whisper-large-v3/weights.bin"), bytes: 1_000)
         c.expect([ModelMove(home: home).run() == [turbo.id: .shared], sizes(turbo, old) == turboWas], [true, true],
                  "a model whose tokenizer another model in that tree loads stays, with its tokenizer")
+
+        // Whole, or it stays: an empty folder, then half of it, then all of it.
+        let gate = scratchHome("gate")
+        defer { try? fm.removeItem(at: gate) }
+        if let from = base.hubFolders(base: ModelStore.legacyWhisperBase(home: gate)),
+            let to = base.hubFolders(base: ModelStore.whisperBase(home: gate))
+        {
+            DownloadedModels.add(base.id, at: DownloadedModels.url(home: gate))
+            try fm.createDirectory(at: from.weights, withIntermediateDirectories: true)
+            let empty = ModelMove(home: gate).run()
+            let weights = from.weights.appendingPathComponent("weight.bin")
+            try sparse(weights, bytes: UInt64(base.sizeMB) * 500_000)
+            let half = ModelMove(home: gate).run()
+            let neither = !fm.fileExists(atPath: to.weights.path)
+            try sparse(weights, bytes: UInt64(base.sizeMB) * 1_000_000)
+            let whole = ModelMove(home: gate).run()
+            c.expect([empty, half, whole], [[base.id: .partial], [base.id: .partial], [base.id: .moved]],
+                     "a recorded model's folder empty, or half of it there: it stays; all of it: moved")
+            c.expect([neither, fm.fileExists(atPath: to.weights.appendingPathComponent("weight.bin").path)], [true, true],
+                     "nothing of the first two in HoldFn's folder")
+        }
 
         print("\nUninstall.plan, after the move")
         guard let baseOld = base.hubFolders(base: old), let baseNew = base.hubFolders(base: new) else { return }

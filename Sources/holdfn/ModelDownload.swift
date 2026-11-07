@@ -146,7 +146,8 @@ enum DownloadedModels {
 ///
 /// Only what is certainly HoldFn's, and certainly whole, moves: a model
 /// recorded as HoldFn's download (`DownloadedModels`), every file of it on
-/// this Mac rather than evicted to iCloud, and its tokenizer used by no other
+/// this Mac rather than evicted to iCloud and all of its size there
+/// (`TranscriptionModel.isWhole`), and its tokenizer used by no other
 /// model in that tree. Its tokenizer and the Hub's download records go with
 /// it. Everything else stays where it is, other apps' copies included, and
 /// HoldFn downloads its own the next time the model is used.
@@ -162,6 +163,9 @@ struct ModelMove {
         case moved
         /// A file of it is in iCloud only.
         case evicted
+        /// Less of it there than the registry's size: an empty folder, or
+        /// a download stopped part way.
+        case partial
         /// Another model in the old tree loads the same tokenizer.
         case shared
         case failed
@@ -215,6 +219,10 @@ struct ModelMove {
         }
         let pairs = [(from.tokenizer, to.tokenizer), (from.cache, to.cache), (from.weights, to.weights)]
             .filter { fm.fileExists(atPath: $0.0.path) && !fm.fileExists(atPath: $0.1.path) }
+        // Whole, as a load would take it: every file on this Mac, and the
+        // registry's size reached. Of an empty folder, every file is local.
+        let found = TranscriptionModel.arriving(in: [from.weights, from.cache], isLocal: isLocal)
+        guard TranscriptionModel.isWhole(found, sizeMB: model.sizeMB) else { return found.evicted ? .evicted : .partial }
         guard pairs.flatMap({ Self.files(in: $0.0) }).allSatisfy(isLocal) else { return .evicted }
         var staged: [URL] = []
         do {
