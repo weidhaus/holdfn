@@ -41,9 +41,11 @@ protocol PolarTransport: Sendable {
     func post(_ url: URL, body: Data) async -> PolarResponse
 }
 
-/// The real one.
+/// The real one. A redirect is answered, not followed (`URLSession.noRedirects`):
+/// the key goes to Polar's address or nowhere, and a 3xx is "Polar answered".
 struct PolarURLSessionTransport: PolarTransport {
     var timeout: TimeInterval = PolarConfig.timeout
+    var session: URLSession = .noRedirects
 
     func post(_ url: URL, body: Data) async -> PolarResponse {
         var request = URLRequest(url: url, timeoutInterval: timeout)
@@ -52,7 +54,7 @@ struct PolarURLSessionTransport: PolarTransport {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.httpBody = body
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else {
                 return .unreachable("no HTTP response")
             }

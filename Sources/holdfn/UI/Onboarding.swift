@@ -290,7 +290,7 @@ struct OnboardingView: View {
             screen(
                 symbol: "keyboard.fill", title: title(.inputMonitoring),
                 text: denied.contains(.inputMonitoring) ? Self.deniedText(.inputMonitoring) ?? ""
-                    : "Input Monitoring tells it when you press and let go. It reads that one key and nothing you type.")
+                    : "Input Monitoring tells it when you press and let go. It looks at other keys only to tell a shortcut from dictation, and keeps nothing you type.")
         case .globeKey:
             screen(
                 symbol: "globe", title: title(.globeKey),
