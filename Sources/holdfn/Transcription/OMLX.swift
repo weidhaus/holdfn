@@ -360,14 +360,20 @@ enum OMLXKey {
         return text
     }
 
-    /// Store a key, or clear it by passing nil or an empty string.
+    /// Store a key, or clear it by passing nil or an empty string. A new key
+    /// replaces the old one in place, and is added only where there was
+    /// none: deleting first lost the working key whenever the add failed.
     static func store(_ key: String?) {
-        SecItemDelete(query() as CFDictionary)
-        guard let key, !key.isEmpty else { return }
-        var item = query()
-        item[kSecValueData as String] = Data(key.utf8)
-        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        SecItemAdd(item as CFDictionary, nil)
+        guard let key, !key.isEmpty else {
+            SecItemDelete(query() as CFDictionary)
+            return
+        }
+        let value: [String: Any] = [
+            kSecValueData as String: Data(key.utf8),
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
+        ]
+        guard SecItemUpdate(query() as CFDictionary, value as CFDictionary) == errSecItemNotFound else { return }
+        SecItemAdd(query().merging(value) { $1 } as CFDictionary, nil)
     }
 }
 

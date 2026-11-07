@@ -9,6 +9,27 @@ extension SelfTest {
         try r7Recall(c)
         try r7TranscriptLog(c)
         r7Redirects(c)
+        r7OMLXKey(c)
+    }
+
+    /// A new oMLX key replaces the old one in place. The keychain only with
+    /// `--keychain`, under a scratch service name.
+    private func r7OMLXKey(_ c: Checks) {
+        guard keychain else {
+            print("\nOMLXKey.store — skipped: needs --keychain")
+            return
+        }
+        print("\nOMLXKey.store")
+        setenv("HOLDFN_OMLX_SERVICE", "com.holdfn.selftest.\(UUID().uuidString)", 1)
+        defer {
+            OMLXKey.store(nil)
+            unsetenv("HOLDFN_OMLX_SERVICE")
+        }
+        OMLXKey.store("first")
+        OMLXKey.store("second")
+        c.expect(OMLXKey.typed(), "second", "a new key replaces the old one")
+        OMLXKey.store("")
+        c.expect(OMLXKey.typed(), nil, "and an empty one clears it")
     }
 
     /// A server answering 307 to another host: oMLX and Polar get the 307,
