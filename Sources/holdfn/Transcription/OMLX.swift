@@ -196,7 +196,7 @@ enum OMLX {
     /// GET a JSON endpoint. nil means the server answered something other
     /// than 200 — a path it does not have, typically — which is a different
     /// thing from the server not being there.
-    private static func get(_ path: String) async throws -> [String: Any]? {
+    static func get(_ path: String) async throws -> [String: Any]? {
         var request = URLRequest(url: host.appending(path: path))
         request.timeoutInterval = 5
         authorize(&request)

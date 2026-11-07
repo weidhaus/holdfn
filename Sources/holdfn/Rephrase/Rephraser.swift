@@ -1,0 +1,111 @@
+import Carbon.HIToolbox
+import CoreGraphics
+import Foundation
+
+/// Rephrase's part of a take, held by `TakeSession`: the settings and
+/// modifier as the key went down, whether the modifier was held, the Apple
+/// session warmed when a rewrite became likely, and the rewrite itself.
+@MainActor
+final class Rephraser {
+    /// This take's settings; nil when it may not be rephrased — off, or not Pro.
+    private var settings: RephraseSettings?
+    private var modifier: RephraseModifier?
+    private var held = false
+    private var warm: AppleRephrase.Warm?
+
+    /// The key went down. Pro and the switch decide whether this take can
+    /// be rephrased at all; without Pro a trigger word is typed as said.
+    func begin(pro: Bool, hotkey: Hotkey, latch: LatchKey?) {
+        let file = RephraseSettings.fromFile()
+        settings = pro && file.on ? file : nil
+        modifier = settings.flatMap { RephraseModifier.resolve($0.modifier, hotkey: hotkey, latch: latch) }
+        held = false
+        warm = nil
+    }
+
+    /// A modifier went up or down during the take (`HotkeyMonitor.onFlags`).
+    /// Held once is enough, and warms the model at once.
+    func flagsChanged(_ flags: CGEventFlags) {
+        guard let modifier, !held, flags.contains(modifier.flag) else { return }
+        held = true
+        logStamped("  \(modifier.rawValue) held: this take will be rephrased")
+        prewarm(.rephrase)
+    }
+
+    /// A live preview pass: one that already ends in a trigger word makes
+    /// the rewrite likely, so the model is warmed before the key comes up.
+    func heard(_ preview: String) {
+        guard let settings, let style = RephraseTrigger.match(preview, words: settings.words)?.style else { return }
+        prewarm(style)
+    }
+
+    private func prewarm(_ style: RephraseStyle) {
+        guard let settings, settings.model == .apple, warm?.style != style else { return }
+        warm = AppleRephrase.prewarm(style)
+    }
+
+    /// What this take asks of the rewrite, fixed as its key comes up; nil
+    /// when it may not ask for one. The warm session goes with the take.
+    func request() -> RephraseRequest? {
+        defer { warm = nil }
+        return settings.map { RephraseRequest(settings: $0, modifierHeld: held, warm: warm) }
+    }
+
+    /// The text to type, and the pill's note when it is the take as spoken.
+    /// Esc, while this runs, types it as spoken at once.
+    func rewrite(_ text: String, style: RephraseStyle, request: RephraseRequest) async -> (text: String, note: String?) {
+        let race = RephraseRace()
+        EscapeKey.watch { race.finish(.failure(.cancelled)) }
+        defer { EscapeKey.stop() }
+        let started = Date()
+        let model = request.settings.model
+        let warm = request.warm
+        let result = await Rephrase.outcome(of: text, timeout: request.settings.timeout, race: race) {
+            try await Rephrase.attempt(text, style: style, model: model, warm: warm)
+        }
+        let took = String(format: "%.2fs", Date().timeIntervalSince(started))
+        if let fallback = result.fallback {
+            logStamped("  rephrase (\(style.rawValue)) fell back after \(took): \(fallback) — typing the take as spoken")
+            return (text, fallback.line)
+        }
+        logStamped("  rephrased (\(style.rawValue)) in \(took) · \(text.count) → \(result.text.count) chars")
+        return (result.text, nil)
+    }
+}
+
+/// Esc, as a hot key held only while a rewrite runs. Not through the hotkey
+/// tap, which reads a keyDown only with the push-to-talk key's modifier down
+/// and stays that way; and taken, not passed on, so the Esc meant for HoldFn
+/// does not also close or cancel something in the app the text is going to.
+@MainActor
+enum EscapeKey {
+    private static var hotKey: EventHotKeyRef?
+    private static var handler: EventHandlerRef?
+    private static var pressed: (() -> Void)?
+
+    /// Listen for Esc until `stop`. False when macOS would not register it;
+    /// the timeout still ends the rewrite.
+    @discardableResult
+    static func watch(_ action: @escaping () -> Void) -> Bool {
+        stop()
+        pressed = action
+        var type = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        let installed = InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
+            // Carbon delivers hot keys on the main thread's event loop.
+            MainActor.assumeIsolated { EscapeKey.pressed?() }
+            return noErr
+        }, 1, &type, nil, &handler)
+        let registered = RegisterEventHotKey(
+            UInt32(kVK_Escape), 0, EventHotKeyID(signature: 0x484F_4C44, id: 1),  // "HOLD"
+            GetApplicationEventTarget(), 0, &hotKey)
+        return installed == noErr && registered == noErr
+    }
+
+    static func stop() {
+        if let hotKey { UnregisterEventHotKey(hotKey) }
+        if let handler { RemoveEventHandler(handler) }
+        hotKey = nil
+        handler = nil
+        pressed = nil
+    }
+}
