@@ -68,6 +68,10 @@ final class Rephraser {
             logStamped("  rephrase (\(style.rawValue)) fell back after \(took): \(fallback) — typing the take as spoken")
             return (text, fallback.line)
         }
+        if let miss = RephraseGuard.verdict(original: text, rewrite: result.text, style: style) {
+            logStamped("  rephrase (\(style.rawValue)) kept as spoken after \(took): \(miss.log)")
+            return (text, miss.note)
+        }
         logStamped("  rephrased (\(style.rawValue)) in \(took) · \(text.count) → \(result.text.count) chars")
         return (result.text, nil)
     }
