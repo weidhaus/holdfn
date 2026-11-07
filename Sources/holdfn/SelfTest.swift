@@ -160,6 +160,12 @@ struct SelfTest: ParsableCommand {
     @Flag(name: .long, help: "Also run the checks that touch the real keychain (debug).")
     var keychain = false
 
+    /// Also call Apple's on-device model, for real, to time Rephrase and see
+    /// what it writes. Off by default: it is slow, needs Apple Intelligence,
+    /// and is a measurement rather than a check.
+    @Flag(name: .long, help: "Also run Rephrase through Apple's on-device model (debug).")
+    var model = false
+
     /// Announce a skipped keychain block, or say it may run.
     private func keychainOptIn(_ what: String) -> Bool {
         if keychain { return true }
@@ -203,6 +209,7 @@ struct SelfTest: ParsableCommand {
             ("hotkeyRecording", hotkeyRecording),
             ("r7Text", r7Text),
             ("r7Storage", r7Storage),
+            ("rephrase", rephrase),
         ]
     }
 
