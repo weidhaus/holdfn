@@ -1036,7 +1036,20 @@ extension SelfTest {
 extension SelfTest {
     fileprivate func roundFiveTake(_ c: Checks) {
         levelGate(c)
+        abandonedMic(c)
         wavBytes(c)
+    }
+
+    private func abandonedMic(_ c: Checks) {
+        print("\nTakeSession.closesMic(afterAbandon:)")
+        c.expect(
+            TakeSession.closesMic(afterAbandon: true, alwaysOn: false), true,
+            "a Right-⌘ shortcut that opened a cold mic closes it at once")
+        c.expect(
+            TakeSession.closesMic(afterAbandon: false, alwaysOn: false), false,
+            "one that found it warm from a real take leaves it warm")
+        c.expect(TakeSession.closesMic(afterAbandon: true, alwaysOn: true), false, "an always-on mic stays on")
+        c.expect(TakeSession.closesMic(afterAbandon: false, alwaysOn: true), false, "however it was opened")
     }
 
     private func levelGate(_ c: Checks) {

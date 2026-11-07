@@ -254,8 +254,13 @@ final class AudioCapture: @unchecked Sendable {
     }
 
     /// Begin a take. Idempotent — calling while already recording is a no-op.
-    func start() throws {
-        guard !isRecording else { return }
+    /// True when the take opened the mic, false when it found it open — warm
+    /// from an earlier take, held by the Mic Check, or always on — so a take
+    /// that turns out to be none can close only what it opened.
+    @discardableResult
+    func start() throws -> Bool {
+        guard !isRecording else { return false }
+        let wasOpen = unit != nil
         idleShutdown?.cancel()
         idleShutdown = nil
         // A take now owns the open mic; when it ends the idle timer decides.
@@ -271,6 +276,7 @@ final class AudioCapture: @unchecked Sendable {
         dropped = 0
         recording = true
         lock.unlock()
+        return !wasOpen
     }
 
     /// End the take and return its samples (16 kHz mono Float32). The mic stays

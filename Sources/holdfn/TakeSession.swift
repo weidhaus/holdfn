@@ -113,6 +113,8 @@ final class TakeSession {
     /// The last take typed, for the space in front of the next where
     /// Accessibility cannot read the caret (`typedBefore`).
     private var lastTyped: Typed?
+    /// The current take opened the mic rather than finding it warm.
+    private var openedMic = false
 
     init(
         capture: AudioCapture,
@@ -188,7 +190,7 @@ final class TakeSession {
             pressBegan = ProcessInfo.processInfo.systemUptime
             self.monitor = monitor
             live = Live.resolve(launch: launchLive, fileAtLaunch: fileAtLaunch, fileNow: .fromFile(pro: options.pro))
-            try capture.start()
+            openedMic = try capture.start()
             generation.advance()
             handsFree = false
             focus = FocusTarget.current()
@@ -463,17 +465,28 @@ final class TakeSession {
     }
 
     /// Ends a take nobody meant: a key combination pressed while the hotkey
-    /// was held. Stops capture, discards the audio, hides the pill, and
-    /// reports nothing to Health — it says nothing about the microphone.
+    /// was held. Stops capture, closes the mic if the take opened it
+    /// (`closesMic`), discards the audio, hides the pill, and reports
+    /// nothing to Health — it says nothing about the microphone.
     func abandon() {
         preview.stop()
         previewRunning = false
         guard capture.isRecording else { return }
         _ = capture.stop()
+        if Self.closesMic(afterAbandon: openedMic, alwaysOn: capture.alwaysOn) { capture.shutdown() }
         FileHandle.standardError.write(Data("  a key combination with the key held — not a take, discarded\n".utf8))
         overlay?.hide()
         menuBar.setRecording(false)
         if posted { post(.failed) }
+    }
+
+    /// A shortcut made with the key — Right-⌘ is a typing modifier too —
+    /// opened a cold mic for nothing: closed at once, not kept warm, and its
+    /// recording indicator lit, for the idle wait. A mic an earlier take
+    /// left warm stays warm, and an always-on one stays on. Pure, so
+    /// `selftest` can drive it.
+    nonisolated static func closesMic(afterAbandon openedByTake: Bool, alwaysOn: Bool) -> Bool {
+        openedByTake && !alwaysOn
     }
 
     /// Ends a take because the Mac is going to sleep, locking the screen or
