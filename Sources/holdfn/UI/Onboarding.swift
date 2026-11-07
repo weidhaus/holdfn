@@ -542,6 +542,7 @@ struct OnboardingView: View {
                 Text(primaryTitle)
                     .font(.system(size: 14, weight: .semibold))
                     .frame(width: 240, height: 30)
+                    .onAccentLabel()
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)

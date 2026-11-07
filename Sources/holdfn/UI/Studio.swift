@@ -45,6 +45,10 @@ enum Studio {
     /// the same dark ink.
     static var accentFill: Color { Color(hex: current.fill) }
     static let onAccentFill = Color(hex: 0x171A1B)
+    /// Text on a prominent button, which macOS fills with the ink: white on
+    /// the light-mode ink, dark on the dark-mode one. The system's white on a
+    /// pale dark-mode ink was 2.3:1 under Ocean.
+    static let onAccentInk = dynamic(light: 0xFFFFFF, dark: 0x0D1020)
 
     /// Read at every colour lookup rather than captured once, so changing it
     /// in Settings repaints without relaunching.
@@ -96,8 +100,10 @@ enum Studio {
         static let graphite = Theme(
             id: "graphite", label: "Graphite", inkLight: 0x3A464C, inkDark: 0xC3CED3,
             fill: 0xC3CED3)
+        /// HoldFn's blue (Branding/brand.md): 5.2:1 under white text and 4.7:1
+        /// on the canvas in light mode; 8.4:1 under dark text in dark mode.
         static let ocean = Theme(
-            id: "ocean", label: "Ocean", inkLight: 0x1F4A80, inkDark: 0xB5D1FF, fill: 0xB5D1FF)
+            id: "ocean", label: "Ocean", inkLight: 0x2F5BFF, inkDark: 0x8EAAFF, fill: 0x8EAAFF)
         static let moss = Theme(
             id: "moss", label: "Moss", inkLight: 0x2F5A3F, inkDark: 0xAFD6BC, fill: 0xAFD6BC)
         static let plum = Theme(
@@ -122,6 +128,20 @@ enum Studio {
                 appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
                     ? NSColor(hex: dark) : NSColor(hex: light)
             })
+    }
+}
+
+extension View {
+    /// The label of a `.borderedProminent` button: `Studio.onAccentInk` while
+    /// it is enabled, the system's own grey when it is not.
+    func onAccentLabel() -> some View { modifier(OnAccentLabel()) }
+}
+
+private struct OnAccentLabel: ViewModifier {
+    @Environment(\.isEnabled) private var enabled
+
+    func body(content: Content) -> some View {
+        if enabled { content.foregroundStyle(Studio.onAccentInk) } else { content }
     }
 }
 

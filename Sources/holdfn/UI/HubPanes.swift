@@ -838,7 +838,7 @@ struct ModelPane: View {
             .foregroundStyle(ink)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(ink.opacity(0.12), in: Capsule())
+            .background(ink.opacity(0.08), in: Capsule())
     }
 
     private func choose(_ model: TranscriptionModel) {
