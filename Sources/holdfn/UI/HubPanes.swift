@@ -306,7 +306,7 @@ struct DictationPane: View {
             hubNote("Off, HoldFn leaves your clipboard alone. A take it could not type — it failed, another app blocked it, or the focus moved — is copied either way, so ⌘V puts it where you meant. Copy Last Transcript in the menu works either way too.")
             PasteAccessRow(clipboard: clipboard)
             if LicenceStore.allowsPro {
-                Toggle("Remove filler words", isOn: $removeFillers)
+                Toggle("Clean up fillers", isOn: $removeFillers)
                     .onChange(of: removeFillers) { save("keep_fillers", !removeFillers) }
                 hubNote("Removes um, uh, äh and ähm before the text is typed.")
             } else {
