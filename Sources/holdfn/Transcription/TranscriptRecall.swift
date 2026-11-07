@@ -13,7 +13,12 @@ enum TranscriptRecall {
     /// A log of everything ever dictated is not something holdfn should create
     /// behind your back.
     static var fileURL: URL {
-        FileManager.default.homeDirectoryForCurrentUser
+        // The selftest points this at a scratch file (`SelfTest.run`): its
+        // recall and take checks overwrote, then cleared, the person's own.
+        if let override = ProcessInfo.processInfo.environment["HOLDFN_LAST_TRANSCRIPT"], !override.isEmpty {
+            return URL(fileURLWithPath: override)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Caches/holdfn/last-transcript.txt")
     }
 
