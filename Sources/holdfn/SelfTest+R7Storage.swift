@@ -366,10 +366,13 @@ extension SelfTest {
                 defer { UpdateAttempt.clear(at: file) }
                 return UpdateAttempt.read(at: file) != nil
             }
-            return [quits { $0.poweringOff = true }, quits { $0.comebackBooked = true }, quits { _ in }]
+            let cancelled = ProcessInfo.processInfo.systemUptime - Updater.powerOffLapse - 1
+            return [quits { $0.poweringOff = true }, quits { $0.comebackBooked = true }, quits { _ in },
+                    quits { $0.poweredOffAt = cancelled }]
         }
-        c.expect(written, [false, false, true],
-                 "logging out or shutting down, or booked to come back: nothing written; an ordinary quit: written")
+        c.expect(written, [false, false, true, true],
+                 "logging out or shutting down, or booked to come back: nothing written; an ordinary quit: written; "
+                    + "and so is one a minute after a logout that another app must have cancelled")
         c.expect([LicenceStore.remembersPro(noticed: false, undecided: true), LicenceStore.remembersPro(noticed: true, undecided: true),
                   LicenceStore.remembersPro(noticed: true, undecided: false)], [true, false, true],
                  "Pro ended: remembered at once with nothing to say; after the notice only once macOS has answered")

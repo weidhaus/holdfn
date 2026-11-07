@@ -127,8 +127,21 @@ final class Updater: NSObject, SPUUpdaterDelegate {
         if choice == .skip { installsOnQuit = nil }
     }
 
-    /// The Mac is logging out, restarting or shutting down.
-    var poweringOff = false
+    /// The Mac is logging out, restarting or shutting down: willPowerOff
+    /// came in the last `powerOffLapse` seconds. Another app can cancel a
+    /// logout, and nothing says so; after that a quit is an ordinary one.
+    /// ponytail: a logout held past a minute by another app's dialog
+    /// quits HoldFn as an ordinary quit; check the quit Apple event's
+    /// reason if that is ever seen.
+    var poweringOff: Bool {
+        get { poweredOffAt.map { ProcessInfo.processInfo.systemUptime - $0 < Self.powerOffLapse } ?? false }
+        set { poweredOffAt = newValue ? ProcessInfo.processInfo.systemUptime : nil }
+    }
+
+    /// When willPowerOff came, on the uptime clock.
+    var poweredOffAt: TimeInterval?
+
+    nonisolated static let powerOffLapse: TimeInterval = 60
 
     /// HoldFn is booked to come back after this quit (`scheduleComeback`):
     /// a restart, or an update's relaunch.
