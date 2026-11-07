@@ -1611,14 +1611,15 @@ extension SelfTest {
     /// The job that brings HoldFn back after a quit it did not choose.
     private func comeback(_ c: Checks) throws {
         print("\nUpdater.comeback")
-        let agent = Updater.comeback(agent: true, after: 2, uid: 501, pid: 4242, bundle: "/Applications/HoldFn.app", build: "299")
+        let agent = Updater.comeback(
+            agent: true, after: 2, waitForInstall: true, uid: 501, pid: 4242, bundle: "/Applications/HoldFn.app", build: "299")
         c.expect(agent[2].hasPrefix("/bin/sleep 2; ") && agent[2].contains("/bin/launchctl kickstart -k gui/501/com.holdfn.HoldFn; }")
                  && agent[2].hasSuffix("; /bin/launchctl remove com.holdfn.HoldFn.relaunch") && !agent[2].contains("open -g"), true,
                  "with the LaunchAgent: kickstart it once the install is done, then remove the job")
         c.expect(agent[2].contains("/usr/bin/pgrep -x Autoupdate >/dev/null") && agent[2].contains(#"[ "$gone" -ge 2 ] && break"#),
                  true, "done means Sparkle's installer gone, seen twice: a refused install is back in seconds, not a minute")
         let odd = "/Users/x/My \"Apps\"; rm -rf ~/HoldFn.app"
-        let open = Updater.comeback(agent: false, after: 2, uid: 501, pid: 4242, bundle: odd, build: "299; reboot")
+        let open = Updater.comeback(agent: false, after: 2, waitForInstall: true, uid: 501, pid: 4242, bundle: odd, build: "299; reboot")
         c.expect(Array(open.suffix(4)), ["sh", "4242", odd, "299; reboot"],
                  "without: the pid, the bundle and the build travel as arguments")
         c.expect([open[2].contains(#"/usr/bin/open -g "$2""#), open[2].contains("kickstart"), open[2].contains(odd),
@@ -1627,6 +1628,10 @@ extension SelfTest {
         c.expect([open[2].contains("-lt \(Updater.comebackWait) ]"), open[2].contains("-lt \(Updater.comebackInstallLimit) ]")],
                  [true, true],
                  "\(Updater.comebackWait) s at most for this copy to go, \(Updater.comebackInstallLimit) s in all for the install")
+        let handOff = Updater.comeback(
+            agent: true, after: 2, waitForInstall: false, uid: 501, pid: 4242, bundle: "/Applications/HoldFn.app", build: "299")
+        c.expect([handOff[2].contains("Autoupdate"), handOff[2].contains("plutil"), handOff[2].contains("/bin/sleep 3")],
+                 [false, false, false], "a restart or a hand-off waits for no installer")
 
         // Run for real, all at once: launchctl and open swapped for echoes,
         // Sparkle's installer for a process of our own.
@@ -1654,12 +1659,12 @@ extension SelfTest {
         let stays = try sleeping("30")
         defer { stays.terminate() }
         let began = Date()
-        func run(agent: Bool = false, quitter: Process? = nil, installer: Process, bundle: String, wait: Int? = nil) throws
-            -> (shell: Process, out: Pipe)
-        {
+        func run(
+            agent: Bool = false, install: Bool = true, quitter: Process? = nil, installer: Process, bundle: String, wait: Int? = nil
+        ) throws -> (shell: Process, out: Pipe) {
             let pid = try quitter ?? sleeping("0.5")
             var arguments = Updater.comeback(
-                agent: agent, after: 0, uid: 501, pid: pid.processIdentifier, bundle: bundle, build: "299")
+                agent: agent, after: 0, waitForInstall: install, uid: 501, pid: pid.processIdentifier, bundle: bundle, build: "299")
             arguments[2] = arguments[2].replacingOccurrences(of: "/usr/bin/open -g", with: "echo opened")
                 .replacingOccurrences(of: "/bin/launchctl kickstart -k", with: "echo kickstarted")
                 .replacingOccurrences(of: "/bin/launchctl remove", with: "echo removed")
@@ -1676,26 +1681,28 @@ extension SelfTest {
         let runs = [
             try run(installer: gone, bundle: same), try run(installer: installing, bundle: same),
             try run(installer: installing, bundle: newer), try run(quitter: stays, installer: gone, bundle: same, wait: 1),
-            try run(agent: true, installer: gone, bundle: same),
+            try run(agent: true, installer: gone, bundle: same), try run(install: false, installer: installing, bundle: newer),
         ]
         // Waited for in the order they should end, so each is timed by its
         // own end, not a slower one's before it.
         var results = Array(repeating: (said: "", after: TimeInterval(0)), count: runs.count)
-        for i in [3, 2, 0, 4, 1] {
+        for i in [5, 3, 2, 0, 4, 1] {
             let said = String(decoding: runs[i].out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
             runs[i].shell.waitUntilExit()
             results[i] = (said, Date().timeIntervalSince(began))
         }
         let removed = "removed com.holdfn.HoldFn.relaunch\n"
         let back = results.map { String(format: "%.1f", $0.after) }.joined(separator: ", ")
-        c.expect(results.map(\.said), ["opened \(same)\n" + removed, "opened \(same)\n" + removed, "opened \(newer)\n" + removed,
-                                       removed, "kickstarted gui/501/com.holdfn.HoldFn\n" + removed],
-                 "run: opened, or the agent kickstarted, path and all, then the job removes itself; never over a copy that stayed")
+        c.expect(results.map(\.said), ["opened \(same)\n" + removed, "opened \(same)\n" + removed, removed,
+                                       removed, "kickstarted gui/501/com.holdfn.HoldFn\n" + removed, "opened \(newer)\n" + removed],
+                 "run: opened, or the agent kickstarted, path and all, then the job removes itself; never over a copy that stayed, "
+                    + "nor beside Sparkle's relaunch of a new build; a restart opens whatever is there")
         c.expect([(4.5..<6.5).contains(results[0].after), (6.5..<9.8).contains(results[1].after),
-                  (3.5..<4.9).contains(results[2].after), results[3].after < 3, (4.5..<6.5).contains(results[4].after)],
-                 [true, true, true, true, true],
+                  (3.5..<4.9).contains(results[2].after), results[3].after < 3, (4.5..<6.5).contains(results[4].after),
+                  results[5].after < 2],
+                 [true, true, true, true, true, true],
                  "the installer already gone: back in about 5 s; installing for 6 s: about 8 s; a new build in the bundle: "
-                    + "straight away; the old copy never gone: nothing started (\(back) s)")
+                    + "done, straight away; the old copy never gone: nothing started; a restart: once this copy has gone (\(back) s)")
     }
 
     /// A second copy speaks up when a person opened it.

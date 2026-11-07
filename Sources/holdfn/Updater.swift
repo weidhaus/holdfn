@@ -216,10 +216,12 @@ final class Updater: NSObject, SPUUpdaterDelegate {
     /// label) first. Without one — every install dragged from the disk
     /// image — the job opens the bundle again, and the relaunched copy
     /// removes it as it starts (`cancelComeback`): opened over a running
-    /// copy, it would bring up Settings.
+    /// copy, it would bring up Settings. A new build in the bundle is an
+    /// install that worked, which Sparkle relaunches itself: the job then
+    /// starts nothing, rather than race it (`waitForInstall`).
     func updaterWillRelaunchApplication(_ updater: SPUUpdater) {
         Self.endSheets()
-        Self.scheduleComeback(agent: Self.agentDescription() != nil, after: 2)
+        Self.scheduleComeback(agent: Self.agentDescription() != nil, after: 2, waitForInstall: true)
     }
 
     /// AppKit will not quit while a window has a sheet up.
@@ -280,7 +282,7 @@ final class Updater: NSObject, SPUUpdaterDelegate {
     /// until removed).
     @discardableResult
     static func handOffToAgent(after seconds: Int = 2) -> Bool {
-        scheduleComeback(agent: true, after: seconds)
+        scheduleComeback(agent: true, after: seconds, waitForInstall: false)
     }
 
     /// The launchd job that brings HoldFn back once this process is gone.
@@ -298,41 +300,52 @@ final class Updater: NSObject, SPUUpdaterDelegate {
 
     /// What that job runs, `seconds` from now. Once process `pid` has exited
     /// — within `comebackWait` seconds, or never, and then nothing is
-    /// started: it did not quit after all — and, three seconds on, the
-    /// bundle holds a build other than `build`, or no `Autoupdate` process
-    /// is left (seen twice, a second apart), or `comebackInstallLimit` is
-    /// up: a kickstart of the LaunchAgent when there is one (`-k`, see
-    /// `handOffToAgent`), else `open -g` of `bundle` — Launch Services' own
-    /// start, as Finder's would be, kept in the background. Then it removes
-    /// itself. A refused install left the menu bar empty for a fixed minute;
-    /// now it is a few seconds. The pid, the path and the build are the
-    /// script's arguments, so none is ever parsed as shell. Pure.
+    /// started: it did not quit after all — a kickstart of the LaunchAgent
+    /// when there is one (`-k`, see `handOffToAgent`), else `open -g` of
+    /// `bundle` — Launch Services' own start, as Finder's would be, kept in
+    /// the background. Then it removes itself.
+    ///
+    /// `waitForInstall`, for an update Sparkle relaunches, waits three
+    /// seconds more, then for the install to be done. The bundle holding a
+    /// build other than `build` is one that worked, and Sparkle's relaunch
+    /// brings HoldFn back, so nothing is started: two starts at once, and
+    /// the one that lost asked the other for its window. No `Autoupdate`
+    /// process left (seen twice, a second apart) with the build unchanged
+    /// is one that was refused, or `comebackInstallLimit` up: then it
+    /// starts HoldFn. A refused install left the menu bar empty for a fixed
+    /// minute; now it is a few seconds. A restart and a hand-off have no
+    /// installer to wait for, and start it once this copy has gone.
+    ///
+    /// The pid, the path and the build are the script's arguments, so none
+    /// is ever parsed as shell. Pure.
     nonisolated static func comeback(
-        agent: Bool, after seconds: Int, uid: uid_t, pid: Int32, bundle: String, build: String
+        agent: Bool, after seconds: Int, waitForInstall: Bool, uid: uid_t, pid: Int32, bundle: String, build: String
     ) -> [String] {
         let start = agent ? "/bin/launchctl kickstart -k gui/\(uid)/\(LoginItem.label)" : #"/usr/bin/open -g "$2""#
         let installer = "/usr/bin/pgrep -x Autoupdate >/dev/null"
-        let wait = #"i=0; while /bin/kill -0 "$1" 2>/dev/null && [ "$i" -lt \#(comebackWait) ]; do /bin/sleep 1; i=$((i+1)); done; "#
-            + #"/bin/kill -0 "$1" 2>/dev/null || { /bin/sleep 3; gone=0; while [ "$i" -lt \#(comebackInstallLimit) ]; do "#
+        let quit = #"i=0; while /bin/kill -0 "$1" 2>/dev/null && [ "$i" -lt \#(comebackWait) ]; do /bin/sleep 1; i=$((i+1)); done; "#
+        let install = !waitForInstall ? ""
+            : #"/bin/sleep 3; new=; gone=0; while [ "$i" -lt \#(comebackInstallLimit) ]; do "#
             + #"v=$(/usr/bin/plutil -extract CFBundleVersion raw -o - "$2/Contents/Info.plist" 2>/dev/null) || v=; "#
-            + #"[ -n "$v" ] && [ "$v" != "$3" ] && break; "#
+            + #"[ -n "$v" ] && [ "$v" != "$3" ] && { new=1; break; }; "#
             + "if \(installer); then gone=0; else gone=$((gone+1)); [ \"$gone\" -ge 2 ] && break; fi; "
-            + #"/bin/sleep 1; i=$((i+1)); done; "#
-        let script = "/bin/sleep \(seconds); \(wait)\(start); }; /bin/launchctl remove \(comebackJob)"
+            + #"/bin/sleep 1; i=$((i+1)); done; [ -n "$new" ] || "#
+        let script = "/bin/sleep \(seconds); \(quit)"
+            + #"/bin/kill -0 "$1" 2>/dev/null || { "# + "\(install)\(start); }; /bin/launchctl remove \(comebackJob)"
         return ["/bin/sh", "-c", script, "sh", String(pid), bundle, build]
     }
 
     /// Book the comeback. False when it could not be: no LaunchAgent and no
     /// app bundle to open (a bare binary), or launchctl refused.
     @discardableResult
-    static func scheduleComeback(agent: Bool, after seconds: Int) -> Bool {
+    static func scheduleComeback(agent: Bool, after seconds: Int, waitForInstall: Bool) -> Bool {
         let bundle = Bundle.main.bundlePath
         guard agent || bundle.hasSuffix(".app") else { return false }
         _ = launchctl(["remove", comebackJob])
         let status = launchctl(
             ["submit", "-l", comebackJob, "--"]
                 + comeback(
-                    agent: agent, after: seconds, uid: getuid(), pid: getpid(), bundle: bundle,
+                    agent: agent, after: seconds, waitForInstall: waitForInstall, uid: getuid(), pid: getpid(), bundle: bundle,
                     build: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""))
         guard status == 0 else {
             logStamped("could not book HoldFn's comeback: launchctl submit exited \(status)")
