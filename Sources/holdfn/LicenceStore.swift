@@ -492,10 +492,15 @@ enum LicenceStore {
     /// launch, rather than taking dictation apart under somebody.
     ///
     /// Nothing for a process that is not the daemon, which has no run.
+    /// `remember` keeps, for the next launch, that this run had Pro
+    /// (`ProEnded`): one without it then says so.
     @MainActor
-    static func turnOnProForThisRun(_ granted: Bool) {
+    static func turnOnProForThisRun(
+        _ granted: Bool, remember: (Bool) -> Void = { UserDefaults.standard.set($0, forKey: ProEnded.ranWithPro) }
+    ) {
         guard granted, Relaunch.launchedWithPro == false else { return }
         Relaunch.launchedWithPro = true
+        remember(true)
     }
 
     /// The title on the notification the licence path posts and on the menu's

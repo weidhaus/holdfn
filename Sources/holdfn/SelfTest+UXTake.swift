@@ -1491,8 +1491,10 @@ extension SelfTest {
         }
         guard case .success(let stored) = result else { return c.expect("\(String(describing: result))", "success", "the stub activation") }
         c.expect(vault.read()?.activationID, "ACT-9", "activated into the stand-in vault")
+        // The defaults stood in for: the real ones are never written.
+        var remembered: [Bool] = []
         let after: [Bool] = MainActor.assumeIsolated {
-            LicenceStore.turnOnProForThisRun(stored.grantsPro(now: now))
+            LicenceStore.turnOnProForThisRun(stored.grantsPro(now: now)) { remembered.append($0) }
             return [Relaunch.runsPro, TakeSession.takesPro(launchedWith: false)]
         }
         c.expect(after, [true, true], "the run's Pro is on, and TakeSession's gate sees it on the next take")
@@ -1504,16 +1506,18 @@ extension SelfTest {
                  "and that take's preview, fillers and stop phrase follow the file, not the free launch")
 
         let kept: Bool = MainActor.assumeIsolated {
-            LicenceStore.turnOnProForThisRun(false)
+            LicenceStore.turnOnProForThisRun(false) { remembered.append($0) }
             return Relaunch.runsPro
         }
         c.expect(kept, true, "Pro ending mid-run is left to the next launch")
         let notDaemon: Bool? = MainActor.assumeIsolated {
             Relaunch.launchedWithPro = nil
-            LicenceStore.turnOnProForThisRun(true)
+            LicenceStore.turnOnProForThisRun(true) { remembered.append($0) }
             return Relaunch.launchedWithPro
         }
         c.expect(notDaemon, nil, "a process that is not the daemon has no run to turn on")
+        c.expect(remembered, [true],
+                 "turned on, the run is remembered as one with Pro, so a next launch without it says so; otherwise nothing is kept")
     }
 
     private func noUpdateCutoff(_ c: Checks) {
