@@ -1728,8 +1728,8 @@ extension SelfTest {
             ModelFailure.kind(NSError(domain: NSCocoaErrorDomain, code: NSFileWriteNoPermissionError)),
             ModelFailure.kind(NSError(domain: "x", code: 7)),
         ]
-        c.expect(kinds, [.offline, .offline, .diskFull, .diskFull, .notAllowed, .other],
-                 "offline (as a URLError, or carried in a library's own error), disk full (as is, or underneath), not allowed, other")
+        c.expect(kinds, [.offline, .unreachable, .diskFull, .diskFull, .notAllowed, .other],
+                 "offline (no network), unreachable (a timeout, carried in a library's own error), disk full (as is, or underneath), not allowed, other")
         let odd = NSError(domain: "x", code: 7, userInfo: [NSLocalizedDescriptionKey: "The weights are damaged."])
         c.expect(ModelFailure.text(odd), "The weights are damaged.", "anything else still says what the loader said")
         c.expect(ModelFailure.text(NSError(domain: NSCocoaErrorDomain, code: NSFileWriteNoPermissionError))

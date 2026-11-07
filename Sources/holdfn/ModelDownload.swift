@@ -10,7 +10,7 @@ import Network
 /// anything else still says what the loader said.
 enum ModelFailure {
     enum Kind: Equatable {
-        case offline, diskFull, notAllowed, other
+        case offline, unreachable, diskFull, notAllowed, other
     }
 
     /// Read off the error and everything under it: NSError's underlying
@@ -19,13 +19,18 @@ enum ModelFailure {
     static func kind(_ error: Error) -> Kind {
         for cause in causes(error) {
             switch (cause.domain, cause.code) {
+            // Only no network at all: that is what coming back online
+            // retries (`DownloadRetry`).
             case (NSURLErrorDomain, NSURLErrorNotConnectedToInternet), (NSURLErrorDomain, NSURLErrorNetworkConnectionLost),
-                (NSURLErrorDomain, NSURLErrorTimedOut), (NSURLErrorDomain, NSURLErrorCannotFindHost),
-                (NSURLErrorDomain, NSURLErrorCannotConnectToHost), (NSURLErrorDomain, NSURLErrorDNSLookupFailed),
-                (NSURLErrorDomain, NSURLErrorDataNotAllowed), (NSURLErrorDomain, NSURLErrorInternationalRoamingOff),
-                (NSPOSIXErrorDomain, Int(ENETDOWN)), (NSPOSIXErrorDomain, Int(ENETUNREACH)),
-                (NSPOSIXErrorDomain, Int(EHOSTUNREACH)):
+                (NSURLErrorDomain, NSURLErrorDataNotAllowed):
                 return .offline
+            // A network, and no answer: nothing comes back online to retry
+            // it, so it is the person's to try again.
+            case (NSURLErrorDomain, NSURLErrorTimedOut), (NSURLErrorDomain, NSURLErrorCannotFindHost),
+                (NSURLErrorDomain, NSURLErrorCannotConnectToHost), (NSURLErrorDomain, NSURLErrorDNSLookupFailed),
+                (NSURLErrorDomain, NSURLErrorInternationalRoamingOff), (NSPOSIXErrorDomain, Int(ENETDOWN)),
+                (NSPOSIXErrorDomain, Int(ENETUNREACH)), (NSPOSIXErrorDomain, Int(EHOSTUNREACH)):
+                return .unreachable
             case (NSCocoaErrorDomain, NSFileWriteOutOfSpaceError), (NSPOSIXErrorDomain, Int(ENOSPC)),
                 (NSPOSIXErrorDomain, Int(EDQUOT)):
                 return .diskFull
@@ -45,6 +50,7 @@ enum ModelFailure {
     static func text(_ error: Error) -> String {
         switch kind(error) {
         case .offline: return offline
+        case .unreachable: return unreachable
         case .diskFull: return diskFull(size: nil)
         case .notAllowed:
             return "macOS did not let HoldFn save it. If HoldFn asked to use your Documents folder, allow it in System Settings › Privacy & Security › Files & Folders, then try again."
@@ -53,6 +59,8 @@ enum ModelFailure {
     }
 
     static let offline = "this Mac is offline. HoldFn downloads it as soon as the Mac is back online."
+
+    static let unreachable = "couldn't reach Hugging Face. Try again in a moment."
 
     static func diskFull(size: String?) -> String {
         "there is not enough free space on this Mac\(size.map { " for its \($0)" } ?? ""). Free some up, then try again."
