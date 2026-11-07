@@ -180,6 +180,8 @@ struct DictationPane: View {
     @State private var phrase = Config.stopPhrase() ?? "over and out"
     /// Read again when HoldFn comes forward, as from Accessibility settings.
     @State private var stickyKeys = StickyKeys.isOn
+    /// Why the last switch was not saved (`save`).
+    @State private var failure: String?
 
     /// The current values are read here rather than assigned in `onAppear`:
     /// an assignment there fires each `onChange` below, and every one of
@@ -276,6 +278,12 @@ struct DictationPane: View {
             } else {
                 notRunning
             }
+
+            if let failure {
+                Label(failure, systemImage: "exclamationmark.triangle")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Studio.errorInk)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         // Another pane, or the window closing: the capture must not outlive it.
@@ -366,11 +374,15 @@ struct DictationPane: View {
         if phraseOn && typed.isEmpty { phrase = "over and out" }
     }
 
+    /// A setting that could not be written says so here, as General's do,
+    /// rather than the switch moving while the file stays as it was.
     private func save(_ key: String, _ value: Any) {
         do {
             try Config.set(key, to: value)
+            failure = nil
         } catch {
             FileHandle.standardError.write(Data("could not save \(key): \(error)\n".utf8))
+            failure = error.localizedDescription
         }
     }
 
