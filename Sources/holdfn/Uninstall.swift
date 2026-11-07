@@ -52,7 +52,8 @@ enum Uninstall {
         }
     }
 
-    /// Set once the files are gone, so quitting writes none of them back.
+    /// Set as the files start to go, so nothing writes them back: not the
+    /// minute check, not quitting.
     nonisolated(unsafe) static var done = false
 
     /// Everything, from `home`. `modelFolders` are the folders of the models
@@ -191,21 +192,33 @@ enum Uninstall {
         return plan(home: home, uid: getuid(), modelFolders: models.ours, otherModels: models.others)
     }
 
-    /// The files, then the app bundle to the Trash. `finished` gets false
-    /// when the bundle could not go (an endpoint-security tool may refuse
-    /// it): everything else is gone by then.
+    /// The files, off the main thread, then the app bundle to the Trash.
+    /// `finished` gets false when the bundle could not go (an
+    /// endpoint-security tool may refuse it): everything else is gone by
+    /// then. Quitting meanwhile waits for the files, rather than leave
+    /// HoldFn half removed.
     @MainActor
     static func perform(_ plan: Plan, finished: @escaping @MainActor (Bool) -> Void) {
-        let left = removeFiles(plan, fileManager: .default)
-        if !left.isEmpty { logStamped("uninstall: left \(left.joined(separator: ", "))") }
-        // What cfprefsd holds would otherwise be written back.
-        UserDefaults.standard.removePersistentDomain(forName: LoginItem.label)
         done = true
-        let bundle = Bundle.main.bundleURL
-        guard bundle.pathExtension == "app" else { return finished(true) }
-        NSWorkspace.shared.recycle([bundle]) { _, error in
-            if let error { logStamped("uninstall: the app could not go to the Trash: \(error.localizedDescription)") }
-            DispatchQueue.main.async { MainActor.assumeIsolated { finished(error == nil) } }
+        let removing = DispatchGroup()
+        removing.enter()
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { _ in removing.wait() }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let left = removeFiles(plan, fileManager: .default)
+            if !left.isEmpty { logStamped("uninstall: left \(left.joined(separator: ", "))") }
+            // What cfprefsd holds would otherwise be written back.
+            UserDefaults.standard.removePersistentDomain(forName: LoginItem.label)
+            removing.leave()
+            DispatchQueue.main.async {
+                let bundle = Bundle.main.bundleURL
+                guard bundle.pathExtension == "app" else { return finished(true) }
+                NSWorkspace.shared.recycle([bundle]) { _, error in
+                    if let error { logStamped("uninstall: the app could not go to the Trash: \(error.localizedDescription)") }
+                    DispatchQueue.main.async { MainActor.assumeIsolated { finished(error == nil) } }
+                }
+            }
         }
     }
 

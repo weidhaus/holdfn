@@ -79,7 +79,14 @@ struct UninstallSheet: View {
                     .foregroundStyle(Studio.textSecondary)
                 }
             }
-            HStack {
+            HStack(spacing: Studio.Space.s) {
+                if working {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Removing HoldFn's files…")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Studio.textSecondary)
+                }
                 Spacer()
                 if stuck {
                     Button("Quit HoldFn", action: onQuit)
@@ -87,6 +94,7 @@ struct UninstallSheet: View {
                 } else {
                     Button("Cancel", action: onCancel)
                         .keyboardShortcut(.cancelAction)
+                        .disabled(working)
                     Button("Uninstall", role: .destructive) {
                         working = true
                         onUninstall(optedIn) { gone in
