@@ -270,6 +270,9 @@ extension SelfTest {
         }
         c.expect(written, [false, false, true],
                  "logging out or shutting down, or booked to come back: nothing written; an ordinary quit: written")
+        c.expect([LicenceStore.remembersPro(noticed: false, undecided: true), LicenceStore.remembersPro(noticed: true, undecided: true),
+                  LicenceStore.remembersPro(noticed: true, undecided: false)], [true, false, true],
+                 "Pro ended: remembered at once with nothing to say; after the notice only once macOS has answered")
     }
 
     /// M2: a take is ended and waited for before Uninstall removes anything.
