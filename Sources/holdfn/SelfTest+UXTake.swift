@@ -1,6 +1,7 @@
 import AVFoundation
 import AppKit
 import ApplicationServices
+import Combine
 import Foundation
 
 /// Checks for the UX round's take work. Kept in its own file so the two
@@ -1034,7 +1035,40 @@ extension SelfTest {
 
 extension SelfTest {
     fileprivate func roundFiveTake(_ c: Checks) {
+        levelGate(c)
         wavBytes(c)
+    }
+
+    private func levelGate(_ c: Checks) {
+        print("\nRecordingOverlay.LevelGate")
+        var gate = RecordingOverlay.LevelGate()
+        c.expect(gate.take(0.5, now: 1), nil, "no pill showing its bars: no level reaches the main thread")
+        gate.open = true
+        c.expect(gate.take(0.2, now: 1), 0.2, "the pill shows them: the first level at once")
+        c.expect(gate.take(0.6, now: 1.01), nil, "the next ones within 30 ms are held")
+        c.expect(gate.take(0.1, now: 1.02), nil, "all of them")
+        c.expect(gate.take(0.3, now: 1.031), 0.6, "then the loudest of them, so a peak still shows")
+        // A built-in mic: 512 frames at 48 kHz, 94 buffers a second.
+        var shown = 0
+        for i in 0..<94 where gate.take(0.1, now: 2 + Double(i) * 512 / 48_000) != nil { shown += 1 }
+        c.expect((28...33).contains(shown), true, "94 buffers a second reach the bars about 30 times (\(shown))")
+        _ = gate.take(0.9, now: 3)
+        _ = gate.take(0.8, now: 3.01)
+        gate.open = false
+        c.expect(gate.take(0.5, now: 3.05), nil, "the pill gone: nothing")
+        gate.open = true
+        c.expect(gate.take(0.05, now: 3.06), 0.05, "back for the next take: at once, with nothing held from the last")
+
+        let (pill, bars): (Int, [Float]) = MainActor.assumeIsolated {
+            let model = OverlayModel()
+            var changes = 0
+            let watching = model.objectWillChange.sink { changes += 1 }
+            model.pushLevel(0.3)
+            watching.cancel()
+            return (changes, model.meter.levels)
+        }
+        c.expect(pill, 0, "a level leaves the pill's model alone: only the bars redraw")
+        c.expect(bars.allSatisfy { $0 > 0 }, true, "and the bars move")
     }
 
     private func wavBytes(_ c: Checks) {
