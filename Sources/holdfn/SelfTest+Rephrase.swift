@@ -565,6 +565,9 @@ extension SelfTest {
         c.expect(Config.load()?[RephraseStyle.shorter.key] == nil, true, "with its key gone from the file")
         try Config.set(RephraseSettings.timeoutKey, to: 1)
         c.expect(RephraseSettings.fromFile().timeout, 3.0, "a timeout under 3 seconds is 3")
+        c.expect(RephraseSection.timeouts(with: 15), [10, 15, 20, 30, 60], "the timeout picker: its presets")
+        c.expect(RephraseSection.timeouts(with: 25), [10, 15, 20, 25, 30, 60], "and a value set by hand among them, not a blank")
+        c.expect(RephraseSection.timeouts(with: 120), [10, 15, 20, 30, 60, 120], "the longest too")
         try Config.set(RephraseSettings.modifierKey, to: RephraseModifier.off)
         c.expect(RephraseModifier.resolve(RephraseSettings.fromFile().modifier, hotkey: .default, latch: nil), nil, "off, stored")
         for key in [RephraseSettings.onKey, RephraseSettings.modifierKey, RephraseSettings.timeoutKey, "hotkey"] { try Config.remove(key) }

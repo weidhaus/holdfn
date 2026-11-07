@@ -116,8 +116,8 @@ struct RephraseSection: View {
             modelNote
 
             Picker("Type it as spoken after", selection: saved($timeout, as: RephraseSettings.timeoutKey)) {
-                ForEach([10.0, 15, 20, 30, 60], id: \.self) { seconds in
-                    Text("\(Int(seconds)) seconds").tag(seconds)
+                ForEach(Self.timeouts(with: timeout), id: \.self) { seconds in
+                    Text("\(seconds.formatted()) seconds").tag(seconds)
                 }
             }
             .fixedSize()
@@ -164,6 +164,14 @@ struct RephraseSection: View {
     private var omlxChoices: [String] {
         guard case .omlx(let chosen) = RephraseModel(stored: model), !served.contains(chosen) else { return served }
         return served + [chosen]
+    }
+
+    /// The timeout picker's choices: the presets, with a value set by hand
+    /// in the settings file (25, 120) among them rather than shown as a
+    /// blank. Pure.
+    nonisolated static func timeouts(with current: Double) -> [Double] {
+        let presets: [Double] = [10, 15, 20, 30, 60]
+        return presets.contains(current) ? presets : (presets + [current]).sorted()
     }
 
     private func wordsBinding(_ style: RephraseStyle) -> Binding<String> {
