@@ -370,6 +370,19 @@ extension SelfTest {
                  "and so is their own I cannot")
         c.expect(Rephrase.declines("Es tut mir leid, dabei kann ich nicht helfen.", original: "Also das Angebot ist zu teuer"), true,
                  "and a German refusal")
+        let take = "Also das Angebot ist zu teuer"
+        for refusal in [
+            "Sorry, I can’t rewrite that.", "I apologize, but I can't help with this.", "I apologise, but that is not something I can do.",
+            "Unfortunately, I can't assist with that request.", "Leider kann ich diesen Text nicht umformulieren.",
+        ] {
+            c.expect(Rephrase.declines(refusal, original: take), true, "a refusal: \(refusal)")
+        }
+        c.expect(Rephrase.declines("Sorry, I missed your call.", original: "so sorry I missed your call"), false,
+                 "the speaker's own sorry, without Parakeet's comma, is still theirs")
+        c.expect(Rephrase.declines("Unfortunately, I can't make it on Friday.", original: "unfortunately I can't make it on Friday"),
+                 false, "and their own unfortunately")
+        c.expect(Rephrase.declines("Sorry, it's late, but here is the update.", original: take), false,
+                 "sorry, it is no refusal")
         let worked = outcome { "Here is the rewritten text:\n\n\"The build failed again.\"" }
         c.expect(worked.text, "The build failed again.", "a rewrite: cleaned, and typed")
         c.expect(worked.fallback, nil, "with no note")
