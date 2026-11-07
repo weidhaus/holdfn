@@ -883,7 +883,6 @@ final class TakeSession {
         // typed as dictation always was.
         let rewritten = rewrite.text != text
         text = rewrite.text
-        defer { sayAsSpoken(rewrite.fallback, delivery: delivery) }
         if !text.isEmpty {
             if take > interruptedThrough { await keyReleased() }
             // Asked again after the wait: the Mac may have locked during it.
@@ -895,6 +894,8 @@ final class TakeSession {
             }
             LastTake.outcome = delivery.outcome
         }
+        let landed = delivery
+        defer { sayAsSpoken(rewrite.fallback, delivery: landed) }
         // Typed while a newer take waits its turn: what the typing did to the
         // window's title — "— Edited", a terminal naming its job — is no move
         // for that take. Read once the title has had time to show it.
