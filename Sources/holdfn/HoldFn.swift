@@ -356,7 +356,7 @@ struct Run: ParsableCommand {
         // time with the reason beside it, instead of raising every system
         // prompt at once before anything has said what HoldFn is. Closing it,
         // finished or not, runs the same checks an ordinary start does.
-        if firstRun {
+        let showWelcome = {
             OnboardingWindowController.shared.show(
                 menuBar: menuBar, startHotkey: bringUpHotkey,
                 onClose: {
@@ -364,8 +364,15 @@ struct Run: ParsableCommand {
                     askNotifications()
                     health.releaseDeferred()
                 })
+        }
+        let start = { firstRun ? showWelcome() : checkPermissions() }
+        // Opened from the disk image, it says so before anything else —
+        // before any permission, which would be granted to a copy about to
+        // be thrown away — and sets nothing up to open at login.
+        if AppLocation.isTemporary {
+            DispatchQueue.main.async { if AppLocation.warn() { start() } }
         } else {
-            checkPermissions()
+            start()
         }
         // After the welcome window is up, so its first round is held rather
         // than posted over it.

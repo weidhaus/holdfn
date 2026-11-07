@@ -19,10 +19,13 @@ struct GeneralPane: View {
         VStack(alignment: .leading, spacing: Studio.Space.xl) {
             HubSection(
                 title: "Startup",
-                note: "HoldFn lives in the menu bar. Without this it only runs when you open it."
+                note: AppLocation.isTemporary
+                    ? "HoldFn is running from its disk image. Move it to Applications first, then turn this on."
+                    : "HoldFn lives in the menu bar. Without this it only runs when you open it."
             ) {
                 Toggle("Open HoldFn at login", isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { setLoginItem() }
+                    .disabled(AppLocation.isTemporary && !launchAtLogin)
             }
 
             HubSection(
