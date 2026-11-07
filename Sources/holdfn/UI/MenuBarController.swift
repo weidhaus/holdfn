@@ -1381,7 +1381,7 @@ final class ModelStatus {
         "\(Int(min(fraction, 0.99) * 100)) %"
     }
 
-    static func size(_ model: TranscriptionModel) -> String {
+    nonisolated static func size(_ model: TranscriptionModel) -> String {
         model.sizeMB >= 1000
             ? String(format: "%.1f GB", Double(model.sizeMB) / 1000)
             : "\(model.sizeMB) MB"

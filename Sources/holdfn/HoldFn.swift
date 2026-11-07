@@ -231,15 +231,21 @@ struct Run: ParsableCommand {
 
         let warmingID = chosenModel.id
         menuBar.setModelLoading(chosenModel)
-        Task.detached { [weak menuBar] in
-            do {
-                try await transcriber.warmUp()
-                await MainActor.run { menuBar?.setModel(warmingID) }
-            } catch {
-                FileHandle.standardError.write(Data(
-                    "model \(warmingID) failed to load: \(error.localizedDescription)\n".utf8))
-                let why = error.localizedDescription
-                await MainActor.run { menuBar?.setModel(warmingID, failure: why) }
+        // A download that cannot fit is not started: it would fail, minutes
+        // in, with the disk full for everything else as well.
+        if let short = ModelSpace.shortfall(for: chosenModel) {
+            menuBar.setModel(warmingID, failure: short)
+        } else {
+            Task.detached { [weak menuBar] in
+                do {
+                    try await transcriber.warmUp()
+                    await MainActor.run { menuBar?.setModel(warmingID) }
+                } catch {
+                    FileHandle.standardError.write(Data(
+                        "model \(warmingID) failed to load: \(error.localizedDescription)\n".utf8))
+                    let why = ModelFailure.text(error)
+                    await MainActor.run { menuBar?.setModel(warmingID, failure: why) }
+                }
             }
         }
 
@@ -261,6 +267,9 @@ struct Run: ParsableCommand {
             menuBar.onNotice = { [weak overlay] text in overlay?.showNotice(text) }
         }
         menuBar.onModelChange = { [weak menuBar] model in
+            if let short = ModelSpace.shortfall(for: model) {
+                return MainActor.assumeIsolated { menuBar?.setModel(transcribers.modelID, failure: short) }
+            }
             Task.detached {
                 let replacement = TranscriberFactory.make(for: model)
                 do {
@@ -270,13 +279,14 @@ struct Run: ParsableCommand {
                 } catch {
                     FileHandle.standardError.write(Data(
                         "model \(model.id) failed to load: \(error.localizedDescription)\n".utf8))
-                    let why = error.localizedDescription
+                    let why = ModelFailure.text(error)
                     await MainActor.run {
                         menuBar?.setModel(transcribers.modelID, failure: why)
                     }
                 }
             }
         }
+        DownloadRetry().start { [weak menuBar] in Self.downloadAgain(menuBar) }
 
         // holdfn://licence: the handler goes in as launch begins, so the
         // event a link launched HoldFn with is not lost (`LaunchLink`). A link
@@ -541,6 +551,19 @@ struct Run: ParsableCommand {
         guard action == UNNotificationDefaultActionIdentifier else { return }
         if category == Notifications.updateCategory { Updater.shared.checkForUpdates() }
         if category == Notifications.updateFailedCategory { menuBar?.takeFailedUpdate() }
+    }
+
+    /// The first download, failed for want of a network, goes again by
+    /// itself once the Mac is back online (`DownloadRetry`). Only the first:
+    /// a model being swapped to is the person's to try again, and they are
+    /// looking.
+    @MainActor
+    private static func downloadAgain(_ menuBar: MenuBarController?) {
+        guard let menuBar, menuBar.model.active == nil, menuBar.model.loading == nil,
+            let failed = menuBar.model.failed, let model = ModelRegistry.find(failed), !model.isDownloaded
+        else { return }
+        logStamped("back online — downloading \(failed) again")
+        menuBar.choose(modelID: failed)
     }
 
     /// An update the last copy began installing (`UpdateAttempt`): said once
@@ -1173,7 +1196,7 @@ final class ModelRetry {
                 try await engine.warmUp()
                 failure = nil
             } catch {
-                failure = error.localizedDescription
+                failure = ModelFailure.text(error)
             }
             await MainActor.run {
                 // A swap the person started since owns the model line now.
