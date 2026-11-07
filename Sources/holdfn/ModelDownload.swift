@@ -157,7 +157,10 @@ enum DownloadedModels {
 /// against the original's, then renamed into place, the weights last, and
 /// only then are the originals removed: a copy cut short leaves the model
 /// whole where it was and nothing of it in HoldFn's folder, and the next
-/// launch tries again. A Whisper load waits for it (`atLaunch`).
+/// launch tries again — `copyTries` times in all, and only with room on
+/// HoldFn's volume for the model and a margin: a copy that cannot work
+/// must not fill the disk at every launch. A Whisper load waits for it
+/// (`atLaunch`).
 struct ModelMove {
     enum Outcome: Equatable {
         case moved
@@ -168,13 +171,32 @@ struct ModelMove {
         case partial
         /// Another model in the old tree loads the same tokenizer.
         case shared
+        /// On another volume, and too little room on HoldFn's for a copy.
+        case noRoom
         case failed
     }
 
     var home: URL
     var isLocal: (URL) -> Bool = TranscriptionModel.isLocal
     var sameVolume: (URL, URL) -> Bool = ModelMove.sameVolume
+    var freeSpace: (URL) -> Int64? = ModelMove.freeSpace
     var copy: (URL, URL) throws -> Void = { try FileManager.default.copyItem(at: $0, to: $1) }
+
+    /// Copies begun, by model, that have not moved it yet: counted as each
+    /// begins, so one the process died in counts too.
+    static let copyTries = 3
+
+    var triesURL: URL { ModelStore.whisperBase(home: home).appendingPathComponent(".copies-tried.json") }
+
+    func tries() -> [String: Int] {
+        (try? JSONDecoder().decode([String: Int].self, from: Data(contentsOf: triesURL))) ?? [:]
+    }
+
+    private func setTries(_ id: String, _ count: Int?) {
+        var all = tries()
+        all[id] = count
+        try? JSONEncoder().encode(all).write(to: triesURL, options: .atomic)
+    }
 
     /// This launch's move, off the main thread. Started by `Run`, and by the
     /// first Whisper load if nothing has started it.
@@ -195,8 +217,9 @@ struct ModelMove {
         let old = ModelStore.legacyWhisperBase(home: home)
         let new = ModelStore.whisperBase(home: home)
         let recorded = DownloadedModels.read(at: DownloadedModels.url(home: home))
+        let tried = tries()
         var outcomes: [String: Outcome] = [:]
-        for model in ModelRegistry.shared where recorded.contains(model.id) {
+        for model in ModelRegistry.shared where recorded.contains(model.id) && tried[model.id, default: 0] < Self.copyTries {
             guard let from = model.hubFolders(base: old), let to = model.hubFolders(base: new),
                 !fm.fileExists(atPath: to.weights.path), fm.fileExists(atPath: from.weights.path)
             else { continue }
@@ -226,7 +249,12 @@ struct ModelMove {
         guard pairs.flatMap({ Self.files(in: $0.0) }).allSatisfy(isLocal) else { return .evicted }
         var staged: [URL] = []
         do {
-            try ModelStore.prepare(home: home)
+            let base = try ModelStore.prepare(home: home)
+            let copies = !sameVolume(from.weights, base)
+            if copies {
+                guard let free = freeSpace(base), ModelSpace.fits(sizeMB: model.sizeMB, available: free) else { return .noRoom }
+                setTries(model.id, tries()[model.id, default: 0] + 1)
+            }
             // Copied first, all of it, where a rename cannot do it: a copy
             // cut short leaves the old place whole and the new one empty.
             let steps = try pairs.map { source, destination -> (from: URL, to: URL) in
@@ -246,10 +274,12 @@ struct ModelMove {
             for (step, pair) in zip(steps, pairs) where step.from != pair.0 {
                 if (try? fm.removeItem(at: pair.0)) == nil { logStamped("\(model.id): could not remove \(pair.0.path)") }
             }
+            if copies { setTries(model.id, nil) }
             return .moved
         } catch {
             for staging in staged { try? fm.removeItem(at: staging) }
-            logStamped("\(model.id) stays in ~/Documents and downloads again when used: \(error.localizedDescription)")
+            let last = tries()[model.id, default: 0] >= Self.copyTries ? ", and is not copied again" : ""
+            logStamped("\(model.id) stays in ~/Documents and downloads again when used\(last): \(error.localizedDescription)")
             return .failed
         }
     }
@@ -269,6 +299,11 @@ struct ModelMove {
             sizes[relative] = (attributes[.size] as? NSNumber)?.intValue ?? -1
         }
         return sizes
+    }
+
+    static func freeSpace(_ url: URL) -> Int64? {
+        try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            .volumeAvailableCapacityForImportantUsage
     }
 
     static func sameVolume(_ a: URL, _ b: URL) -> Bool {

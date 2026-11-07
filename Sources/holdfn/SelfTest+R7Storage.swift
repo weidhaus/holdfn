@@ -86,10 +86,11 @@ extension SelfTest {
 
         // Another volume: copied beside where it goes, then renamed in.
         let otherVolume: (URL, URL) -> Bool = { _, _ in false }
+        let roomy: (URL) -> Int64? = { _ in .max }
         func staging() -> [String] {
             (fm.enumerator(atPath: new.path)?.allObjects as? [String] ?? []).filter { $0.hasSuffix(".moving") }
         }
-        let cut = ModelMove(home: home, sameVolume: otherVolume, copy: { from, to in
+        let cut = ModelMove(home: home, sameVolume: otherVolume, freeSpace: roomy, copy: { from, to in
             guard from.lastPathComponent == small.whisperKitID else { return try fm.copyItem(at: from, to: to) }
             try fm.createDirectory(at: to, withIntermediateDirectories: true)
             try Data(count: 10).write(to: to.appendingPathComponent("config.json"))
@@ -99,17 +100,19 @@ extension SelfTest {
         c.expect([sizes(small, old) == smallWas, there(small, new) == [false, false, false], staging().isEmpty],
                  [true, true, true],
                  "and leaves the model whole in ~/Documents, nothing of it in HoldFn's folder, no half copy")
-        let short = ModelMove(home: home, sameVolume: otherVolume, copy: { from, to in
+        let short = ModelMove(home: home, sameVolume: otherVolume, freeSpace: roomy, copy: { from, to in
             try fm.copyItem(at: from, to: to)
             let weights = to.appendingPathComponent("AudioEncoder.mlmodelc/weights/weight.bin")
             if fm.fileExists(atPath: weights.path) { try Data(count: 5).write(to: weights) }
         }).run()
         c.expect([short == [small.id: .failed], sizes(small, old) == smallWas, there(small, new) == [false, false, false]],
                  [true, true, true], "a copy whose sizes do not match the original's is not put in place")
-        let copied = ModelMove(home: home, sameVolume: otherVolume).run()
+        let mover = ModelMove(home: home, sameVolume: otherVolume, freeSpace: roomy)
+        c.expect(mover.tries(), [small.id: 2], "each copy begun is counted")
+        let copied = mover.run()
         c.expect([copied == [small.id: .moved], sizes(small, new) == smallWas, there(small, old) == [false, false, false],
-                  staging().isEmpty], [true, true, true, true],
-                 "the next launch copies it whole, renames it in, then removes the original")
+                  staging().isEmpty, mover.tries().isEmpty], [true, true, true, true, true],
+                 "the next launch copies it whole, renames it in, then removes the original, and the count goes")
 
         let settled = ModelMove.sizes(in: home)
         c.expect([ModelMove(home: home).run().isEmpty, ModelMove.sizes(in: home) == settled], [true, true],
@@ -139,6 +142,29 @@ extension SelfTest {
                      "a recorded model's folder empty, or half of it there: it stays; all of it: moved")
             c.expect([neither, fm.fileExists(atPath: to.weights.appendingPathComponent("weight.bin").path)], [true, true],
                      "nothing of the first two in HoldFn's folder")
+        }
+
+        // Another volume, and a copy that fails every time: never begun
+        // without room for it, and tried three times at most.
+        let tries = scratchHome("tries")
+        defer { try? fm.removeItem(at: tries) }
+        if let from = base.hubFolders(base: ModelStore.legacyWhisperBase(home: tries)) {
+            DownloadedModels.add(base.id, at: DownloadedModels.url(home: tries))
+            try sparse(from.weights.appendingPathComponent("weight.bin"), bytes: UInt64(base.sizeMB) * 1_000_000)
+            var copies = 0
+            func launch(free: Int64) -> [String: ModelMove.Outcome] {
+                ModelMove(home: tries, sameVolume: otherVolume, freeSpace: { _ in free }, copy: { _, _ in
+                    copies += 1
+                    throw CocoaError(.fileWriteUnknown)
+                }).run()
+            }
+            let tight = launch(free: Int64(base.sizeMB) * 1_100_000)
+            c.expect([tight == [base.id: .noRoom], copies == 0], [true, true],
+                     "room on HoldFn's volume for the model but not a fifth again: no copy begun, and none counted")
+            let launches = (0..<4).map { _ in launch(free: .max) }
+            c.expect(launches, [[base.id: .failed], [base.id: .failed], [base.id: .failed], [:]],
+                     "a copy that fails: tried at three launches, then left where it is")
+            c.expect(copies, 3, "and the fourth begins no copy")
         }
 
         print("\nUninstall.plan, after the move")
