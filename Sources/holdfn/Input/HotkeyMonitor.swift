@@ -137,9 +137,11 @@ final class HotkeyMonitor {
 
         // flagsChanged drives the state machine (see `handle`). keyDown is
         // taken only to learn that some key went down while the hotkey is
-        // held (`keyWentDown`): its keycode is compared with the hotkey's own
-        // and 🌐's, never kept or logged, and what it types is never read.
-        // keyUp is not taken at all.
+        // held (`keyWentDown`). macOS hands the tap every one; the callback
+        // drops it at once unless it carries a modifier that could be the
+        // hotkey's (`wantsKeyDown`). One that does has its keycode compared
+        // with the hotkey's own and 🌐's, never kept or logged, and what it
+        // types is never read. keyUp is not taken at all.
         let mask: CGEventMask =
             (1 << CGEventType.flagsChanged.rawValue) | (1 << CGEventType.keyDown.rawValue)
         let userInfo = Unmanaged.passUnretained(self).toOpaque()
@@ -178,6 +180,16 @@ final class HotkeyMonitor {
     @discardableResult
     func resync(flags: CGEventFlags = CGEventSource.flagsState(.combinedSessionState)) -> Event? {
         Self.resync(state: &state, hotkey: hotkey, flags: flags)
+    }
+
+    /// Whether a keyDown is any of HoldFn's business, asked in the tap
+    /// callback before anything else is read from it. Only with the hotkey's
+    /// modifier down — a chord's second key carries its flag — or, while Record
+    /// a Key waits, with any modifier down, which is what makes ⌘W a shortcut
+    /// rather than ⌘. Everything else, ordinary typing included, is passed on
+    /// unread. Pure.
+    static func wantsKeyDown(flags: CGEventFlags, hotkey: Hotkey, capturing: Bool) -> Bool {
+        capturing ? !held(flags).isEmpty : flags.contains(hotkey.flag)
     }
 
     /// A key went down somewhere. Only that, and its keycode: the event
@@ -527,7 +539,9 @@ enum StickyKeys {
     }
 }
 
-private func hotkeyCallback(
+/// Internal, not private, so `selftest` can hand it an event it made and
+/// never posted.
+func hotkeyCallback(
     proxy: CGEventTapProxy,
     type: CGEventType,
     event: CGEvent,
@@ -536,13 +550,19 @@ private func hotkeyCallback(
     guard let userInfo else { return Unmanaged.passUnretained(event) }
     let monitor = Unmanaged<HotkeyMonitor>.fromOpaque(userInfo).takeUnretainedValue()
 
-    // Some key went down. Only its keycode goes on, to be told from the
+    // Some key went down. Unless it can be part of the hotkey it is passed
+    // on untouched (`wantsKeyDown`): the tap runs on the main run loop, where
+    // the hotkey and Record a Key are set, and the event's own flags say
+    // whether a modifier is down — no state that the hop below has yet to
+    // update. Otherwise only its keycode goes on, to be told from the
     // hotkey's own (`isChordKey`), and nothing is logged; a keystroke HoldFn
     // posted itself, typing a take, is no chord. Hopped to the main queue
     // like the rest, so it is weighed after any hotkey press that came
     // before it.
     if type == .keyDown {
-        guard event.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid()) else {
+        guard HotkeyMonitor.wantsKeyDown(flags: event.flags, hotkey: monitor.hotkey, capturing: monitor.isCapturing),
+            event.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid())
+        else {
             return Unmanaged.passUnretained(event)
         }
         let keyCode = event.getIntegerValueField(.keyboardEventKeycode)

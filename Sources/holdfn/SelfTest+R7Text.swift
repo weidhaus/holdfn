@@ -1,4 +1,5 @@
 import AppKit
+import CoreGraphics
 import Foundation
 import Synchronization
 
@@ -11,6 +12,77 @@ extension SelfTest {
         r7Redirects(c)
         r7OMLXKey(c)
         try r7Ntfy(c)
+        r7KeyDowns(c)
+    }
+
+    /// The tap drops a keyDown unless a modifier that could be the hotkey's
+    /// is down — and every chord, Fn+Delete, Option+L and ⌘W in Record a
+    /// Key, still arrives. Events made here and handed to the callback;
+    /// none is posted.
+    private func r7KeyDowns(_ c: Checks) {
+        print("\nHotkeyMonitor.wantsKeyDown")
+        typealias M = HotkeyMonitor
+        let fn = Hotkey.default
+        let option = Hotkey.named("right-option")!
+        c.expect(M.wantsKeyDown(flags: [], hotkey: fn, capturing: false), false, "typing with nothing held is passed on unread")
+        c.expect(M.wantsKeyDown(flags: [.maskShift], hotkey: fn, capturing: false), false, "so are capitals")
+        c.expect(M.wantsKeyDown(flags: [.maskCommand], hotkey: fn, capturing: false), false, "and ⌘ shortcuts, with Fn the key")
+        c.expect(M.wantsKeyDown(flags: [.maskSecondaryFn], hotkey: fn, capturing: false), true, "Fn+Delete is looked at")
+        c.expect(M.wantsKeyDown(flags: [.maskAlternate, .maskShift], hotkey: option, capturing: false), true,
+                 "Option+Shift+7 with Option the key")
+        c.expect(M.wantsKeyDown(flags: [.maskShift], hotkey: option, capturing: false), false, "a capital is not, with Option the key")
+        c.expect(M.wantsKeyDown(flags: [.maskCommand], hotkey: fn, capturing: true), true, "Record a Key: ⌘W is looked at")
+        c.expect(M.wantsKeyDown(flags: [.maskAlphaShift], hotkey: fn, capturing: true), false,
+                 "Caps Lock on is no modifier held")
+
+        print("\nhotkeyCallback, keyDown")
+        let proxy = OpaquePointer(bitPattern: 1)!
+        func flagsChanged(_ code: Int64, _ flags: CGEventFlags) -> CGEvent? {
+            let event = CGEvent(source: nil)
+            event?.type = .flagsChanged
+            event?.setIntegerValueField(.keyboardEventKeycode, value: code)
+            event?.flags = flags
+            return event
+        }
+        func send(_ monitor: M, keyDown code: CGKeyCode, _ flags: CGEventFlags) {
+            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true) else { return }
+            event.flags = flags
+            // Someone else's key, not one HoldFn typed.
+            event.setIntegerValueField(.eventSourceUnixProcessID, value: 1)
+            _ = hotkeyCallback(proxy: proxy, type: .keyDown, event: event, userInfo: Unmanaged.passUnretained(monitor).toOpaque())
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        func press(_ monitor: M, _ code: Int64, _ flags: CGEventFlags) {
+            if let event = flagsChanged(code, flags) { monitor.handle(type: .flagsChanged, event: event) }
+        }
+
+        func chorded(_ key: Hotkey, by code: CGKeyCode, _ flags: CGEventFlags) -> Bool {
+            let monitor = M(hotkey: key)
+            monitor.stickyKeysOn = { false }
+            var chorded = false
+            monitor.onChord = { chorded = true }
+            press(monitor, key.keyCode, [key.flag])
+            send(monitor, keyDown: code, flags)
+            return chorded
+        }
+        c.expect(chorded(fn, by: 51, [.maskSecondaryFn]), true, "Fn+Delete still drops the take")
+        c.expect(chorded(option, by: 37, [.maskAlternate]), true, "Option+L still drops the take")
+        c.expect(chorded(fn, by: 0, []), false, "a keyDown without the hotkey's flag never reaches the monitor")
+
+        func recorded(_ flags: CGEventFlags) -> M.Captured? {
+            let monitor = M()
+            monitor.stickyKeysOn = { false }
+            var captured: M.Captured?
+            monitor.onCapture = { captured = $0 }
+            press(monitor, 54, [])
+            press(monitor, 54, [.maskCommand])
+            send(monitor, keyDown: 13, flags)
+            press(monitor, 54, [])
+            monitor.cancelCapture()
+            return captured
+        }
+        c.expect(recorded([.maskCommand]), .chord, "Record a Key: ⌘W is still a shortcut, not ⌘")
+        c.expect(recorded([]), .key(Hotkey.named("right-command")!), "and a key with no modifier down is not looked at")
     }
 
     /// ntfy: https, or plain http only on the person's own network; and a
