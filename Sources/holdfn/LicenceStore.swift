@@ -272,6 +272,20 @@ enum LicenceStore {
         offlineWarning(for: vault.read(), now: now)
     }
 
+    /// The licence's row among the menu's problems, or nil. Round 6 contract:
+    /// the licence side widens it (revoked, past the offline limit, Pro off);
+    /// the menu shows whatever it returns.
+    static func licenceProblem(for stored: LicenceRecord?, now: Date = Date())
+        -> (id: String, title: String, detail: String)?
+    {
+        offlineWarning(for: stored, now: now).map { ("licence.offline", "Pro needs to reach Polar soon", $0) }
+    }
+
+    /// Round 6 contract: called once at launch, after the entitlement is
+    /// resolved. The licence side makes it post one notification when Pro
+    /// ended (trial over, licence revoked or lapsed) since the last run.
+    static func noteProEndedIfNeeded() {}
+
     /// Split out from the accessor above for the same reason `diagnostics` is:
     /// so the boundary can be checked without a keychain.
     static func offlineWarning(for stored: LicenceRecord?, now: Date = Date()) -> String? {

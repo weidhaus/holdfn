@@ -939,10 +939,8 @@ final class MenuBarController: NSObject {
                 detail: "Recording through \(fallback) until it is back.", action: .micCheck))
         }
         if let fn = MenuProblem.fnUsage(hotkey: settings.hotkey, usage: fnUsage) { found.append(fn) }
-        if let warning = LicenceStore.offlineWarning(for: licence) {
-            found.append(MenuProblem(
-                id: "licence.offline", title: "Pro needs to reach Polar soon", detail: warning,
-                action: .hub(.licence)))
+        if let row = LicenceStore.licenceProblem(for: licence) {
+            found.append(MenuProblem(id: row.id, title: row.title, detail: row.detail, action: .hub(.licence)))
         }
         return MenuProblem.ordered(found)
     }
