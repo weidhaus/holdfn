@@ -140,7 +140,15 @@ extension SelfTest {
             "http://ntfy.example.org/alerts", "http://172.32.0.1/alerts", "http://192.169.0.1/alerts",
             "http://100.128.0.1/alerts", "http://8.8.8.8/alerts", "http://[2001:db8::1]/alerts",
             "http://evil-ts.net/alerts", "http://ts.net.example.com/alerts", "ftp://ntfy.local/alerts",
+            // The numbers getaddrinfo reads as 8.8.8.8, a name with its dots
+            // percent-encoded, and leading zeros read two ways: decimal
+            // 12.0.0.1 or octal 10.0.0.1.
+            "http://134744072/alerts", "http://0x08080808/alerts", "http://8.526344/alerts", "http://ntfy%2Eexample%2Ecom/alerts",
+            "http://012.0.0.1/alerts", "http://10.0.0.1%20evil.com/alerts", "http://4294967296/alerts",
         ] { c.expect(allowed(url), false, "refused: \(url)") }
+        for url in ["http://167772161/alerts", "http://0x7f000001/alerts", "http://127.1/alerts", "http://ntfy%2Elocal/alerts"] {
+            c.expect(allowed(url), true, "allowed, read as an address or decoded: \(url)")
+        }
         c.expect(Push.request(title: "t", body: "b", urgent: true, url: URL(string: "http://ntfy.example.org/a")!, token: "tk") == nil,
                  true, "a refused address gets no request, and so no token on the wire")
 

@@ -237,29 +237,56 @@ enum Push {
     static func allows(_ url: URL) -> Bool {
         switch url.scheme?.lowercased() {
         case "https": return true
-        case "http": return url.host().map(isPrivate) ?? false
+        // Decoded: ntfy%2Eexample%2Ecom is a name with dots in it.
+        case "http": return url.host(percentEncoded: false).map(isPrivate) ?? false
         default: return false
         }
     }
 
     /// Loopback, 10/8, 172.16/12, 192.168/16, Tailscale's 100.64/10, fc00::/7;
-    /// `*.ts.net`, `*.local` and single-label names. Pure.
+    /// `*.ts.net`, `*.local` and single-label names with a letter in them.
+    /// An address is read as the resolver reads it, where 134744072 and
+    /// 0x08080808 are 8.8.8.8, and as inet_aton does, where 010.0.0.1 is
+    /// octal: private only when the resolver takes it as an address and
+    /// each reading is. Pure.
     static func isPrivate(_ host: String) -> Bool {
         var name = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
         if name.hasSuffix(".") { name.removeLast() }
         var v4 = in_addr()
-        if inet_pton(AF_INET, name, &v4) == 1 {
-            let address = UInt32(bigEndian: v4.s_addr)
-            let (first, second) = (address >> 24, (address >> 16) & 0xFF)
-            return first == 127 || first == 10 || (first == 172 && (16...31).contains(second))
-                || (first == 192 && second == 168) || (first == 100 && (64...127).contains(second))
+        let aton = inet_aton(name, &v4) == 1 ? withUnsafeBytes(of: v4) { Array($0) } : nil
+        let resolved = address(name)
+        if aton != nil || resolved != nil {
+            guard let resolved else { return false }
+            return isPrivate(address: resolved) && aton.map(isPrivate(address:)) ?? true
         }
-        var v6 = in6_addr()
-        if inet_pton(AF_INET6, name, &v6) == 1 {
-            let bytes = withUnsafeBytes(of: &v6) { Array($0) }
-            return bytes == Array(repeating: 0, count: 15) + [1] || bytes[0] & 0xFE == 0xFC
+        return name.hasSuffix(".ts.net") || name.hasSuffix(".local")
+            || (!name.contains(".") && name.contains(where: \.isLetter))
+    }
+
+    /// The address `name` is to getaddrinfo, without a lookup: four bytes,
+    /// or sixteen. nil for a name.
+    private static func address(_ name: String) -> [UInt8]? {
+        var hints = addrinfo()
+        hints.ai_flags = AI_NUMERICHOST
+        var found: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(name, nil, &hints, &found) == 0, let found else { return nil }
+        defer { freeaddrinfo(found) }
+        guard let address = found.pointee.ai_addr else { return nil }
+        switch found.pointee.ai_family {
+        case AF_INET:
+            return address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { withUnsafeBytes(of: $0.pointee.sin_addr) { Array($0) } }
+        case AF_INET6:
+            return address.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { withUnsafeBytes(of: $0.pointee.sin6_addr) { Array($0) } }
+        default:
+            return nil
         }
-        return name.hasSuffix(".ts.net") || name.hasSuffix(".local") || (!name.isEmpty && !name.contains("."))
+    }
+
+    private static func isPrivate(address bytes: [UInt8]) -> Bool {
+        guard bytes.count == 4 else { return bytes == Array(repeating: 0, count: 15) + [1] || bytes[0] & 0xFE == 0xFC }
+        let (first, second) = (bytes[0], bytes[1])
+        return first == 127 || first == 10 || (first == 172 && (16...31).contains(second))
+            || (first == 192 && second == 168) || (first == 100 && (64...127).contains(second))
     }
 
     /// A refused address is said once a run, not at every alert.
