@@ -365,6 +365,9 @@ struct Run: ParsableCommand {
             modelRetry.tick(transcribers, menuBar: menuBar)
             menuBar?.refreshFnUsage()
             readStickyKeys()
+            // At launch and after a hand edit, the vocabulary is parsed here,
+            // off the main thread, rather than as the next key goes down.
+            if settings.take.pro { VocabularyCache.prepare() }
             // A live tap is made again at every check with no take in flight
             // (`TapLife.checked`); that one says nothing.
             let healthy = tap.live && !tap.deaf

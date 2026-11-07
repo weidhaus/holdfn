@@ -1298,6 +1298,7 @@ extension SelfTest {
         print("\nUX · shell, round 5")
         try storedHotkeys(c)
         try menuSections(c)
+        try vocabularyCache(c)
     }
 
     /// The settings file is edited by hand: a value no recording makes is the
@@ -1429,5 +1430,52 @@ extension SelfTest {
         c.expect(widths.dropFirst().first, MenuHeaderView.width, "as the menu opens, it asks for 344 again, so the menu can narrow")
         c.expect(widths.dropFirst(2).first, MenuHeaderView.width, "and never less than 344")
         c.expect(widths.count == 5 && widths[3] == widths[4], true, "its height is what its lines need")
+    }
+
+    /// The take's key-down takes the dictionary parsed, and corrects as before.
+    private func vocabularyCache(_ c: Checks) throws {
+        print("\nVocabularyCache")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("holdfn-r5-vocab-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("vocabulary.txt")
+        func write(_ text: String, ageing seconds: Double) throws {
+            try text.write(to: url, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(seconds)], ofItemAtPath: url.path)
+        }
+        // Invented terms; the outputs are what the corrector gave before its
+        // pattern was compiled once.
+        let terms = "Quorvex\nBrindlemoor: brindlemoor one, Brin two\nTaskwell Labs 2\nVelloria Group: the velloria group, velloriagrp\nOkanuma\nDraxfield: draxfield one, Drax two\nMarlowe\nHoxley\nAmbrel"
+        try write(terms, ageing: 0)
+        let golden = [
+            ("quorvex is here", "Quorvex is here"),
+            ("brindlemor and taskwel", "Brindlemoor and taskwel"),
+            ("the velloria group met taskwell labs 2", "Velloria Group met Taskwell Labs 2"),
+            ("okanuma one called draxfeld", "Okanuma one called Draxfield"),
+            ("hoxley tarvn ambrell", "Hoxley tarvn Ambrel"),
+            ("nothing to see", "nothing to see"),
+        ]
+        VocabularyCache.warm(url)
+        let parsed = VocabularyCache.parses
+        var file = VocabularyFile()
+        c.expect(file.refresh(url: url), true, "a key going down after the file was prepared picks it up")
+        c.expect(VocabularyCache.parses - parsed, 0, "without parsing it: the save, Add Selection or the minute check did")
+        c.expect(golden.map { file.corrector?.correct($0.0) ?? "" }, golden.map(\.1), "and corrects word for word as before")
+        c.expect(golden.map { file.corrector?.correct($0.0) ?? "" },
+                 golden.map { VocabularyCorrector(url: url)?.correct($0.0) ?? "" }, "as the file parsed directly does")
+
+        try write(terms + "\nPenhallow", ageing: 5)
+        c.expect(file.refresh(url: url), true, "an edit nothing prepared is still picked up at the next take")
+        c.expect([VocabularyCache.parses - parsed, file.corrector?.count ?? 0], [1, 10], "parsed then, once, as before")
+
+        try write(terms + "\nPenhallow\nZirconet", ageing: 10)
+        VocabularyCache.prepare(url)
+        let deadline = Date().addingTimeInterval(5)
+        while VocabularyCache.parses - parsed < 2, Date() < deadline { usleep(2_000) }
+        c.expect(file.refresh(url: url), true, "prepared off the main thread")
+        c.expect([VocabularyCache.parses - parsed, file.corrector?.count ?? 0], [2, 11], "the key-down after it parses nothing")
+        try FileManager.default.removeItem(at: url)
+        c.expect([file.refresh(url: url) ? "dropped" : "kept", file.corrector == nil ? "none" : "some"], ["dropped", "none"],
+                 "a deleted file still drops the dictionary")
     }
 }
