@@ -10,6 +10,57 @@ extension SelfTest {
         try r7TranscriptLog(c)
         r7Redirects(c)
         r7OMLXKey(c)
+        try r7Ntfy(c)
+    }
+
+    /// ntfy: https, or plain http only on the person's own network; and a
+    /// push that says nothing about what happened.
+    private func r7Ntfy(_ c: Checks) throws {
+        print("\nPush: where, and what")
+        func allowed(_ text: String) -> Bool { Push.allows(URL(string: text)!) }
+        for url in [
+            "https://ntfy.sh/alerts", "http://127.0.0.1:8080/alerts", "http://localhost/alerts", "http://[::1]/alerts",
+            "http://10.0.0.5/alerts", "http://172.16.0.1/alerts", "http://172.31.255.254/alerts",
+            "http://192.168.1.20:8090/alerts", "http://100.64.0.1/alerts", "http://100.101.102.103/alerts",
+            "http://[fd7a:115c:a1e0::1]/alerts", "http://ntfy.tail1234.ts.net/alerts", "http://ntfy.local/alerts",
+            "http://ntfy/alerts", "http://NTFY.LOCAL./alerts",
+        ] { c.expect(allowed(url), true, "allowed: \(url)") }
+        for url in [
+            "http://ntfy.example.org/alerts", "http://172.32.0.1/alerts", "http://192.169.0.1/alerts",
+            "http://100.128.0.1/alerts", "http://8.8.8.8/alerts", "http://[2001:db8::1]/alerts",
+            "http://evil-ts.net/alerts", "http://ts.net.example.com/alerts", "ftp://ntfy.local/alerts",
+        ] { c.expect(allowed(url), false, "refused: \(url)") }
+        c.expect(Push.request(title: "t", body: "b", urgent: true, url: URL(string: "http://ntfy.example.org/a")!, token: "tk") == nil,
+                 true, "a refused address gets no request, and so no token on the wire")
+
+        let urgent = Push.message(urgent: true)
+        let cleared = Push.message(urgent: false)
+        c.expect(urgent.title, "HoldFn needs a look", "the push says something needs a look")
+        c.expect(cleared.title, "HoldFn is working again", "or that it is over")
+
+        // The real send, to a stub that answers 307: the generic text, and
+        // no redirect followed.
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("holdfn-selftest-ntfy-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let config = folder.appendingPathComponent("config.json")
+        try Data(#"{"alerts_ntfy_url": "https://ntfy.test/alerts", "alerts_ntfy_token": "tk_selftest"}"#.utf8).write(to: config)
+        setenv("HOLDFN_CONFIG", config.path, 1)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [RedirectStub.self]
+        let session = URLSession.refusingRedirects(configuration)
+        defer {
+            unsetenv("HOLDFN_CONFIG")
+            session.invalidateAndCancel()
+            try? FileManager.default.removeItem(at: folder)
+        }
+        RedirectStub.reset()
+        let task = MainActor.assumeIsolated { Push.send(urgent: true, session: session) }
+        let deadline = Date().addingTimeInterval(5)
+        while task?.state != .completed, Date() < deadline { usleep(20_000) }
+        let sent = RedirectStub.bodies().first.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        c.expect(sent?["title"] as? String, urgent.title, "the push carries the generic title")
+        c.expect(sent?["message"] as? String, urgent.body, "and the generic text, nothing from the alert")
+        c.expect(RedirectStub.hosts(), ["ntfy.test"], "and a 307 from the ntfy server is not followed")
     }
 
     /// A new oMLX key replaces the old one in place. The keychain only with
@@ -190,9 +241,26 @@ extension SelfTest {
 /// Answers every request to a `.test` host with a 307 to elsewhere.test, and
 /// that one with a 200 — which only a followed redirect would reach.
 private final class RedirectStub: URLProtocol, @unchecked Sendable {
-    private static let seen = Mutex<[String]>([])
+    private static let seen = Mutex<[(host: String, body: Data)]>([])
     static func reset() { seen.withLock { $0 = [] } }
-    static func hosts() -> [String] { seen.withLock { $0 } }
+    static func hosts() -> [String] { seen.withLock { $0.map(\.host) } }
+    static func bodies() -> [Data] { seen.withLock { $0.map(\.body) } }
+
+    /// URLSession hands a protocol the body as a stream.
+    private static func body(of request: URLRequest) -> Data {
+        if let data = request.httpBody { return data }
+        guard let stream = request.httpBodyStream else { return Data() }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4_096)
+        while true {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            guard count > 0 else { break }
+            data.append(buffer, count: count)
+        }
+        return data
+    }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -201,7 +269,8 @@ private final class RedirectStub: URLProtocol, @unchecked Sendable {
     override func startLoading() {
         guard let url = request.url, let client else { return }
         let host = url.host() ?? ""
-        Self.seen.withLock { $0.append(host) }
+        let body = Self.body(of: request)
+        Self.seen.withLock { $0.append((host, body)) }
         if host == "elsewhere.test" {
             let ok = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
             client.urlProtocol(self, didReceive: ok, cacheStoragePolicy: .notAllowed)
