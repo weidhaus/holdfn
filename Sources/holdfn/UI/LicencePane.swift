@@ -310,11 +310,15 @@ struct LicencePane: View {
             version: PolarConfig.appVersion)
     }
 
-    /// What actually goes in the `label` field. An emptied box falls back to the
-    /// Mac's name rather than sending nothing, so the portal entry stays useful.
-    private var sendableLabel: String {
-        let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? PolarConfig.deviceLabel : trimmed
+    /// What actually goes in the `label` field.
+    private var sendableLabel: String { Self.sendable(label) }
+
+    /// An emptied box sends "Mac": something, so the portal entry is not
+    /// blank — and never this Mac's own name, which the person just deleted
+    /// because it is theirs. Pure.
+    nonisolated static func sendable(_ typed: String) -> String {
+        let trimmed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "Mac" : trimmed
     }
 
     // MARK: - An installed licence

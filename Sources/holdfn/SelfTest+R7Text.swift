@@ -13,6 +13,10 @@ extension SelfTest {
         r7OMLXKey(c)
         try r7Ntfy(c)
         r7KeyDowns(c)
+
+        print("\nLicencePane.sendable")
+        c.expect(LicencePane.sendable("  \n"), "Mac", "an emptied label sends Mac, never this Mac's own name")
+        c.expect(LicencePane.sendable(" Studio "), "Studio", "a typed one is sent as typed, trimmed")
     }
 
     /// The tap drops a keyDown unless a modifier that could be the hotkey's
