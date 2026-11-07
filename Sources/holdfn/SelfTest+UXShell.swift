@@ -25,6 +25,7 @@ extension SelfTest {
         reviewFixes(c)
         try roundThree(c)
         roundFour(c)
+        try roundFive(c)
     }
 
     /// Health's alert policy, on a clock the steps move by hand.
@@ -1287,5 +1288,45 @@ extension SelfTest {
         c.expect(problem(.inputMonitoring).blocksDictation, true, "while the key itself still cannot work")
         c.expect(MenuProblem(id: "secure input", title: "Safari is blocking typing", detail: nil, action: .secureInput)
                     .blocksMenuDictation, true, "and secure input stops it too")
+    }
+}
+
+// MARK: - Round 5: speed, and regressions
+
+extension SelfTest {
+    func roundFive(_ c: Checks) throws {
+        print("\nUX · shell, round 5")
+        try storedHotkeys(c)
+    }
+
+    /// The settings file is edited by hand: a value no recording makes is the
+    /// default key, never a trap the LaunchAgent relaunches into.
+    private func storedHotkeys(_ c: Checks) throws {
+        print("\nHotkey.fromStored, a hand-edited settings file")
+        func key(_ json: String) -> Hotkey? {
+            let file = try? JSONSerialization.jsonObject(with: Data(#"{"hotkey": \#(json)}"#.utf8)) as? [String: Any]
+            return Hotkey.fromStored(file?["hotkey"])
+        }
+        c.expect(key(#"{"name": "right-option", "keyCode": 61, "flag": 524288}"#), Hotkey.named("right-option"),
+                 "a recorded key reads back")
+        let flags = [
+            ("-1", "negative"), ("-524288", "a modifier, negated"), ("18446744073709551616", "past UInt64"),
+            ("9223372036854775807", "Int.max"), ("1e300", "huge"), ("524288.5", "not a whole number"),
+            (#""524288""#, "a string"), ("0", "no modifier"), ("1572864", "two modifiers"),
+        ]
+        c.expect(flags.map { key(#"{"keyCode": 61, "flag": \#($0.0)}"#) }, flags.map { _ in nil },
+                 "a flag that is \(flags.map(\.1).joined(separator: ", ")) is no key")
+        let codes = ["-1", "65536", "61.5", "1e300"]
+        c.expect(codes.map { key(#"{"keyCode": \#($0), "flag": 524288}"#) }, codes.map { _ in nil },
+                 "and so is a keycode no key sends: \(codes.joined(separator: ", "))")
+        let sandbox = FileManager.default.temporaryDirectory.appendingPathComponent("holdfn-r5-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: sandbox, withIntermediateDirectories: true)
+        setenv("HOLDFN_CONFIG", sandbox.appendingPathComponent("config.json").path, 1)
+        defer {
+            unsetenv("HOLDFN_CONFIG")
+            try? FileManager.default.removeItem(at: sandbox)
+        }
+        try Data(#"{"hotkey": {"name": "right-option", "keyCode": 61, "flag": -1}}"#.utf8).write(to: Config.path)
+        c.expect(Config.hotkey() ?? .default, .default, "read from the file at launch, a negative flag is Fn, the default")
     }
 }

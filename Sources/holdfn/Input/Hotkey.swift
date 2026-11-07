@@ -154,13 +154,20 @@ struct Hotkey: Sendable, Equatable {
 
     /// The reverse. Accepts the bare name older settings files hold, so an
     /// existing install keeps the key it was set to.
+    ///
+    /// The file is edited by hand, so anything a recording cannot produce is
+    /// nil, and the caller's default key: a negative flag trapped in
+    /// `UInt64(_:)`, and the LaunchAgent relaunched into the same crash
+    /// forever. A keycode no key sends, or a flag that is not one modifier,
+    /// would have been a key that can never be pressed, or never let go.
     static func fromStored(_ value: Any?) -> Hotkey? {
         if let name = value as? String { return named(name) }
         guard let object = value as? [String: Any],
-            let keyCode = object["keyCode"] as? Int,
-            let flag = object["flag"] as? Int
+            let keyCode = (object["keyCode"] as? Int).flatMap(CGKeyCode.init(exactly:)),
+            let flag = (object["flag"] as? Int).flatMap(UInt64.init(exactly:)).map(CGEventFlags.init(rawValue:)),
+            modifierMasks.contains(flag)
         else { return nil }
-        return Hotkey(captured: Int64(keyCode), flag: CGEventFlags(rawValue: UInt64(flag)))
+        return Hotkey(captured: Int64(keyCode), flag: flag)
     }
 
     /// Latch keys that can be combined with this one. A key cannot latch
