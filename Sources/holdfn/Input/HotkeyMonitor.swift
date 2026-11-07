@@ -101,6 +101,12 @@ final class HotkeyMonitor {
     /// ends nothing.
     var onChord: (() -> Void)?
 
+    /// Every modifier event's flags, after the state machine has had it —
+    /// a take's own press included. Rephrase reads its modifier from these:
+    /// flagsChanged only, which the tap already takes, so no keyDown is
+    /// read for it.
+    var onFlags: ((CGEventFlags) -> Void)?
+
     fileprivate let debug: Bool
     fileprivate var onEvent: ((Event) -> Void)?
     fileprivate var tap: EventTap?
@@ -247,6 +253,7 @@ final class HotkeyMonitor {
             sticky: sticky)
         if let emitted { onEvent?(emitted) }
         if isLocked, !wasLocked { onLock?() }
+        onFlags?(event.flags)
     }
 
     /// The whole hotkey decision, as a pure function of (previous state, key

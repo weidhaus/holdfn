@@ -43,6 +43,8 @@ final class TakeSession {
     private var previewRunning = false
     private var vocabulary = VocabularyFile()
     private let options: Options
+    /// Rephrase's part of each take (`Rephrase/`).
+    private let rephraser = Rephraser()
 
     /// What the launch settings were, and what the file alone said then: the
     /// difference is what command-line flags set. See `Live.resolve`.
@@ -215,6 +217,7 @@ final class TakeSession {
             focus = FocusTarget.current()
             key = Self.keyName(monitor.hotkey)
             posted = false
+            rephraser.begin(pro: pro, hotkey: monitor.hotkey, latch: monitor.latch)
             FileHandle.standardError.write(Data("● recording\n".utf8))
             showListening(take: generation.current)
             watchLiveness(take: generation.current)
@@ -302,6 +305,7 @@ final class TakeSession {
             snapshot: { capture.snapshot() }, transcriber: transcribers.current
         ) { [weak self] text in
             guard let self, generation.isCurrent(take) else { return }
+            rephraser.heard(text)
             if live.preview { overlay?.pushLiveText(polish(text)) }
             guard let phrase, phrase.matchesTail(of: text) else { return }
             // Deferred to a later main-actor turn on purpose: finishing a
@@ -313,6 +317,12 @@ final class TakeSession {
                 self.finish()
             }
         }
+    }
+
+    /// A modifier went up or down (`HotkeyMonitor.onFlags`): held during a
+    /// take, it asks for that take to be rephrased.
+    func flagsChanged(_ flags: CGEventFlags) {
+        if capture.isRecording { rephraser.flagsChanged(flags) }
     }
 
     private func refreshVocabulary() {
@@ -769,6 +779,7 @@ final class TakeSession {
         // This take's, not whatever a take begun meanwhile set.
         let focus = self.focus
         let live = self.live
+        let rephrase = rephraser.request()
         let transcriber = transcribers.current
         landing += 1
         lastLanding = Self.inTurn(after: lastLanding) { () -> Heard in
@@ -782,7 +793,8 @@ final class TakeSession {
             guard let self else { return }
             defer { landing -= 1 }
             await land(
-                heard, take: take, reportable: reportable, seconds: seconds, device: device, focus: focus, live: live)
+                heard, take: take, reportable: reportable, seconds: seconds, device: device, focus: focus, live: live,
+                rephrase: rephrase)
         }
     }
 
@@ -810,7 +822,8 @@ final class TakeSession {
     }
 
     private func land(
-        _ heard: Heard, take: Int, reportable: Bool, seconds: Double, device: String, focus: FocusTarget?, live: Live
+        _ heard: Heard, take: Int, reportable: Bool, seconds: Double, device: String, focus: FocusTarget?, live: Live,
+        rephrase: RephraseRequest?
     ) async {
         let raw: String
         switch heard.text {
@@ -827,9 +840,10 @@ final class TakeSession {
             if current { menuBar.setRecording(false) }
             return
         }
-        var draft = raw
-        if let phrase = live.stopPhrase.flatMap(StopPhrase.init) { draft = phrase.strip(from: draft) }
-        let text = polish(draft, keepFillers: live.keepFillers)
+        let prepared = Self.prepare(raw, stopPhrase: live.stopPhrase, rephrase: rephrase) {
+            polish($0, keepFillers: live.keepFillers)
+        }
+        var text = prepared.text
         logLanded(text, took: heard.took)
         // The model heard nothing in real audio. Checked on the raw output:
         // a take that was only the stop phrase, or only fillers, did produce
@@ -851,6 +865,9 @@ final class TakeSession {
         var delivery = Delivery.typed
         // A paste tip this take owes, once its own pill has had its say.
         defer { showOwedTip() }
+        let rewrite = await rephrased(text, style: prepared.style, request: rephrase, take: take)
+        text = rewrite.text
+        defer { sayTypedAsSpoken(rewrite.note) }
         if !text.isEmpty {
             if take > interruptedThrough { await keyReleased() }
             // Asked again after the wait: the Mac may have locked during it.
@@ -1287,5 +1304,26 @@ final class TakeSession {
         var text = keepFillers ?? live.keepFillers ? raw : TextCleaner.removeFillers(raw)
         if pro, let vocabulary = vocabulary.corrector { text = vocabulary.correct(text) }
         return text
+    }
+
+    // MARK: - Rephrase
+
+    /// A take that asked to be rephrased, rewritten before it is typed —
+    /// never after — while the pill says so; or the take as spoken, and the
+    /// note saying why, when no rewrite can be had. The take as spoken is
+    /// in the recall either way. Not for a take the Mac locked on.
+    private func rephrased(
+        _ text: String, style: RephraseStyle?, request: RephraseRequest?, take: Int
+    ) async -> (text: String, note: String?) {
+        guard let style, let request, !text.isEmpty, take > interruptedThrough else { return (text, nil) }
+        if generation.isCurrent(take) { present(.rephrasing(style.working)) }
+        return await rephraser.rewrite(text, style: style, request: request)
+    }
+
+    /// Once the take's own pill has had its say, as the paste tip is: shown
+    /// with the pill switched off too, and never hidden by the take's end.
+    private func sayTypedAsSpoken(_ note: String?) {
+        guard let note else { return }
+        overlay?.showWhenFree { .tip(note) }
     }
 }

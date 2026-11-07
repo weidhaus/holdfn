@@ -332,6 +332,10 @@ struct Run: ParsableCommand {
         monitor.onChord = { [weak session] in
             MainActor.assumeIsolated { session?.abandon() }
         }
+        // A modifier held during a take asks for it to be rephrased.
+        monitor.onFlags = { [weak session] flags in
+            MainActor.assumeIsolated { session?.flagsChanged(flags) }
+        }
         Self.watchAbsence(monitor, session)
 
         // Stay up rather than exiting. As a LaunchAgent the only evidence of an
