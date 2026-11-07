@@ -867,7 +867,7 @@ extension SelfTest {
         print("\nStreamingPreview.previewed")
         let fiveMinutes = (0..<(5 * 60 * 16_000)).map { Float($0) }
         let window = StreamingPreview.previewed(fiveMinutes)
-        c.expect(window.count, 20 * 16_000, "a five-minute take is previewed from its last twenty seconds")
+        c.expect(window.count, 12 * 16_000, "a five-minute take is previewed from its last twelve seconds")
         c.expect(window.last, fiveMinutes.last, "up to the newest sample")
         let short = [Float](repeating: 0.1, count: 8 * 16_000)
         c.expect(StreamingPreview.previewed(short).count, short.count, "a short take whole")
