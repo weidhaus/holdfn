@@ -12,33 +12,40 @@ struct RephraseSection: View {
     /// asking the system or a server.
     private let preset: (apple: AppleRephrase.Problem?, served: [String])?
 
-    @State private var on: Bool
-    @State private var words: [RephraseStyle: String]
+    // The settings file's values, read by `load` as the section appears.
+    @State private var on = true
+    @State private var words: [RephraseStyle: String] = [:]
     @State private var storedModifier: String?
-    @State private var model: String
-    @State private var timeout: Double
+    @State private var model = RephraseModel.apple.stored
+    @State private var timeout = RephraseSettings.defaultTimeout
     @State private var served: [String]
     @State private var appleProblem: AppleRephrase.Problem?
     @State private var failure: String?
+    /// The words field being edited, saved as it is left (`saveWords`).
+    @FocusState private var editing: RephraseStyle?
 
     init(hotkey: Hotkey, latch: LatchKey?, pro: Bool, preset: (apple: AppleRephrase.Problem?, served: [String])? = nil) {
         self.hotkey = hotkey
         self.latch = latch
         self.pro = pro
         self.preset = preset
-        let file = RephraseSettings.fromFile()
-        let fresh = RephraseSettings()
-        _on = State(initialValue: file.on)
-        // A style still on its defaults shows them as the placeholder.
-        _words = State(initialValue: Dictionary(uniqueKeysWithValues: RephraseStyle.allCases.map { style in
-            let list = file.words[style] ?? []
-            return (style, list == fresh.words[style] ? "" : list.joined(separator: ", "))
-        }))
-        _storedModifier = State(initialValue: file.modifier)
-        _model = State(initialValue: file.model.stored)
-        _timeout = State(initialValue: file.timeout)
         _served = State(initialValue: preset?.served ?? [])
         _appleProblem = State(initialValue: preset?.apple)
+    }
+
+    /// The settings file, read as the section appears: not in `init`, which
+    /// every render of the pane runs.
+    private func load() {
+        let file = RephraseSettings.fromFile()
+        on = file.on
+        // A style still on its defaults shows them as the placeholder.
+        words = Dictionary(uniqueKeysWithValues: RephraseStyle.allCases.map { style in
+            let list = file.words[style] ?? []
+            return (style, list == style.defaultWords ? "" : list.joined(separator: ", "))
+        })
+        storedModifier = file.modifier
+        model = file.model.stored
+        timeout = file.timeout
     }
 
     var body: some View {
@@ -50,6 +57,8 @@ struct RephraseSection: View {
                     feature: .rephrase, note: "Without it, a trigger word is typed as you said it.", showsBuy: false)
             }
         }
+        .onAppear(perform: load)
+        .onDisappear { if let editing { saveWords(editing) } }
         .task {
             guard pro, preset == nil else { return }
             appleProblem = AppleRephrase.problem
@@ -59,8 +68,7 @@ struct RephraseSection: View {
 
     @ViewBuilder
     private var controls: some View {
-        Toggle("Rephrase a take when you ask for it", isOn: $on)
-            .onChange(of: on) { save(RephraseSettings.onKey, on) }
+        Toggle("Rephrase a take when you ask for it", isOn: saved($on, as: RephraseSettings.onKey))
         hubNote("Pause, then say one of these words to end a take, or hold the key below while you dictate, and a language model tidies what you said before it is typed. Said without a pause, as in “send it as an email”, they are typed as words. Text you already typed is never touched, and Copy Last Transcript keeps what you said.")
         Group {
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Studio.Space.m, verticalSpacing: Studio.Space.s) {
@@ -71,6 +79,8 @@ struct RephraseSection: View {
                             .foregroundStyle(Studio.textPrimary)
                         VStack(alignment: .leading, spacing: 2) {
                             TextField(style.defaultWords.joined(separator: ", "), text: wordsBinding(style))
+                                .focused($editing, equals: style)
+                                .onSubmit { saveWords(style) }
                                 .textFieldStyle(.roundedBorder)
                                 .frame(maxWidth: 260)
                                 .accessibilityLabel("Words for \(style.title)")
@@ -83,6 +93,7 @@ struct RephraseSection: View {
                 }
             }
             .padding(.leading, 20)
+            .onChange(of: editing) { left, _ in if let left { saveWords(left) } }
             hubNote("Separate words with commas. English and German words both work in a take of either language.")
 
             Picker("Or hold while you dictate", selection: modifierBinding) {
@@ -94,7 +105,7 @@ struct RephraseSection: View {
             .fixedSize()
             hubNote("Held with your key at any moment of a take, with nothing said, it rephrases that take. In a hands-free take, hold it as you tap the key to finish. Your push-to-talk key and the hands-free key are left out.")
 
-            Picker("Model", selection: $model) {
+            Picker("Model", selection: saved($model, as: RephraseSettings.modelKey)) {
                 Text("Apple Intelligence, on this Mac").tag(RephraseModel.apple.stored)
                 ForEach(omlxChoices, id: \.self) { name in
                     Text(served.contains(name) ? "\(name) · oMLX" : "\(name) · oMLX, not answering")
@@ -102,16 +113,14 @@ struct RephraseSection: View {
                 }
             }
             .fixedSize()
-            .onChange(of: model) { save(RephraseSettings.modelKey, model) }
             modelNote
 
-            Picker("Type it as spoken after", selection: $timeout) {
+            Picker("Type it as spoken after", selection: saved($timeout, as: RephraseSettings.timeoutKey)) {
                 ForEach([10.0, 15, 20, 30, 60], id: \.self) { seconds in
                     Text("\(Int(seconds)) seconds").tag(seconds)
                 }
             }
             .fixedSize()
-            .onChange(of: timeout) { save(RephraseSettings.timeoutKey, timeout) }
             hubNote("If the model is slow, can’t run or declines, the take is typed as you said it, and the overlay says why. Press Esc while it is rephrasing to do that at once.")
         }
         .disabled(!on)
@@ -158,17 +167,27 @@ struct RephraseSection: View {
     }
 
     private func wordsBinding(_ style: RephraseStyle) -> Binding<String> {
-        Binding(
-            get: { words[style] ?? "" },
-            set: { typed in
-                words[style] = typed
-                do {
-                    try RephraseSettings.save(words: typed, for: style)
-                    failure = nil
-                } catch {
-                    failure = error.localizedDescription
-                }
-            })
+        Binding(get: { words[style] ?? "" }, set: { words[style] = $0 })
+    }
+
+    /// A style's words, written back once typed: on Return, or as the field
+    /// is left — not at every keystroke.
+    private func saveWords(_ style: RephraseStyle) {
+        do {
+            try RephraseSettings.save(words: words[style] ?? "", for: style)
+            failure = nil
+        } catch {
+            failure = error.localizedDescription
+        }
+    }
+
+    /// `state`, written to the settings file as it is changed here — never
+    /// as `load` sets it.
+    private func saved<T>(_ state: Binding<T>, as key: String) -> Binding<T> {
+        Binding(get: { state.wrappedValue }, set: {
+            state.wrappedValue = $0
+            save(key, $0)
+        })
     }
 
     /// The modifier in effect: a stored one that now clashes with the key
