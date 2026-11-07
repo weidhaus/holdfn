@@ -685,8 +685,9 @@ struct Run: ParsableCommand {
     ) {
         monitor?.hotkey = updated.hotkey
         // After the hotkey, because the latch depends on which key it is.
-        // Pro as this run started: a licence that changes mid-run applies
-        // from the restart, all of it at once.
+        // Pro as this run has it: from launch, or since a licence turned it
+        // on (`LicenceStore.turnOnProForThisRun`). Pro that ends mid-run
+        // stays until the restart.
         monitor?.latch = Relaunch.runsPro
             ? Config.latch(for: updated.hotkey) : nil
         guard let capture else { return }
