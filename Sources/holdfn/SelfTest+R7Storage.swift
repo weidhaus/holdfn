@@ -72,6 +72,13 @@ extension SelfTest {
                  "the evicted one untouched, nothing of it in HoldFn's folder: it downloads fresh when used")
         c.expect([sizes(turbo, old) == turboWas] + theirs.map { fm.fileExists(atPath: $0.path) }, [true, true, true],
                  "the unrecorded one and other apps' files stay where they are")
+        func relative(_ url: URL) -> String { String(url.standardized.path.dropFirst(home.path.count + 1)) }
+        if let smallOld = small.hubFolders(base: old), let baseOld = base.hubFolders(base: old) {
+            let early = Uninstall.modelFolders(home: home, downloaded: [base.id, small.id]).ours
+            c.expect([smallOld.weights, smallOld.cache, smallOld.tokenizer, baseOld.weights].map { early.contains(relative($0)) },
+                     [true, true, false, false],
+                     "Uninstall then: a recorded model still in ~/Documents is HoldFn's, its tokenizer not; a moved one, nothing there")
+        }
         c.expect(try new.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true,
                  "HoldFn's models folder is left out of backups")
 
@@ -112,21 +119,33 @@ extension SelfTest {
                  "a model whose tokenizer another model in that tree loads stays, with its tokenizer")
 
         print("\nUninstall.plan, after the move")
+        guard let baseOld = base.hubFolders(base: old), let baseNew = base.hubFolders(base: new) else { return }
+        // Another app downloads base.en into the old tree once HoldFn's copy has left it.
+        let later = baseOld.weights.appendingPathComponent("config.json")
+        try write(later, bytes: 1_000)
         let split = Uninstall.modelFolders(home: home, downloaded: [base.id, small.id])
         let plan = Uninstall.plan(home: home, uid: 501, modelFolders: split.ours, otherModels: split.others)
         let planned = plan.items[1].paths.map { String($0.dropFirst(home.path.count + 1)) }
-        c.expect(planned.first, ModelStore.whisperBasePath, "HoldFn's models folder, whole")
-        c.expect(planned.contains("Documents/huggingface/models/openai/whisper-base.en")
-                 && planned.contains("Documents/huggingface/models/argmaxinc/whisperkit-coreml/openai_whisper-base.en"), true,
-                 "and the old paths of the models it recorded, tokenizer too, for a move that left something behind")
-        c.expect(split.others.contains { $0.contains("models/openai") }, false,
-                 "an unrecorded model's tokenizer may be another app's: not offered")
+        c.expect(planned, [ModelStore.whisperBasePath],
+                 "HoldFn's models folder, whole, and nothing in ~/Documents of the models it moved: what is there now is another app's")
+        c.expect([split.others.contains(relative(baseOld.weights)), split.others.contains { $0.contains("models/openai") }],
+                 [true, false], "that later copy is in the unticked row; no tokenizer is offered at all")
+
+        // Removed in the Model pane (`removeWeights`): its record goes with it.
+        try fm.removeItem(at: baseNew.weights)
+        DownloadedModels.remove(base.id, at: record)
+        c.expect([DownloadedModels.read(at: record).contains(base.id), ModelMove(home: home).run()[base.id] == nil,
+                  fm.fileExists(atPath: later.path)], [false, true, true],
+                 "a model's weights removed: no longer recorded, so the next launch never moves another app's copy in")
+        c.expect(Uninstall.modelFolders(home: home, downloaded: DownloadedModels.read(at: record)).ours.contains(relative(baseOld.weights)),
+                 false, "nor does Uninstall tick it")
+
         var ticked = plan
         ticked.optedIn = true
         c.expect(ticked.paths.filter { !ticked.allows($0) }, [], "every path passes the plan's own checks")
         c.expect(Uninstall.removeFiles(plan, fileManager: fm), [], "carried out in the scratch home")
-        c.expect([fm.fileExists(atPath: new.path)] + theirs.map { fm.fileExists(atPath: $0.path) }, [false, true, true],
-                 "HoldFn's models are gone; other apps' files stay")
+        c.expect([fm.fileExists(atPath: new.path), fm.fileExists(atPath: later.path)] + theirs.map { fm.fileExists(atPath: $0.path) },
+                 [false, true, true, true], "HoldFn's models are gone; other apps' files stay, the later copy too")
     }
 
     /// An evicted file is not a model on disk.

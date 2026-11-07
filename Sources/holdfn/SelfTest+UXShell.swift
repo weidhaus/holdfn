@@ -1944,11 +1944,12 @@ extension SelfTest {
         let root = Uninstall.plan(home: URL(fileURLWithPath: "/"), uid: 501, modelFolders: ["Library/Caches/holdfn"])
         c.expect(root.paths.filter(root.allows), [], "a plan made for / allows nothing")
 
-        let real = Uninstall.modelFolders(downloaded: Set(ModelRegistry.shared.map(\.id))).ours
+        // Nothing recorded, so nothing in HoldFn's real models folder is looked at.
+        let real = Uninstall.modelFolders(downloaded: []).others
         let split = Uninstall.modelFolders(downloaded: ["parakeet-tdt-0.6b"])
         c.expect([split.ours, split.others.sorted()],
                  [["Library/Application Support/FluidAudio/Models/parakeet-tdt-0.6b-v3"],
-                  real.filter { !$0.hasSuffix("v3") && !$0.contains("models/openai/") }.sorted()],
+                  real.filter { !$0.hasSuffix("v3") }.sorted()],
                  "the recorded model's folder is HoldFn's; the registry's others are asked about, their tokenizers not")
         var elsewhere = Uninstall.plan(
             home: fm.homeDirectoryForCurrentUser, uid: 501, modelFolders: split.ours, otherModels: split.others)

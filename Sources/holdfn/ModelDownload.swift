@@ -102,10 +102,20 @@ enum DownloadedModels {
 
     /// Nothing after Uninstall: the record is among what it removes.
     static func add(_ id: String, at url: URL = url) {
+        change(at: url) { $0.insert(id).inserted }
+    }
+
+    /// Its weights removed (`TranscriptionModel.removeWeights`).
+    static func remove(_ id: String, at url: URL = url) {
+        change(at: url) { $0.remove(id) != nil }
+    }
+
+    /// Written back when `edit` says it changed something.
+    private static func change(at url: URL, _ edit: (inout Set<String>) -> Bool) {
         guard !Uninstall.done else { return }
         lock.withLock {
             var ids = recorded(at: url)
-            guard ids.insert(id).inserted, let data = try? JSONEncoder().encode(ids.sorted()) else { return }
+            guard edit(&ids), let data = try? JSONEncoder().encode(ids.sorted()) else { return }
             try? FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? data.write(to: url, options: .atomic)

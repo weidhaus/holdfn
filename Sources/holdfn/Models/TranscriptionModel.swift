@@ -112,10 +112,13 @@ extension TranscriptionModel {
 
     /// Delete the weights. The model stays in the list — removing it is
     /// reclaiming disk, not hiding the model, and choosing it again downloads
-    /// it again.
+    /// it again. Its record as HoldFn's download goes too: a copy another
+    /// app puts in the old tree later is never taken for it (`ModelMove`,
+    /// `Uninstall.modelFolders`).
     func removeWeights() throws {
         guard let weightsURL, isDownloaded else { return }
         try FileManager.default.removeItem(at: weightsURL)
+        DownloadedModels.remove(id)
     }
 }
 
