@@ -1842,6 +1842,17 @@ extension SelfTest {
         c.expect(rows.allSatisfy { $0.bytes > 0 && !$0.optIn } && (rows.first { $0.title.hasPrefix("Speech") }?.bytes ?? 0) >= 2_000_000,
                  true, "each with its size, the models' the largest")
 
+        // A model folder that is a link to one elsewhere: removing the link
+        // frees nothing of what it points to.
+        let elsewhereModel = "Elsewhere/parakeet-tdt-0.6b-v3"
+        try make(elsewhereModel + "/Decoder.mlmodelc/weights.bin", bytes: 5_000_000)
+        let linked = Uninstall.plan(home: home, uid: 501, modelFolders: ["Library/Application Support/FluidAudio/Models/linked"])
+        try fm.createSymbolicLink(
+            atPath: linked.items[1].paths[0], withDestinationPath: home.appendingPathComponent(elsewhereModel).path)
+        let linkedSize = Uninstall.present(linked, fileManager: fm).first { $0.title.hasPrefix("Speech") }?.bytes
+        c.expect(linkedSize.map { $0 < 100_000 }, true,
+                 "a model folder linked from elsewhere shows what removing it frees, not the 5 MB it points to")
+
         let otherFiles = others.map { $0 + "/MelSpectrogram.mlmodelc/weights.bin" }
         for path in otherFiles { try make(path, bytes: 1_000_000) }
         let shared = Uninstall.present(plan, fileManager: fm).last

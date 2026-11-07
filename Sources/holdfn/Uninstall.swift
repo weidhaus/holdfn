@@ -128,16 +128,18 @@ enum Uninstall {
     }
 
     /// Bytes on disk at `path`, a file or a folder; nil when nothing is there.
+    /// A symbolic link counts as itself, not what it points to: removing it
+    /// frees no more than that.
     static func size(of path: String, fileManager: FileManager) -> Int64? {
-        var folder: ObjCBool = false
-        guard fileManager.fileExists(atPath: path, isDirectory: &folder) else { return nil }
+        guard let type = (try? fileManager.attributesOfItem(atPath: path))?[.type] as? FileAttributeType
+        else { return nil }
         let keys: Set<URLResourceKey> = [.totalFileAllocatedSizeKey, .fileAllocatedSizeKey]
         func bytes(_ url: URL) -> Int64 {
             let values = try? url.resourceValues(forKeys: keys)
             return Int64(values?.totalFileAllocatedSize ?? values?.fileAllocatedSize ?? 0)
         }
         let url = URL(fileURLWithPath: path)
-        guard folder.boolValue else { return bytes(url) }
+        guard type == .typeDirectory else { return bytes(url) }
         var total: Int64 = 0
         for case let file as URL in fileManager.enumerator(at: url, includingPropertiesForKeys: Array(keys)) ?? .init() {
             total += bytes(file)
