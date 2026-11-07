@@ -292,6 +292,9 @@ extension SelfTest {
                  true, "and the refusal says so in plain words")
         try Data("{\"hotkey\": \"right-option\"}".utf8).write(to: Config.path)
         c.expect([Config.isUnreadable, (try? Config.set("overlay", to: true)) != nil], [false, true], "fixed, it reads and writes again")
+        try Data().write(to: Config.path)
+        c.expect([Config.isUnreadable, (try? Config.set("overlay", to: true)) != nil, Config.bool("overlay") == true],
+                 [false, true, true], "an emptied file is no settings, not unreadable ones: it reads, and writes")
     }
 
     /// The vocabulary read whatever it was saved as, and never written over.
