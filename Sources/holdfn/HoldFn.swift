@@ -923,10 +923,14 @@ struct Run: ParsableCommand {
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { _ in MainActor.assumeIsolated { check() } }
         // Every orderly quit — the menu, Sparkle, logout, SIGTERM above — goes
-        // through terminate; a crash does not, which is what the next launch reads.
+        // through terminate; a crash does not, which is what the next launch
+        // reads. Not after Uninstall, which has just removed it.
         NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
-        ) { _ in Heartbeat.write(.init(at: Date(), clean: true)) }
+        ) { _ in
+            guard !Uninstall.done else { return }
+            Heartbeat.write(.init(at: Date(), clean: true))
+        }
     }
 
     /// The one line that says what this run will actually do.

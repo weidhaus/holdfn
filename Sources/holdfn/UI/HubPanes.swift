@@ -14,6 +14,10 @@ struct GeneralPane: View {
     @State private var launchAtLogin = LoginItem.isEnabled
     @State private var commandQQuits = Config.commandQQuits()
     @State private var failure: String?
+    /// Uninstall HoldFn…'s confirmation, while it is up.
+    @State private var uninstall: Uninstall.Plan?
+    @State private var uninstallRows: [(title: String, bytes: Int64)] = []
+    @State private var hasLicence = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: Studio.Space.xl) {
@@ -96,6 +100,18 @@ struct GeneralPane: View {
                 }
             }
 
+            HubSection(
+                title: "Uninstall",
+                note: "Removes HoldFn, its speech models, settings, caches and logs from this Mac. Your licence and trial stay."
+            ) {
+                Button("Uninstall HoldFn…") {
+                    let plan = Uninstall.live()
+                    uninstallRows = Uninstall.present(plan, fileManager: .default)
+                    hasLicence = LicenceStore.record() != nil
+                    uninstall = plan
+                }
+            }
+
             if let failure {
                 Label(failure, systemImage: "exclamationmark.triangle")
                     .font(.system(size: 12))
@@ -103,6 +119,18 @@ struct GeneralPane: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .sheet(isPresented: Binding(get: { uninstall != nil }, set: { if !$0 { uninstall = nil } })) {
+            if let plan = uninstall {
+                UninstallSheet(
+                    rows: uninstallRows, hasLicence: hasLicence, onCancel: { uninstall = nil },
+                    onUninstall: { answer in Uninstall.perform(plan, finished: answer) },
+                    onQuit: {
+                        // The sheet down first: AppKit will not quit under one.
+                        uninstall = nil
+                        DispatchQueue.main.async { Uninstall.quit(plan) }
+                    })
+            }
+        }
     }
 
     private func setLoginItem() {
