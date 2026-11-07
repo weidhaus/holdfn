@@ -72,6 +72,34 @@ enum ModelFailure {
     }
 }
 
+/// The models HoldFn itself downloaded, by id, written as each download it
+/// started completes. Their folders are the libraries' own, which any other
+/// app built on them shares, so Uninstall removes these and asks about the
+/// rest (`Uninstall.modelFolders`).
+enum DownloadedModels {
+    static let url = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/HoldFn/downloaded-models.json")
+
+    /// Two models may finish loading at once.
+    private static let lock = NSLock()
+
+    static func read(at url: URL = url) -> Set<String> {
+        guard let data = try? Data(contentsOf: url), let ids = try? JSONDecoder().decode([String].self, from: data)
+        else { return [] }
+        return Set(ids)
+    }
+
+    static func add(_ id: String, at url: URL = url) {
+        lock.withLock {
+            var ids = read(at: url)
+            guard ids.insert(id).inserted, let data = try? JSONEncoder().encode(ids.sorted()) else { return }
+            try? FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+}
+
 /// Room for a model before it is downloaded.
 enum ModelSpace {
     /// Its size, and a fifth again for what is in flight beside it. Pure.

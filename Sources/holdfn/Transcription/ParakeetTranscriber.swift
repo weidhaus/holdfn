@@ -45,7 +45,11 @@ actor ParakeetTranscriber: Transcriber {
         FileHandle.standardError.write(Data("loading \(model.id)...\n".utf8))
         let version = self.version
         let id = model.id
-        let onDisk = AsrModels.modelsExist(at: AsrModels.defaultCacheDirectory(for: version), version: version)
+        let folder = AsrModels.defaultCacheDirectory(for: version)
+        let onDisk = AsrModels.modelsExist(at: folder, version: version)
+        // Not on disk yet: the download is HoldFn's, and once it is whole,
+        // Uninstall's to remove — whether or not it then loads.
+        defer { if !onDisk, AsrModels.modelsExist(at: folder, version: version) { DownloadedModels.add(id) } }
         let loaded = try await Self.oneAtATime {
             do {
                 return try await Self.fetch(version, offline: onDisk)

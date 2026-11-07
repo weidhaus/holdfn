@@ -1800,6 +1800,14 @@ extension SelfTest {
         let fm = FileManager.default
         let home = fm.temporaryDirectory.appendingPathComponent("holdfn-r6-uninstall-\(UUID().uuidString)").standardized
         defer { try? fm.removeItem(at: home) }
+
+        let record = home.appendingPathComponent("Library/Application Support/HoldFn/downloaded-models.json")
+        let unrecorded = DownloadedModels.read(at: record)
+        DownloadedModels.add("parakeet-tdt-0.6b", at: record)
+        DownloadedModels.add("whisper-small.en", at: record)
+        DownloadedModels.add("parakeet-tdt-0.6b", at: record)
+        c.expect([unrecorded, DownloadedModels.read(at: record)], [[], ["parakeet-tdt-0.6b", "whisper-small.en"]],
+                 "the models HoldFn downloaded, recorded once each in its own folder")
         let whisper = "Documents/huggingface/models/argmaxinc/whisperkit-coreml"
         let models = [whisper + "/openai_whisper-large-v3-v20240930_turbo",
                       "Library/Application Support/FluidAudio/Models/parakeet-tdt-0.6b-v3"]
