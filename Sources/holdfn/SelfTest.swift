@@ -1948,6 +1948,13 @@ struct SelfTest: ParsableCommand {
         c.expect(typed("x\u{202E}y\u{2066}z\u{FEFF}"), "xyz", "bidi overrides and BOM are dropped")
         c.expect(typed("👩\u{200D}💻 ab\u{200C}c"), "👩\u{200D}💻 ab\u{200C}c", "ZWJ and ZWNJ survive")
         c.expect(typed("Grüße, 東京"), "Grüße, 東京", "non-ASCII text survives")
+
+        print("\nTextInjector.typeable — a rewrite's line breaks")
+        func lines(_ text: String) -> String { TextInjector.typeable(text, lines: true) }
+        c.expect(lines("Hi Tom,\n\nThanks.\r\nBest,\u{2028}[Name]\u{2029}PS\rx\u{85}y"), "Hi Tom,\n\nThanks.\nBest,\n[Name]\nPS\nx\ny",
+                 "every kind of line break stays, as one \\n each")
+        c.expect(lines("a\tb\u{1B}[2Jc\u{03}d\u{202E}e"), "a b[2Jcde", "a tab is still a space, and the rest still dropped")
+        c.expect(typed("Hi Tom,\n\nThanks.\r\nBest,"), "Hi Tom,  Thanks.  Best,", "without it, as dictation always was")
     }
 
     private func audioFormat(_ c: Checks) {

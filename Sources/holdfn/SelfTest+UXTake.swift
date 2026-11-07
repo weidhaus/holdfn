@@ -439,8 +439,10 @@ extension SelfTest {
 
     private func pasteInsertion(_ c: Checks) {
         print("\nTextInjector.insertion")
-        func insert(_ id: String?, electron: Bool = false, keep: Bool = false, silent: Bool = true) -> TextInjector.Insertion {
-            TextInjector.insertion(bundleID: id, electron: electron, keepCopy: keep, readsSilently: silent)
+        func insert(_ id: String?, electron: Bool = false, keep: Bool = false, silent: Bool = true, lines: Bool = false)
+            -> TextInjector.Insertion
+        {
+            TextInjector.insertion(bundleID: id, electron: electron, keepCopy: keep, readsSilently: silent, lines: lines)
         }
         c.expect(insert("com.tinyspeck.slackmacgap", electron: true), .paste, "Electron pastes")
         c.expect(insert("com.google.Chrome"), .paste, "so does Chrome")
@@ -456,6 +458,10 @@ extension SelfTest {
         c.expect(
             insert("com.google.Chrome", keep: true, silent: false), .paste,
             "unless the person keeps each transcript there anyway: nothing to read or put back")
+        c.expect(insert("com.apple.mail", lines: true), .paste, "a rewrite with line breaks is pasted into a native app")
+        c.expect(insert("com.apple.mail", keep: true, silent: false, lines: true), .paste, "with the clipboard kept, too")
+        c.expect(insert("com.apple.mail", silent: false, lines: true), .type,
+                 "but never at the price of the paste alert: typed then, its breaks as spaces")
 
         print("\nTranscriptRecall.Ledger")
         typealias Ledger = TranscriptRecall.Ledger

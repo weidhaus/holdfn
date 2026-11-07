@@ -63,15 +63,21 @@ enum TextInjector {
     /// invisible format characters (Cf, which includes the bidi overrides) are
     /// dropped. ZWJ and ZWNJ stay: emoji sequences and Persian, Hindi and
     /// other scripts need them.
-    static func typeable(_ text: String) -> String {
+    ///
+    /// With `lines` — a rewrite, outside a code editor, going in by paste —
+    /// line and paragraph breaks stay, each as one "\n": an email keeps its
+    /// layout. Pure, so `selftest` can drive it.
+    static func typeable(_ text: String, lines: Bool = false) -> String {
         var out = String.UnicodeScalarView()
-        for scalar in text.unicodeScalars {
+        let breaks: Set<Unicode.Scalar> = ["\u{0A}", "\u{0D}", "\u{85}"]
+        for scalar in (lines ? text.replacingOccurrences(of: "\r\n", with: "\n") : text).unicodeScalars {
             switch scalar.properties.generalCategory {
             case .lineSeparator, .paragraphSeparator:
-                out.append(" ")
+                out.append(lines ? "\n" : " ")
             case .control:
-                if scalar == "\t" || scalar == "\u{0A}" || scalar == "\u{0B}"
-                    || scalar == "\u{0C}" || scalar == "\u{0D}" || scalar == "\u{85}" {
+                if lines, breaks.contains(scalar) {
+                    out.append("\n")
+                } else if scalar == "\t" || scalar == "\u{0B}" || scalar == "\u{0C}" || breaks.contains(scalar) {
                     out.append(" ")
                 }
             case .format:
@@ -115,17 +121,24 @@ enum TextInjector {
     /// costs less than a lost clipboard, and the transcript is in Copy Last
     /// Transcript either way. With `keepCopy` the clipboard is the
     /// transcript's by the person's choice: nothing is read or put back.
-    static func insertion(bundleID: String?, electron: Bool, keepCopy: Bool, readsSilently: Bool) -> Insertion {
+    ///
+    /// `lines`: a rewrite with line breaks to keep — an email — which is
+    /// pasted in any app on the same terms, because a line break typed is
+    /// Return, which sends a chat message or a form. Where it may not be
+    /// pasted it is typed, its breaks as spaces (`typeable`).
+    static func insertion(
+        bundleID: String?, electron: Bool, keepCopy: Bool, readsSilently: Bool, lines: Bool = false
+    ) -> Insertion {
         let chromium = electron || bundleID.map { chromiumBrowsers.contains($0.lowercased()) } == true
-        return chromium && (keepCopy || readsSilently) ? .paste : .type
+        return (chromium || lines) && (keepCopy || readsSilently) ? .paste : .type
     }
 
     @MainActor
-    static func insertion(for pid: pid_t, keepCopy: Bool) -> Insertion {
+    static func insertion(for pid: pid_t, keepCopy: Bool, lines: Bool = false) -> Insertion {
         let app = NSRunningApplication(processIdentifier: pid)
         return insertion(
             bundleID: app?.bundleIdentifier, electron: isElectron(app), keepCopy: keepCopy,
-            readsSilently: NSPasteboard.general.accessBehavior == .alwaysAllow)
+            readsSilently: NSPasteboard.general.accessBehavior == .alwaysAllow, lines: lines)
     }
 
     /// A Chromium browser or an Electron app: where typed text can drop
@@ -154,10 +167,11 @@ enum TextInjector {
     /// (see `TranscriptRecall.Ledger`) — or at quit, if that comes first.
     /// With `keepCopy` the transcript is an ordinary copy and stays, and
     /// nothing is read. Only reached where reading is silent (`insertion`).
-    /// False when nothing could be pasted; true is no proof it landed.
+    /// `lines` keeps a rewrite's line breaks. False when nothing could be
+    /// pasted; true is no proof it landed.
     @MainActor
-    static func paste(_ text: String, keepCopy: Bool) -> Bool {
-        let text = typeable(text)
+    static func paste(_ text: String, keepCopy: Bool, lines: Bool = false) -> Bool {
+        let text = typeable(text, lines: lines)
         guard !text.isEmpty else { return true }
         guard !keepCopy else { return TranscriptRecall.copy(text, as: .ordinary) && postCommandV() }
         let board = TranscriptRecall.board
