@@ -454,6 +454,10 @@ extension SelfTest {
             ("Here are the three points:\n- budget\n- launch", "Here are the three points:\n- budget\n- launch", "the speaker's own colon stays"),
             ("\"Hi,\" he said, \"thanks.\"", "\"Hi,\" he said, \"thanks.\"", "quotes inside stay"),
             ("snake_case_name and #1 priority", "snake_case_name and #1 priority", "underscores and a # that is no heading"),
+            ("Transcript: so um the build failed\nRewrite: The build failed.", "The build failed.", "the examples' format, echoed"),
+            ("Example 1\nTranscript: Hi Tom, um, thanks.\nRewrite: Hi Tom, thanks.\n\nExample 2\nTranscript: hallo anna\nRewrite: Hallo Anna,\n\ndanke.",
+             "Hallo Anna,\n\ndanke.", "every example echoed: only what follows the last Rewrite:, its lines kept"),
+            ("Transcript: x\nrewrite :  Done.", "Done.", "the label in any case and spacing"),
         ]
         for (reply, expected, label) in cases { c.expect(Rephrase.clean(reply), expected, label) }
     }

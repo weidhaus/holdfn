@@ -109,6 +109,13 @@ enum Rephrase {
         var text = reply.replacingOccurrences(of: #"(?s)<think>.*?</think>"#, with: "", options: .regularExpression)
         text = text.replacingOccurrences(of: #"(?m)^```[\w-]*[ \t]*\n?"#, with: "", options: .regularExpression)
         text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // The prompt's examples echoed back, "Transcript: …" and all: the
+        // answer is what follows the last "Rewrite:" line, which the label
+        // below then takes off.
+        let lines = text.components(separatedBy: "\n")
+        if let last = lines.lastIndex(where: { $0.range(of: #"(?i)^\s*rewrite\s*:"#, options: .regularExpression) != nil }) {
+            text = lines[last...].joined(separator: "\n").trimmingCharacters(in: .whitespaces)
+        }
         // "Here is the rewritten text:", "Sure! Here's a shorter version:".
         // Only a line about the rewrite itself: "Here are the three points:"
         // is the speaker's own.
