@@ -454,7 +454,7 @@ extension SelfTest {
     /// The welcome window's last screens: the take as it happens, and hands-free.
     private func onboardingCopy(_ c: Checks) {
         print("\nTryItStage, HandsFreeTip")
-        c.expect(TryItStage.line(.listening, key: "Fn")?.text, "Listening — let go of Fn when you are done",
+        c.expect(TryItStage.line(.listening, key: "Fn")?.text, "Listening · let go of Fn when you are done",
                  "listening names the key to let go of")
         c.expect(TryItStage.line(.copied, key: "Fn")?.text.contains("⌘V"), true, "a copied take says how to paste it")
         c.expect(HandsFreeTip.text(key: .default, latch: .default, phrase: "over and out"),
@@ -1209,7 +1209,7 @@ extension SelfTest {
                  ["Ready · tap Fn to dictate", "Getting ready · tap Fn to dictate", "Downloading the speech model · tap Fn to dictate"],
                  "the menu says tap with Sticky Keys on")
         c.expect(ready(.ready, sticky: false), "Ready · hold Fn to dictate", "and hold with it off")
-        c.expect(TryItStage.line(.listening, key: "Fn", sticky: true)?.text, "Listening — tap Fn again when you are done",
+        c.expect(TryItStage.line(.listening, key: "Fn", sticky: true)?.text, "Listening · tap Fn again when you are done",
                  "Try It says to tap again, not to let go")
     }
 
