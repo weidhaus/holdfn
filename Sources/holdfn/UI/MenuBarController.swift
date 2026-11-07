@@ -466,7 +466,7 @@ final class MenuBarController: NSObject {
     /// Show that an update is waiting. The menu is where it stays visible —
     /// a notification is a moment, this is a state.
     func setUpdateAvailable(_ version: String) {
-        updateItem.title = "Update to \(version) — Install…"
+        updateItem.title = "Update to \(version)…"
     }
 
     /// The last copy began installing an update that this one is not

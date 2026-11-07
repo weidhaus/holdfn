@@ -390,7 +390,7 @@ extension SelfTest {
                  "secure input, by the app holding it")
         c.expect(LastTakeRow.outcome(.copiedFailed), "Copied, typing failed", "typing failed")
         c.expect(LastTakeRow.outcome(nil), "Last transcript", "a transcript from an earlier run claims no outcome")
-        c.expect(LastTakeRow.subtitle(.typed), "Typed · Click to copy", "and says what a click does")
+        c.expect(LastTakeRow.subtitle(.typed), "Typed · click to copy", "and says what a click does")
         c.expect(LastTakeRow.title("Let’s move the review."), "“Let’s move the review.”", "short: whole, quoted")
         c.expect(LastTakeRow.title("Let’s move the review to Thursday afternoon, after the deck is done."),
                  "“Let’s move the review to Thursday…”", "long: cut at a word, with an ellipsis")
@@ -1599,7 +1599,7 @@ extension SelfTest {
             menu.setUpdateFailed(attempt)
             seen.append(menu.menu.items.contains { $0.title == attempt.title && !$0.isHidden } ? "row" : "-")
             menu.setUpdateAvailable("1.2.18")
-            seen.append(menu.menu.items.contains { $0.title == "Update to 1.2.18 — Install…" } ? "update" : "-")
+            seen.append(menu.menu.items.contains { $0.title == "Update to 1.2.18…" } ? "update" : "-")
             seen.append(menu.menu.items.contains { $0.title == "Check for Updates…" } ? "both" : "one")
             return seen
         }
