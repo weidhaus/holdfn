@@ -660,7 +660,7 @@ final class TakeSession {
     ) -> (title: String, body: String) {
         let next = standIn.map { " The next take uses \($0)." } ?? ""
         let permission =
-            "Microphone access is off for HoldFn — System Settings → Privacy & Security → Microphone."
+            "Microphone access is off for HoldFn: System Settings › Privacy & Security › Microphone."
         switch failure {
         case .noBuffers:
             return ("HoldFn heard nothing",
