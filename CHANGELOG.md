@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.20 — 2026-11-07
+
+### Changed
+
+- Removed: pushing alerts to an ntfy server. Alerts stay on the Mac.
+
 ## 1.2.19 — 2026-11-07
 
 ### Privacy
