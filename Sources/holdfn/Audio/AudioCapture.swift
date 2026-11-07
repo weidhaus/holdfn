@@ -254,8 +254,13 @@ final class AudioCapture: @unchecked Sendable {
     }
 
     /// Begin a take. Idempotent — calling while already recording is a no-op.
-    func start() throws {
-        guard !isRecording else { return }
+    /// True when the take opened the mic, false when it found it open — warm
+    /// from an earlier take, held by the Mic Check, or always on — so a take
+    /// that turns out to be none can close only what it opened.
+    @discardableResult
+    func start() throws -> Bool {
+        guard !isRecording else { return false }
+        let wasOpen = unit != nil
         idleShutdown?.cancel()
         idleShutdown = nil
         // A take now owns the open mic; when it ends the idle timer decides.
@@ -271,6 +276,7 @@ final class AudioCapture: @unchecked Sendable {
         dropped = 0
         recording = true
         lock.unlock()
+        return !wasOpen
     }
 
     /// End the take and return its samples (16 kHz mono Float32). The mic stays
@@ -1066,7 +1072,7 @@ enum WAVWriter {
         let bytesPerSample = 2
         let dataSize = samples.count * bytesPerSample
 
-        var data = Data()
+        var data = Data(capacity: 44 + dataSize)
         data.append(contentsOf: Array("RIFF".utf8))
         data.append(uint32LE(36 + UInt32(dataSize)))
         data.append(contentsOf: Array("WAVE".utf8))
@@ -1081,12 +1087,10 @@ enum WAVWriter {
         data.append(contentsOf: Array("data".utf8))
         data.append(uint32LE(UInt32(dataSize)))
 
-        for s in samples {
-            let clamped = max(-1.0, min(1.0, s))
-            let i = Int16(clamped * 32767.0)
-            data.append(uint16LE(UInt16(bitPattern: i)))
-        }
-
+        // One buffer, copied in once: two bytes appended a sample at a time
+        // took 8 ms for 30 s, and 5 ms of every 20 s oMLX preview pass.
+        let pcm = samples.map { Int16(max(-1.0, min(1.0, $0)) * 32767.0).littleEndian }
+        pcm.withUnsafeBufferPointer { data.append($0) }
         return data
     }
 

@@ -1,6 +1,7 @@
 import AVFoundation
 import AppKit
 import ApplicationServices
+import Combine
 import Foundation
 
 /// Checks for the UX round's take work. Kept in its own file so the two
@@ -25,6 +26,7 @@ extension SelfTest {
         pasteInsertion(c)
         roundThreeTake(c)
         roundFourTake(c)
+        roundFiveTake(c)
     }
 
     private func previewTrimming(_ c: Checks) {
@@ -865,7 +867,7 @@ extension SelfTest {
         print("\nStreamingPreview.previewed")
         let fiveMinutes = (0..<(5 * 60 * 16_000)).map { Float($0) }
         let window = StreamingPreview.previewed(fiveMinutes)
-        c.expect(window.count, 20 * 16_000, "a five-minute take is previewed from its last twenty seconds")
+        c.expect(window.count, 12 * 16_000, "a five-minute take is previewed from its last twelve seconds")
         c.expect(window.last, fiveMinutes.last, "up to the newest sample")
         let short = [Float](repeating: 0.1, count: 8 * 16_000)
         c.expect(StreamingPreview.previewed(short).count, short.count, "a short take whole")
@@ -1026,5 +1028,139 @@ extension SelfTest {
         for (name, transport, source, expected, why) in outputs {
             c.expect(AudioDevices.isHeadphones(name: name, transport: transport, dataSource: source), expected, why)
         }
+    }
+}
+
+// MARK: - Round 5
+
+extension SelfTest {
+    fileprivate func roundFiveTake(_ c: Checks) {
+        levelGate(c)
+        abandonedMic(c)
+        modelFirst(c)
+        titleWait(c)
+        wavBytes(c)
+    }
+
+    private func titleWait(_ c: Checks) {
+        print("\nTakeSession.waitsForTitle")
+        let window = AXUIElementCreateApplication(100)
+        func target(_ title: String?, pid: pid_t = 100, in window: AXUIElement = window) -> FocusTarget {
+            FocusTarget(pid: pid, window: window, title: title)
+        }
+        let waiting = target("jcw — -zsh")
+        let typed = target("jcw — vim notes.md")
+        c.expect(
+            TakeSession.waitsForTitle(from: waiting, to: typed, settling: true), true,
+            "the title changed in the window the last take is still settling in: wait for it, then compare")
+        c.expect(
+            TakeSession.shouldType(from: FocusTarget.rebased(waiting, on: typed), to: typed), true,
+            "and once its title is the baseline, the take types there")
+        c.expect(
+            TakeSession.waitsForTitle(from: waiting, to: waiting, settling: true), false,
+            "the same title: no move to check, so no wait — the back-to-back take types at once")
+        c.expect(
+            TakeSession.waitsForTitle(from: waiting, to: typed, settling: false), false,
+            "nothing settling: a changed title is a move, decided now")
+        c.expect(
+            TakeSession.waitsForTitle(from: waiting, to: target("Inbox", pid: 200, in: AXUIElementCreateApplication(200)), settling: true),
+            false, "another app is a move whatever its title: no wait")
+        c.expect(
+            TakeSession.waitsForTitle(from: waiting, to: target("jcw — -zsh", in: AXUIElementCreateApplication(101)), settling: true),
+            false, "so is another window of the same app")
+        c.expect(
+            TakeSession.waitsForTitle(from: target(nil), to: typed, settling: true), false,
+            "a title not known is no move, so nothing to wait for")
+        c.expect(TakeSession.waitsForTitle(from: nil, to: typed, settling: true), false, "nor is no focus known at the key")
+    }
+
+    private func modelFirst(_ c: Checks) {
+        print("\nTakeSession.inTurn, the main thread busy")
+        // Written off the main thread, read once the take has landed.
+        final class Stamp: @unchecked Sendable { var at: Double? }
+        let stamp = Stamp()
+        let freed: Double = MainActor.assumeIsolated {
+            var landed = false
+            _ = TakeSession.inTurn(after: nil) { () -> Int in
+                stamp.at = ProcessInfo.processInfo.systemUptime
+                return 0
+            } land: { _ in landed = true }
+            // The pill being placed over an app slow to answer Accessibility.
+            Thread.sleep(forTimeInterval: 0.2)
+            let freed = ProcessInfo.processInfo.systemUptime
+            let deadline = Date().addingTimeInterval(2)
+            while !landed, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+            return freed
+        }
+        c.expect(
+            stamp.at.map { $0 < freed } ?? false, true,
+            "the model starts on release, not once the main thread has placed the pill")
+    }
+
+    private func abandonedMic(_ c: Checks) {
+        print("\nTakeSession.closesMic(afterAbandon:)")
+        c.expect(
+            TakeSession.closesMic(afterAbandon: true, alwaysOn: false), true,
+            "a Right-⌘ shortcut that opened a cold mic closes it at once")
+        c.expect(
+            TakeSession.closesMic(afterAbandon: false, alwaysOn: false), false,
+            "one that found it warm from a real take leaves it warm")
+        c.expect(TakeSession.closesMic(afterAbandon: true, alwaysOn: true), false, "an always-on mic stays on")
+        c.expect(TakeSession.closesMic(afterAbandon: false, alwaysOn: true), false, "however it was opened")
+    }
+
+    private func levelGate(_ c: Checks) {
+        print("\nRecordingOverlay.LevelGate")
+        var gate = RecordingOverlay.LevelGate()
+        c.expect(gate.take(0.5, now: 1), nil, "no pill showing its bars: no level reaches the main thread")
+        gate.open = true
+        c.expect(gate.take(0.2, now: 1), 0.2, "the pill shows them: the first level at once")
+        c.expect(gate.take(0.6, now: 1.01), nil, "the next ones within 30 ms are held")
+        c.expect(gate.take(0.1, now: 1.02), nil, "all of them")
+        c.expect(gate.take(0.3, now: 1.031), 0.6, "then the loudest of them, so a peak still shows")
+        // A built-in mic: 512 frames at 48 kHz, 94 buffers a second.
+        var shown = 0
+        for i in 0..<94 where gate.take(0.1, now: 2 + Double(i) * 512 / 48_000) != nil { shown += 1 }
+        c.expect((28...33).contains(shown), true, "94 buffers a second reach the bars about 30 times (\(shown))")
+        _ = gate.take(0.9, now: 3)
+        _ = gate.take(0.8, now: 3.01)
+        gate.open = false
+        c.expect(gate.take(0.5, now: 3.05), nil, "the pill gone: nothing")
+        gate.open = true
+        c.expect(gate.take(0.05, now: 3.06), 0.05, "back for the next take: at once, with nothing held from the last")
+
+        let (pill, bars): (Int, [Float]) = MainActor.assumeIsolated {
+            let model = OverlayModel()
+            var changes = 0
+            let watching = model.objectWillChange.sink { changes += 1 }
+            model.pushLevel(0.3)
+            watching.cancel()
+            return (changes, model.meter.levels)
+        }
+        c.expect(pill, 0, "a level leaves the pill's model alone: only the bars redraw")
+        c.expect(bars.allSatisfy { $0 > 0 }, true, "and the bars move")
+    }
+
+    private func wavBytes(_ c: Checks) {
+        print("\nWAVWriter.data, byte for byte")
+        // The writer as it was before it filled one buffer: a sample at a time.
+        func reference(_ samples: [Float], _ rate: Int) -> Data {
+            func le<T: FixedWidthInteger>(_ v: T) -> Data { withUnsafeBytes(of: v.littleEndian) { Data($0) } }
+            var data = Data("RIFF".utf8) + le(UInt32(36 + samples.count * 2)) + Data("WAVEfmt ".utf8)
+            data += le(UInt32(16)) + le(UInt16(1)) + le(UInt16(1)) + le(UInt32(rate)) + le(UInt32(rate * 2))
+            data += le(UInt16(2)) + le(UInt16(16)) + Data("data".utf8) + le(UInt32(samples.count * 2))
+            for s in samples { data += le(UInt16(bitPattern: Int16(max(-1.0, min(1.0, s)) * 32767.0))) }
+            return data
+        }
+        let edges: [Float] = [0, -0.0, 1, -1, 1.5, -1.5, .infinity, -.infinity, .nan, 0.5, -0.5, 1e-6, -1e-6, 0.99999]
+        var seed: UInt32 = 12_345
+        let noise = (0..<48_000).map { _ -> Float in
+            seed = seed &* 1_664_525 &+ 1_013_904_223
+            return Float(Int32(bitPattern: seed)) / Float(Int32.max) * 1.2
+        }
+        c.expect(WAVWriter.data(samples: edges, sampleRate: 16_000), reference(edges, 16_000), "edge values, NaN and ±∞ included")
+        c.expect(WAVWriter.data(samples: noise, sampleRate: 16_000), reference(noise, 16_000), "three seconds of noise, some past full scale")
+        c.expect(WAVWriter.data(samples: [], sampleRate: 48_000), reference([], 48_000), "no samples: the header alone")
+        c.expect(WAVWriter.data(samples: noise, sampleRate: 16_000).count, 44 + noise.count * 2, "44 bytes of header, two a sample")
     }
 }

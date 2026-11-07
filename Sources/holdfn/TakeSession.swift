@@ -105,6 +105,9 @@ final class TakeSession {
     /// still waiting from before compares against this title, not the one
     /// its key went down to (`baseline`).
     private var landedIn: (target: FocusTarget, through: Int)?
+    /// The read that sets `landedIn`, `titleSettle` after the typing. Once
+    /// it is done, waiting for it costs nothing.
+    private var titleRead: Task<Void, Never>?
     /// The newest take that has started listening (`listening(take:)`).
     private var listened = 0
     /// The current take is locked open — by the latch, by Sticky Keys, or
@@ -113,6 +116,8 @@ final class TakeSession {
     /// The last take typed, for the space in front of the next where
     /// Accessibility cannot read the caret (`typedBefore`).
     private var lastTyped: Typed?
+    /// The current take opened the mic rather than finding it warm.
+    private var openedMic = false
 
     init(
         capture: AudioCapture,
@@ -188,7 +193,7 @@ final class TakeSession {
             pressBegan = ProcessInfo.processInfo.systemUptime
             self.monitor = monitor
             live = Live.resolve(launch: launchLive, fileAtLaunch: fileAtLaunch, fileNow: .fromFile(pro: options.pro))
-            try capture.start()
+            openedMic = try capture.start()
             generation.advance()
             handsFree = false
             focus = FocusTarget.current()
@@ -427,13 +432,15 @@ final class TakeSession {
             capture.shutdown()
             takeFailed(failure, device: device, standIn: standIn)
         case .transcribe(let realAudio):
+            // The model first: placing the pill asks Accessibility where the
+            // caret is, which a slow app can hold up for half a second.
+            transcribe(samples, seconds: seconds, realAudio: realAudio, device: device)
             // First run downloads the model, which can take minutes: say so,
             // rather than "Transcribing" for all of them.
             presentTranscribing()
             // Audio arrived, but the input fell over part-way and could not be
             // brought back: transcribe what there is, and say what happened.
             if let problem = capture.takeProblem { takeFailed(.unstable(problem), device: device, inPill: false) }
-            transcribe(samples, seconds: seconds, realAudio: realAudio, device: device)
         }
     }
 
@@ -463,17 +470,28 @@ final class TakeSession {
     }
 
     /// Ends a take nobody meant: a key combination pressed while the hotkey
-    /// was held. Stops capture, discards the audio, hides the pill, and
-    /// reports nothing to Health — it says nothing about the microphone.
+    /// was held. Stops capture, closes the mic if the take opened it
+    /// (`closesMic`), discards the audio, hides the pill, and reports
+    /// nothing to Health — it says nothing about the microphone.
     func abandon() {
         preview.stop()
         previewRunning = false
         guard capture.isRecording else { return }
         _ = capture.stop()
+        if Self.closesMic(afterAbandon: openedMic, alwaysOn: capture.alwaysOn) { capture.shutdown() }
         FileHandle.standardError.write(Data("  a key combination with the key held — not a take, discarded\n".utf8))
         overlay?.hide()
         menuBar.setRecording(false)
         if posted { post(.failed) }
+    }
+
+    /// A shortcut made with the key — Right-⌘ is a typing modifier too —
+    /// opened a cold mic for nothing: closed at once, not kept warm, and its
+    /// recording indicator lit, for the idle wait. A mic an earlier take
+    /// left warm stays warm, and an always-on one stays on. Pure, so
+    /// `selftest` can drive it.
+    nonisolated static func closesMic(afterAbandon openedByTake: Bool, alwaysOn: Bool) -> Bool {
+        openedByTake && !alwaysOn
     }
 
     /// Ends a take because the Mac is going to sleep, locking the screen or
@@ -505,8 +523,8 @@ final class TakeSession {
             menuBar.setRecording(false)
             return
         }
-        presentTranscribing()
         transcribe(samples, seconds: seconds, realAudio: realAudio, device: capture.deviceName)
+        presentTranscribing()
     }
 
     /// When the newest take's key went down, on the uptime clock; 0 before
@@ -740,13 +758,16 @@ final class TakeSession {
         let took: TimeInterval
     }
 
-    /// `work` starts at once; `land` gets its result only once `earlier` has
+    /// `work` starts at once, off the main thread — not once the main
+    /// thread is next free; `land` gets its result only once `earlier` has
     /// landed. Takes land in the order they were spoken, one at a time,
     /// however long each one's transcription took.
     static func inTurn<T: Sendable>(
-        after earlier: Task<Void, Never>?, _ work: @escaping () async -> T, land: @escaping (T) async -> Void
+        after earlier: Task<Void, Never>?, _ work: @escaping @Sendable () async -> T,
+        land: @escaping (T) async -> Void
     ) -> Task<Void, Never> {
-        let result = Task { await work() }
+        // Above the preview's utility passes, as the main thread's task was.
+        let result = Task.detached(priority: .userInitiated) { await work() }
         return Task {
             let value = await result.value
             await earlier?.value
@@ -801,22 +822,28 @@ final class TakeSession {
         // A paste tip this take owes, once its own pill has had its say.
         defer { showOwedTip() }
         if !text.isEmpty {
-            if take > interruptedThrough { await keyReleased() }
-            // Asked again after the wait: the Mac may have locked during it.
+            var now: FocusTarget?
+            if take > interruptedThrough {
+                await keyReleased()
+                now = await focusNow(focus, take: take)
+            }
+            // Asked again after the waits: the Mac may have locked during them.
             if take <= interruptedThrough {
                 delivery = .interrupted(copied: TranscriptRecall.copy(text, recovery: true))
                 tellInterrupted(copied: delivery.copied)
             } else {
-                delivery = deliver(text, focus: baseline(focus, take: take), keepCopy: live.clipboard)
+                delivery = deliver(text, focus: baseline(focus, take: take), now: now, keepCopy: live.clipboard)
             }
             LastTake.outcome = delivery.outcome
         }
         // Typed while a newer take waits its turn: what the typing did to the
         // window's title — "— Edited", a terminal naming its job — is no move
-        // for that take. Read once the title has had time to show it.
+        // for that take. Read once the title has had time to show it — not
+        // in the queue: the newer take waits for it only if it needs it.
         if delivery == .typed, !text.isEmpty, !generation.isCurrent(take), let focus {
-            try? await Task.sleep(for: .seconds(Self.titleSettle))
-            if let now = FocusTarget.current(), FocusTarget.sameWindow(focus, now) {
+            titleRead = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(Self.titleSettle))
+                guard let self, let now = FocusTarget.current(), FocusTarget.sameWindow(focus, now) else { return }
                 landedIn = (now, generation.current)
             }
         }
@@ -845,11 +872,33 @@ final class TakeSession {
         }
     }
 
+    /// Whether a take about to land waits for the last typed take's title
+    /// (`titleRead`) before deciding focus moved: only while one is
+    /// settling, and only when the title is all that changed — another app
+    /// or window is a move whatever its title says. Pure, so `selftest` can
+    /// drive it.
+    nonisolated static func waitsForTitle(from start: FocusTarget?, to now: FocusTarget?, settling: Bool) -> Bool {
+        guard settling, let start, let now, FocusTarget.sameWindow(start, now) else { return false }
+        return FocusTarget.moved(from: start, to: now)
+    }
+
     /// How long a window's title is given to show what typing into it
     /// changed before it becomes the waiting takes' baseline.
     /// ponytail: a fixed wait; a tab switched inside it is taken as the
     /// typing's doing. Shorter, or a title read per keystroke, if seen.
     nonisolated static let titleSettle: Double = 0.25
+
+    /// Where focus is just before a take is typed. When its window's title
+    /// is all that changed, and the last take's typing there may not have
+    /// shown in it yet (`waitsForTitle`), after that title has been read,
+    /// so the comparison is against it. A take whose title is unchanged
+    /// types at once; it used to wait `titleSettle` behind the take before.
+    private func focusNow(_ focus: FocusTarget?, take: Int) async -> FocusTarget? {
+        let now = FocusTarget.current()
+        guard Self.waitsForTitle(from: baseline(focus, take: take), to: now, settling: titleRead != nil) else { return now }
+        await titleRead?.value
+        return FocusTarget.current()
+    }
 
     /// The take's focus, with the title the last typed take left in the
     /// same window — when that landing came after this take began.
@@ -1058,11 +1107,11 @@ final class TakeSession {
     /// Type the transcript where the take began — or, when that cannot work,
     /// put it on the clipboard, whatever the clipboard setting, because the
     /// alternative is losing it. The clipboard is otherwise left alone unless
-    /// the person asked for a copy of each transcript.
-    private func deliver(_ text: String, focus: FocusTarget?, keepCopy: Bool) -> Delivery {
+    /// the person asked for a copy of each transcript. `now` is where focus
+    /// is, read just before (`focusNow`).
+    private func deliver(_ text: String, focus: FocusTarget?, now: FocusTarget?, keepCopy: Bool) -> Delivery {
         let holder = SecureInput.holderName()
         if holder == nil { health.clear("take.secureInput") }
-        let now = FocusTarget.current()
         // Chromium drops characters typed this fast, and ⌘V cannot fire a
         // shortcut, so there it pastes — without asking Accessibility whether
         // a text field has focus: Chromium only builds its tree once a screen

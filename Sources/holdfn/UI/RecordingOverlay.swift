@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import Synchronization
 
 /// The pill: a borderless, click-through panel just under the caret, or at the
 /// bottom of the screen holding the focused window when the app does not say
@@ -53,6 +54,9 @@ final class RecordingOverlay {
     /// Last words that arrived while the pill held a take, oldest first,
     /// each made when it is shown (`showWhenFree`).
     private var waiting: [@MainActor () -> State?] = []
+    /// Which audio levels reach the bars (`LevelGate`). Asked on the
+    /// capture queue, set here as the pill shows and goes.
+    nonisolated private let levelGate = Mutex(LevelGate())
 
     /// What the pill shows, or last showed.
     var state: State { model.state }
@@ -67,6 +71,7 @@ final class RecordingOverlay {
         leaving?.cancel()
         ensureWindow()
         guard let window else { return }
+        levelGate.withLock { $0.open = state.isListening }
         // A new take starts clean, whether it opens listening or locked
         // hands-free from the menu; listening to hands-free is the same take.
         if state.isListening, !(window.isVisible && model.shown && model.state.isListening) { model.reset() }
@@ -103,6 +108,7 @@ final class RecordingOverlay {
     func hide() {
         appearing?.cancel()
         leaving?.cancel()
+        levelGate.withLock { $0.open = false }
         guard let window, window.isVisible else {
             showWaiting()
             return
@@ -188,10 +194,42 @@ final class RecordingOverlay {
         if model.downloaded != fraction { model.downloaded = fraction }
     }
 
-    /// Push a new audio level (0…~1). Safe to call from any thread.
+    /// Push a new audio level (0…~1). Safe to call from any thread. Only
+    /// the levels `LevelGate` lets through reach the main thread.
     nonisolated func pushLevel(_ level: Float) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard let level = levelGate.withLock({ $0.take(level, now: now) }) else { return }
         Task { @MainActor in
             self.model.pushLevel(level)
+        }
+    }
+
+    /// Which audio levels reach the bars: none while the pill is not
+    /// showing them — switched off, a notice, the moment before it appears —
+    /// and, while it is, the loudest of every 30 ms, about thirty a second.
+    /// One per buffer, 94 a second, redrew the whole pill each time, and
+    /// with the window off screen kept its bars animating at a full core.
+    /// Pure, so `selftest` can drive it.
+    struct LevelGate {
+        static let interval = 0.03
+        /// Opening or closing starts afresh: nothing held from before.
+        var open = false {
+            didSet {
+                loudest = 0
+                sent = -.infinity
+            }
+        }
+        private var loudest: Float = 0
+        private var sent = -Double.infinity
+
+        /// The level to show now, on the uptime clock, or nil to show none.
+        mutating func take(_ level: Float, now: Double) -> Float? {
+            guard open else { return nil }
+            loudest = max(loudest, level)
+            guard now - sent >= Self.interval else { return nil }
+            sent = now
+            defer { loudest = 0 }
+            return loudest
         }
     }
 
@@ -485,6 +523,13 @@ extension RecordingOverlay.State {
     }
 }
 
+/// The bars' levels, apart from the pill's model: a push redraws the bars,
+/// not the whole pill.
+@MainActor
+final class LevelMeter: ObservableObject {
+    @Published var levels: [Float] = Array(repeating: 0, count: OverlayModel.barCount)
+}
+
 /// Observable state for the SwiftUI pill.
 @MainActor
 final class OverlayModel: ObservableObject {
@@ -496,7 +541,7 @@ final class OverlayModel: ObservableObject {
     static let previewFont = NSFont.systemFont(ofSize: 14, weight: .medium)
 
     @Published var state: RecordingOverlay.State = .hidden
-    @Published var levels: [Float] = Array(repeating: 0, count: barCount)
+    let meter = LevelMeter()
     @Published private(set) var preview = ""
     /// The width the live words are set in: their own, up to `previewWidth`.
     /// A flexible frame used to take the full width on the first word.
@@ -524,7 +569,7 @@ final class OverlayModel: ObservableObject {
             let jitter = Float.random(in: 0.78...1.0)
             next.append(shaped * Self.envelope[i] * jitter)
         }
-        levels = next
+        meter.levels = next
     }
 
     func setPreview(_ raw: String) {
@@ -538,7 +583,7 @@ final class OverlayModel: ObservableObject {
     }
 
     func reset() {
-        levels = Array(repeating: 0, count: Self.barCount)
+        meter.levels = Array(repeating: 0, count: Self.barCount)
         preview = ""
         previewTextWidth = 0
         warning = nil
@@ -675,7 +720,7 @@ struct OverlayPill: View {
     private var glyph: some View {
         switch model.state {
         case .hidden, .recording, .handsFree:
-            Waveform(levels: model.levels)
+            Waveform(meter: model.meter)
         case .transcribing, .waitingForModel:
             Spinner()
         case .failed:
@@ -724,18 +769,19 @@ private struct Machined: View {
     }
 }
 
+/// No animation between levels: thirty a second move the bars on their
+/// own, and a 90 ms ease per bar kept the main thread busy.
 private struct Waveform: View {
-    let levels: [Float]
+    @ObservedObject var meter: LevelMeter
 
     var body: some View {
         HStack(alignment: .center, spacing: 4) {
-            ForEach(Array(levels.enumerated()), id: \.offset) { _, level in
+            ForEach(Array(meter.levels.enumerated()), id: \.offset) { _, level in
                 Capsule()
                     .fill(OverlayPill.ink)
                     .frame(width: 2.5)
                     .frame(maxHeight: .infinity)
                     .scaleEffect(y: max(0.10, CGFloat(level)), anchor: .center)
-                    .animation(.easeOut(duration: 0.09), value: level)
             }
         }
     }
