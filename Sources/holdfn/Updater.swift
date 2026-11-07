@@ -34,6 +34,9 @@ final class Updater: NSObject, SPUUpdaterDelegate {
         NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
         ) { _ in MainActor.assumeIsolated { Updater.shared.quitting() } }
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willPowerOffNotification, object: nil, queue: .main
+        ) { _ in MainActor.assumeIsolated { Updater.shared.poweringOff = true } }
     }
 
     /// Menu action. Sparkle shows its own window from here.
@@ -124,10 +127,20 @@ final class Updater: NSObject, SPUUpdaterDelegate {
         if choice == .skip { installsOnQuit = nil }
     }
 
+    /// The Mac is logging out, restarting or shutting down.
+    var poweringOff = false
+
+    /// HoldFn is booked to come back after this quit (`scheduleComeback`):
+    /// a restart, or an update's relaunch.
+    var comebackBooked = false
+
     /// HoldFn is quitting with an update to install: dated now, as the
-    /// install begins. Not after Uninstall.
+    /// install begins. Not after Uninstall. Nor as the Mac logs out or shuts
+    /// down, or when HoldFn is booked to come back: the installer may not
+    /// get its turn before the next copy starts, and that copy would say an
+    /// install failed that never ran. The update is offered again either way.
     func quitting(now: Date = Date(), to url: URL = UpdateAttempt.url) {
-        guard var attempt = installsOnQuit, !Uninstall.done else { return }
+        guard var attempt = installsOnQuit, !Uninstall.done, !poweringOff, !comebackBooked else { return }
         attempt.at = now
         attempt.write(to: url)
     }
@@ -308,6 +321,7 @@ final class Updater: NSObject, SPUUpdaterDelegate {
             logStamped("could not book HoldFn's comeback: launchctl submit exited \(status)")
             return false
         }
+        shared.comebackBooked = true
         return true
     }
 

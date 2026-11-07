@@ -8,6 +8,7 @@ extension SelfTest {
         try downloadRecord(c)
         try unreadableConfig(c)
         try vocabularyText(c)
+        quitTimeUpdate(c)
         uninstallWaitsForTake(c)
         offlineOrUnreachable(c)
     }
@@ -246,6 +247,29 @@ extension SelfTest {
                  "Save after a term was added elsewhere: that term kept, this edit's removal and addition applied")
         let again = try VocabularyText.save("Müller\n", editedFrom: saved, to: url)
         c.expect(again.text, "Müller\n", "unchanged since it was read: written as edited")
+    }
+
+    /// M1: no false "couldn't install" after a logout or a booked restart.
+    private func quitTimeUpdate(_ c: Checks) {
+        print("\nUpdater.quitting, logout and restart")
+        let fm = FileManager.default
+        let dir = scratchHome("update")
+        defer { try? fm.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("update-attempt.json")
+        let attempt = UpdateAttempt(version: "9.9.9", build: "999", download: nil, at: Date())
+        let written: [Bool] = MainActor.assumeIsolated {
+            @MainActor func quits(_ setUp: (Updater) -> Void) -> Bool {
+                let updater = Updater()
+                updater.installsOnQuit = attempt
+                setUp(updater)
+                updater.quitting(to: file)
+                defer { UpdateAttempt.clear(at: file) }
+                return UpdateAttempt.read(at: file) != nil
+            }
+            return [quits { $0.poweringOff = true }, quits { $0.comebackBooked = true }, quits { _ in }]
+        }
+        c.expect(written, [false, false, true],
+                 "logging out or shutting down, or booked to come back: nothing written; an ordinary quit: written")
     }
 
     /// M2: a take is ended and waited for before Uninstall removes anything.
