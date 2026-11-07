@@ -924,11 +924,10 @@ struct Run: ParsableCommand {
         ) { _ in MainActor.assumeIsolated { check() } }
         // Every orderly quit — the menu, Sparkle, logout, SIGTERM above — goes
         // through terminate; a crash does not, which is what the next launch
-        // reads. Not after Uninstall, which has just removed it.
+        // reads.
         NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
         ) { _ in
-            guard !Uninstall.done else { return }
             Heartbeat.write(.init(at: Date(), clean: true))
         }
     }

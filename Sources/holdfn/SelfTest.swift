@@ -2105,6 +2105,12 @@ struct SelfTest: ParsableCommand {
         c.expect(Heartbeat.uncleanExit(Heartbeat.read(from: url)) != nil, true, "a crash is reported at the next launch")
         c.expect(Heartbeat.uncleanExit(.init(at: Date(), clean: true)), nil, "an orderly quit is not")
         c.expect(Heartbeat.uncleanExit(nil), nil, "nor is a first launch")
+        try? FileManager.default.removeItem(at: url)
+        Uninstall.done = true
+        Heartbeat.write(.init(at: Date(), clean: false), to: url)
+        Uninstall.done = false
+        c.expect(FileManager.default.fileExists(atPath: url.path), false,
+                 "after Uninstall, the minute check writes nothing back, whatever the Trash said")
     }
 
     private func captureLogic(_ c: Checks) {
