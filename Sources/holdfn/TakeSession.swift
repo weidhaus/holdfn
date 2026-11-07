@@ -43,6 +43,8 @@ final class TakeSession {
     private var previewRunning = false
     private var vocabulary = VocabularyFile()
     private let options: Options
+    /// Rephrase's part of each take (`Rephrase/`).
+    private let rephraser = Rephraser()
 
     /// What the launch settings were, and what the file alone said then: the
     /// difference is what command-line flags set. See `Live.resolve`.
@@ -145,6 +147,9 @@ final class TakeSession {
         if !options.useRecall { try? TranscriptRecall.clear() }
         // The last run's `--dump-wav` capture: kept for that run only.
         try? FileManager.default.removeItem(at: Self.dumpURL)
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { [rephraser] _ in MainActor.assumeIsolated { rephraser.quitting() } }
     }
 
     /// Pro for a take: as the run started, or since turned on for it — a key
@@ -209,12 +214,16 @@ final class TakeSession {
             // here, before the second key can be tapped. Not under a take
             // locked from the menu: a new latch lets go of a locked take.
             if pro, !options.pro, !monitor.isLocked { monitor.latch = Config.latch(for: monitor.hotkey) }
+            // An earlier take's rewrite has lost the pill to this one, and
+            // with it Esc, which belongs to whatever is in front again.
+            EscapeKey.stop()
             openedMic = try capture.start()
             generation.advance()
             handsFree = false
             focus = FocusTarget.current()
             key = Self.keyName(monitor.hotkey)
             posted = false
+            rephraser.begin(pro: pro, hotkey: monitor.hotkey, latch: monitor.latch)
             FileHandle.standardError.write(Data("● recording\n".utf8))
             showListening(take: generation.current)
             watchLiveness(take: generation.current)
@@ -302,6 +311,7 @@ final class TakeSession {
             snapshot: { capture.snapshot() }, transcriber: transcribers.current
         ) { [weak self] text in
             guard let self, generation.isCurrent(take) else { return }
+            rephraser.heard(text)
             if live.preview { overlay?.pushLiveText(polish(text)) }
             guard let phrase, phrase.matchesTail(of: text) else { return }
             // Deferred to a later main-actor turn on purpose: finishing a
@@ -313,6 +323,12 @@ final class TakeSession {
                 self.finish()
             }
         }
+    }
+
+    /// A modifier went up or down (`HotkeyMonitor.onFlags`): held during a
+    /// take, it asks for that take to be rephrased.
+    func flagsChanged(_ flags: CGEventFlags) {
+        if capture.isRecording { rephraser.flagsChanged(flags) }
     }
 
     private func refreshVocabulary() {
@@ -524,9 +540,11 @@ final class TakeSession {
     /// switching user. Stops capture now; whatever was said is transcribed
     /// and put on the clipboard with a notice, never typed — the window it
     /// was meant for is not in front of anyone. So are takes already
-    /// transcribing or waiting their turn. A take too short or too quiet to
-    /// transcribe ends quietly: the Mac cut it short, so it says nothing
-    /// about the microphone.
+    /// transcribing or waiting their turn, and one being rewritten, as
+    /// spoken and at once: its rewrite is cancelled. A take too short or
+    /// too quiet to transcribe ends quietly: the Mac cut it short, so it
+    /// says nothing about the microphone. Updates and Uninstall end a take
+    /// this way too (`Updater.interruptTake`).
     ///
     /// The shell calls it at every sleep, lock and session switch, and again
     /// on wake: with no take in flight it does nothing, and a second call
@@ -536,6 +554,9 @@ final class TakeSession {
     func interrupt(startedBefore cutoff: TimeInterval) {
         guard takeBegan < cutoff else { return }
         interruptedThrough = generation.current
+        // A long timeout would otherwise outlast an update's wait for the
+        // take, and Uninstall's.
+        rephraser.cancel()
         guard capture.isRecording else { return }
         preview.stop()
         previewRunning = false
@@ -723,9 +744,9 @@ final class TakeSession {
         }
     }
 
-    /// Whether a failed take goes to Health — the menu, a notification, the
-    /// phone — now. `streak` counts the failed takes in a row, this one
-    /// included. A silent or wordless take is most often a "never mind" held
+    /// Whether a failed take goes to Health — the menu and a notification —
+    /// now. `streak` counts the failed takes in a row, this one included. A
+    /// silent or wordless take is most often a "never mind" held
     /// a moment too long, so alone it is only the pill's news; a second in a
     /// row is not chance. A device that delivered nothing, or would not open,
     /// is news at once. Pure, so `selftest` can drive it.
@@ -769,6 +790,7 @@ final class TakeSession {
         // This take's, not whatever a take begun meanwhile set.
         let focus = self.focus
         let live = self.live
+        let rephrase = rephraser.request()
         let transcriber = transcribers.current
         landing += 1
         lastLanding = Self.inTurn(after: lastLanding) { () -> Heard in
@@ -782,7 +804,8 @@ final class TakeSession {
             guard let self else { return }
             defer { landing -= 1 }
             await land(
-                heard, take: take, reportable: reportable, seconds: seconds, device: device, focus: focus, live: live)
+                heard, take: take, reportable: reportable, seconds: seconds, device: device, focus: focus, live: live,
+                rephrase: rephrase)
         }
     }
 
@@ -810,7 +833,8 @@ final class TakeSession {
     }
 
     private func land(
-        _ heard: Heard, take: Int, reportable: Bool, seconds: Double, device: String, focus: FocusTarget?, live: Live
+        _ heard: Heard, take: Int, reportable: Bool, seconds: Double, device: String, focus: FocusTarget?, live: Live,
+        rephrase: RephraseRequest?
     ) async {
         let raw: String
         switch heard.text {
@@ -827,10 +851,11 @@ final class TakeSession {
             if current { menuBar.setRecording(false) }
             return
         }
-        var draft = raw
-        if let phrase = live.stopPhrase.flatMap(StopPhrase.init) { draft = phrase.strip(from: draft) }
-        let text = polish(draft, keepFillers: live.keepFillers)
-        logLanded(text, took: heard.took)
+        let prepared = Self.prepare(raw, stopPhrase: live.stopPhrase, rephrase: rephrase) {
+            polish($0, keepFillers: live.keepFillers)
+        }
+        var text = prepared.text
+        logLanded(prepared.spoken, took: heard.took)
         // The model heard nothing in real audio. Checked on the raw output:
         // a take that was only the stop phrase, or only fillers, did produce
         // words.
@@ -844,13 +869,20 @@ final class TakeSession {
             if current { menuBar.setRecording(false) }
             return
         }
-        if live.recall { TranscriptRecall.save(text) }
+        // As spoken, a trigger and all: what the take asked for is not
+        // what was said.
+        if live.recall { TranscriptRecall.save(prepared.spoken) }
         failureStreak = 0
         health.clear("take.failed", resolved: "dictation is working again")
         health.clear("take.standIn")
         var delivery = Delivery.typed
         // A paste tip this take owes, once its own pill has had its say.
         defer { showOwedTip() }
+        let rewrite = await rephrased(text, style: prepared.style, request: rephrase, take: take)
+        // Only the model's text may keep line breaks; a take as spoken is
+        // typed as dictation always was.
+        let rewritten = rewrite.text != text ? prepared.style : nil
+        text = rewrite.text
         if !text.isEmpty {
             if take > interruptedThrough { await keyReleased() }
             // Asked again after the wait: the Mac may have locked during it.
@@ -858,10 +890,12 @@ final class TakeSession {
                 delivery = .interrupted(copied: TranscriptRecall.copy(text, recovery: true))
                 tellInterrupted(copied: delivery.copied, recall: live.recall)
             } else {
-                delivery = deliver(text, focus: baseline(focus, take: take), keepCopy: live.clipboard)
+                delivery = deliver(text, focus: baseline(focus, take: take), keepCopy: live.clipboard, rewrite: rewritten)
             }
             LastTake.outcome = delivery.outcome
         }
+        let landed = delivery
+        defer { sayAsSpoken(rewrite.fallback, delivery: landed) }
         // Typed while a newer take waits its turn: what the typing did to the
         // window's title — "— Edited", a terminal naming its job — is no move
         // for that take. Read once the title has had time to show it.
@@ -1028,6 +1062,20 @@ final class TakeSession {
         }
     }
 
+    /// Whether `text` goes in with its line breaks: only a rewrite's — an
+    /// email's layout — and never into a terminal or code editor, where a
+    /// line break is a command. Dictation is as it always was. Pure, so
+    /// `selftest` can drive it.
+    nonisolated static func keepsLines(_ text: String, rewritten: Bool, code: Bool) -> Bool {
+        rewritten && !code && text.contains(where: \.isNewline)
+    }
+
+    /// The tip after a rewrite pasted over a clipboard that could not be put
+    /// back (`TextInjector.Insertion.replace`).
+    nonisolated static func replacedNote(_ style: RephraseStyle) -> String {
+        "\(style.title) · pasted, clipboard replaced"
+    }
+
     /// Whether to type at all, given where focus was when the key went down
     /// and where it is now. Pure, so `selftest` can drive it.
     nonisolated static func shouldType(from start: FocusTarget?, to end: FocusTarget?) -> Bool {
@@ -1111,18 +1159,23 @@ final class TakeSession {
     /// put it on the clipboard, whatever the clipboard setting, because the
     /// alternative is losing it. The clipboard is otherwise left alone unless
     /// the person asked for a copy of each transcript.
-    private func deliver(_ text: String, focus: FocusTarget?, keepCopy: Bool) -> Delivery {
+    /// `rewrite`: the style that rewrote `text`, nil for a take as spoken.
+    private func deliver(_ text: String, focus: FocusTarget?, keepCopy: Bool, rewrite: RephraseStyle? = nil) -> Delivery {
         let holder = SecureInput.holderName()
         if holder == nil { health.clear("take.secureInput") }
         let now = FocusTarget.current()
+        let code = Self.writesCode(bundleID: now.flatMap { NSRunningApplication(processIdentifier: $0.pid) }?.bundleIdentifier)
+        let lines = Self.keepsLines(text, rewritten: rewrite != nil, code: code)
         // Chromium drops characters typed this fast, and ⌘V cannot fire a
         // shortcut, so there it pastes — without asking Accessibility whether
         // a text field has focus: Chromium only builds its tree once a screen
-        // reader asks for it.
-        let pastes = now.map { TextInjector.insertion(for: $0.pid, keepCopy: keepCopy) == .paste } ?? false
+        // reader asks for it. Any other app pasting a rewrite is asked.
+        let insertion = now.map { TextInjector.insertion(for: $0.pid, keepCopy: keepCopy, lines: lines) } ?? .type
+        let pastes = insertion != .type
+        let asks = !pastes || !(now.map { TextInjector.dropsTyping($0.pid) } ?? false)
         let canPost = CGPreflightPostEventAccess()
         let moved = !Self.shouldType(from: focus, to: now)
-        let editability = canPost && holder == nil && !moved && !pastes ? FocusTarget.focusedEditability() : .unknown
+        let editability = canPost && holder == nil && !moved && asks ? FocusTarget.focusedEditability() : .unknown
         if let obstacle = Self.obstacle(canPost: canPost, secureHolder: holder, moved: moved, editability: editability) {
             let copied = TranscriptRecall.copy(text, recovery: true)
             logStamped("  \(obstacle.log) — nothing typed; "
@@ -1137,7 +1190,6 @@ final class TakeSession {
             }
             return obstacle.delivery(copied: copied)
         }
-        let code = Self.writesCode(bundleID: now.flatMap { NSRunningApplication(processIdentifier: $0.pid) }?.bundleIdentifier)
         // Read before this take's own typing, never after it: the session
         // may count a posted key a moment late, HoldFn counts its own at once.
         let inputs = Self.othersInputs()
@@ -1148,10 +1200,14 @@ final class TakeSession {
             // The space is typed and only the words pasted: no copy of the
             // transcript, kept or put back, ever starts with it.
             if typing != text { TextInjector.inject(" ") }
-            guard TextInjector.paste(text, keepCopy: keepCopy) else {
+            guard TextInjector.paste(text, keepCopy: keepCopy, lines: lines, replaces: insertion == .replace) else {
                 let copied = TranscriptRecall.copy(text, recovery: true)
                 logStamped("  pasting failed — " + (copied ? "the transcript is on the clipboard" : "copying it failed too"))
                 return .failed(copied: copied)
+            }
+            if insertion == .replace, let rewrite {
+                logStamped("  pasted with its line breaks; the clipboard could not be put back, and holds it now")
+                overlay?.showWhenFree { .tip(Self.replacedNote(rewrite)) }
             }
             remember(typing, in: now, inputs: inputs)
             return .typed
@@ -1287,5 +1343,37 @@ final class TakeSession {
         var text = keepFillers ?? live.keepFillers ? raw : TextCleaner.removeFillers(raw)
         if pro, let vocabulary = vocabulary.corrector { text = vocabulary.correct(text) }
         return text
+    }
+
+    // MARK: - Rephrase
+
+    /// A take that asked to be rephrased, rewritten before it is typed —
+    /// never after — while the pill says so; or the take as spoken, and the
+    /// note saying why, when no rewrite can be had. The take as spoken is
+    /// in the recall either way. Not for a take the Mac locked on.
+    private func rephrased(
+        _ text: String, style: RephraseStyle?, request: RephraseRequest?, take: Int
+    ) async -> (text: String, fallback: RephraseFallback?) {
+        guard let style, let request, !text.isEmpty, take > interruptedThrough else { return (text, nil) }
+        // Esc only while this take's pill is up to say so: not with the pill
+        // off, not once a newer take has it (`begin`), and not offered when
+        // another app holds Esc.
+        if generation.isCurrent(take) {
+            let escape = overlay != nil && live.overlay && EscapeKey.watch { [rephraser] in rephraser.cancel() }
+            present(.rephrasing(style.working, escape: escape))
+        }
+        defer { EscapeKey.stop() }
+        return await rephraser.rewrite(text, style: style, request: request)
+    }
+
+    /// Why the take was not rewritten, once its own pill has had its say,
+    /// as the paste tip is: shown with the pill switched off too, and never
+    /// hidden by the take's end. "copied" when it went to the clipboard —
+    /// focus moved, the Mac locked — and nothing when it went nowhere: its
+    /// own pill says so.
+    private func sayAsSpoken(_ fallback: RephraseFallback?, delivery: Delivery) {
+        guard let fallback, delivery == .typed || delivery.copied else { return }
+        let note = fallback.line(copied: delivery.copied)
+        overlay?.showWhenFree { .tip(note) }
     }
 }

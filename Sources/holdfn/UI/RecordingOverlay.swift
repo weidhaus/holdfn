@@ -18,6 +18,10 @@ final class RecordingOverlay {
         /// The take is over but the speech model is still downloading or
         /// loading, so the transcript waits for it.
         case waitingForModel
+        /// The transcript is being rewritten before it is typed, by the
+        /// style's name ("As email…"). `escape`: Esc is held for it, and
+        /// types it as spoken.
+        case rephrasing(String, escape: Bool)
         /// Nothing was typed, and why. Shown briefly, then the pill goes.
         case failed(String)
         /// Why the transcript was not typed, and where it went instead
@@ -454,6 +458,8 @@ extension RecordingOverlay.State {
                 "Downloading the speech model · \(Int((min(1, max(0, $0)) * 100).rounded(.down)))%"
             } ?? "Waiting for the speech model…"
             return words.map { ($0, waiting) } ?? (waiting, nil)
+        case .rephrasing(let style, let escape):
+            return (style, escape ? "Esc types it as spoken" : nil)
         case .failed(let text), .ready(let text), .notice(let text), .tip(let text):
             return (text, nil)
         }
@@ -504,7 +510,7 @@ extension RecordingOverlay.State {
     /// The take is still going: listening, or waiting for its text.
     var isTake: Bool {
         switch self {
-        case .recording, .handsFree, .transcribing, .waitingForModel: return true
+        case .recording, .handsFree, .transcribing, .waitingForModel, .rephrasing: return true
         default: return false
         }
     }
@@ -514,7 +520,7 @@ extension RecordingOverlay.State {
     var stage: TakeStage? {
         switch self {
         case .recording, .handsFree: return .listening
-        case .transcribing: return .transcribing
+        case .transcribing, .rephrasing: return .transcribing
         case .waitingForModel: return .waitingForModel
         case .ready: return .copied
         case .failed: return .failed
@@ -721,7 +727,7 @@ struct OverlayPill: View {
         switch model.state {
         case .hidden, .recording, .handsFree:
             Waveform(meter: model.meter)
-        case .transcribing, .waitingForModel:
+        case .transcribing, .waitingForModel, .rephrasing:
             Spinner()
         case .failed:
             Image(systemName: "exclamationmark.circle")

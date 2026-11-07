@@ -17,6 +17,7 @@ enum ProFeature: String, CaseIterable, Identifiable {
     case stopPhrase
     case livePreview
     case stickyHold
+    case rephrase
 
     var id: String { rawValue }
 
@@ -27,6 +28,7 @@ enum ProFeature: String, CaseIterable, Identifiable {
         case .stopPhrase: return "Spoken stop phrase"
         case .livePreview: return "Live preview"
         case .stickyHold: return "Hands-free"
+        case .rephrase: return "Rephrase"
         }
     }
 
@@ -42,6 +44,8 @@ enum ProFeature: String, CaseIterable, Identifiable {
             return "See the words appear while you are still speaking."
         case .stickyHold:
             return "Tap a second key while you hold, let go, and keep talking with your hands free."
+        case .rephrase:
+            return "Pause, then say “rephrase”, “as email” or “shorter” to end a take, and it is cleaned up before it is typed."
         }
     }
 }

@@ -275,6 +275,7 @@ struct DictationPane: View {
 
                 whileSpeaking
                 afterTake
+                RephraseSection(hotkey: key, latch: sticky ? LatchKey.resolve(latch, for: key) : nil, pro: LicenceStore.allowsPro)
             } else {
                 notRunning
             }
@@ -969,7 +970,7 @@ struct AboutPane: View {
                 }
             }
 
-            Text("Dictation and audio stay on this Mac, unless you point HoldFn at a transcription server on another machine. It uses the network for: activating a licence and checking it with Polar about once a week; checking for updates; downloading speech models; and sending alerts to your phone, if you set up ntfy. It keeps the last transcript for 24 hours so a lost take can be recovered — no history, and you can turn it off under Dictation.")
+            Text("Dictation and audio stay on this Mac, unless you point HoldFn at a transcription server on another machine. It uses the network for: activating a licence and checking it with Polar about once a week; checking for updates; and downloading speech models. It keeps the last transcript for 24 hours so a lost take can be recovered — no history, and you can turn it off under Dictation.")
                 .font(.system(size: 12))
                 .foregroundStyle(Studio.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)

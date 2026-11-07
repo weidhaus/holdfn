@@ -51,7 +51,7 @@ extension SelfTest {
             note(sent.first?.category, Health.takeFailedCategory, "a failed take carries Open Mic Check")
             clock += 30
             health.clear("take.failed", resolved: ok)
-            note(sent.map(\.urgent), [true], "a take cleared within 60 s sends no resolved notice")
+            note(sent.count, 1, "a take cleared within 60 s sends no resolved notice")
 
             // A microphone flapping every 30 s: quiet until ten minutes after
             // the announced clear, however many quiet returns come between.
@@ -74,7 +74,6 @@ extension SelfTest {
             clock += 90
             health.clear("take.failed", resolved: ok)
             note(sent.last?.title, "HoldFn — \(ok)", "announced and over a minute long: resolved goes out")
-            note(sent.last?.urgent, false, "as a quiet notice")
             clock += 30
             health.report("take.failed", "HoldFn heard nothing")
             note(sent.count, 4, "after a resolved notice, a return alerts at once")
@@ -132,7 +131,7 @@ extension SelfTest {
             note(sent.map(\.title), ["HoldFn stopped unexpectedly"], "and goes out when the hold ends")
 
             // An unanswered notification prompt holds alerts for two minutes
-            // after launch, and no longer: the push must still reach the phone.
+            // after launch, and no longer.
             sent.removeAll()
             let launch = clock
             let fresh = Health(now: { clock }) { sent.append($0) }

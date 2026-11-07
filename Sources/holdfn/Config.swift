@@ -100,19 +100,10 @@ enum Config {
     /// with it.
     static func commandQQuits() -> Bool { bool("cmd_q_quits") ?? false }
 
-    /// An ntfy topic URL (https://host/topic) that every alert is also pushed
-    /// to, for the phone; nil keeps alerts on the Mac.
-    static func alertsNtfyURL() -> URL? {
-        string("alerts_ntfy_url").flatMap { $0.isEmpty ? nil : URL(string: $0) }
-    }
-
-    /// ntfy access token for that topic, sent as a bearer token.
-    static func alertsNtfyToken() -> String? { string("alerts_ntfy_token") }
-
     /// Write a single key, preserving everything else in the file. Throws,
     /// writing nothing, when the file is there and does not read
     /// (`Unreadable`): written back, it would be this one key and nothing
-    /// of the hotkey, the token or the host somebody set by hand.
+    /// of the hotkey or the host somebody set by hand.
     static func set(_ key: String, to value: Any) throws {
         var object = try current()
         object[key] = value
@@ -181,7 +172,7 @@ enum Config {
         let kept = ((try? fm.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasPrefix(prefix) }
         guard !kept.contains(where: { (try? Data(contentsOf: folder.appendingPathComponent($0))) == data }) else { return }
         let copy = badCopy(of: path)
-        // 0600 from its first byte: it may hold the ntfy token.
+        // 0600 from its first byte, as `Config` writes settings.
         guard !fm.fileExists(atPath: copy.path), (try? PrivateFile.write(data, to: copy)) != nil else { return }
         FileHandle.standardError.write(Data("warning: kept a copy of the unreadable settings at \(copy.path)\n".utf8))
     }
@@ -196,7 +187,7 @@ enum Config {
             .appendingPathComponent(url.lastPathComponent + ".bad-" + format.string(from: date))
     }
 
-    /// The file can hold an ntfy token, and an atomic write lands with the
+    /// Settings are this account's own, and an atomic write lands with the
     /// default umask — readable by every account on the Mac.
     private static func ownerOnly() throws {
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path.path)

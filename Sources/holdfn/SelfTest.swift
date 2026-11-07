@@ -160,6 +160,12 @@ struct SelfTest: ParsableCommand {
     @Flag(name: .long, help: "Also run the checks that touch the real keychain (debug).")
     var keychain = false
 
+    /// Also call Apple's on-device model, for real, to time Rephrase and see
+    /// what it writes. Off by default: it is slow, needs Apple Intelligence,
+    /// and is a measurement rather than a check.
+    @Flag(name: .long, help: "Also run Rephrase through Apple's on-device model (debug).")
+    var model = false
+
     /// Announce a skipped keychain block, or say it may run.
     private func keychainOptIn(_ what: String) -> Bool {
         if keychain { return true }
@@ -203,6 +209,7 @@ struct SelfTest: ParsableCommand {
             ("hotkeyRecording", hotkeyRecording),
             ("r7Text", r7Text),
             ("r7Storage", r7Storage),
+            ("rephrase", rephrase),
         ]
     }
 
@@ -1941,6 +1948,13 @@ struct SelfTest: ParsableCommand {
         c.expect(typed("x\u{202E}y\u{2066}z\u{FEFF}"), "xyz", "bidi overrides and BOM are dropped")
         c.expect(typed("👩\u{200D}💻 ab\u{200C}c"), "👩\u{200D}💻 ab\u{200C}c", "ZWJ and ZWNJ survive")
         c.expect(typed("Grüße, 東京"), "Grüße, 東京", "non-ASCII text survives")
+
+        print("\nTextInjector.typeable — a rewrite's line breaks")
+        func lines(_ text: String) -> String { TextInjector.typeable(text, lines: true) }
+        c.expect(lines("Hi Tom,\n\nThanks.\r\nBest,\u{2028}[Name]\u{2029}PS\rx\u{85}y"), "Hi Tom,\n\nThanks.\nBest,\n[Name]\nPS\nx\ny",
+                 "every kind of line break stays, as one \\n each")
+        c.expect(lines("a\tb\u{1B}[2Jc\u{03}d\u{202E}e"), "a b[2Jcde", "a tab is still a space, and the rest still dropped")
+        c.expect(typed("Hi Tom,\n\nThanks.\r\nBest,"), "Hi Tom,  Thanks.  Best,", "without it, as dictation always was")
     }
 
     private func audioFormat(_ c: Checks) {
@@ -2073,9 +2087,9 @@ struct SelfTest: ParsableCommand {
             // A clock the steps move by hand: "resolved" only follows a
             // problem that lasted a minute (SelfTest+UXShell covers the rest).
             nonisolated(unsafe) var clock = Date(timeIntervalSince1970: 1_793_900_000)
-            let health = Health(now: { clock }) { alerts.append(($0.urgent ? "!" : "✓") + $0.title) }
+            let health = Health(now: { clock }) { alerts.append($0.title) }
             health.report("take.failed", "holdfn heard nothing", title: "holdfn heard nothing")
-            note(alerts, ["!holdfn heard nothing"], "the first failed take alerts, under its own title")
+            note(alerts, ["holdfn heard nothing"], "the first failed take alerts, under its own title")
             health.report("take.failed", "holdfn heard nothing", title: "holdfn heard nothing")
             health.report("take.failed", "holdfn caught no words", title: "holdfn caught no words")
             note(alerts.count, 1, "a streak of failed takes alerts once")
@@ -2084,21 +2098,12 @@ struct SelfTest: ParsableCommand {
             note(health.summary, "holdfn caught no words (+1 more)", "the menu counts the rest")
             clock += 61
             health.clear("take.failed", resolved: "dictation is working again")
-            note(alerts.last, "✓HoldFn — dictation is working again", "a working take says it is over")
+            note(alerts.last, "HoldFn — dictation is working again", "a working take says it is over")
             health.clear("take.failed", resolved: "again")
             note(alerts.count, 3, "and only once")
             return out
         }
         for (actual, expected, label) in steps { c.expect(actual, expected, label) }
-
-        print("\nPush.request")
-        let topic = URL(string: "https://ntfy.example.org/monitoring")!
-        let request = Push.request(title: "holdfn — x", body: "läuft nicht", urgent: true, url: topic, token: "tk_1")!
-        c.expect(request.url?.absoluteString, "https://ntfy.example.org/", "published as JSON to the server root")
-        c.expect(request.value(forHTTPHeaderField: "Authorization"), "Bearer tk_1", "with the token as a bearer token")
-        let json = try JSONSerialization.jsonObject(with: request.httpBody!) as? [String: Any]
-        c.expect(json?["topic"] as? String, "monitoring", "the topic is the URL's last path component")
-        c.expect(Push.request(title: "", body: "", urgent: true, url: URL(string: "https://ntfy.example.org/")!, token: nil) == nil, true, "a URL without a topic is refused")
 
         print("\nHeartbeat")
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("holdfn-beat-\(UUID().uuidString).json")

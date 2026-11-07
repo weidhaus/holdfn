@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.2.20 — 2026-11-07
+
+### New
+
+- **Rephrase** (Pro): pause, then say "rephrase", "as email" or "shorter" (or "umformulieren", "als E-Mail", "kürzer") to end a take, and a language model tidies it, lays it out as an email, or condenses it before it is typed. Said without a pause, as in "send me the invoice as an email", they are typed as words. Or hold a modifier with your key to rephrase a take with nothing said: ⌥ by default, ⇧ when Fn is your key without hands-free, ⌃ when your key is ⌥. In a hands-free take, hold it as you tap the key to finish. Text you already typed is never touched.
+- An email from "as email" keeps its lines. Where HoldFn may not restore your clipboard, the email replaces what was on it.
+- Apple's on-device model does the rewriting by default, so nothing leaves your Mac. A text model on your oMLX server can do it instead, which sends the take's text to that server.
+- If a rewrite leaves out a number, time, date or name you said, or adds one you didn't, the take is typed as you said it.
+- If the model is slow, can't run or declines, the take is typed as you said it and the overlay says why. Esc while it says "Rephrasing…" does that at once, and Copy Last Transcript always has what you said.
+- Choose the words, the key, the model and how long to wait in Settings › Dictation › Rephrase.
+
+### Changed
+
+- Removed: pushing alerts to an ntfy server. Alerts stay on the Mac.
+
 ## 1.2.19 — 2026-11-07
 
 ### Privacy
