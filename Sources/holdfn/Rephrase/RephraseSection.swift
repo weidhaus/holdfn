@@ -131,7 +131,7 @@ struct RephraseSection: View {
             let host = OMLX.host.host() ?? OMLX.host.absoluteString
             hubNote(OMLX.isLoopback(host)
                 ? "The text of each take you rephrase goes to oMLX on this Mac, and stays on it."
-                : "The text of each take you rephrase is sent to \(host), so it leaves this Mac. Until now only audio went there, and only with an oMLX speech model.")
+                : "The text of each take you rephrase is sent to \(host), so it leaves this Mac. Without Rephrase only audio goes there, and only when an oMLX speech model transcribes.")
             if OMLX.insecureWarning(for: OMLX.host) != nil {
                 problem("\(host) is plain HTTP, so the text travels to it unencrypted.")
             }
