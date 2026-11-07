@@ -218,7 +218,9 @@ enum TranscriptRecall {
     /// thing holdfn handles. Empty text is ignored: a silent take must not
     /// erase the last real one.
     static func save(_ text: String) {
-        guard !text.isEmpty else { return }
+        // A take that lands while Uninstall removes HoldFn's files must not
+        // write a transcript back.
+        guard !text.isEmpty, !Uninstall.done else { return }
         do {
             try PrivateFile.write(Data(text.utf8), to: fileURL)
         } catch {

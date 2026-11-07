@@ -14,6 +14,12 @@ struct GeneralPane: View {
     @State private var launchAtLogin = LoginItem.isEnabled
     @State private var commandQQuits = Config.commandQQuits()
     @State private var failure: String?
+
+    /// A setting that could not be written says so here, rather than the
+    /// switch moving while the file stays as it was.
+    private func saveSetting(_ write: () throws -> Void) {
+        do { try write() } catch { failure = error.localizedDescription }
+    }
     /// Uninstall HoldFn…'s confirmation, while it is up.
     @State private var uninstall: Uninstall.Plan?
     @State private var uninstallRows: [(title: String, bytes: Int64, optIn: Bool)] = []
@@ -51,7 +57,7 @@ struct GeneralPane: View {
                 .labelsHidden()
                 .onChange(of: theme) {
                     Studio.current = Studio.Theme.named(theme)
-                    try? Config.set("theme", to: theme)
+                    saveSetting { try Config.set("theme", to: theme) }
                     onThemeChange()
                 }
             }
@@ -65,7 +71,7 @@ struct GeneralPane: View {
                 .pickerStyle(.inline)
                 .labelsHidden()
                 .onChange(of: appearance) {
-                    try? Config.set("appearance", to: appearance.rawValue)
+                    saveSetting { try Config.set("appearance", to: appearance.rawValue) }
                 }
             }
 
@@ -77,7 +83,7 @@ struct GeneralPane: View {
                 .pickerStyle(.radioGroup)
                 .labelsHidden()
                 .onChange(of: commandQQuits) {
-                    try? Config.set("cmd_q_quits", to: commandQQuits)
+                    saveSetting { try Config.set("cmd_q_quits", to: commandQQuits) }
                 }
                 hubNote("Quitting takes the push-to-talk key down with it. ⌘W always just closes the window.")
             }
