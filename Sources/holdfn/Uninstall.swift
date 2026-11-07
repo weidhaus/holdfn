@@ -5,12 +5,13 @@ import AppKit
 ///
 /// Kept, on purpose: the trial file and its keychain item, so a reinstall
 /// does not start a fresh trial, and the licence's keychain item, so it
-/// keeps Pro. The speech models go folder by folder, and only those HoldFn
-/// downloaded (`DownloadedModels`): the Hub's tree under
-/// ~/Documents/huggingface and FluidAudio's are shared with any other app
-/// built on the same libraries. The registry's other models found there —
-/// another app's, or downloaded by a build that kept no record — have a
-/// row of their own, unticked.
+/// keeps Pro. Whisper's models go with HoldFn's own folder for them
+/// (`ModelStore`); elsewhere the speech models go folder by folder, and only
+/// those HoldFn downloaded (`DownloadedModels`): the Hub's old tree under
+/// ~/Documents/huggingface, where a move cut short may have left one, and
+/// FluidAudio's are shared with any other app built on the same libraries.
+/// The registry's other models found there — another app's, or downloaded
+/// by a build that kept no record — have a row of their own, unticked.
 ///
 /// The plan is pure — paths and launchctl commands from the roots it is
 /// given — and is carried out through the file manager and launchctl it is
@@ -65,7 +66,7 @@ enum Uninstall {
         let id = LoginItem.label
         let items = [
             Item(title: "Open at login (HoldFn's LaunchAgent)", paths: [at("Library/LaunchAgents/\(id).plist")]),
-            Item(title: "Speech models HoldFn downloaded", paths: modelFolders.map(at)),
+            Item(title: "Speech models HoldFn downloaded", paths: [at(ModelStore.whisperBasePath)] + modelFolders.map(at)),
             Item(title: "Caches, including the last transcript", paths: [
                 at("Library/Caches/holdfn"), at("Library/Caches/\(id)"), at("Library/HTTPStorages/\(id)"),
             ]),
@@ -81,7 +82,7 @@ enum Uninstall {
         let whisperKit = "Documents/huggingface/models/argmaxinc/whisperkit-coreml"
         let shared = [
             "", "Documents", "Documents/huggingface", "Documents/huggingface/models",
-            "Documents/huggingface/models/argmaxinc", whisperKit, whisperKit + "/.cache",
+            "Documents/huggingface/models/argmaxinc", "Documents/huggingface/models/openai", whisperKit, whisperKit + "/.cache",
             whisperKit + "/.cache/huggingface", whisperKit + "/.cache/huggingface/download", "Library",
             "Library/Application Support", "Library/Application Support/HoldFn",
             "Library/Application Support/FluidAudio", "Library/Application Support/FluidAudio/Models",
@@ -96,27 +97,29 @@ enum Uninstall {
 
     static let otherModelsTitle = "Other speech models in shared folders (may be used by other apps)"
 
-    /// The registry's models' folders, and the Hub's download cache for
-    /// each, relative to `home`: `ours` for the models HoldFn downloaded
-    /// (`downloaded`), `others` for the rest. Only what lies inside it.
+    /// The registry's models' folders outside HoldFn's own, relative to
+    /// `home`: FluidAudio's, and the Hub's old tree's — each Whisper model's
+    /// weights and download records there. `ours` for the models HoldFn
+    /// downloaded (`downloaded`), with their tokenizers; `others` for the
+    /// rest, whose tokenizers another app's models may load. Only what lies
+    /// inside `home`.
     static func modelFolders(
         home: URL = FileManager.default.homeDirectoryForCurrentUser, downloaded: Set<String> = DownloadedModels.read()
     ) -> (ours: [String], others: [String]) {
         let root = home.standardized.path + "/"
-        func folders(_ models: [TranscriptionModel]) -> [String] {
+        let old = ModelStore.legacyWhisperBase(home: home)
+        func folders(_ models: [TranscriptionModel], tokenizers: Bool) -> [String] {
             models.flatMap { model -> [URL] in
-                guard let weights = model.weightsURL else { return [] }
-                guard model.engine == .whisperKit else { return [weights] }
-                return [weights, weights.deletingLastPathComponent()
-                    .appendingPathComponent(".cache/huggingface/download")
-                    .appendingPathComponent(weights.lastPathComponent)]
+                guard let hub = model.hubFolders(base: old) else { return model.weightsURL.map { [$0] } ?? [] }
+                return tokenizers ? [hub.weights, hub.cache, hub.tokenizer] : [hub.weights, hub.cache]
             }
             .map(\.standardized.path)
             .filter { $0.hasPrefix(root) }
             .map { String($0.dropFirst(root.count)) }
         }
         let ours = ModelRegistry.shared.filter { downloaded.contains($0.id) }
-        return (folders(ours), folders(ModelRegistry.shared.filter { !downloaded.contains($0.id) }))
+        return (folders(ours, tokenizers: true),
+                folders(ModelRegistry.shared.filter { !downloaded.contains($0.id) }, tokenizers: false))
     }
 
     /// The confirmation's lines: each item there is something of, with its

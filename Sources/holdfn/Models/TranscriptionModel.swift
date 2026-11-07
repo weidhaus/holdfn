@@ -22,28 +22,81 @@ struct TranscriptionModel {
     var technicalName: String? = nil
 }
 
+/// Where HoldFn keeps the speech models it downloads for WhisperKit.
+///
+/// Its own folder, not the Hub's default ~/Documents/huggingface: iCloud
+/// Drive's Desktop & Documents uploads a 1.6 GB model from there, Optimize
+/// Storage evicts the weights while their folder still looks whole, and
+/// reading ~/Documents asks for a permission dictation has no business
+/// needing. Kept out of backups too: the weights are a download away.
+enum ModelStore {
+    static var home: URL { FileManager.default.homeDirectoryForCurrentUser }
+
+    /// WhisperKit's `downloadBase`. The Hub lays repositories out under it
+    /// as it did under ~/Documents/huggingface: models/argmaxinc/…, models/openai/….
+    static func whisperBase(home: URL = home) -> URL {
+        home.appendingPathComponent(whisperBasePath)
+    }
+
+    static let whisperBasePath = "Library/Application Support/HoldFn/Models"
+
+    /// Where the Hub put them before (`ModelMove`).
+    static func legacyWhisperBase(home: URL = home) -> URL {
+        home.appendingPathComponent("Documents/huggingface")
+    }
+
+    /// `whisperBase`, there and out of backups. Returns it.
+    @discardableResult
+    static func prepare(home: URL = home) throws -> URL {
+        var base = whisperBase(home: home)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try base.setResourceValues(values)
+        return base
+    }
+}
+
 extension TranscriptionModel {
+    /// A Whisper model's three folders under the Hub's `base`: its weights,
+    /// the Hub's records of their download, and its tokenizer.
+    struct HubFolders: Equatable {
+        let weights: URL
+        let cache: URL
+        let tokenizer: URL
+    }
+
+    func hubFolders(base: URL) -> HubFolders? {
+        guard engine == .whisperKit, let whisperKitID else { return nil }
+        let repo = base.appendingPathComponent("models/argmaxinc/whisperkit-coreml")
+        return HubFolders(
+            weights: repo.appendingPathComponent(whisperKitID),
+            cache: repo.appendingPathComponent(".cache/huggingface/download").appendingPathComponent(whisperKitID),
+            tokenizer: base.appendingPathComponent("models/openai").appendingPathComponent(tokenizerName ?? whisperKitID))
+    }
+
+    /// The tokenizer WhisperKit fetches for this model, as the Hub names
+    /// its folder: "openai_whisper-large-v3-v20240930_turbo" uses
+    /// "whisper-large-v3". Pure.
+    var tokenizerName: String? {
+        guard let whisperKitID, whisperKitID.hasPrefix("openai_") else { return nil }
+        return String(whisperKitID.dropFirst("openai_".count))
+            .replacingOccurrences(of: #"-v\d{8}.*$"#, with: "", options: .regularExpression)
+    }
+
     /// Where this model's weights land once downloaded, or nil when they are
-    /// not holdfn's to fetch.
-    ///
-    /// Both paths belong to the libraries that do the downloading, not to
-    /// holdfn — WhisperKit's Hub default and FluidAudio's Application Support
-    /// directory. Knowing them is what lets the settings window say whether a
-    /// 1.6 GB model is already here, which is the one thing it could not say
-    /// before: every row looked identical whether it was on disk or a long
-    /// wait away.
+    /// not holdfn's to fetch: HoldFn's own folder for WhisperKit
+    /// (`ModelStore`), FluidAudio's Application Support directory for
+    /// Parakeet. Knowing them is what lets the settings window say whether a
+    /// 1.6 GB model is already here.
     var weightsURL: URL? {
-        let fm = FileManager.default
         switch engine {
         case .whisperKit:
-            guard let whisperKitID else { return nil }
-            return fm.homeDirectoryForCurrentUser
-                .appendingPathComponent("Documents/huggingface/models/argmaxinc/whisperkit-coreml")
-                .appendingPathComponent(whisperKitID)
+            return hubFolders(base: ModelStore.whisperBase())?.weights
         case .parakeet:
             // FluidAudio names the folder after the repo, minus "-coreml".
             let repo = id.hasSuffix("-v2") ? "parakeet-tdt-0.6b-v2" : "parakeet-tdt-0.6b-v3"
-            guard let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+            guard let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
                 .first
             else { return nil }
             return support.appendingPathComponent("FluidAudio/Models").appendingPathComponent(repo)
@@ -81,22 +134,23 @@ extension TranscriptionModel {
         return Self.downloadedFraction(bytes: arriving.bytes, expectedMB: sizeMB, inFlight: arriving.inFlight)
     }
 
-    /// All of it on disk: no file in transit, and at least `downloadedAt` of
-    /// the registry's size. The folder alone may be a download that stopped
-    /// part way.
+    /// All of it on disk: no file in transit, none evicted to iCloud, and at
+    /// least `downloadedAt` of the registry's size. The folder alone may be a
+    /// download that stopped part way.
     var isWhole: Bool {
         guard isDownloaded else { return false }
-        let arriving = Self.arriving(in: downloadFolders)
-        return !arriving.inFlight && Double(arriving.bytes) >= Self.downloadedAt * Double(sizeMB) * 1_000_000
+        return Self.isWhole(Self.arriving(in: downloadFolders), sizeMB: sizeMB)
+    }
+
+    /// Pure.
+    static func isWhole(_ arriving: (bytes: Int64, inFlight: Bool, evicted: Bool), sizeMB: Int) -> Bool {
+        !arriving.inFlight && !arriving.evicted && Double(arriving.bytes) >= downloadedAt * Double(sizeMB) * 1_000_000
     }
 
     /// The weights' folder and, for the Hub, its download cache.
     private var downloadFolders: [URL] {
-        guard let weightsURL else { return [] }
-        guard engine == .whisperKit else { return [weightsURL] }
-        return [weightsURL, weightsURL.deletingLastPathComponent()
-            .appendingPathComponent(".cache/huggingface/download")
-            .appendingPathComponent(weightsURL.lastPathComponent)]
+        if let hub = hubFolders(base: ModelStore.whisperBase()) { return [hub.weights, hub.cache] }
+        return weightsURL.map { [$0] } ?? []
     }
 
     /// Weights at this share of the registry's size, with no file in
@@ -112,11 +166,15 @@ extension TranscriptionModel {
         return min(fraction, 0.99)
     }
 
-    /// Every file's bytes under `folders`, and whether one is still arriving.
-    static func arriving(in folders: [URL]) -> (bytes: Int64, inFlight: Bool) {
+    /// Every file's bytes under `folders`, whether one is still arriving,
+    /// and whether one is not on this Mac (`isLocal`).
+    static func arriving(
+        in folders: [URL], isLocal: (URL) -> Bool = TranscriptionModel.isLocal
+    ) -> (bytes: Int64, inFlight: Bool, evicted: Bool) {
         let keys: [URLResourceKey] = [.fileSizeKey, .isRegularFileKey]
         var bytes: Int64 = 0
         var inFlight = false
+        var evicted = false
         for folder in folders {
             guard let walk = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys) else { continue }
             for case let url as URL in walk {
@@ -124,8 +182,20 @@ extension TranscriptionModel {
                 else { continue }
                 bytes += Int64(values.fileSize ?? 0)
                 if ["partial", "incomplete"].contains(url.pathExtension) { inFlight = true }
+                if !isLocal(url) { evicted = true }
             }
         }
-        return (bytes, inFlight)
+        return (bytes, inFlight, evicted)
+    }
+
+    /// The file's bytes are on this Mac: not evicted to iCloud (Optimize
+    /// Mac Storage), so nothing as large as its logical size is missing
+    /// from the disk. A size alone reads the same either way.
+    static func isLocal(_ file: URL) -> Bool {
+        guard let values = try? file.resourceValues(forKeys: [
+            .ubiquitousItemDownloadingStatusKey, .fileSizeKey, .totalFileAllocatedSizeKey,
+        ]) else { return false }
+        if values.ubiquitousItemDownloadingStatus == .notDownloaded { return false }
+        return (values.totalFileAllocatedSize ?? 0) >= (values.fileSize ?? 0)
     }
 }

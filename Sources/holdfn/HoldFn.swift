@@ -151,6 +151,9 @@ struct Run: ParsableCommand {
         reportStartupChecks(hotkey: settings.key, deviceUID: settings.deviceUID)
 
         let chosenModel = try Self.resolveModel(settings.modelID)
+        // Whisper's models out of ~/Documents, off the main thread; a
+        // Whisper load waits for it.
+        _ = ModelMove.atLaunch
         let transcriber = TranscriberFactory.make(for: chosenModel)
         let transcribers = TranscriberHolder(transcriber, modelID: chosenModel.id)
 

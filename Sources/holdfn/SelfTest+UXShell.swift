@@ -1916,8 +1916,9 @@ extension SelfTest {
         let real = Uninstall.modelFolders(downloaded: Set(ModelRegistry.shared.map(\.id))).ours
         let split = Uninstall.modelFolders(downloaded: ["parakeet-tdt-0.6b"])
         c.expect([split.ours, split.others.sorted()],
-                 [["Library/Application Support/FluidAudio/Models/parakeet-tdt-0.6b-v3"], real.filter { !$0.hasSuffix("v3") }.sorted()],
-                 "the recorded model's folder is HoldFn's; the registry's others are asked about")
+                 [["Library/Application Support/FluidAudio/Models/parakeet-tdt-0.6b-v3"],
+                  real.filter { !$0.hasSuffix("v3") && !$0.contains("models/openai/") }.sorted()],
+                 "the recorded model's folder is HoldFn's; the registry's others are asked about, their tokenizers not")
         var elsewhere = Uninstall.plan(
             home: fm.homeDirectoryForCurrentUser, uid: 501, modelFolders: split.ours, otherModels: split.others)
         elsewhere.optedIn = true

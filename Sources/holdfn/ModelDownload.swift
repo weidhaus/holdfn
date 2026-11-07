@@ -85,8 +85,11 @@ enum ModelFailure {
 /// app built on them shares, so Uninstall removes these and asks about the
 /// rest (`Uninstall.modelFolders`).
 enum DownloadedModels {
-    static let url = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/HoldFn/downloaded-models.json")
+    static let url = DownloadedModels.url(home: ModelStore.home)
+
+    static func url(home: URL) -> URL {
+        home.appendingPathComponent("Library/Application Support/HoldFn/downloaded-models.json")
+    }
 
     /// Two models may finish loading at once.
     private static let lock = NSLock()
@@ -105,6 +108,137 @@ enum DownloadedModels {
                 at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? data.write(to: url, options: .atomic)
         }
+    }
+}
+
+/// Whisper's models, out of ~/Documents/huggingface and into HoldFn's own
+/// folder (`ModelStore`), at launch.
+///
+/// Only what is certainly HoldFn's, and certainly whole, moves: a model
+/// recorded as HoldFn's download (`DownloadedModels`), every file of it on
+/// this Mac rather than evicted to iCloud, and its tokenizer used by no other
+/// model in that tree. Its tokenizer and the Hub's download records go with
+/// it. Everything else stays where it is, other apps' copies included, and
+/// HoldFn downloads its own the next time the model is used.
+///
+/// Each folder moves by a rename on the same volume. Otherwise all of them
+/// are copied beside where they go first, each copy's file sizes checked
+/// against the original's, then renamed into place, the weights last, and
+/// only then are the originals removed: a copy cut short leaves the model
+/// whole where it was and nothing of it in HoldFn's folder, and the next
+/// launch tries again. A Whisper load waits for it (`atLaunch`).
+struct ModelMove {
+    enum Outcome: Equatable {
+        case moved
+        /// A file of it is in iCloud only.
+        case evicted
+        /// Another model in the old tree loads the same tokenizer.
+        case shared
+        case failed
+    }
+
+    var home: URL
+    var isLocal: (URL) -> Bool = TranscriptionModel.isLocal
+    var sameVolume: (URL, URL) -> Bool = ModelMove.sameVolume
+    var copy: (URL, URL) throws -> Void = { try FileManager.default.copyItem(at: $0, to: $1) }
+
+    /// This launch's move, off the main thread. Started by `Run`, and by the
+    /// first Whisper load if nothing has started it.
+    static let atLaunch = Task.detached(priority: .userInitiated) {
+        let outcomes = ModelMove(home: ModelStore.home).run()
+        guard !outcomes.isEmpty else { return }
+        logStamped("models in ~/Documents: " + outcomes.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }
+            .joined(separator: ", "))
+    }
+
+    /// What became of each recorded model found in the old tree. Only a
+    /// model recorded as HoldFn's and not yet in its folder is looked for
+    /// there: ~/Documents has a permission of its own, which looking for
+    /// nothing would ask for. One already in HoldFn's folder leaves the old
+    /// tree alone, whatever is in it.
+    func run() -> [String: Outcome] {
+        let fm = FileManager.default
+        let old = ModelStore.legacyWhisperBase(home: home)
+        let new = ModelStore.whisperBase(home: home)
+        let recorded = DownloadedModels.read(at: DownloadedModels.url(home: home))
+        var outcomes: [String: Outcome] = [:]
+        for model in ModelRegistry.shared where recorded.contains(model.id) {
+            guard let from = model.hubFolders(base: old), let to = model.hubFolders(base: new),
+                !fm.fileExists(atPath: to.weights.path), fm.fileExists(atPath: from.weights.path)
+            else { continue }
+            outcomes[model.id] = move(model, from: from, to: to)
+        }
+        return outcomes
+    }
+
+    private func move(
+        _ model: TranscriptionModel, from: TranscriptionModel.HubFolders, to: TranscriptionModel.HubFolders
+    ) -> Outcome {
+        let fm = FileManager.default
+        let repo = from.weights.deletingLastPathComponent()
+        if let stem = model.tokenizerName,
+            ((try? fm.contentsOfDirectory(atPath: repo.path)) ?? []).contains(where: {
+                $0 != model.whisperKitID && !$0.hasPrefix(".") && $0.contains(stem)
+            })
+        {
+            return .shared
+        }
+        let pairs = [(from.tokenizer, to.tokenizer), (from.cache, to.cache), (from.weights, to.weights)]
+            .filter { fm.fileExists(atPath: $0.0.path) && !fm.fileExists(atPath: $0.1.path) }
+        guard pairs.flatMap({ Self.files(in: $0.0) }).allSatisfy(isLocal) else { return .evicted }
+        var staged: [URL] = []
+        do {
+            try ModelStore.prepare(home: home)
+            // Copied first, all of it, where a rename cannot do it: a copy
+            // cut short leaves the old place whole and the new one empty.
+            let steps = try pairs.map { source, destination -> (from: URL, to: URL) in
+                let parent = destination.deletingLastPathComponent()
+                try fm.createDirectory(at: parent, withIntermediateDirectories: true)
+                guard !sameVolume(source, parent) else { return (source, destination) }
+                let staging = parent.appendingPathComponent(".\(destination.lastPathComponent).moving")
+                try? fm.removeItem(at: staging)
+                staged.append(staging)
+                try copy(source, staging)
+                guard Self.sizes(in: staging) == Self.sizes(in: source) else { throw CocoaError(.fileWriteUnknown) }
+                return (staging, destination)
+            }
+            // Then into place, by renames, the weights last; then the
+            // originals of what was copied.
+            for step in steps { try fm.moveItem(at: step.from, to: step.to) }
+            for (step, pair) in zip(steps, pairs) where step.from != pair.0 {
+                if (try? fm.removeItem(at: pair.0)) == nil { logStamped("\(model.id): could not remove \(pair.0.path)") }
+            }
+            return .moved
+        } catch {
+            for staging in staged { try? fm.removeItem(at: staging) }
+            logStamped("\(model.id) stays in ~/Documents and downloads again when used: \(error.localizedDescription)")
+            return .failed
+        }
+    }
+
+    /// Every regular file under `folder`.
+    static func files(in folder: URL) -> [URL] {
+        sizes(in: folder).keys.map { folder.appendingPathComponent($0) }
+    }
+
+    /// Each regular file's size, by its path under `folder`.
+    static func sizes(in folder: URL) -> [String: Int] {
+        var sizes: [String: Int] = [:]
+        guard let walk = FileManager.default.enumerator(atPath: folder.path) else { return sizes }
+        while let relative = walk.nextObject() as? String {
+            guard let attributes = walk.fileAttributes, attributes[.type] as? FileAttributeType == .typeRegular
+            else { continue }
+            sizes[relative] = (attributes[.size] as? NSNumber)?.intValue ?? -1
+        }
+        return sizes
+    }
+
+    static func sameVolume(_ a: URL, _ b: URL) -> Bool {
+        let key: Set<URLResourceKey> = [.volumeIdentifierKey]
+        guard let one = try? a.resourceValues(forKeys: key).volumeIdentifier,
+            let other = try? b.resourceValues(forKeys: key).volumeIdentifier
+        else { return false }
+        return one.isEqual(other)
     }
 }
 
