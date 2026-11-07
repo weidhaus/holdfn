@@ -1247,6 +1247,7 @@ extension SelfTest {
         licenceProblemRow(c)
         trialRowWhileProRuns(c)
         proEndedOnce(c)
+        keyInTheField(c)
         deactivation(c)
         liveProFlip(c)
         noUpdateCutoff(c)
@@ -1349,6 +1350,30 @@ extension SelfTest {
             ProEnded.atLaunch(
                 hadPro: true, runsPro: false, record: states[1].record, trialStarted: start, now: states[1].now),
             nil, "a licence that still grants Pro is not announced")
+    }
+
+    private func keyInTheField(_ c: Checks) {
+        print("\nLicenceKey.extract, and the shape checked before anything is sent")
+        let uuid = SelfTest.r6uuid
+        let email = """
+            Thank you for buying HoldFn Pro!
+
+            Your licence key: HOLDFN-\(uuid).
+            Keep this email — the key is also in your customer portal.
+            """
+        c.expect(LicenceKey.extract(from: email), "HOLDFN-\(uuid)", "the key, out of the email paragraph it was copied with")
+        c.expect(LicenceKey.extract(from: "  HOLDFN-\(uuid)\n"), "HOLDFN-\(uuid)", "on its own, trimmed")
+        c.expect(LicenceKey.extract(from: "(aviary-\(uuid.lowercased()))"), "aviary-\(uuid.lowercased())",
+                 "a bundle key in brackets, any case")
+        c.expect(LicenceKey.extract(from: "Key: MEETFACTS-\(uuid)"), nil,
+                 "the UUID inside a Meetfacts key is not taken for a bare one")
+        c.expect(LicenceKey.notAKey("MEETFACTS-\(uuid)").hasPrefix("That is a Meetfacts key."), true,
+                 "and is named for what it is")
+        c.expect(LicenceKey.extract(from: "HOLDFN-1A2B3C4D-5E6F"), nil, "half a key is no key")
+        c.expect(LicenceKey.notAKey("HOLDFN-1A2B3C4D-5E6F").hasPrefix("That is not a whole licence key."), true,
+                 "said plainly, before any request")
+        c.expect(LicenceKey.find(in: "Your key: HOLDFN-\(uuid)"), nil,
+                 "the clipboard offer still wants the key alone")
     }
 
     private func deactivation(_ c: Checks) {
