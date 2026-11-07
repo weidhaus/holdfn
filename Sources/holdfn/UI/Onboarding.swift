@@ -125,8 +125,8 @@ struct OnboardingView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
 
-    private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
-    private let meterTick = Timer.publish(every: 1.0 / 20, on: .main, in: .common).autoconnect()
+    private let tick = Timer.publish(every: 1, tolerance: 0.1, on: .main, in: .common).autoconnect()
+    private let meterTick = Timer.publish(every: 1.0 / 20, tolerance: 0.005, on: .main, in: .common).autoconnect()
 
     nonisolated static var inputMonitoringGranted: Bool {
         IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted

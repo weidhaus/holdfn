@@ -11,15 +11,21 @@ import Foundation
 /// whole take.
 ///
 /// The final transcription must not wait behind a pass: on release `stop()`
-/// cancels the one in flight — FluidAudio checks for cancellation between
-/// its model stages and at every decoder step — passes run at utility
-/// priority, below the final's, and none runs over silence, so the pause
-/// before letting go leaves the engine idle for the final.
+/// cancels the one in flight — FluidAudio and WhisperKit both check for
+/// cancellation between their model stages and at every decoder step, so
+/// only a stage already running finishes (Whisper's encoder, up to about
+/// 280 ms; a pass cancelled while decoding stops within ~5 ms) — passes
+/// run at utility priority, below the final's, and none runs over silence,
+/// so the pause before letting go leaves the engine idle for the final.
 final class StreamingPreview {
     private var task: Task<Void, Never>?
 
-    /// How much of the take each pass hears, in 16 kHz samples.
-    static let window = 20 * 16_000
+    /// How much of the take each pass hears, in 16 kHz samples: more than
+    /// the two lines the pill shows, even dictated slowly with pauses, so
+    /// the window's clipped first word is never on show. Twenty seconds
+    /// cost Parakeet 1.8x the CPU a pass for words trimmed away; at eight,
+    /// slow speech no longer filled the two lines.
+    static let window = 12 * 16_000
 
     /// What a pass transcribes: the newest `window` of the take.
     static func previewed(_ samples: [Float]) -> ArraySlice<Float> {

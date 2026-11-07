@@ -90,11 +90,16 @@ struct MenuHeaderView: View {
                 HStack(spacing: 8) {
                     Text(label)
                         .foregroundStyle(.secondary)
+                        .fixedSize()
                     Spacer(minLength: 8)
+                    // First call on the width, and cut at the end: a name is
+                    // told by how it starts. The spacer took half the room
+                    // and the middle went, "Jabra E…USB-C)".
                     Text(value)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
-                        .truncationMode(.middle)
+                        .truncationMode(.tail)
+                        .layoutPriority(1)
                     if let note {
                         Text(note)
                             .foregroundStyle([ModelNote.failed, MicrophoneNote.missing].contains(note)

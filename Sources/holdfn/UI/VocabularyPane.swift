@@ -24,7 +24,7 @@ struct VocabularyPane: View {
     /// number of lines: comments and blanks do not count, and a term with
     /// aliases is still one term.
     private var termCount: Int {
-        VocabularyCorrector(url: url)?.count ?? 0
+        VocabularyCache.modified(url).flatMap { VocabularyCache.corrector(url, modified: $0) }?.count ?? 0
     }
 
     var body: some View {
@@ -132,6 +132,8 @@ struct VocabularyPane: View {
             try FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data(text.utf8).write(to: url, options: .atomic)
+            // Parsed now, so the next take's key-down finds it parsed.
+            VocabularyCache.prepare(url)
             savedText = text
             failure = nil
         } catch {
@@ -227,6 +229,7 @@ enum VocabularyAddition: Equatable {
             } catch {
                 return "Could not add it: \(error.localizedDescription)"
             }
+            VocabularyCache.prepare(url)
             NotificationCenter.default.post(name: .vocabularyFileChanged, object: nil)
             return "Added “\(term)” to Vocabulary"
         }

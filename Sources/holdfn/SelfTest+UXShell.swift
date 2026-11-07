@@ -25,6 +25,7 @@ extension SelfTest {
         reviewFixes(c)
         try roundThree(c)
         roundFour(c)
+        try roundFive(c)
     }
 
     /// Health's alert policy, on a clock the steps move by hand.
@@ -1287,5 +1288,227 @@ extension SelfTest {
         c.expect(problem(.inputMonitoring).blocksDictation, true, "while the key itself still cannot work")
         c.expect(MenuProblem(id: "secure input", title: "Safari is blocking typing", detail: nil, action: .secureInput)
                     .blocksMenuDictation, true, "and secure input stops it too")
+    }
+}
+
+// MARK: - Round 5: speed, and regressions
+
+extension SelfTest {
+    func roundFive(_ c: Checks) throws {
+        print("\nUX · shell, round 5")
+        try storedHotkeys(c)
+        try menuSections(c)
+        try vocabularyCache(c)
+        hubNavigation(c)
+    }
+
+    /// The settings file is edited by hand: a value no recording makes is the
+    /// default key, never a trap the LaunchAgent relaunches into.
+    private func storedHotkeys(_ c: Checks) throws {
+        print("\nHotkey.fromStored, a hand-edited settings file")
+        func key(_ json: String) -> Hotkey? {
+            let file = try? JSONSerialization.jsonObject(with: Data(#"{"hotkey": \#(json)}"#.utf8)) as? [String: Any]
+            return Hotkey.fromStored(file?["hotkey"])
+        }
+        c.expect(key(#"{"name": "right-option", "keyCode": 61, "flag": 524288}"#), Hotkey.named("right-option"),
+                 "a recorded key reads back")
+        let flags = [
+            ("-1", "negative"), ("-524288", "a modifier, negated"), ("18446744073709551616", "past UInt64"),
+            ("9223372036854775807", "Int.max"), ("1e300", "huge"), ("524288.5", "not a whole number"),
+            (#""524288""#, "a string"), ("0", "no modifier"), ("1572864", "two modifiers"),
+        ]
+        c.expect(flags.map { key(#"{"keyCode": 61, "flag": \#($0.0)}"#) }, flags.map { _ in nil },
+                 "a flag that is \(flags.map(\.1).joined(separator: ", ")) is no key")
+        let codes = ["-1", "65536", "61.5", "1e300"]
+        c.expect(codes.map { key(#"{"keyCode": \#($0), "flag": 524288}"#) }, codes.map { _ in nil },
+                 "and so is a keycode no key sends: \(codes.joined(separator: ", "))")
+        let sandbox = FileManager.default.temporaryDirectory.appendingPathComponent("holdfn-r5-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: sandbox, withIntermediateDirectories: true)
+        setenv("HOLDFN_CONFIG", sandbox.appendingPathComponent("config.json").path, 1)
+        defer {
+            unsetenv("HOLDFN_CONFIG")
+            try? FileManager.default.removeItem(at: sandbox)
+        }
+        try Data(#"{"hotkey": {"name": "right-option", "keyCode": 61, "flag": -1}}"#.utf8).write(to: Config.path)
+        c.expect(Config.hotkey() ?? .default, .default, "read from the file at launch, a negative flag is Fn, the default")
+    }
+
+    /// Sections of `menu`, and of its submenus, whose items are neither all
+    /// with an image nor all without: the menu sets a section's titles past
+    /// an image column if any item has one, so one without sits indented
+    /// over nothing. Visible items only, or every one with `hidden`.
+    @MainActor
+    private static func unevenSections(_ menu: NSMenu, hidden: Bool = false, path: String = "") -> [String] {
+        var found: [String] = []
+        var section: [NSMenuItem] = []
+        func close() {
+            let shown = section.filter { (hidden || !$0.isHidden) && $0.view == nil }
+            if shown.contains(where: { $0.image != nil }), shown.contains(where: { $0.image == nil }) {
+                found.append(path + shown.map { ($0.image == nil ? "no icon: " : "") + $0.title }.joined(separator: " | "))
+            }
+            section = []
+        }
+        for item in menu.items {
+            if item.isSeparatorItem { close() } else { section.append(item) }
+            if let sub = item.submenu { found += unevenSections(sub, hidden: hidden, path: path + item.title + " › ") }
+        }
+        close()
+        return found
+    }
+
+    /// The status menu, built as the daemon builds it but with no status
+    /// item, a sandboxed settings file and a licence of the test's own,
+    /// walked section by section in each state an item comes and goes in.
+    private func menuSections(_ c: Checks) throws {
+        print("\nMenuBarController, icons by section and the header's width")
+        let sandbox = FileManager.default.temporaryDirectory.appendingPathComponent("holdfn-r5-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: sandbox, withIntermediateDirectories: true)
+        setenv("HOLDFN_CONFIG", sandbox.appendingPathComponent("config.json").path, 1)
+        defer {
+            unsetenv("HOLDFN_CONFIG")
+            try? FileManager.default.removeItem(at: sandbox)
+        }
+        typealias Step = (actual: [String], label: String)
+        let (steps, widths): ([Step], [CGFloat]) = MainActor.assumeIsolated {
+            nonisolated(unsafe) var trialStarted: Date?
+            @MainActor func make(_ device: String?) -> MenuBarController {
+                MenuBarController(
+                    settings: .init(hotkey: .default, deviceUID: device, idleSeconds: 30, alwaysOn: false,
+                                    modelID: "parakeet-tdt-0.6b"),
+                    statusBar: nil, storedLicence: { (nil, trialStarted) })
+            }
+            let menu = make(nil)
+            var steps: [Step] = []
+            @MainActor func look(_ label: String) { steps.append((Self.unevenSections(menu.menu), label)) }
+            look("as launched")
+            let status = menu.model
+            status.loading = "parakeet-tdt-0.6b"
+            status.downloading = true
+            status.downloadFraction = 0.42
+            menu.setHealthProblems([])
+            look("first run, the model downloading: Model: downloading has its icon beside Start Dictation's")
+            status.downloading = false
+            status.downloadFraction = nil
+            menu.setHealthProblems([])
+            look("loading")
+            status.loading = nil
+            status.failed = "parakeet-tdt-0.6b"
+            status.failure = "no weights"
+            menu.setHealthProblems([])
+            look("its first load failed")
+            status.active = "parakeet-tdt-0.6b-v2"
+            menu.setHealthProblems([])
+            look("a swap failed, the old model serving")
+            status.failed = nil
+            status.failure = nil
+            menu.refreshLastTake("Meet me at the station at six")
+            trialStarted = Date().addingTimeInterval(-Double(Trial.days - 2) * 86_400)
+            menu.setUpdateAvailable("9.9.9")
+            menu.setHealthProblems([Health.Problem(
+                id: "take.failed", text: "HoldFn heard nothing", detail: "Check the mic", title: "HoldFn heard nothing",
+                since: Date())])
+            look("the last take, the trial's last days, an update and a problem shown")
+            menu.setBlocked(.microphone)
+            menu.setRecording(true)
+            look("microphone access off, a take listening")
+            steps.append((Self.unevenSections(menu.menu, hidden: true), "every item, shown or not: none can come in without its icon"))
+            steps.append((Self.unevenSections(make("r5-no-such-microphone").menu),
+                          "a chosen microphone gone: Forget It has an icon beside the warning's"))
+
+            // The menu stretches the header to its width; a refresh while it
+            // is open must not take that back.
+            guard let header = menu.menu.items.first?.view else { return (steps, []) }
+            header.frame.size.width = 460
+            menu.setRecording(false)
+            let kept = header.frame.width
+            let opening = MenuBarController.headerSize(header, keepingWidth: false).width
+            header.frame.size.width = 200
+            let floor = MenuBarController.headerSize(header, keepingWidth: true).width
+            return (steps, [kept, opening, floor, header.frame.height, header.fittingSize.height])
+        }
+        for step in steps { c.expect(step.actual, [], step.label) }
+        c.expect(widths.first, 460, "a refresh while the menu is open keeps the width the menu gave the header")
+        c.expect(widths.dropFirst().first, MenuHeaderView.width, "as the menu opens, it asks for 344 again, so the menu can narrow")
+        c.expect(widths.dropFirst(2).first, MenuHeaderView.width, "and never less than 344")
+        c.expect(widths.count == 5 && widths[3] == widths[4], true, "its height is what its lines need")
+    }
+
+    /// The take's key-down takes the dictionary parsed, and corrects as before.
+    private func vocabularyCache(_ c: Checks) throws {
+        print("\nVocabularyCache")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("holdfn-r5-vocab-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("vocabulary.txt")
+        func write(_ text: String, ageing seconds: Double) throws {
+            try text.write(to: url, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(seconds)], ofItemAtPath: url.path)
+        }
+        // Invented terms; the outputs are what the corrector gave before its
+        // pattern was compiled once.
+        let terms = "Quorvex\nBrindlemoor: brindlemoor one, Brin two\nTaskwell Labs 2\nVelloria Group: the velloria group, velloriagrp\nOkanuma\nDraxfield: draxfield one, Drax two\nMarlowe\nHoxley\nAmbrel"
+        try write(terms, ageing: 0)
+        let golden = [
+            ("quorvex is here", "Quorvex is here"),
+            ("brindlemor and taskwel", "Brindlemoor and taskwel"),
+            ("the velloria group met taskwell labs 2", "Velloria Group met Taskwell Labs 2"),
+            ("okanuma one called draxfeld", "Okanuma one called Draxfield"),
+            ("hoxley tarvn ambrell", "Hoxley tarvn Ambrel"),
+            ("nothing to see", "nothing to see"),
+        ]
+        VocabularyCache.warm(url)
+        let parsed = VocabularyCache.parses
+        var file = VocabularyFile()
+        c.expect(file.refresh(url: url), true, "a key going down after the file was prepared picks it up")
+        c.expect(VocabularyCache.parses - parsed, 0, "without parsing it: the save, Add Selection or the minute check did")
+        c.expect(golden.map { file.corrector?.correct($0.0) ?? "" }, golden.map(\.1), "and corrects word for word as before")
+        c.expect(golden.map { file.corrector?.correct($0.0) ?? "" },
+                 golden.map { VocabularyCorrector(url: url)?.correct($0.0) ?? "" }, "as the file parsed directly does")
+
+        try write(terms + "\nPenhallow", ageing: 5)
+        c.expect(file.refresh(url: url), true, "an edit nothing prepared is still picked up at the next take")
+        c.expect([VocabularyCache.parses - parsed, file.corrector?.count ?? 0], [1, 10], "parsed then, once, as before")
+
+        try write(terms + "\nPenhallow\nZirconet", ageing: 10)
+        VocabularyCache.prepare(url)
+        let deadline = Date().addingTimeInterval(5)
+        while VocabularyCache.parses - parsed < 2, Date() < deadline { usleep(2_000) }
+        c.expect(file.refresh(url: url), true, "prepared off the main thread")
+        c.expect([VocabularyCache.parses - parsed, file.corrector?.count ?? 0], [2, 11], "the key-down after it parses nothing")
+        try FileManager.default.removeItem(at: url)
+        c.expect([file.refresh(url: url) ? "dropped" : "kept", file.corrector == nil ? "none" : "some"], ["dropped", "none"],
+                 "a deleted file still drops the dictionary")
+    }
+
+    /// The window keeps its hosting view; an open sets the pane, and builds
+    /// it again only when what it is made from changed.
+    private func hubNavigation(_ c: Checks) {
+        print("\nHubNavigation")
+        let seen: [String] = MainActor.assumeIsolated {
+            let nav = HubNavigation()
+            var inputs = HubNavigation.Inputs(
+                settings: Date(timeIntervalSince1970: 1), vocabulary: nil, loginItem: true, pro: true, voiceOver: false)
+            var seen: [String] = []
+            @MainActor func open(_ pane: HubView.Pane?) {
+                nav.open(pane, inputs: inputs)
+                seen.append("\(nav.pane.rawValue) \(nav.opened)")
+            }
+            open(nil)
+            open(nil)
+            inputs.settings = Date(timeIntervalSince1970: 2)
+            open(.general)
+            inputs.loginItem = false
+            open(.dictation)
+            open(.dictation)
+            inputs.pro = false
+            open(.about)
+            open(.model)
+            open(.licence)
+            open(.licence)
+            return seen
+        }
+        c.expect(seen, ["General 1", "General 1", "General 2", "Dictation 3", "Dictation 3", "About 4", "Model 5",
+                        "Licence 6", "Licence 7"],
+                 "General by default; built again after the settings file, the login item or Pro changed, not otherwise; Model and Licence every time")
     }
 }

@@ -207,6 +207,15 @@ struct SelfTest: ParsableCommand {
     func run() throws {
         let c = Checks()
         var ran = 0
+        // No section may touch the person's own last transcript: the recall
+        // checks and any take that types save to a scratch copy instead.
+        let recall = FileManager.default.temporaryDirectory
+            .appendingPathComponent("holdfn-selftest-recall-\(UUID().uuidString)")
+        setenv("HOLDFN_LAST_TRANSCRIPT", recall.appendingPathComponent("last-transcript.txt").path, 1)
+        defer {
+            unsetenv("HOLDFN_LAST_TRANSCRIPT")
+            try? FileManager.default.removeItem(at: recall)
+        }
         for (name, body) in sections {
             if let only, !name.localizedCaseInsensitiveContains(only) { continue }
             try body(c)
@@ -1867,6 +1876,8 @@ struct SelfTest: ParsableCommand {
 
     private func transcriptRecall(_ c: Checks) throws {
         print("\nTranscriptRecall")
+        c.expect(TranscriptRecall.fileURL.path.contains("Library/Caches/holdfn"), false,
+                 "the selftest works on a scratch copy, never the person's last transcript")
         let original = TranscriptRecall.load()
         defer {
             if let original { TranscriptRecall.save(original) } else { try? TranscriptRecall.clear() }

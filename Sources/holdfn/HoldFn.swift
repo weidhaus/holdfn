@@ -365,6 +365,9 @@ struct Run: ParsableCommand {
             modelRetry.tick(transcribers, menuBar: menuBar)
             menuBar?.refreshFnUsage()
             readStickyKeys()
+            // At launch and after a hand edit, the vocabulary is parsed here,
+            // off the main thread, rather than as the next key goes down.
+            if settings.take.pro { VocabularyCache.prepare() }
             // A live tap is made again at every check with no take in flight
             // (`TapLife.checked`); that one says nothing.
             let healthy = tap.live && !tap.deaf
@@ -777,7 +780,10 @@ struct Run: ParsableCommand {
             alsoEveryMinute()
         }
         check()
+        // Six seconds' give lets macOS fire it with another wake-up rather
+        // than its own: nothing here needs the minute to be exact.
         Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in MainActor.assumeIsolated { check() } }
+            .tolerance = 6
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { _ in MainActor.assumeIsolated { check() } }

@@ -16,6 +16,8 @@ import SwiftUI
 final class HubWindowController: NSObject, NSWindowDelegate {
     static let shared = HubWindowController()
     private var window: NSWindow?
+    /// The pane on show, kept by the one hosting view the window has.
+    let navigation = HubNavigation()
 
     /// The live settings. Set by the daemon at startup; nil when holdfn is
     /// running as a bare command, in which case the window shows what it can
@@ -32,6 +34,7 @@ final class HubWindowController: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         // A key being recorded is abandoned with the window that asked.
         menuBar?.cancelRecordHotkey()
+        navigation.recordingKey = false
         // Back to a menu-bar agent: a Dock tile for a dictation key that has
         // no window open is clutter, and it is not what holdfn is.
         NSApp.setActivationPolicy(.accessory)
@@ -39,12 +42,8 @@ final class HubWindowController: NSObject, NSWindowDelegate {
 
     /// Open on `pane`, or on the first one.
     func show(pane: HubView.Pane? = nil) {
-        let root = HubView(menuBar: menuBar, initialPane: pane ?? .general)
-        if let window {
-            window.contentView = NSHostingView(rootView: root)
-            present(window)
-            return
-        }
+        navigation.open(pane)
+        if let window { return present(window) }
 
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 680, height: 560),
@@ -52,7 +51,7 @@ final class HubWindowController: NSObject, NSWindowDelegate {
             backing: .buffered,
             defer: false)
         window.title = "HoldFn"
-        window.contentView = NSHostingView(rootView: root)
+        window.contentView = NSHostingView(rootView: HubView(menuBar: menuBar, navigation: navigation))
         window.setFrameAutosaveName("holdfn.hub")
         window.isReleasedWhenClosed = false
         window.delegate = self

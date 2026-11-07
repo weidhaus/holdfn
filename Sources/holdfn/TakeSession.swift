@@ -113,6 +113,8 @@ final class TakeSession {
     /// The last take typed, for the space in front of the next where
     /// Accessibility cannot read the caret (`typedBefore`).
     private var lastTyped: Typed?
+    /// The current take opened the mic rather than finding it warm.
+    private var openedMic = false
 
     init(
         capture: AudioCapture,
@@ -188,7 +190,7 @@ final class TakeSession {
             pressBegan = ProcessInfo.processInfo.systemUptime
             self.monitor = monitor
             live = Live.resolve(launch: launchLive, fileAtLaunch: fileAtLaunch, fileNow: .fromFile(pro: options.pro))
-            try capture.start()
+            openedMic = try capture.start()
             generation.advance()
             handsFree = false
             focus = FocusTarget.current()
@@ -427,13 +429,15 @@ final class TakeSession {
             capture.shutdown()
             takeFailed(failure, device: device, standIn: standIn)
         case .transcribe(let realAudio):
+            // The model first: placing the pill asks Accessibility where the
+            // caret is, which a slow app can hold up for half a second.
+            transcribe(samples, seconds: seconds, realAudio: realAudio, device: device)
             // First run downloads the model, which can take minutes: say so,
             // rather than "Transcribing" for all of them.
             presentTranscribing()
             // Audio arrived, but the input fell over part-way and could not be
             // brought back: transcribe what there is, and say what happened.
             if let problem = capture.takeProblem { takeFailed(.unstable(problem), device: device, inPill: false) }
-            transcribe(samples, seconds: seconds, realAudio: realAudio, device: device)
         }
     }
 
@@ -463,17 +467,38 @@ final class TakeSession {
     }
 
     /// Ends a take nobody meant: a key combination pressed while the hotkey
-    /// was held. Stops capture, discards the audio, hides the pill, and
-    /// reports nothing to Health — it says nothing about the microphone.
+    /// was held. Stops capture, closes the mic if the take opened it
+    /// (`closesMic`), discards the audio, hides the pill, and reports
+    /// nothing to Health — it says nothing about the microphone.
     func abandon() {
         preview.stop()
         previewRunning = false
         guard capture.isRecording else { return }
         _ = capture.stop()
+        if Self.closesMic(
+            afterAbandon: openedMic, alwaysOn: capture.alwaysOn,
+            borrowing: capture.isBorrowing, monitoring: capture.isMonitoring)
+        {
+            capture.shutdown()
+        }
         FileHandle.standardError.write(Data("  a key combination with the key held — not a take, discarded\n".utf8))
         overlay?.hide()
         menuBar.setRecording(false)
         if posted { post(.failed) }
+    }
+
+    /// A shortcut made with the key — Right-⌘ is a typing modifier too —
+    /// opened a cold mic for nothing: closed at once, not kept warm, and its
+    /// recording indicator lit, for the idle wait. A mic an earlier take
+    /// left warm stays warm, and an always-on one stays on. So does one a
+    /// borrowed headset holds — `stop()` started its hold, and closing at
+    /// once would switch the default input on every shortcut of a burst —
+    /// and one the Mic Check's meter is reading. Pure, so `selftest` can
+    /// drive it.
+    nonisolated static func closesMic(
+        afterAbandon openedByTake: Bool, alwaysOn: Bool, borrowing: Bool = false, monitoring: Bool = false
+    ) -> Bool {
+        openedByTake && !alwaysOn && !borrowing && !monitoring
     }
 
     /// Ends a take because the Mac is going to sleep, locking the screen or
@@ -505,8 +530,8 @@ final class TakeSession {
             menuBar.setRecording(false)
             return
         }
-        presentTranscribing()
         transcribe(samples, seconds: seconds, realAudio: realAudio, device: capture.deviceName)
+        presentTranscribing()
     }
 
     /// When the newest take's key went down, on the uptime clock; 0 before
@@ -740,13 +765,16 @@ final class TakeSession {
         let took: TimeInterval
     }
 
-    /// `work` starts at once; `land` gets its result only once `earlier` has
+    /// `work` starts at once, off the main thread — not once the main
+    /// thread is next free; `land` gets its result only once `earlier` has
     /// landed. Takes land in the order they were spoken, one at a time,
     /// however long each one's transcription took.
     static func inTurn<T: Sendable>(
-        after earlier: Task<Void, Never>?, _ work: @escaping () async -> T, land: @escaping (T) async -> Void
+        after earlier: Task<Void, Never>?, _ work: @escaping @Sendable () async -> T,
+        land: @escaping (T) async -> Void
     ) -> Task<Void, Never> {
-        let result = Task { await work() }
+        // Above the preview's utility passes, as the main thread's task was.
+        let result = Task.detached(priority: .userInitiated) { await work() }
         return Task {
             let value = await result.value
             await earlier?.value

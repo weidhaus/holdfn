@@ -34,18 +34,19 @@ struct HubView: View {
         }
     }
 
-    @State private var pane: Pane
+    /// The pane shown, set by the window as well as the sidebar.
+    @Bindable var navigation: HubNavigation
     @State private var appearance = AppearanceMode.named(Config.string("appearance"))
     /// Bumped when the theme changes. Studio's colours are static lookups
     /// rather than observable state, so nothing else would tell SwiftUI that
     /// every accent in the window is now a different colour.
     @State private var themeGeneration = 0
-    /// The Dictation pane is waiting for a key: Esc is its Cancel, not Done.
-    @State private var recordingKey = false
 
-    init(menuBar: MenuBarController?, initialPane: Pane = .general) {
+    private var pane: Pane { navigation.pane }
+
+    init(menuBar: MenuBarController?, navigation: HubNavigation) {
         self.menuBar = menuBar
-        _pane = State(initialValue: initialPane)
+        self.navigation = navigation
     }
 
     var body: some View {
@@ -62,6 +63,8 @@ struct HubView: View {
         .tint(Studio.accentInk)
         .preferredColorScheme(appearance.colorScheme)
         .id(themeGeneration)
+        // Hand-edited in the file since the window last opened.
+        .onChange(of: navigation.opened) { appearance = AppearanceMode.named(Config.string("appearance")) }
     }
 
     /// A real list, so the arrow keys move through it and VoiceOver hears
@@ -97,7 +100,7 @@ struct HubView: View {
 
     /// The list's optional selection, onto a pane that always has one.
     private var selection: Binding<Pane?> {
-        Binding(get: { pane }, set: { if let chosen = $0 { pane = chosen } })
+        Binding(get: { pane }, set: { if let chosen = $0 { navigation.pane = chosen } })
     }
 
     @ViewBuilder
@@ -115,7 +118,7 @@ struct HubView: View {
                 switch pane {
                 case .general:
                     GeneralPane(appearance: $appearance) { themeGeneration += 1 }
-                case .dictation: DictationPane(menuBar: menuBar, recording: $recordingKey)
+                case .dictation: DictationPane(menuBar: menuBar, recording: $navigation.recordingKey)
                 case .vocabulary: VocabularyPane()
                 case .model: ModelPane(menuBar: menuBar)
                 case .licence: LicencePane()
@@ -129,6 +132,9 @@ struct HubView: View {
         // The page a step down from the cards, so a card is a surface rather
         // than a hairline.
         .background(Studio.canvas)
+        // Made again, at the top, when an open finds what the pane reads as
+        // it is made has changed (`HubNavigation.open`).
+        .id(navigation.opened)
     }
 
     private var footer: some View {
@@ -140,9 +146,59 @@ struct HubView: View {
                 .foregroundStyle(Studio.textSecondary)
             Spacer()
             Button("Done") { NSApp.keyWindow?.performClose(nil) }
-                .keyboardShortcut(recordingKey ? nil : .cancelAction)
+                .keyboardShortcut(navigation.recordingKey ? nil : .cancelAction)
         }
         .padding(Studio.Space.l)
+    }
+}
+
+/// Which pane the window shows. The window keeps one hosting view for its
+/// life, and opening it again sets this rather than building a new one:
+/// rebuilt, every open after the first cost 64 ms, most of it General's.
+@MainActor
+@Observable
+final class HubNavigation {
+    var pane: HubView.Pane = .general
+    /// Bumped when an open builds the pane again (`HubView.content`).
+    private(set) var opened = 0
+    /// The Dictation pane is waiting for a key: Esc is its Cancel, not Done.
+    var recordingKey = false
+    @ObservationIgnored private var builtFrom: Inputs?
+
+    /// What the panes read as they are made that can change with the window
+    /// closed: the menu's switches and hand edits write the settings file,
+    /// `holdfn install` the login item, a trial ends.
+    /// ponytail: a list kept by hand. A pane that comes to read something
+    /// else as it is made must add it here, or it reopens as it was left.
+    struct Inputs: Equatable {
+        var settings: Date?
+        var vocabulary: Date?
+        var loginItem: Bool
+        var pro: Bool
+        var voiceOver: Bool
+
+        static func current() -> Inputs {
+            func modified(_ url: URL) -> Date? {
+                (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+            }
+            return Inputs(
+                settings: modified(Config.path), vocabulary: modified(VocabularyCorrector.resolvedURL),
+                loginItem: LoginItem.isEnabled, pro: LicenceStore.allowsPro,
+                voiceOver: NSWorkspace.shared.isVoiceOverEnabled)
+        }
+    }
+
+    /// Open on `pane`, or on the first one: built again when what it is
+    /// made from changed since the last open, as it was left otherwise.
+    /// Model and Licence ask oMLX, the keychain and Polar as they are made,
+    /// and are always made again. A key being recorded is let go by the
+    /// Dictation pane as it is replaced (`onDisappear`), or by the window
+    /// closing.
+    func open(_ pane: HubView.Pane?, inputs: Inputs = .current()) {
+        let pane = pane ?? .general
+        if inputs != builtFrom || pane == .model || pane == .licence { opened += 1 }
+        builtFrom = inputs
+        self.pane = pane
     }
 }
 
