@@ -522,6 +522,9 @@ extension SelfTest {
         c.expect(reply(200, #"{"choices":[]}"#).fallback, .empty, "no choice at all is empty")
         c.expect(reply(401, "{}").fallback, .unavailable("oMLX wants an API key"), "401: wants a key")
         c.expect(reply(500, #"{"error":{"message":"model not loaded"}}"#).fallback, .failed("model not loaded"), "500: oMLX's own words")
+        let untrusted = reply(ChatStub.untrusted, "").fallback
+        c.expect(untrusted, .unavailable("oMLX’s HTTPS couldn’t be verified"), "a certificate it cannot verify: a few words")
+        c.expect((untrusted?.line().count ?? 999) < 60, true, "a line the pill can hold, not a paragraph")
         ChatStub.reset()
         let redirected = reply(307, "{}")
         c.expect(redirected.fallback.map { if case .failed = $0 { return true } else { return false } }, true,
@@ -637,6 +640,8 @@ extension SelfTest {
 private final class ChatStub: URLProtocol, @unchecked Sendable {
     private static let state = Mutex<(status: Int, json: String, seen: [(host: String, body: Data)])>((200, "{}", []))
     static func answer(_ status: Int, _ json: String) { state.withLock { $0.status = status; $0.json = json } }
+    /// A status that fails the request as an unverifiable certificate does.
+    static let untrusted = -1
     static func reset() { state.withLock { $0.seen = [] } }
     static func hosts() -> [String] { state.withLock { $0.seen.map(\.host) } }
     static func bodies() -> [Data] { state.withLock { $0.seen.map(\.body) } }
@@ -658,6 +663,10 @@ private final class ChatStub: URLProtocol, @unchecked Sendable {
         let (status, json) = Self.state.withLock { state -> (Int, String) in
             state.seen.append((host, body))
             return (state.status, state.json)
+        }
+        if status == Self.untrusted {
+            client.urlProtocol(self, didFailWithError: URLError(.serverCertificateUntrusted))
+            return
         }
         if status == 307, host != "elsewhere.test" {
             let target = URL(string: "https://elsewhere.test/v1/chat/completions")!

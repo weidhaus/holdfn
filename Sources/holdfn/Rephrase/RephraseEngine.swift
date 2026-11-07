@@ -346,8 +346,9 @@ extension OMLX {
         do {
             (data, response) = try await send(request, session: session)
         } catch let trouble as Trouble {
-            throw trouble == .unreachable
-                ? RephraseFallback.unavailable("oMLX isn’t answering") : RephraseFallback.failed(trouble.localizedDescription)
+            // `send` throws only these two, and the pill gets a few words:
+            // `.untrusted`'s own description is a paragraph.
+            throw RephraseFallback.unavailable(trouble == .untrusted ? "oMLX’s HTTPS couldn’t be verified" : "oMLX isn’t answering")
         }
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
