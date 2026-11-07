@@ -82,13 +82,61 @@ enum TranscriptRecall {
 
     /// Take a recovery copy off the clipboard once it has had its time,
     /// unless something has been copied since. On the board it went to,
-    /// whatever `board` is by then.
+    /// whatever `board` is by then. Its time is `onScreen`'s: a take the
+    /// lock cut off is copied behind the lock screen, and its two minutes
+    /// were over, words and all, before anyone was back to press ⌘V.
     @MainActor
     static func clearLater(_ written: Int, after seconds: Double = recoveryLasts) {
         let board = self.board
+        let start = onScreen.reading(at: ProcessInfo.processInfo.systemUptime)
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds(seconds))
+            var left = seconds
+            while left > 0 {
+                try? await Task.sleep(for: .seconds(left))
+                left = onScreen.left(of: seconds, since: start, at: ProcessInfo.processInfo.systemUptime)
+            }
             clearCopy(written, on: board)
+        }
+    }
+
+    /// The clock recovery copies' time runs on. Fed by `Run` as the Mac
+    /// locks and unlocks, and switches user and back.
+    @MainActor static var onScreen = OnScreen(now: ProcessInfo.processInfo.systemUptime)
+
+    /// Time someone could have pasted: uptime, which stops while the Mac
+    /// sleeps, counted only while the screen is unlocked and the session
+    /// this user's. Pure: fed the notifications, on the uptime clock.
+    struct OnScreen: Equatable {
+        private var counted: TimeInterval = 0
+        /// When this stretch began; nil while locked or another user's.
+        private var since: TimeInterval?
+
+        init(now: TimeInterval) { since = now }
+
+        func reading(at now: TimeInterval) -> TimeInterval { counted + (since.map { max(0, now - $0) } ?? 0) }
+
+        /// The screen locking and a switch to another user stop it;
+        /// `com.apple.screenIsUnlocked` and this session active again
+        /// start it. NSWorkspace's session notifications are only the
+        /// user switch: unlocking posts none of them. Waking does neither,
+        /// as the screen may still be locked, and sleep stopped the uptime
+        /// itself.
+        mutating func note(_ name: Notification.Name, at now: TimeInterval) {
+            switch name {
+            case Absence.screenLocked, NSWorkspace.sessionDidResignActiveNotification:
+                counted = reading(at: now)
+                since = nil
+            case Absence.screenUnlocked, NSWorkspace.sessionDidBecomeActiveNotification:
+                if since == nil { since = now }
+            default:
+                break
+            }
+        }
+
+        /// What is still to come of `lasts` for a copy made at reading
+        /// `start`: nothing passes while the Mac is away.
+        func left(of lasts: TimeInterval, since start: TimeInterval, at now: TimeInterval) -> TimeInterval {
+            lasts - (reading(at: now) - start)
         }
     }
 

@@ -7,6 +7,7 @@ import Synchronization
 extension SelfTest {
     func r7Text(_ c: Checks) throws {
         r7Clipboard(c)
+        r7RecoveryClock(c)
         try r7Recall(c)
         try r7TranscriptLog(c)
         r7Redirects(c)
@@ -17,6 +18,40 @@ extension SelfTest {
         print("\nLicencePane.sendable")
         c.expect(LicencePane.sendable("  \n"), "Mac", "an emptied label sends Mac, never this Mac's own name")
         c.expect(LicencePane.sendable(" Studio "), "Studio", "a typed one is sent as typed, trimmed")
+    }
+
+    /// A recovery copy's two minutes count only while someone could paste
+    /// it: the lock, the user switch and the way back handed in as the
+    /// notifications they are, on a made-up uptime.
+    private func r7RecoveryClock(_ c: Checks) {
+        print("\nTranscriptRecall.OnScreen")
+        typealias R = TranscriptRecall
+        let lasts = R.recoveryLasts
+        let awake = R.OnScreen(now: 1_000)
+        let made = awake.reading(at: 1_000)
+        c.expect([awake.left(of: lasts, since: made, at: 1_119), awake.left(of: lasts, since: made, at: 1_120)], [1, 0],
+                 "unlocked all along: cleared two minutes after it was made")
+
+        // The take the lock cut off is copied once the screen is locked.
+        var locked = R.OnScreen(now: 0)
+        locked.note(Absence.screenLocked, at: 10)
+        let copied = locked.reading(at: 15)
+        let behind = locked.left(of: lasts, since: copied, at: 5_000)
+        locked.note(NSWorkspace.didWakeNotification, at: 5_000)
+        let woken = locked.left(of: lasts, since: copied, at: 5_100)
+        locked.note(Absence.screenUnlocked, at: 6_000)
+        c.expect([behind, woken, locked.left(of: lasts, since: copied, at: 6_119), locked.left(of: lasts, since: copied, at: 6_120)],
+                 [lasts, lasts, 1, 0],
+                 "copied behind the lock: all two minutes still there, woken or not, until the screen is unlocked; gone two minutes after")
+
+        var away = R.OnScreen(now: 0)
+        let first = away.reading(at: 0)
+        away.note(NSWorkspace.sessionDidResignActiveNotification, at: 60)
+        away.note(Absence.screenLocked, at: 70)
+        away.note(NSWorkspace.sessionDidBecomeActiveNotification, at: 3_600)
+        away.note(Absence.screenUnlocked, at: 3_601)
+        c.expect([away.left(of: lasts, since: first, at: 3_659), away.left(of: lasts, since: first, at: 3_660)], [1, 0],
+                 "a minute, then another user's session for an hour: the second minute begins once this user is back")
     }
 
     /// The tap drops a keyDown unless a modifier that could be the hotkey's

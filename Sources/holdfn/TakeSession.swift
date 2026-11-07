@@ -924,7 +924,7 @@ final class TakeSession {
     private func tellInterrupted(copied: Bool, recall: Bool) {
         let menu = "Copy Last Transcript in the HoldFn menu has it"
         let body = copied
-            ? "It is on the clipboard for two minutes: press ⌘V where it belongs." + (recall ? " After that, \(menu)." : "")
+            ? "It is on the clipboard for two minutes once you are back: press ⌘V where it belongs." + (recall ? " After that, \(menu)." : "")
             : recall ? "\(menu)." : "It could not be kept."
         notifyUser(
             title: "HoldFn didn’t type your last take",

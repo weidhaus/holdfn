@@ -797,16 +797,21 @@ struct Run: ParsableCommand {
         }
         let workspace = NSWorkspace.shared.notificationCenter
         let distributed = DistributedNotificationCenter.default()
+        // A recovery copy's two minutes run only while someone can paste it.
+        let noted: @MainActor (Notification.Name) -> Void = { name in
+            TranscriptRecall.onScreen.note(name, at: ProcessInfo.processInfo.systemUptime)
+            Absence(name).map(absent)
+        }
         for name in Absence.workspaceNames {
             workspace.addObserver(forName: name, object: nil, queue: .main) { note in
                 let name = note.name
-                MainActor.assumeIsolated { Absence(name).map(absent) }
+                MainActor.assumeIsolated { noted(name) }
             }
         }
         for name in Absence.distributedNames {
             distributed.addObserver(forName: name, object: nil, queue: .main) { note in
                 let name = note.name
-                MainActor.assumeIsolated { Absence(name).map(absent) }
+                MainActor.assumeIsolated { noted(name) }
             }
         }
     }
