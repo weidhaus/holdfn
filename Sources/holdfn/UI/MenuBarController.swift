@@ -822,7 +822,7 @@ final class MenuBarController: NSObject {
 
     @objc private func addSelectionClicked() {
         // The pane says what Vocabulary is and how to get it. Pro as this
-        // run started: a licence that arrived since applies from the restart.
+        // run has it: a licence activated since turns it on at once.
         guard Relaunch.runsPro else { return openHub(.vocabulary) }
         VocabularyAddition.addSelection { [weak self] said in self?.notice(said) }
     }

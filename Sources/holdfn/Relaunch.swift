@@ -2,18 +2,19 @@ import AppKit
 
 /// What this run settled when it started, and how to start a fresh one.
 ///
-/// Pro is resolved once at launch (`Run.resolveSettings`), so a licence
-/// activated, or a trial that ends, while HoldFn runs changes what the hub
-/// shows but not what a take does. The windows say so, and offer the restart.
+/// Pro is resolved once at launch (`Run.resolveSettings`). A licence that
+/// activates mid-run turns it on at once (`LicenceStore.turnOnProForThisRun`);
+/// a trial or licence that ends leaves it on until the restart, and the
+/// windows say so.
 @MainActor
 enum Relaunch {
     /// Pro as this run resolved it. nil when this process is not the daemon,
     /// which has nothing to restart.
     static var launchedWithPro: Bool?
 
-    /// What a take may do: Pro as this run started. A licence that arrives
-    /// or ends mid-run applies from the restart, all of it at once. False
-    /// in a process that is not the daemon.
+    /// What a take may do: Pro as this run started, or as a licence that
+    /// activated since turned it on. Pro that ends mid-run stays on until the
+    /// restart. False in a process that is not the daemon.
     static var runsPro: Bool { launchedWithPro == true }
 
     /// The licence now says something different from what this run is doing.
