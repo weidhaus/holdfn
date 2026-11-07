@@ -353,6 +353,8 @@ extension SelfTest {
             R.putBack(written: board.changeCount)
             note(text(), "the person’s", "a paste's wait over, or a quit inside it: what it covered is back")
             note(R.ledger.pending == nil, true, "and nothing is owed any more")
+            note([R.restoreScope(ours: false) == [], R.restoreScope(ours: true) == .currentHostOnly], [true, true],
+                 "the person's own copy goes back as any copy does, to Universal Clipboard too; HoldFn's stays on this Mac")
 
             _ = R.copy("pasted take", as: .paste)
             R.ledger.pasted(.init(saved: [original], restorable: false, ours: false, written: board.changeCount))

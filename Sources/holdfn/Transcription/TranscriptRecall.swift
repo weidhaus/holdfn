@@ -154,11 +154,17 @@ enum TranscriptRecall {
     @MainActor
     static func putBack(written: Int) {
         guard let due = ledger.due(written: written, now: board.changeCount) else { return }
-        board.prepareForNewContents(with: .currentHostOnly)
+        board.prepareForNewContents(with: restoreScope(ours: due.ours))
         if !due.saved.isEmpty { board.writeObjects(due.saved) }
         ledger.restored(board.changeCount, ours: due.ours)
         if due.ours { clearLater(board.changeCount) }
     }
+
+    /// What goes back goes back as it came. HoldFn's own recovery copy is
+    /// this Mac's only. The person's own copy went to their iPhone or iPad
+    /// as any copy does; whether it was this Mac's only cannot be read back,
+    /// so it is not made so. Pure.
+    static func restoreScope(ours: Bool) -> NSPasteboard.ContentsOptions { ours ? .currentHostOnly : [] }
 
     /// Quitting inside a paste's wait would leave the transcript on the
     /// clipboard for good: settled first. Set up by the first paste.
