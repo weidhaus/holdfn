@@ -24,14 +24,16 @@ final class Updater: NSObject, SPUUpdaterDelegate {
     ///
     /// startingUpdater is deferred to the run loop for the same reason the
     /// notification request is: this runs before NSApplication.run(), and
-    /// Sparkle wants a live app. `checking` false makes the controller
-    /// without starting it, for a window drawn with nothing behind it.
-    func start(checking: Bool = true) {
+    /// Sparkle wants a live app.
+    func start() {
         guard controller == nil else { return }
         DispatchQueue.main.async { [self] in
             controller = SPUStandardUpdaterController(
-                startingUpdater: checking, updaterDelegate: self, userDriverDelegate: nil)
+                startingUpdater: true, updaterDelegate: self, userDriverDelegate: nil)
         }
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { _ in MainActor.assumeIsolated { Updater.shared.quitting() } }
     }
 
     /// Menu action. Sparkle shows its own window from here.
@@ -89,10 +91,49 @@ final class Updater: NSObject, SPUUpdaterDelegate {
     /// tells nobody, and the same update is offered again as if new. What
     /// was about to be installed is written down here for the copy that
     /// starts next to compare itself with (`UpdateAttempt.verdict`).
-    nonisolated func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) {
-        UpdateAttempt(
-            version: item.displayVersionString, build: item.versionString, download: item.fileURL, at: Date()
-        ).write()
+    ///
+    /// Only for an install HoldFn is alive for: Install and Relaunch. An
+    /// update installed automatically goes in as HoldFn quits, and nothing
+    /// is called then (`willInstallUpdateOnQuit`).
+    func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) {
+        installsOnQuit = nil
+        Self.attempt(item).write()
+    }
+
+    /// The update Sparkle installs once HoldFn has quit, downloaded and
+    /// prepared by the automatic check. Written down as HoldFn quits
+    /// (`quitting`), for the next copy to compare itself with, as
+    /// `willInstallUpdate` writes down an install it is told about.
+    var installsOnQuit: UpdateAttempt?
+
+    /// False: Sparkle installs it on quit, as it would without this, and
+    /// its update cycles carry on.
+    func updater(
+        _ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem,
+        immediateInstallationBlock immediateInstallHandler: @escaping () -> Void
+    ) -> Bool {
+        installsOnQuit = Self.attempt(item)
+        return false
+    }
+
+    /// A skipped update is not installed on quit.
+    func updater(
+        _ updater: SPUUpdater, userDidMake choice: SPUUserUpdateChoice, forUpdate updateItem: SUAppcastItem,
+        state: SPUUserUpdateState
+    ) {
+        if choice == .skip { installsOnQuit = nil }
+    }
+
+    /// HoldFn is quitting with an update to install: dated now, as the
+    /// install begins. Not after Uninstall.
+    func quitting(now: Date = Date(), to url: URL = UpdateAttempt.url) {
+        guard var attempt = installsOnQuit, !Uninstall.done else { return }
+        attempt.at = now
+        attempt.write(to: url)
+    }
+
+    private static func attempt(_ item: SUAppcastItem) -> UpdateAttempt {
+        UpdateAttempt(version: item.displayVersionString, build: item.versionString, download: item.fileURL, at: Date())
     }
 
     /// A take is under way, from key-down until its text has landed. Set by

@@ -2,7 +2,7 @@ import Foundation
 import Sparkle
 
 /// An update the last copy began installing, as `Updater` wrote it down just
-/// before Sparkle quit it.
+/// before Sparkle quit it, or as it quit with one to install.
 ///
 /// The installer runs after HoldFn has gone, so when it fails nothing reaches
 /// the old app, and the old app is what comes back. The copy that starts

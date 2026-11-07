@@ -1561,6 +1561,29 @@ extension SelfTest {
         UpdateAttempt.clear(at: file)
         c.expect(UpdateAttempt.read(at: file), nil, "and cleared")
 
+        // Installed automatically, the update goes in after HoldFn quits,
+        // and Sparkle calls nothing then: it is written down as HoldFn quits.
+        let quits = dir.appendingPathComponent("quit.json")
+        let onQuit: [UpdateAttempt?] = MainActor.assumeIsolated {
+            let updater = Updater()
+            updater.quitting(now: now, to: quits)
+            let nothing = UpdateAttempt.read(at: quits)
+            updater.installsOnQuit = attempt
+            Uninstall.done = true
+            updater.quitting(now: now, to: quits)
+            Uninstall.done = false
+            let uninstalled = UpdateAttempt.read(at: quits)
+            updater.quitting(now: now + hour, to: quits)
+            return [nothing, uninstalled, UpdateAttempt.read(at: quits)]
+        }
+        c.expect([onQuit[0], onQuit[1]], [nil, nil], "nothing waiting to install on quit, or HoldFn uninstalled: nothing written")
+        c.expect(onQuit[2]?.at, now + hour, "an update waiting to install on quit: written as HoldFn quits, dated then")
+        c.expect([verdict(onQuit[2], "119", at: now + 2 * hour), verdict(onQuit[2], "120", at: now + 2 * hour)],
+                 [.announce, .clear], "so the next copy, still the old build, says the install did not happen")
+        c.expect(["updater:willInstallUpdateOnQuit:immediateInstallationBlock:", "updater:userDidMakeChoice:forUpdate:state:",
+                  "updater:willInstallUpdate:"].map { Updater.instancesRespond(to: NSSelectorFromString($0)) },
+                 [true, true, true], "Sparkle tells Updater of an install on quit, a skip, and an install now")
+
         let row = MenuProblem.failedUpdate(attempt)
         c.expect([row.title, row.detail?.contains("download") == true ? "download" : "?"],
                  ["HoldFn couldn't install 1.2.18", "download"], "the row names the version and offers the download")
