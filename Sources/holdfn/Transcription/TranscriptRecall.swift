@@ -11,7 +11,7 @@ import Foundation
 enum TranscriptRecall {
     /// Single file, overwritten each time — the last transcript, not a history.
     /// A log of everything ever dictated is not something holdfn should create
-    /// behind your back.
+    /// behind your back. Kept for `keptFor`, unless `transcript_recall` is off.
     static var fileURL: URL {
         // The selftest points this at a scratch file (`SelfTest.run`): its
         // recall and take checks overwrote, then cleared, the person's own.
@@ -209,29 +209,43 @@ enum TranscriptRecall {
         return keepCopy ? .keep : .none
     }
 
+    /// How long the last transcript is kept: a take lost in the afternoon can
+    /// still be found that evening, and none outlives a day.
+    static let keptFor: TimeInterval = 24 * 60 * 60
+
     /// Persist the transcript so `holdfn last` can reach it from another
-    /// process. Written 0600 — it is the most sensitive thing holdfn handles.
-    /// Empty text is ignored: a silent take must not erase the last real one.
+    /// process. Written 0600 from its first byte — it is the most sensitive
+    /// thing holdfn handles. Empty text is ignored: a silent take must not
+    /// erase the last real one.
     static func save(_ text: String) {
         guard !text.isEmpty else { return }
-        let url = fileURL
         do {
-            try FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data(text.utf8).write(to: url, options: [.atomic])
-            try FileManager.default.setAttributes(
-                [.posixPermissions: 0o600], ofItemAtPath: url.path)
+            try PrivateFile.write(Data(text.utf8), to: fileURL)
         } catch {
             FileHandle.standardError.write(Data("  could not save transcript: \(error)\n".utf8))
         }
     }
 
-    static func load() -> String? {
+    /// The transcript, unless it is past `keptFor`: that one is deleted, not
+    /// handed out.
+    static func load(now: Date = Date()) -> String? {
+        expire(now: now)
         guard let data = try? Data(contentsOf: fileURL),
             let text = String(data: data, encoding: .utf8),
             !text.isEmpty
         else { return nil }
         return text
+    }
+
+    /// Delete the transcript once it is `keptFor` old. At launch, on the
+    /// minute timer and before every read, so a day-old take is neither on
+    /// disk for long nor offered by Copy Last Transcript.
+    static func expire(now: Date = Date()) {
+        let url = fileURL
+        guard let written = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date,
+            now.timeIntervalSince(written) >= keptFor
+        else { return }
+        try? FileManager.default.removeItem(at: url)
     }
 
     /// Whether Copy Last Transcript has anything to copy, for the menu to
@@ -244,4 +258,45 @@ enum TranscriptRecall {
             try FileManager.default.removeItem(at: url)
         }
     }
+}
+
+/// Files only this account can read, from the moment they exist. `Data.write`
+/// creates with the umask — 0644 — and a chmod after it leaves the text
+/// readable by every account on the Mac in between.
+enum PrivateFile {
+    /// Replace `url` with `data`, atomically: a 0600 file beside it, renamed
+    /// over it.
+    static func write(_ data: Data, to url: URL) throws {
+        let folder = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let temporary = folder.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString)")
+        let handle = try open(temporary, O_WRONLY | O_CREAT | O_EXCL)
+        do {
+            try handle.write(contentsOf: data)
+            try handle.close()
+            guard rename(temporary.path, url.path) == 0 else { throw POSIXError(code()) }
+        } catch {
+            unlink(temporary.path)
+            throw error
+        }
+    }
+
+    /// Add `data` to the end of `url`, creating it 0600 — and making an
+    /// older one 0600 too.
+    static func append(_ data: Data, to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let handle = try open(url, O_WRONLY | O_CREAT | O_APPEND)
+        fchmod(handle.fileDescriptor, 0o600)
+        try handle.write(contentsOf: data)
+        try handle.close()
+    }
+
+    /// Never through a link: the file is the one named, or nothing.
+    private static func open(_ url: URL, _ flags: Int32) throws -> FileHandle {
+        let fd = Darwin.open(url.path, flags | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw POSIXError(code()) }
+        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    }
+
+    private static func code() -> POSIXErrorCode { POSIXErrorCode(rawValue: errno) ?? .EIO }
 }

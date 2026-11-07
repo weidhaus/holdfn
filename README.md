@@ -141,8 +141,8 @@ launchctl kickstart -k gui/$UID/com.holdfn.HoldFn
 Injection is fire-and-forget: holdfn synthesizes key events and cannot tell
 whether anything received them. Electron apps drop characters, secure fields
 swallow them, and a hands-free take types wherever the cursor happens to be
-when it ends. So every transcript is also **copied to the clipboard** — ⌘V puts
-it right — and the most recent one is kept on disk:
+when it ends. So a take HoldFn could not type is **copied to the clipboard** —
+⌘V puts it right — and the most recent transcript is kept on disk for a day:
 
 ```sh
 holdfn last              # print it
@@ -151,8 +151,13 @@ holdfn last --clear      # delete it
 ```
 
 That is one file, overwritten each take — the last transcript, not a history —
-written `0600`. Turn either half off with `--no-clipboard` / `--no-recall`, or
-`"clipboard": false` / `"transcript_recall": false`.
+written `0600` and deleted after 24 hours. Turn it off in HoldFn → Dictation,
+which deletes it, or with `--no-recall` / `"transcript_recall": false`.
+
+HoldFn's clipboard copies stay on this Mac — never offered through Universal
+Clipboard — and the one made for a take that could not be typed is cleared after
+two minutes if nothing was copied since. `"clipboard": true` also copies every
+typed take; `--no-clipboard` overrides it for a run.
 
 ## Microphone
 

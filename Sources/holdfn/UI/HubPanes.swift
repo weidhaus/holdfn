@@ -169,6 +169,7 @@ struct DictationPane: View {
     @State private var preview = Config.bool("preview") ?? true
     @State private var removeFillers = !(Config.bool("keep_fillers") ?? false)
     @State private var clipboard = Config.bool("clipboard") ?? false
+    @State private var recall = Config.bool("transcript_recall") ?? true
     @State private var phraseOn = Config.stopPhrase() != nil
     @State private var phrase = Config.stopPhrase() ?? "over and out"
     /// Read again when HoldFn comes forward, as from Accessibility settings.
@@ -307,8 +308,12 @@ struct DictationPane: View {
         HubSection(title: "After a take", note: "Changes apply from the next take.") {
             Toggle("Also copy each transcript to the clipboard", isOn: $clipboard)
                 .onChange(of: clipboard) { save("clipboard", clipboard) }
-            hubNote("Off, HoldFn leaves your clipboard alone. A take it could not type — it failed, another app blocked it, or the focus moved — is copied either way, so ⌘V puts it where you meant. Copy Last Transcript in the menu works either way too.")
+            hubNote("Off, HoldFn leaves your clipboard alone. A take it could not type — it failed, another app blocked it, or the focus moved — is copied either way, so ⌘V puts it where you meant, and cleared again after two minutes if it is still there. HoldFn’s copies stay on this Mac: they are not offered to your iPhone or iPad.")
             PasteAccessRow(clipboard: clipboard)
+            Divider().overlay(Studio.lineSubtle).padding(.vertical, Studio.Space.xs)
+            Toggle("Keep the last transcript for 24 hours", isOn: $recall)
+                .onChange(of: recall) { keepRecall() }
+            hubNote("So Copy Last Transcript in the menu can bring back a take that went astray. Only the latest one, never a history, on this Mac only. Off, it is deleted now and none is kept.")
             if LicenceStore.allowsPro {
                 Toggle("Clean up fillers", isOn: $removeFillers)
                     .onChange(of: removeFillers) { save("keep_fillers", !removeFillers) }
@@ -340,6 +345,13 @@ struct DictationPane: View {
         }
         .padding(.leading, 20)
         hubNote("Said at the end of a hands-free take, it finishes it and is left out of the text.")
+    }
+
+    private func keepRecall() {
+        save("transcript_recall", recall)
+        guard !recall else { return }
+        try? TranscriptRecall.clear()
+        menuBar?.refreshLastTake()
     }
 
     private func savePhrase() {
@@ -930,7 +942,7 @@ struct AboutPane: View {
                 }
             }
 
-            Text("Dictation and audio stay on this Mac, unless you point HoldFn at a transcription server on another machine. It uses the network for: activating a licence and checking it with Polar about once a week; checking for updates; downloading speech models; and sending alerts to your phone, if you set up ntfy. It keeps the last transcript so a lost take can be recovered, and no history beyond that.")
+            Text("Dictation and audio stay on this Mac, unless you point HoldFn at a transcription server on another machine. It uses the network for: activating a licence and checking it with Polar about once a week; checking for updates; downloading speech models; and sending alerts to your phone, if you set up ntfy. It keeps the last transcript for 24 hours so a lost take can be recovered — no history, and you can turn it off under Dictation.")
                 .font(.system(size: 12))
                 .foregroundStyle(Studio.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)

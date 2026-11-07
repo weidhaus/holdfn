@@ -5,6 +5,48 @@ import Foundation
 extension SelfTest {
     func r7Text(_ c: Checks) throws {
         r7Clipboard(c)
+        try r7Recall(c)
+    }
+
+    /// The last transcript: a day, then gone; 0600 from its first byte; and
+    /// the switch read at each take. On the scratch file `run` points
+    /// HOLDFN_LAST_TRANSCRIPT at.
+    private func r7Recall(_ c: Checks) throws {
+        print("\nTranscriptRecall: 24 hours")
+        typealias R = TranscriptRecall
+        let fm = FileManager.default
+        c.expect(R.fileURL.path.contains("Library/Caches/holdfn"), false, "a scratch file, never the person's own")
+        defer { try? R.clear() }
+        func age(_ hours: Double) throws {
+            try fm.setAttributes([.modificationDate: Date().addingTimeInterval(-hours * 3_600)], ofItemAtPath: R.fileURL.path)
+        }
+        R.save("an hour old")
+        try age(23)
+        c.expect(R.load(), "an hour old", "under a day old: Copy Last Transcript has it")
+        try age(24.5)
+        R.expire()
+        c.expect(fm.fileExists(atPath: R.fileURL.path), false, "a day old: the minute timer deletes it")
+        R.save("read late")
+        try age(25)
+        c.expect(R.load(), nil, "and a read that comes first gets nothing")
+        c.expect(fm.fileExists(atPath: R.fileURL.path), false, "but deletes it all the same")
+        c.expect(R.keptFor, 86_400.0, "kept for 24 hours")
+
+        R.save("private")
+        let folder = R.fileURL.deletingLastPathComponent()
+        let mode = try fm.attributesOfItem(atPath: R.fileURL.path)[.posixPermissions] as? NSNumber
+        c.expect(mode?.intValue, 0o600, "written 0600")
+        c.expect(try fm.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix(".") }, [],
+                 "with no temporary file left beside it")
+
+        typealias Live = TakeSession.Live
+        let on = Live(preview: false, keepFillers: true, stopPhrase: nil, clipboard: false, overlay: true)
+        var off = on
+        off.recall = false
+        c.expect(Live.resolve(launch: on, fileAtLaunch: on, fileNow: off).recall, false,
+                 "the switch turned off applies from the next take")
+        c.expect(Live.resolve(launch: off, fileAtLaunch: off, fileNow: on).recall, true, "and back on")
+        c.expect(Live.resolve(launch: off, fileAtLaunch: on, fileNow: on).recall, false, "--no-recall holds for the run")
     }
 
     /// A take's copies, on a named pasteboard handed to `TranscriptRecall`:

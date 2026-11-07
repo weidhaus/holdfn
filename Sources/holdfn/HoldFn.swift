@@ -412,6 +412,8 @@ struct Run: ParsableCommand {
             }
             menuBar?.refreshFnUsage()
             readStickyKeys()
+            // At launch too: a last transcript a day old goes.
+            TranscriptRecall.expire()
             // At launch and after a hand edit, the vocabulary is parsed here,
             // off the main thread, rather than as the next key goes down.
             if settings.take.pro { VocabularyCache.prepare() }

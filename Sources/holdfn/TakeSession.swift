@@ -136,7 +136,7 @@ final class TakeSession {
         launchLive = Live(
             preview: options.wantPreview, keepFillers: options.keepFillers,
             stopPhrase: options.wantStopPhrase ? options.phraseText : nil,
-            clipboard: options.useClipboard, overlay: fileAtLaunch.overlay)
+            clipboard: options.useClipboard, overlay: fileAtLaunch.overlay, recall: options.useRecall)
         live = launchLive
         if options.pro { refreshVocabulary() }
         overlay?.micOpen = { [capture] in capture.isRecording }
@@ -165,6 +165,9 @@ final class TakeSession {
         /// could not be typed is copied either way.
         var clipboard: Bool
         var overlay: Bool
+        /// Keep the last transcript for `holdfn last` and Copy Last
+        /// Transcript (`TranscriptRecall`).
+        var recall = true
 
         /// The file alone, by the rules `run` applies at launch.
         static func fromFile(pro: Bool) -> Live {
@@ -175,7 +178,8 @@ final class TakeSession {
                 // differently here would look like a flag and stay pinned.
                 stopPhrase: pro ? Config.stopPhrase() : nil,
                 clipboard: Config.bool("clipboard") ?? false,
-                overlay: Config.bool("overlay") ?? true)
+                overlay: Config.bool("overlay") ?? true,
+                recall: Config.bool("transcript_recall") ?? true)
         }
 
         /// Each setting follows the file — unless a command-line flag set it,
@@ -187,7 +191,7 @@ final class TakeSession {
             }
             return Live(
                 preview: pick(\.preview), keepFillers: pick(\.keepFillers), stopPhrase: pick(\.stopPhrase),
-                clipboard: pick(\.clipboard), overlay: pick(\.overlay))
+                clipboard: pick(\.clipboard), overlay: pick(\.overlay), recall: pick(\.recall))
         }
     }
 
@@ -834,7 +838,7 @@ final class TakeSession {
             if current { menuBar.setRecording(false) }
             return
         }
-        if options.useRecall { TranscriptRecall.save(text) }
+        if live.recall { TranscriptRecall.save(text) }
         failureStreak = 0
         health.clear("take.failed", resolved: "dictation is working again")
         health.clear("take.standIn")
@@ -846,7 +850,7 @@ final class TakeSession {
             // Asked again after the wait: the Mac may have locked during it.
             if take <= interruptedThrough {
                 delivery = .interrupted(copied: TranscriptRecall.copy(text, recovery: true))
-                tellInterrupted(copied: delivery.copied)
+                tellInterrupted(copied: delivery.copied, recall: live.recall)
             } else {
                 delivery = deliver(text, focus: baseline(focus, take: take), keepCopy: live.clipboard)
             }
@@ -911,10 +915,11 @@ final class TakeSession {
 
     /// The Mac locked or slept mid-take: the pill is behind the lock screen,
     /// so a notification — which waits there — says where the text went.
-    private func tellInterrupted(copied: Bool) {
+    private func tellInterrupted(copied: Bool, recall: Bool) {
+        let menu = "Copy Last Transcript in the HoldFn menu has it"
         let body = copied
-            ? "It is on the clipboard: press ⌘V where it belongs."
-            : options.useRecall ? "Copy Last Transcript in the HoldFn menu has it." : "It could not be kept."
+            ? "It is on the clipboard for two minutes: press ⌘V where it belongs." + (recall ? " After that, \(menu)." : "")
+            : recall ? "\(menu)." : "It could not be kept."
         notifyUser(
             title: "HoldFn didn’t type your last take",
             body: "The Mac locked, went to sleep or HoldFn restarted to update while you were dictating. " + body)
