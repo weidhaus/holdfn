@@ -33,6 +33,7 @@ extension SelfTest {
         rephraseOMLX(c)
         try rephraseSettings(c)
         rephraseOverlay(c)
+        rephraseGuard(c)
         rephraseLive(c)
     }
 
@@ -484,6 +485,7 @@ extension SelfTest {
         Thread.sleep(forTimeInterval: 1.5)
         let (_, warmTime) = timed(rambles[0].1, .rephrase, warm: warm)
         print(String(format: "\n  ramble 1 again, its session prewarmed 1.5 s before: %.2fs", warmTime))
+        rephraseGuardLive(c, rambles)
     }
 }
 
