@@ -1611,60 +1611,91 @@ extension SelfTest {
     /// The job that brings HoldFn back after a quit it did not choose.
     private func comeback(_ c: Checks) throws {
         print("\nUpdater.comeback")
-        let bundle = "/Users/x/My Apps/HoldFn.app"
-        c.expect(Updater.comeback(agent: true, after: 60, uid: 501, pid: 4242, bundle: bundle),
-                 ["/bin/sh", "-c",
-                  "/bin/sleep 60; /bin/launchctl kickstart -k gui/501/com.holdfn.HoldFn; /bin/launchctl remove com.holdfn.HoldFn.relaunch",
-                  "sh", "4242", bundle],
-                 "with the LaunchAgent: kickstart it, as before, then remove the job")
-        let open = Updater.comeback(agent: false, after: 60, uid: 501, pid: 4242, bundle: bundle)
-        c.expect(open.dropFirst(3).map { $0 }, ["sh", "4242", bundle], "without: the pid and the bundle travel as arguments")
-        c.expect([open[2].contains(#"/usr/bin/open -g "$2""#), open[2].contains("kickstart"), open[2].contains(bundle)],
-                 [true, false, false], "and the script opens the bundle in the background, never parsing its path as shell")
+        let agent = Updater.comeback(agent: true, after: 2, uid: 501, pid: 4242, bundle: "/Applications/HoldFn.app", build: "299")
+        c.expect(agent[2].hasPrefix("/bin/sleep 2; ") && agent[2].contains("/bin/launchctl kickstart -k gui/501/com.holdfn.HoldFn; }")
+                 && agent[2].hasSuffix("; /bin/launchctl remove com.holdfn.HoldFn.relaunch") && !agent[2].contains("open -g"), true,
+                 "with the LaunchAgent: kickstart it once the install is done, then remove the job")
+        c.expect(agent[2].contains("/usr/bin/pgrep -x Autoupdate >/dev/null") && agent[2].contains(#"[ "$gone" -ge 2 ] && break"#),
+                 true, "done means Sparkle's installer gone, seen twice: a refused install is back in seconds, not a minute")
+        let odd = "/Users/x/My \"Apps\"; rm -rf ~/HoldFn.app"
+        let open = Updater.comeback(agent: false, after: 2, uid: 501, pid: 4242, bundle: odd, build: "299; reboot")
+        c.expect(Array(open.suffix(4)), ["sh", "4242", odd, "299; reboot"],
+                 "without: the pid, the bundle and the build travel as arguments")
+        c.expect([open[2].contains(#"/usr/bin/open -g "$2""#), open[2].contains("kickstart"), open[2].contains(odd),
+                  open[2].contains("reboot")], [true, false, false, false],
+                 "and the script opens the bundle in the background, parsing neither as shell")
+        c.expect([open[2].contains("-lt \(Updater.comebackWait) ]"), open[2].contains("-lt \(Updater.comebackInstallLimit) ]")],
+                 [true, true],
+                 "\(Updater.comebackWait) s at most for this copy to go, \(Updater.comebackInstallLimit) s in all for the install")
 
-        // Run the script for real, but with `open` and `launchctl` swapped
-        // for echoes: it waits for the process to go, then opens.
-        let sleeper = Process()
-        sleeper.executableURL = URL(fileURLWithPath: "/bin/sleep")
-        sleeper.arguments = ["0.6"]
-        try sleeper.run()
-        let script = open[2].replacingOccurrences(of: "/usr/bin/open -g", with: "echo opened")
-            .replacingOccurrences(of: "/bin/launchctl remove", with: "echo removed")
-            .replacingOccurrences(of: "/bin/sleep 60", with: "/bin/sleep 0")
-        let shell = Process()
-        shell.executableURL = URL(fileURLWithPath: "/bin/sh")
-        shell.arguments = ["-c", script, "sh", String(sleeper.processIdentifier), bundle]
-        let out = Pipe()
-        shell.standardOutput = out
-        let began = Date()
-        try shell.run()
-        let printed = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        shell.waitUntilExit()
-        sleeper.waitUntilExit()
-        c.expect(printed, "opened \(bundle)\nremoved com.holdfn.HoldFn.relaunch\n",
-                 "run: it opens the bundle, path and all, then removes itself")
-        c.expect(Date().timeIntervalSince(began) >= 0.4, true, "only once the old process has exited")
-
-        // A quit that never comes: given up after its wait, one second here.
-        let stays = Process()
-        stays.executableURL = URL(fileURLWithPath: "/bin/sleep")
-        stays.arguments = ["20"]
-        try stays.run()
+        // Run for real, all at once: launchctl and open swapped for echoes,
+        // Sparkle's installer for a process of our own.
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("holdfn-comeback-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: dir) }
+        func app(_ name: String, build: String) throws -> String {
+            let contents = dir.appendingPathComponent("\(name).app/Contents")
+            try fm.createDirectory(at: contents, withIntermediateDirectories: true)
+            try PropertyListSerialization.data(fromPropertyList: ["CFBundleVersion": build], format: .xml, options: 0)
+                .write(to: contents.appendingPathComponent("Info.plist"))
+            return contents.deletingLastPathComponent().path
+        }
+        func sleeping(_ seconds: String) throws -> Process {
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: "/bin/sleep")
+            task.arguments = [seconds]
+            try task.run()
+            return task
+        }
+        let (same, newer) = (try app("Same", build: "299"), try app("New", build: "300"))
+        let gone = try sleeping("0")
+        gone.waitUntilExit()
+        let installing = try sleeping("6")
+        let stays = try sleeping("30")
         defer { stays.terminate() }
-        c.expect(open[2].contains("-lt \(Updater.comebackWait)"), true, "the job waits \(Updater.comebackWait) s at most")
-        let giveUp = Process()
-        giveUp.executableURL = URL(fileURLWithPath: "/bin/sh")
-        giveUp.arguments = ["-c", script.replacingOccurrences(of: "-lt \(Updater.comebackWait)", with: "-lt 1"),
-                            "sh", String(stays.processIdentifier), bundle]
-        let gaveUp = Pipe()
-        giveUp.standardOutput = gaveUp
-        let asked = Date()
-        try giveUp.run()
-        let said = String(decoding: gaveUp.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        giveUp.waitUntilExit()
-        c.expect(said, "removed com.holdfn.HoldFn.relaunch\n",
-                 "HoldFn still running then: it did not quit, so nothing is opened over it, and the job goes")
-        c.expect(Date().timeIntervalSince(asked) < 5, true, "without waiting for that process to end")
+        let began = Date()
+        func run(agent: Bool = false, quitter: Process? = nil, installer: Process, bundle: String, wait: Int? = nil) throws
+            -> (shell: Process, out: Pipe)
+        {
+            let pid = try quitter ?? sleeping("0.5")
+            var arguments = Updater.comeback(
+                agent: agent, after: 0, uid: 501, pid: pid.processIdentifier, bundle: bundle, build: "299")
+            arguments[2] = arguments[2].replacingOccurrences(of: "/usr/bin/open -g", with: "echo opened")
+                .replacingOccurrences(of: "/bin/launchctl kickstart -k", with: "echo kickstarted")
+                .replacingOccurrences(of: "/bin/launchctl remove", with: "echo removed")
+                .replacingOccurrences(of: "/usr/bin/pgrep -x Autoupdate", with: "/bin/kill -0 \(installer.processIdentifier) 2>/dev/null")
+            if let wait { arguments[2] = arguments[2].replacingOccurrences(of: "-lt \(Updater.comebackWait) ]", with: "-lt \(wait) ]") }
+            let shell = Process()
+            shell.executableURL = URL(fileURLWithPath: arguments[0])
+            shell.arguments = Array(arguments.dropFirst())
+            let out = Pipe()
+            shell.standardOutput = out
+            try shell.run()
+            return (shell, out)
+        }
+        let runs = [
+            try run(installer: gone, bundle: same), try run(installer: installing, bundle: same),
+            try run(installer: installing, bundle: newer), try run(quitter: stays, installer: gone, bundle: same, wait: 1),
+            try run(agent: true, installer: gone, bundle: same),
+        ]
+        // Waited for in the order they should end, so each is timed by its
+        // own end, not a slower one's before it.
+        var results = Array(repeating: (said: "", after: TimeInterval(0)), count: runs.count)
+        for i in [3, 2, 0, 4, 1] {
+            let said = String(decoding: runs[i].out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            runs[i].shell.waitUntilExit()
+            results[i] = (said, Date().timeIntervalSince(began))
+        }
+        let removed = "removed com.holdfn.HoldFn.relaunch\n"
+        let back = results.map { String(format: "%.1f", $0.after) }.joined(separator: ", ")
+        c.expect(results.map(\.said), ["opened \(same)\n" + removed, "opened \(same)\n" + removed, "opened \(newer)\n" + removed,
+                                       removed, "kickstarted gui/501/com.holdfn.HoldFn\n" + removed],
+                 "run: opened, or the agent kickstarted, path and all, then the job removes itself; never over a copy that stayed")
+        c.expect([(4.5..<6.5).contains(results[0].after), (6.5..<9.8).contains(results[1].after),
+                  (3.5..<4.9).contains(results[2].after), results[3].after < 3, (4.5..<6.5).contains(results[4].after)],
+                 [true, true, true, true, true],
+                 "the installer already gone: back in about 5 s; installing for 6 s: about 8 s; a new build in the bundle: "
+                    + "straight away; the old copy never gone: nothing started (\(back) s)")
     }
 
     /// A second copy speaks up when a person opened it.
