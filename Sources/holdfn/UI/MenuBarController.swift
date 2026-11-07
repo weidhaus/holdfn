@@ -525,6 +525,7 @@ final class MenuBarController: NSObject {
                 }
             }
         }
+        recheckTimer?.tolerance = 0.1
         refreshStateLabel()
     }
 
@@ -586,6 +587,7 @@ final class MenuBarController: NSObject {
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.downloadTicked(loading) }
         }
+        timer.tolerance = 0.1
         RunLoop.main.add(timer, forMode: .common)
         downloadTimer = timer
         downloadTicked(loading)
@@ -1124,6 +1126,7 @@ final class MenuBarController: NSObject {
                 self.soundCheckView.setLevel(self.soundCheckLevel?(), row: 0)
             }
         }
+        timer.tolerance = 0.005
         RunLoop.main.add(timer, forMode: .common)
         soundCheckTimer = timer
     }

@@ -780,7 +780,10 @@ struct Run: ParsableCommand {
             alsoEveryMinute()
         }
         check()
+        // Six seconds' give lets macOS fire it with another wake-up rather
+        // than its own: nothing here needs the minute to be exact.
         Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in MainActor.assumeIsolated { check() } }
+            .tolerance = 6
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { _ in MainActor.assumeIsolated { check() } }
