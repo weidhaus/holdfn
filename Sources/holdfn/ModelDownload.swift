@@ -53,7 +53,7 @@ enum ModelFailure {
         case .unreachable: return unreachable
         case .diskFull: return diskFull(size: nil)
         case .notAllowed:
-            return "macOS did not let HoldFn save it. If HoldFn asked to use your Documents folder, allow it in System Settings › Privacy & Security › Files & Folders, then try again."
+            return "macOS did not let HoldFn save it in ~/Library/Application Support. Check that your account can write there, or ask whoever manages this Mac, then try again."
         case .other: return error.localizedDescription
         }
     }

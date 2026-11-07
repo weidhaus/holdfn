@@ -1770,8 +1770,9 @@ extension SelfTest {
                  "offline (no network), unreachable (a timeout, carried in a library's own error), disk full (as is, or underneath), not allowed, other")
         let odd = NSError(domain: "x", code: 7, userInfo: [NSLocalizedDescriptionKey: "The weights are damaged."])
         c.expect(ModelFailure.text(odd), "The weights are damaged.", "anything else still says what the loader said")
-        c.expect(ModelFailure.text(NSError(domain: NSCocoaErrorDomain, code: NSFileWriteNoPermissionError))
-            .contains("System Settings › Privacy & Security › Files & Folders"), true, "not allowed names where to allow it")
+        let notAllowed = ModelFailure.text(NSError(domain: NSCocoaErrorDomain, code: NSFileWriteNoPermissionError))
+        c.expect([notAllowed.contains("~/Library/Application Support"), notAllowed.contains("Documents")], [true, false],
+                 "not allowed names the folder the models now go to, not Documents")
         let shown: String? = MainActor.assumeIsolated {
             let menu = MenuBarController(
                 settings: .init(hotkey: .default, deviceUID: nil, idleSeconds: 30, alwaysOn: false, modelID: "parakeet-tdt-0.6b"),
