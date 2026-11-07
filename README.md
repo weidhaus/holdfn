@@ -159,6 +159,13 @@ Clipboard — and the one made for a take that could not be typed is cleared aft
 two minutes if nothing was copied since. `"clipboard": true` also copies every
 typed take; `--no-clipboard` overrides it for a run.
 
+For debugging only, `"log_transcripts": true` (or `--log-transcripts`) writes
+every transcript, timestamped, to `~/Library/Caches/holdfn/transcripts.log`:
+owner-only, moved aside to `transcripts.log.1` at 256 KB. It has no switch in
+the app and is off by default — it is a history of everything you dictate.
+`--dump-wav` keeps the last take's audio in `last-capture.wav` beside it, also
+owner-only, deleted at the next launch.
+
 ## Microphone
 
 ```sh

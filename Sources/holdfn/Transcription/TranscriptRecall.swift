@@ -260,6 +260,34 @@ enum TranscriptRecall {
     }
 }
 
+/// `log_transcripts`: each transcript, timestamped, in a file only this
+/// account can read — never in the error log, which is 0644, kept by the
+/// LaunchAgent and never rotated, and would become a dictation history
+/// anyone on the Mac could open. Off by default and in no window: a
+/// debugging aid, set in the settings file. Past `cap` the file becomes
+/// `transcripts.log.1`, replacing the one before, so at most two caps'
+/// worth is ever on disk; Uninstall takes it with the caches.
+enum TranscriptLog {
+    static let url = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Caches/holdfn/transcripts.log")
+    static let cap = 256 * 1024
+
+    static func append(_ text: String, took: Double, at now: Date = Date(), to url: URL = url) {
+        let line = "\(now.ISO8601Format()) \(String(format: "%.2fs", took)) \(text)\n"
+        do {
+            let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int ?? 0
+            if size >= cap {
+                let older = url.appendingPathExtension("1")
+                try? FileManager.default.removeItem(at: older)
+                try FileManager.default.moveItem(at: url, to: older)
+            }
+            try PrivateFile.append(Data(line.utf8), to: url)
+        } catch {
+            logStamped("transcript log not written: \(error)")
+        }
+    }
+}
+
 /// Files only this account can read, from the moment they exist. `Data.write`
 /// creates with the umask — 0644 — and a chmod after it leaves the text
 /// readable by every account on the Mac in between.

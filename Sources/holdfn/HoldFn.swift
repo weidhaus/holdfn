@@ -34,7 +34,7 @@ struct Run: ParsableCommand {
     @Flag(name: .long, help: "Print every keyboard event the tap sees (debug).")
     var debugHotkey: Bool = false
 
-    @Flag(name: .long, help: "Write each capture to ~/Library/Caches/holdfn/last-capture.wav for inspection.")
+    @Flag(name: .long, help: "Write each capture to ~/Library/Caches/holdfn/last-capture.wav for inspection (owner-only; deleted at the next launch).")
     var dumpWav: Bool = false
 
     @Flag(name: .long, help: "Disable the on-screen recording overlay.")
@@ -52,7 +52,7 @@ struct Run: ParsableCommand {
     @Flag(name: .long, help: "Keep filler words (um, uh) instead of stripping them.")
     var keepFillers: Bool = false
 
-    @Flag(name: .long, help: "Log each transcript to stderr. Off by default — under the LaunchAgent stderr is a file on disk, and transcripts are the most sensitive thing holdfn touches.")
+    @Flag(name: .long, help: "Log each transcript to ~/Library/Caches/holdfn/transcripts.log (owner-only, capped). Off by default, and never to stderr: under the LaunchAgent that is a world-readable file, and transcripts are the most sensitive thing holdfn touches. \"log_transcripts\": true in the settings file does the same.")
     var logTranscripts: Bool = false
 
     @Option(name: .long, help: "Model id to use. Defaults to the recommended model.")

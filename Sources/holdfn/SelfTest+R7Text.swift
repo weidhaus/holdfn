@@ -6,6 +6,34 @@ extension SelfTest {
     func r7Text(_ c: Checks) throws {
         r7Clipboard(c)
         try r7Recall(c)
+        try r7TranscriptLog(c)
+    }
+
+    /// `log_transcripts` into its own owner-only, capped file — a scratch
+    /// one here.
+    private func r7TranscriptLog(_ c: Checks) throws {
+        print("\nTranscriptLog")
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent("holdfn-selftest-log-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: folder) }
+        let log = folder.appendingPathComponent("transcripts.log")
+        func mode(_ url: URL) throws -> Int? {
+            (try fm.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber)?.intValue
+        }
+        TranscriptLog.append("first take", took: 0.5, to: log)
+        c.expect(try mode(log), 0o600, "created owner-only")
+        c.expect(try String(contentsOf: log, encoding: .utf8).hasSuffix(" 0.50s first take\n"), true, "one line per take")
+
+        try Data(repeating: 0x61, count: TranscriptLog.cap).write(to: log)
+        try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path)
+        TranscriptLog.append("after the cap", took: 1, to: log)
+        let older = log.appendingPathExtension("1")
+        c.expect(try fm.attributesOfItem(atPath: older.path)[.size] as? Int, TranscriptLog.cap, "a full log moves aside")
+        c.expect(try String(contentsOf: log, encoding: .utf8).hasSuffix(" 1.00s after the cap\n"), true, "and a new one starts")
+        TranscriptLog.append("again", took: 1, to: log)
+        c.expect(try mode(log), 0o600, "an existing file is made owner-only too")
+        c.expect(TranscriptLog.url.path.hasSuffix("Library/Caches/holdfn/transcripts.log"), true,
+                 "kept with the caches, which Uninstall removes")
     }
 
     /// The last transcript: a day, then gone; 0600 from its first byte; and

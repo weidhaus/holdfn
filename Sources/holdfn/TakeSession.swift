@@ -143,6 +143,8 @@ final class TakeSession {
         // Off means no transcript on disk — including the one an earlier run
         // left, which Copy Last Transcript would otherwise still hand out.
         if !options.useRecall { try? TranscriptRecall.clear() }
+        // The last run's `--dump-wav` capture: kept for that run only.
+        try? FileManager.default.removeItem(at: Self.dumpURL)
     }
 
     /// Pro for a take: as the run started, or since turned on for it — a key
@@ -735,16 +737,24 @@ final class TakeSession {
         }
     }
 
+    /// The error log gets a take's length; its words go only to
+    /// `log_transcripts`' own owner-only file, and only when asked for.
+    private func logLanded(_ text: String, took: Double) {
+        FileHandle.standardError.write(Data(String(format: "→ %.2fs · %d chars\n", took, text.count).utf8))
+        if options.logTranscripts { TranscriptLog.append(text, took: took) }
+    }
+
+    /// `--dump-wav`'s file: the last take's audio, 0600, deleted at the next
+    /// launch.
+    nonisolated static let dumpURL = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Caches/holdfn/last-capture.wav")
+
     /// `--dump-wav`, for inspecting what the microphone actually delivered.
     private func dumpIfRequested(_ samples: [Float]) {
         guard options.dumpWav, !samples.isEmpty else { return }
-        let dir = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Caches/holdfn", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let path = dir.appendingPathComponent("last-capture.wav").path
         do {
-            try WAVWriter.write(samples: samples, sampleRate: 16_000, to: path)
-            FileHandle.standardError.write(Data("  wrote \(path)\n".utf8))
+            try PrivateFile.write(WAVWriter.data(samples: samples, sampleRate: 16_000), to: Self.dumpURL)
+            FileHandle.standardError.write(Data("  wrote \(Self.dumpURL.path)\n".utf8))
         } catch {
             FileHandle.standardError.write(Data("  wav write failed: \(error)\n".utf8))
         }
@@ -820,11 +830,7 @@ final class TakeSession {
         var draft = raw
         if let phrase = live.stopPhrase.flatMap(StopPhrase.init) { draft = phrase.strip(from: draft) }
         let text = polish(draft, keepFillers: live.keepFillers)
-        FileHandle.standardError.write(Data(
-            options.logTranscripts
-                ? String(format: "→ %.2fs · %@\n", heard.took, text).utf8
-                : String(format: "→ %.2fs · %d chars\n", heard.took, text.count).utf8
-        ))
+        logLanded(text, took: heard.took)
         // The model heard nothing in real audio. Checked on the raw output:
         // a take that was only the stop phrase, or only fillers, did produce
         // words.
