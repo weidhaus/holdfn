@@ -152,7 +152,8 @@ struct Run: ParsableCommand {
 
         let chosenModel = try Self.resolveModel(settings.modelID)
         // Whisper's models out of ~/Documents, off the main thread; a
-        // Whisper load waits for it.
+        // Whisper load, and the look below at whether the model is here,
+        // wait for it.
         _ = ModelMove.atLaunch
         let transcriber = TranscriberFactory.make(for: chosenModel)
         let transcribers = TranscriberHolder(transcriber, modelID: chosenModel.id)
@@ -233,22 +234,27 @@ struct Run: ParsableCommand {
         Self.noteLastInstall(menuBar)
 
         let warmingID = chosenModel.id
-        menuBar.setModelLoading(chosenModel)
-        // A download that cannot fit is not started: it would fail, minutes
-        // in, with the disk full for everything else as well.
-        if let short = ModelSpace.shortfall(for: chosenModel) {
-            menuBar.setModel(warmingID, failure: short)
-        } else {
-            Task.detached { [weak menuBar] in
-                do {
-                    try await transcriber.warmUp()
-                    await MainActor.run { menuBar?.setModel(warmingID) }
-                } catch {
-                    FileHandle.standardError.write(Data(
-                        "model \(warmingID) failed to load: \(error.localizedDescription)\n".utf8))
-                    let why = ModelFailure.text(error)
-                    await MainActor.run { menuBar?.setModel(warmingID, failure: why) }
-                }
+        Task.detached { [weak menuBar] in
+            // Whether the model is here is asked once it has left
+            // ~/Documents: one on its way is neither a download nor short
+            // of room.
+            await ModelMove.atLaunch.value
+            // A download that cannot fit is not started: it would fail, minutes
+            // in, with the disk full for everything else as well.
+            let short = ModelSpace.shortfall(for: chosenModel)
+            await MainActor.run {
+                menuBar?.setModelLoading(chosenModel)
+                if let short { menuBar?.setModel(warmingID, failure: short) }
+            }
+            guard short == nil else { return }
+            do {
+                try await transcriber.warmUp()
+                await MainActor.run { menuBar?.setModel(warmingID) }
+            } catch {
+                FileHandle.standardError.write(Data(
+                    "model \(warmingID) failed to load: \(error.localizedDescription)\n".utf8))
+                let why = ModelFailure.text(error)
+                await MainActor.run { menuBar?.setModel(warmingID, failure: why) }
             }
         }
 
