@@ -62,6 +62,8 @@ final class MenuBarController: NSObject {
     /// Check for Updates…, or the update it found. Always there: Sparkle's
     /// own question about automatic checks says it is in this menu.
     private let updateItem = NSMenuItem(title: "Check for Updates…", action: nil, keyEquivalent: "")
+    /// The welcome window was closed before its end (`OnboardingWindowController.isNeeded`).
+    private let setupItem = NSMenuItem(title: "Finish Setting Up HoldFn…", action: nil, keyEquivalent: "")
     /// An update the last copy began installing and this one is not
     /// (`UpdateAttempt`): a problem row, with the download.
     private var failedUpdate: UpdateAttempt?
@@ -160,6 +162,12 @@ final class MenuBarController: NSObject {
         }
         menu.addItem(headerItem)
         // Problems are inserted here, under the header (`refreshProblems`).
+
+        setupItem.action = #selector(setupClicked)
+        setupItem.target = self
+        setupItem.image = NSImage(systemSymbolName: "checklist", accessibilityDescription: nil)
+        setupItem.isHidden = true
+        menu.addItem(setupItem)
 
         dictationItem.action = #selector(dictationClicked)
         dictationItem.target = self
@@ -466,6 +474,21 @@ final class MenuBarController: NSObject {
     func setUpdateFailed(_ attempt: UpdateAttempt?) {
         failedUpdate = attempt
         refresh()
+    }
+
+    /// Finish Setting Up HoldFn…: the welcome window again, where it was
+    /// left. Set by the daemon; nil keeps the item hidden.
+    var onFinishSetup: (() -> Void)?
+
+    /// The item shows while the welcome window has not been finished and is
+    /// not on screen. Read as the menu opens.
+    private func refreshSetupItem() {
+        setupItem.isHidden = onFinishSetup == nil || !OnboardingWindowController.isNeeded
+            || OnboardingWindowController.shared.isShowing
+    }
+
+    @objc private func setupClicked() {
+        onFinishSetup?()
     }
 
     /// Why the hotkey cannot work, when it cannot.
@@ -1170,6 +1193,7 @@ extension MenuBarController: NSMenuDelegate {
             return
         }
         if menu === self.menu { frontBeforeMenu = NSWorkspace.shared.frontmostApplication }
+        refreshSetupItem()
         recheckNow()
         fnUsage = DoctorReport.fnUsage()
         refreshToggles()

@@ -334,15 +334,21 @@ struct Run: ParsableCommand {
         let bringUpHotkey = { [self] () -> Bool in
             tap.bringUp(permitted: Self.tapPermitted, stop: monitor.stop) { startHotkey(monitor, session) }
         }
+        // Making the tap, and opening the mic, each raise their system
+        // prompt when the answer is not in. While the welcome window is
+        // unfinished that is where the prompts are explained, one at a time,
+        // so nothing is asked from here: the menu says what is missing, and
+        // Finish Setting Up HoldFn… goes back to the window.
         let checkPermissions = { [self] in
-            if bringUpHotkey() {
+            let ask = !OnboardingWindowController.isNeeded
+            if (ask || Self.tapPermitted) && bringUpHotkey() {
                 menuBar.clearBlocked()
             } else {
                 FileHandle.standardError.write(Data(
                     "run `holdfn setup` to configure permissions.\n".utf8))
                 menuBar.setBlocked(Self.tapBlocked)
             }
-            requestMicrophoneAccess(menuBar: menuBar)
+            requestMicrophoneAccess(menuBar: menuBar, ask: ask)
         }
 
         menuBar.onRecheck = {
@@ -356,6 +362,8 @@ struct Run: ParsableCommand {
         // time with the reason beside it, instead of raising every system
         // prompt at once before anything has said what HoldFn is. Closing it,
         // finished or not, runs the same checks an ordinary start does.
+        // Closed before its end it comes back, where it was left, at the next
+        // launch and from Finish Setting Up HoldFn… in the menu.
         let showWelcome = {
             OnboardingWindowController.shared.show(
                 menuBar: menuBar, startHotkey: bringUpHotkey,
@@ -365,6 +373,7 @@ struct Run: ParsableCommand {
                     health.releaseDeferred()
                 })
         }
+        menuBar.onFinishSetup = showWelcome
         let start = { firstRun ? showWelcome() : checkPermissions() }
         // Opened from the disk image, it says so before anything else —
         // before any permission, which would be granted to a copy about to
@@ -749,13 +758,16 @@ struct Run: ParsableCommand {
     /// The daemon runs with --skip-doctor, so nothing else here ever looked at
     /// the microphone. A denied grant does not fail: the engine starts, the
     /// overlay appears, and every take captures zero buffers — holdfn looks
-    /// like it is listening and records silence.
+    /// like it is listening and records silence. Not asked when `ask` is
+    /// false (the welcome window will), and not said either: nothing is
+    /// refused yet.
     @MainActor
-    private func requestMicrophoneAccess(menuBar: MenuBarController) {
+    private func requestMicrophoneAccess(menuBar: MenuBarController, ask: Bool = true) {
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized:
             break
         case .notDetermined:
+            guard ask else { return }
             // Fire and forget: the prompt is the point, and a take before the
             // answer arrives simply captures nothing, as it does today.
             AVCaptureDevice.requestAccess(for: .audio) { granted in
