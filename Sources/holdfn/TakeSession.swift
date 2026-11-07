@@ -863,10 +863,10 @@ final class TakeSession {
         }
         guard generation.isCurrent(take) else {
             // A newer take has the pill: this one's word comes once it is done.
-            let copiedAt = NSPasteboard.general.changeCount
+            let copiedAt = TranscriptRecall.board.changeCount
             if delivery.reason != nil {
                 overlay?.showWhenFree {
-                    Self.earlierLine(delivery, stillOnClipboard: NSPasteboard.general.changeCount == copiedAt)
+                    Self.earlierLine(delivery, stillOnClipboard: TranscriptRecall.board.changeCount == copiedAt)
                 }
             }
             return
