@@ -27,7 +27,7 @@ struct Install: ParsableCommand {
     @Option(name: .long, help: "Push-to-talk key the daemon should use. One of: \(Hotkey.names).")
     var hotkey: String = Hotkey.default.name
 
-    @Option(name: .long, help: "Microphone the daemon should use — name or uid. See `holdfn devices`.")
+    @Option(name: .long, help: "Microphone the daemon should use, by name or uid. See `holdfn devices`.")
     var inputDevice: String?
 
     @Option(name: .long, help: "Seconds to keep the mic open after a take.")
