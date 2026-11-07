@@ -33,12 +33,15 @@ enum Notifications {
             [.banner, .sound]
         }
 
-        /// A button on a notification. The handler is the app's, on the main actor.
+        /// A button on a notification, or the notification itself clicked
+        /// (`UNNotificationDefaultActionIdentifier`), with the category it was
+        /// posted in. The handler is the app's, on the main actor.
         func userNotificationCenter(
             _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
         ) async {
             let action = response.actionIdentifier
-            await MainActor.run { Notifications.onAction?(action) }
+            let category = response.notification.request.content.categoryIdentifier
+            await MainActor.run { Notifications.onAction?(action, category) }
         }
     }
 
@@ -47,8 +50,14 @@ enum Notifications {
     /// "Open Mic Check", on every failed-take notification (`Health.takeFailedCategory`).
     static let openMicCheckAction = "holdfn.open-mic-check"
 
-    /// Set by the daemon: what a notification's button does.
-    @MainActor static var onAction: ((String) -> Void)?
+    /// "HoldFn 1.2.18 is available": clicked, Sparkle's update window.
+    static let updateCategory = "holdfn.update"
+    /// "HoldFn couldn't install 1.2.18": clicked, the download.
+    static let updateFailedCategory = "holdfn.update-failed"
+
+    /// Set by the daemon: what a notification's button, or a click on it,
+    /// does — the action, then the category.
+    @MainActor static var onAction: ((String, String) -> Void)?
 
     private static var categories: Set<UNNotificationCategory> {
         [UNNotificationCategory(

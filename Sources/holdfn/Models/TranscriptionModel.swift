@@ -76,15 +76,27 @@ extension TranscriptionModel {
     /// under the repository's `.cache`, and either one means a download is
     /// under way. The loaders report no progress of their own.
     var downloadedFraction: Double? {
-        guard let weightsURL, sizeMB > 0 else { return nil }
-        var folders = [weightsURL]
-        if engine == .whisperKit {
-            folders.append(weightsURL.deletingLastPathComponent()
-                .appendingPathComponent(".cache/huggingface/download")
-                .appendingPathComponent(weightsURL.lastPathComponent))
-        }
-        let arriving = Self.arriving(in: folders)
+        guard sizeMB > 0 else { return nil }
+        let arriving = Self.arriving(in: downloadFolders)
         return Self.downloadedFraction(bytes: arriving.bytes, expectedMB: sizeMB, inFlight: arriving.inFlight)
+    }
+
+    /// All of it on disk: no file in transit, and at least `downloadedAt` of
+    /// the registry's size. The folder alone may be a download that stopped
+    /// part way.
+    var isWhole: Bool {
+        guard isDownloaded else { return false }
+        let arriving = Self.arriving(in: downloadFolders)
+        return !arriving.inFlight && Double(arriving.bytes) >= Self.downloadedAt * Double(sizeMB) * 1_000_000
+    }
+
+    /// The weights' folder and, for the Hub, its download cache.
+    private var downloadFolders: [URL] {
+        guard let weightsURL else { return [] }
+        guard engine == .whisperKit else { return [weightsURL] }
+        return [weightsURL, weightsURL.deletingLastPathComponent()
+            .appendingPathComponent(".cache/huggingface/download")
+            .appendingPathComponent(weightsURL.lastPathComponent)]
     }
 
     /// Weights at this share of the registry's size, with no file in

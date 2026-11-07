@@ -452,28 +452,6 @@ struct SelfTest: ParsableCommand {
         }
     }
 
-    /// Every sentence the gate tried to put in front of the user.
-    ///
-    /// Stands in for the real Notification Center, which a check has no business
-    /// posting to — and counting is the point: the failure being guarded against
-    /// is both "said nothing" and "said it on every launch from now on".
-    private final class Spoken: @unchecked Sendable {
-        private let lock = NSLock()
-        private var lines: [String] = []
-
-        func say(_ line: String) {
-            lock.lock()
-            defer { lock.unlock() }
-            lines.append(line)
-        }
-
-        var all: [String] {
-            lock.lock()
-            defer { lock.unlock() }
-            return lines
-        }
-    }
-
     private static let t0 = Date(timeIntervalSince1970: 1_790_000_000)
     private static let aDay: TimeInterval = 86_400
     private static let testKey = "TEST-KEY-0001-0001"
@@ -842,69 +820,21 @@ struct SelfTest: ParsableCommand {
             "a licence checked today is not a warning")
 
         print("\nDegrading loudly")
-        // Pro must not switch off in silence. Losing vocabulary, filler removal
-        // and sticky hold with nothing on screen reads as "the app broke", and
-        // the explanation only ever existed in Settings → Licence.
-        //
-        // This record is one day inside the grace window when it is last seen,
-        // and two days past it when the app next opens.
+        // Pro must not switch off in silence — but the re-check is not where
+        // that is said. Pro is decided per run, so it goes off at the next
+        // launch, and that launch says so once (`ProEnded`, checked in
+        // uxTake). Said here as well, it was "Pro is off" over a run that
+        // still had it, and then again.
         let cliff = MemoryVault()
         var nearlyOut = good
         nearlyOut.apply(validateWithStub(.unreachable("offline")), now: t0 + 29 * day)
         cliff.write(nearlyOut)
-        let said = Spoken()
         let fellOut = try? runBlocking {
             await LicenceStore.refreshIfDue(
                 transport: Stub(answers: ["validate": .unreachable("still offline")]),
-                vault: cliff, now: t0 + 31 * day, trialStarted: nil,
-                announce: { said.say($0) })
+                vault: cliff, now: t0 + 31 * day, trialStarted: nil)
         }
         c.expect(fellOut, .free, "falling out of grace does take Pro off")
-        c.expect(said.all.count, 1, "and says so, exactly once")
-        c.expect(
-            said.all.first?.contains("not been able to reach Polar") ?? false, true,
-            "with the sentence that already explains it, rather than new copy")
-
-        // The next launch, a day later. Nothing about the state has changed, so
-        // there is nothing to announce — a notification every launch from here
-        // would be worse than the silence it replaced.
-        _ = try? runBlocking {
-            await LicenceStore.refreshIfDue(
-                transport: Stub(answers: ["validate": .unreachable("still offline")]),
-                vault: cliff, now: t0 + 32 * day, trialStarted: nil,
-                announce: { said.say($0) })
-        }
-        c.expect(
-            said.all.count, 1,
-            "a record already out of grace on the previous launch says nothing more")
-
-        // The same transition by the other route: a refusal that becomes
-        // confirmed between launches. It has to name the actual reason, not the
-        // grace window.
-        let losing = MemoryVault()
-        losing.write(revoked)
-        let onRevocation = Spoken()
-        _ = try? runBlocking {
-            await LicenceStore.refreshIfDue(
-                transport: Stub(answers: ["validate": SelfTest.refusalBody(404)]),
-                vault: losing, now: confirmed, trialStarted: nil,
-                announce: { onRevocation.say($0) })
-        }
-        c.expect(onRevocation.all.count, 1, "a refusal that gets confirmed is announced too")
-        c.expect(
-            onRevocation.all.first?.contains("no longer recognises") ?? false, true,
-            "and says the licence was revoked, not that the network is down")
-
-        let steady = MemoryVault()
-        steady.write(good)
-        let quietRefresh = Spoken()
-        _ = try? runBlocking {
-            await LicenceStore.refreshIfDue(
-                transport: Stub(answers: ["validate": SelfTest.grantedBody()]),
-                vault: steady, now: t0 + 7 * day, trialStarted: nil,
-                announce: { quietRefresh.say($0) })
-        }
-        c.expect(quietRefresh.all, [], "a licence that is still good is not announced at all")
 
         print("\nClock handling")
         var wound = offline
@@ -1008,29 +938,6 @@ struct SelfTest: ParsableCommand {
         c.expect(
             LicenceStore.product, "holdfn",
             "this build asks about itself, not about the other app")
-
-        print("\nThe update year")
-        var old = grantedRecord()
-        old.lastValidated = t0 + 400 * day
-        old.clockAnchor = t0 + 400 * day
-        c.expect(
-            Entitlement.resolve(record: old, trialStarted: nil, now: t0 + 400 * day), .lapsed,
-            "past the update year the licence lapses")
-        c.expect(Entitlement.lapsed.allowsPro, true, "which still allows every Pro feature")
-        let licensed = MemoryVault()
-        licensed.write(good)
-        c.expect(
-            LicenceStore.mayInstall(
-                publishedOn: t0 + 400 * day, securityFix: false, now: t0, in: licensed),
-            false, "a release published after the update year is not offered")
-        c.expect(
-            LicenceStore.mayInstall(
-                publishedOn: t0 + 400 * day, securityFix: true, now: t0, in: licensed), true,
-            "but a security fix always is")
-        c.expect(
-            LicenceStore.mayInstall(
-                publishedOn: t0 + 400 * day, securityFix: false, now: t0, in: MemoryVault()),
-            true, "and the free tier tracks the newest build, since it bought no update year")
 
         print("\nPolar's expires_at")
         // Never used as the licence end. The terms say "yours to keep", so a
@@ -2198,6 +2105,12 @@ struct SelfTest: ParsableCommand {
         c.expect(Heartbeat.uncleanExit(Heartbeat.read(from: url)) != nil, true, "a crash is reported at the next launch")
         c.expect(Heartbeat.uncleanExit(.init(at: Date(), clean: true)), nil, "an orderly quit is not")
         c.expect(Heartbeat.uncleanExit(nil), nil, "nor is a first launch")
+        try? FileManager.default.removeItem(at: url)
+        Uninstall.done = true
+        Heartbeat.write(.init(at: Date(), clean: false), to: url)
+        Uninstall.done = false
+        c.expect(FileManager.default.fileExists(atPath: url.path), false,
+                 "after Uninstall, the minute check writes nothing back, whatever the Trash said")
     }
 
     private func captureLogic(_ c: Checks) {

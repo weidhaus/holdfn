@@ -35,6 +35,10 @@ actor WhisperKitTranscriber: Transcriber {
             throw TranscriberError.missingEngineID
         }
         FileHandle.standardError.write(Data("loading \(model.id)...\n".utf8))
+        // Not whole on disk yet: the download is HoldFn's, and once it is
+        // whole, Uninstall's to remove — whether or not it then loads.
+        let fetches = !model.isWhole
+        defer { if fetches, model.isWhole { DownloadedModels.add(model.id) } }
         let config = WhisperKitConfig(model: whisperKitID, verbose: false, prewarm: true, load: true)
         pipeline = try await WhisperKit(config)
         ready.store(true, ordering: .releasing)

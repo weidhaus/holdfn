@@ -38,20 +38,33 @@ enum LaunchLink {
         }
     }
 
-    /// Install `menuBar`'s handler as launch begins: AppKit puts its own in
+    /// Install `menuBar`'s handlers as launch begins: AppKit puts its own in
     /// place in `finishLaunching`, just before it posts this notification,
-    /// and delivers the event that launched the app just after.
+    /// and delivers the event that launched the app just after. The link,
+    /// and the reopen event Launch Services sends when HoldFn is opened
+    /// again while it runs — with no app delegate, AppKit's own handler for
+    /// that did nothing at all.
     @MainActor
     static func listen(_ menuBar: MenuBarController) {
         _ = NotificationCenter.default.addObserver(
             forName: NSApplication.willFinishLaunchingNotification, object: nil, queue: nil
         ) { _ in
             MainActor.assumeIsolated {
-                NSAppleEventManager.shared().setEventHandler(
+                let events = NSAppleEventManager.shared()
+                events.setEventHandler(
                     menuBar, andSelector: #selector(MenuBarController.handleURLEvent(_:withReplyEvent:)),
                     forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+                events.setEventHandler(
+                    menuBar, andSelector: #selector(MenuBarController.handleReopenEvent(_:withReplyEvent:)),
+                    forEventClass: AEEventClass(kCoreEventClass), andEventID: AEEventID(kAEReopenApplication))
             }
         }
+        // A second copy, started from another path, says it was opened.
+        // Posted to deliver at once: AppKit holds distributed notifications
+        // for an app that is not active, and a menu-bar app never is.
+        DistributedNotificationCenter.default().addObserver(
+            forName: Reopen.notification, object: nil, queue: .main
+        ) { _ in MainActor.assumeIsolated { menuBar.reopen() } }
     }
 
     /// Whether Launch Services started this copy for holdfn://licence. Runs
@@ -103,5 +116,36 @@ enum LaunchLink {
         @objc func opened(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor) {
             link = false
         }
+    }
+}
+
+/// HoldFn opened while a copy of it already runs.
+///
+/// Launch Services hands a second open of the same bundle to the running
+/// copy as a reopen event (`LaunchLink.listen`). A copy from somewhere else —
+/// the disk image beside the installed app, or `open -n` — starts, finds the
+/// first in `otherRunningInstance`, and used to quit without a word: opening
+/// HoldFn did nothing. It now tells the running copy, which opens its window.
+enum Reopen {
+    static let notification = Notification.Name("com.holdfn.HoldFn.reopen")
+
+    /// Whether a second copy speaks up. A person opened it, unless it came
+    /// with the LaunchAgent's own arguments (`LoginItem.plist`): launchd
+    /// starting the agent beside a copy opened by hand is no request for a
+    /// window. Pure.
+    static func signals(arguments: [String]) -> Bool {
+        !arguments.contains("--skip-doctor")
+    }
+
+    /// Ask the running copy, `pid`, for its window. Called on the way out.
+    @MainActor
+    static func ask(_ pid: pid_t) {
+        // Launch Services made this copy the one to come forward; it gives
+        // that to the copy that will show the window.
+        if let running = NSRunningApplication(processIdentifier: pid) {
+            NSApplication.shared.yieldActivation(to: running)
+        }
+        DistributedNotificationCenter.default().postNotificationName(
+            notification, object: nil, userInfo: nil, deliverImmediately: true)
     }
 }

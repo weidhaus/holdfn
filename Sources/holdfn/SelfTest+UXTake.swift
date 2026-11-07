@@ -27,6 +27,7 @@ extension SelfTest {
         roundThreeTake(c)
         roundFourTake(c)
         roundFiveTake(c)
+        roundSixLicence(c)
     }
 
     private func previewTrimming(_ c: Checks) {
@@ -1135,5 +1136,431 @@ extension SelfTest {
         c.expect(WAVWriter.data(samples: noise, sampleRate: 16_000), reference(noise, 16_000), "three seconds of noise, some past full scale")
         c.expect(WAVWriter.data(samples: [], sampleRate: 48_000), reference([], 48_000), "no samples: the header alone")
         c.expect(WAVWriter.data(samples: noise, sampleRate: 16_000).count, 44 + noise.count * 2, "44 bytes of header, two a sample")
+    }
+}
+
+// MARK: - Round 6: the licence and Pro
+
+/// Polar, answered from a script: keyed by the endpoint's last path
+/// component, remembering what was sent. No check may reach Polar.
+private struct LicenceStub: PolarTransport {
+    var answers: [String: PolarResponse]
+    var sent: SentBodies? = nil
+
+    func post(_ url: URL, body: Data) async -> PolarResponse {
+        sent?.store(url.lastPathComponent, body)
+        return answers[url.lastPathComponent] ?? .unreachable("no stub for \(url.lastPathComponent)")
+    }
+}
+
+private final class SentBodies: @unchecked Sendable {
+    private let lock = NSLock()
+    private var bodies: [String: Data] = [:]
+    private var requests = 0
+
+    func store(_ name: String, _ data: Data) {
+        lock.lock()
+        defer { lock.unlock() }
+        bodies[name] = data
+        requests += 1
+    }
+
+    /// Requests sent, to any endpoint.
+    var count: Int { lock.withLock { requests } }
+
+    func fields(_ name: String) -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let data = bodies[name], let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return [] }
+        return object.keys.sorted()
+    }
+}
+
+/// The vault, without the keychain: the real licence is never read or written.
+private final class StubVault: LicenceVault, @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: LicenceRecord?
+    private var written = 0
+
+    init(_ record: LicenceRecord? = nil) { stored = record }
+
+    /// Writes made, as many as the keychain would have taken.
+    var writes: Int { lock.withLock { written } }
+
+    func read() -> LicenceRecord? {
+        lock.lock()
+        defer { lock.unlock() }
+        return stored
+    }
+
+    @discardableResult
+    func write(_ record: LicenceRecord) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        stored = record
+        written += 1
+        return true
+    }
+
+    func clear() {
+        lock.lock()
+        defer { lock.unlock() }
+        stored = nil
+    }
+}
+
+extension SelfTest {
+    fileprivate static let r6t0 = Date(timeIntervalSince1970: 1_790_000_000)
+    fileprivate static let r6day: TimeInterval = 86_400
+    fileprivate static let r6uuid = "1A2B3C4D-5E6F-4A1B-8C2D-3E4F5A6B7C8D"
+
+    fileprivate static func r6record(benefit: String = PolarConfig.holdfnBenefitID, created: Date = r6t0)
+        -> LicenceRecord
+    {
+        LicenceRecord.make(
+            key: "HOLDFN-\(r6uuid)", activationID: "ACT-1",
+            validation: PolarValidation(
+                benefitID: benefit, customerName: "Ada Example", customerEmail: "ada@example.com",
+                licenceCreated: created, expiresAt: nil),
+            label: "Ada's MacBook", now: r6t0)
+    }
+
+    fileprivate static func r6json(_ status: Int, _ object: [String: Any]) -> PolarResponse {
+        .json(status, (try? JSONSerialization.data(withJSONObject: object)) ?? Data())
+    }
+
+    /// Every licence state the menu, the pane and the Pro-ended notice tell
+    /// apart, with the instant to read it at.
+    fileprivate static var r6states: [(name: String, record: LicenceRecord?, now: Date)] {
+        let t0 = r6t0, day = r6day
+        let good = r6record()
+        var offline = good
+        offline.apply(.unreachable("offline"), now: t0 + day)
+        var revoked = good
+        revoked.apply(.refused(.notFound), now: t0)
+        var notActivated = good
+        notActivated.apply(.refused(.forbidden), now: t0)
+        return [
+            ("none", nil, t0),
+            ("active", good, t0 + day),
+            ("offline warning", offline, t0 + 24 * day),
+            ("offline too long", offline, t0 + 31 * day),
+            ("refusal unconfirmed", revoked, t0 + 3_600),
+            ("revoked", revoked, t0 + 3 * day),
+            ("not activated", notActivated, t0 + 3 * day),
+            ("another app's key", r6record(benefit: "some-other-benefit"), t0),
+        ]
+    }
+
+    fileprivate func roundSixLicence(_ c: Checks) {
+        licenceProblemRow(c)
+        trialRowWhileProRuns(c)
+        proEndedOnce(c)
+        keyInTheField(c)
+        deactivation(c)
+        liveProFlip(c)
+        noUpdateCutoff(c)
+        hourlyRefresh(c)
+    }
+
+    private func hourlyRefresh(_ c: Checks) {
+        print("\nLicenceStore.refreshIfDue, called every hour")
+        let t0 = SelfTest.r6t0, day = SelfTest.r6day
+        /// Hourly calls for `hours` hours after `start`: the keychain writes
+        /// they made, and the requests to Polar.
+        func hourly(_ record: LicenceRecord, from start: Date, hours: Int) -> [Int] {
+            let vault = StubVault(record)
+            let sent = SentBodies()
+            let stub = LicenceStub(answers: [:], sent: sent)
+            for hour in 1...hours {
+                _ = try? runBlocking {
+                    await LicenceStore.refreshIfDue(
+                        transport: stub, vault: vault, now: start + Double(hour) * 3_600, trialStarted: nil)
+                }
+            }
+            return [vault.writes, sent.count]
+        }
+        let good = SelfTest.r6record()
+        c.expect(hourly(good, from: t0, hours: 23), [0, 0], "a working licence, hourly for a day: no keychain write, no request")
+        c.expect(hourly(good, from: t0, hours: 48), [2, 0], "for two days: the clock anchor written once a day")
+        var revoked = good
+        revoked.apply(.refused(.notFound), now: t0)
+        c.expect(hourly(revoked, from: t0, hours: 3), [3, 3], "a refusal not yet confirmed: asked at every call, as before")
+        c.expect(hourly(revoked, from: t0 + 3 * day, hours: 24), [1, 1],
+                 "a confirmed revocation, which grants nothing until Polar says otherwise: asked once a day")
+        c.expect(hourly(SelfTest.r6record(benefit: "some-other-benefit"), from: t0, hours: 24), [1, 1],
+                 "another app's licence: once a day")
+        var offline = good
+        offline.apply(.unreachable("offline"), now: t0 + day)
+        c.expect(hourly(offline, from: t0 + 31 * day, hours: 3), [3, 3],
+                 "past the offline limit, where one good answer brings Pro back: still every hour")
+    }
+
+    private func licenceProblemRow(_ c: Checks) {
+        print("\nLicenceStore.licenceProblem, every state")
+        func row(_ state: String, runsPro: Bool = false) -> [String]? {
+            guard let found = SelfTest.r6states.first(where: { $0.name == state }) else { return ["no state"] }
+            return LicenceStore.licenceProblem(for: found.record, now: found.now, runsPro: runsPro)
+                .map { [$0.id, $0.title, $0.detail] }
+        }
+        c.expect(row("none"), nil, "no licence: no licence row")
+        c.expect(row("active"), nil, "a working licence: none")
+        c.expect(row("offline warning")?.prefix(2).map { $0 }, ["licence.offline", "Pro needs to reach Polar soon"],
+                 "six days from the offline limit: the warning, as before")
+        c.expect(row("offline warning")?.last?.contains("another 6 days"), true, "saying how long is left")
+        c.expect(row("refusal unconfirmed"), nil, "a refusal not yet confirmed: Pro is still on, so no row")
+        c.expect(row("revoked")?.prefix(2).map { $0 }, ["licence.off", "HoldFn Pro is off"],
+                 "revoked: the menu says Pro is off")
+        c.expect(row("revoked")?.last, "Polar no longer recognises the licence: it was refunded, revoked or disabled.",
+                 "and why")
+        c.expect(row("not activated")?.last, "This Mac is no longer activated for the licence at Polar.",
+                 "not activated on this Mac")
+        c.expect(row("offline too long")?.first, "licence.off", "past the offline limit: Pro is off")
+        c.expect(row("offline too long")?.last?.hasPrefix("HoldFn has not reached Polar since"), true,
+                 "because Polar has not been reached")
+        c.expect(row("another app's key")?.last, "The licence is for another app or version.",
+                 "a key this build does not take")
+        c.expect(row("revoked", runsPro: true)?.prefix(2).map { $0 }, ["licence.off", "Pro stays on until HoldFn restarts"],
+                 "while this run still has Pro, the row says so instead of “off”")
+        let viaMenu = LicenceStore.licenceProblem(for: SelfTest.r6states[5].record, now: SelfTest.r6states[5].now)
+        c.expect(viaMenu?.title, "HoldFn Pro is off", "the menu's call, outside a daemon run, reads no run Pro")
+
+        let expired = SelfTest.r6states[3]
+        let sentence = LicenceStore.diagnostics(for: expired.record, now: expired.now).first ?? ""
+        c.expect(sentence.contains("straight back"), false, "the pane no longer promises Pro the moment the Mac is online")
+        c.expect(sentence.contains("one successful check"), true, "it says a successful check brings it back")
+    }
+
+    private func trialRowWhileProRuns(_ c: Checks) {
+        print("\nTrialReminder.menuRow, the run still has Pro")
+        let start = SelfTest.r6t0
+        func row(_ daysIn: Double, runsPro: Bool) -> [String]? {
+            let now = start.addingTimeInterval(daysIn * 86_400)
+            let entitlement = Entitlement.resolve(record: nil, trialStarted: start, now: now)
+            return TrialReminder.menuRow(
+                entitlement, trialStarted: start, hasLicence: false, now: now, runsPro: runsPro
+            ).map { [$0.title, $0.detail] }
+        }
+        c.expect(row(30.5, runsPro: true), ["Your trial has ended", "Pro stays on until HoldFn restarts."],
+                 "ended, with Pro still on in this run: no “buy to turn it back on” over working features")
+        c.expect(row(30.5, runsPro: false)?.first, "Pro trial ended on \(LicenceMessage.day(start + 30 * 86_400))",
+                 "ended and off: as before")
+        c.expect(row(45, runsPro: true)?.first, "Your trial has ended", "said for as long as the run lasts")
+        c.expect(row(45, runsPro: false), nil, "and, off, let go after the week")
+        c.expect(row(28, runsPro: true)?.first, "Pro trial: 2 days left", "the countdown is unchanged")
+    }
+
+    private func proEndedOnce(_ c: Checks) {
+        print("\nProEnded: one notice, on the first launch without Pro")
+        let start = SelfTest.r6t0
+        let ended = start + 31 * 86_400
+        // A run of launches, with the one remembered bit carried between them
+        // as `noteProEndedIfNeeded` keeps it in the defaults.
+        var remembered: Bool?
+        func launch(runsPro: Bool, record: LicenceRecord? = nil, now: Date = ended) -> ProEnded.Notice? {
+            defer { remembered = runsPro }
+            return ProEnded.atLaunch(hadPro: remembered, runsPro: runsPro, record: record, trialStarted: start, now: now)
+        }
+        c.expect(launch(runsPro: true, now: start), nil, "the first launch, in the trial: nothing")
+        let trialOver = launch(runsPro: false)
+        c.expect(trialOver?.title, "Your HoldFn Pro trial has ended", "the first launch without Pro: the trial ended")
+        c.expect(trialOver?.body.contains("buy Pro, or activate a key"), true, "with Buy and Licence in it")
+        c.expect(launch(runsPro: false), nil, "the next launch says nothing more")
+        c.expect(launch(runsPro: false), nil, "nor the one after")
+
+        c.expect(
+            ProEnded.atLaunch(hadPro: true, runsPro: false, record: nil, trialStarted: start, now: start + 86_400),
+            nil, "a trial still running is never announced as ended")
+        remembered = nil
+        c.expect(launch(runsPro: false), nil,
+                 "nothing remembered (a first launch after this update): no notice for a trial that ended long ago")
+
+        let states = SelfTest.r6states
+        func lost(_ index: Int) -> ProEnded.Notice? {
+            ProEnded.atLaunch(
+                hadPro: true, runsPro: false, record: states[index].record, trialStarted: start, now: states[index].now)
+        }
+        c.expect(lost(5)?.title, LicenceStore.proIsOffTitle, "a licence revoked since the last run: Pro is off")
+        c.expect(lost(5)?.body.hasPrefix("Polar no longer recognises the licence"), true, "naming the revocation")
+        c.expect(lost(5)?.body.hasSuffix("activate a key, or buy Pro."), true, "and the way back")
+        c.expect(lost(3)?.body.contains("choose Check Now in Licence"), true,
+                 "past the offline limit, the way back is a check, not a key")
+        c.expect(lost(6)?.body.hasPrefix("This Mac is no longer activated"), true, "an activation removed")
+        c.expect(
+            ProEnded.atLaunch(hadPro: true, runsPro: true, record: states[3].record, trialStarted: start, now: ended),
+            nil, "the launch's re-check put the licence right and Pro on: nothing to say")
+        c.expect(
+            ProEnded.atLaunch(
+                hadPro: true, runsPro: false, record: states[1].record, trialStarted: start, now: states[1].now),
+            nil, "a licence that still grants Pro is not announced")
+    }
+
+    private func keyInTheField(_ c: Checks) {
+        print("\nLicenceKey.extract, and the shape checked before anything is sent")
+        let uuid = SelfTest.r6uuid
+        let email = """
+            Thank you for buying HoldFn Pro!
+
+            Your licence key: HOLDFN-\(uuid).
+            Keep this email — the key is also in your customer portal.
+            """
+        c.expect(LicenceKey.extract(from: email), "HOLDFN-\(uuid)", "the key, out of the email paragraph it was copied with")
+        c.expect(LicenceKey.extract(from: "  HOLDFN-\(uuid)\n"), "HOLDFN-\(uuid)", "on its own, trimmed")
+        c.expect(LicenceKey.extract(from: "(aviary-\(uuid.lowercased()))"), "aviary-\(uuid.lowercased())",
+                 "a bundle key in brackets, any case")
+        c.expect(LicenceKey.extract(from: "Key: MEETFACTS-\(uuid)"), nil,
+                 "the UUID inside a Meetfacts key is not taken for a bare one")
+        c.expect(LicenceKey.notAKey("MEETFACTS-\(uuid)")?.hasPrefix("That is a Meetfacts key."), true,
+                 "and is named for what it is, before any request")
+        c.expect(LicenceKey.notAKey("  \n")?.hasPrefix("Paste the licence key"), true, "nothing typed is not sent either")
+        c.expect(LicenceKey.extract(from: "HOLDFN-1A2B3C4D-5E6F"), nil, "half a key is not taken for a key")
+        c.expect([LicenceKey.notAKey("HOLDFN-1A2B3C4D-5E6F"), LicenceKey.notAKey("HOLDFN2-7Q9X-ABCD")], [nil, nil],
+                 "but goes to Polar, as a key in a shape this build has not seen must")
+        c.expect(LicenceKey.notAKey(email), nil, "and a HoldFn key is sent")
+        c.expect(LicenceKey.find(in: "Your key: HOLDFN-\(uuid)"), nil,
+                 "the clipboard offer still wants the key alone")
+
+        let order = "0F1E2D3C-4B5A-4968-8776-655443322110"
+        let receipt = """
+            Order \(order) — HoldFn Pro, 1 licence.
+            Your licence key: HOLDFN-\(uuid)
+            """
+        c.expect(LicenceKey.extract(from: receipt), "HOLDFN-\(uuid)", "the order's UUID before the key is passed over")
+        c.expect(LicenceKey.extract(from: "Order \(order)"), nil, "a bare UUID among other words is not taken")
+        c.expect(LicenceKey.extract(from: " \(uuid)\n"), uuid, "on its own, a bare UUID is the key")
+    }
+
+    private func deactivation(_ c: Checks) {
+        print("\nRemove Licence frees the activation at Polar")
+        let stored = SelfTest.r6record()
+        func remove(_ answer: PolarResponse?, sent: SentBodies? = nil) -> (PolarDeactivateResult?, Bool) {
+            let vault = StubVault(stored)
+            let stub = LicenceStub(answers: answer.map { ["deactivate": $0] } ?? [:], sent: sent)
+            let outcome = try? runBlocking {
+                let result = await LicenceStore.deactivate(stored, transport: stub)
+                LicenceStore.remove(in: vault)
+                return result
+            }
+            return (outcome, vault.read() == nil)
+        }
+        let sent = SentBodies()
+        let online = remove(.http(status: 204, contentType: nil, body: Data()), sent: sent)
+        c.expect(online.0, .deactivated, "204: the activation is freed")
+        c.expect(online.1, true, "and the licence is gone from this Mac")
+        c.expect(sent.fields("deactivate"), ["activation_id", "key", "organization_id"],
+                 "sending the key, the organisation and this Mac's activation, nothing else")
+        c.expect(remove(SelfTest.r6json(404, ["error": "ResourceNotFound", "detail": "Not found"])).0, .deactivated,
+                 "Polar's 404: nothing left to free, which is what was asked for")
+        let offline = remove(nil)
+        c.expect(offline.0, .unreachable("no stub for deactivate"), "offline: not freed")
+        c.expect(offline.1, true, "and removed from this Mac anyway")
+        c.expect(remove(.html(404)).0, .unreachable(PolarClient.notFromPolar(404)),
+                 "a proxy's 404 is not Polar's, so the slot may still be held")
+        c.expect(remove(SelfTest.r6json(403, ["error": "NotPermitted", "detail": "No"])).0,
+                 .unreachable("Polar answered 403"), "a 403 frees nothing")
+        c.expect(remove(.json(500, Data())).0, .unreachable("Polar answered 500"), "nor does an outage")
+        c.expect(LicenceMessage.removed(.deactivated).contains("ready for another Mac"), true,
+                 "freed: the pane says the key can move")
+        c.expect(LicenceMessage.removed(.unreachable("offline")).contains("may still count against the key's limit"),
+                 true, "not freed: it says the slot may still be in use")
+    }
+
+    private func liveProFlip(_ c: Checks) {
+        print("\nAn activation turns Pro on for this run, and the next take has it")
+        let was: Bool? = MainActor.assumeIsolated { Relaunch.launchedWithPro }
+        defer { MainActor.assumeIsolated { Relaunch.launchedWithPro = was } }
+        MainActor.assumeIsolated { Relaunch.launchedWithPro = false }
+        let before = MainActor.assumeIsolated { TakeSession.takesPro(launchedWith: false) }
+        c.expect(before, false, "a run started without Pro: the take is free")
+
+        let vault = StubVault()
+        let stub = LicenceStub(answers: [
+            "activate": SelfTest.r6json(200, ["id": "ACT-9"]),
+            "validate": SelfTest.r6json(200, [
+                "status": "granted", "benefit_id": PolarConfig.holdfnBenefitID,
+                "created_at": "2026-11-07T10:00:00Z", "customer": ["name": "Ada", "email": "ada@example.com"],
+            ]),
+        ])
+        let key = "HOLDFN-\(SelfTest.r6uuid)"
+        let now = Date()
+        let result = try? runBlocking {
+            await LicenceStore.activate(
+                key: key, label: "Ada's MacBook", version: "0.0.0", transport: stub, vault: vault,
+                configured: true, now: now)
+        }
+        guard case .success(let stored) = result else { return c.expect("\(String(describing: result))", "success", "the stub activation") }
+        c.expect(vault.read()?.activationID, "ACT-9", "activated into the stand-in vault")
+        // The defaults stood in for: the real ones are never written.
+        var remembered: [Bool] = []
+        let after: [Bool] = MainActor.assumeIsolated {
+            LicenceStore.turnOnProForThisRun(stored.grantsPro(now: now)) { remembered.append($0) }
+            return [Relaunch.runsPro, TakeSession.takesPro(launchedWith: false)]
+        }
+        c.expect(after, [true, true], "the run's Pro is on, and TakeSession's gate sees it on the next take")
+
+        typealias Live = TakeSession.Live
+        let freeAtLaunch = Live(preview: false, keepFillers: true, stopPhrase: nil, clipboard: false, overlay: true)
+        let fileWithPro = Live(preview: true, keepFillers: false, stopPhrase: "over and out", clipboard: false, overlay: true)
+        c.expect(Live.resolve(launch: freeAtLaunch, fileAtLaunch: freeAtLaunch, fileNow: fileWithPro), fileWithPro,
+                 "and that take's preview, fillers and stop phrase follow the file, not the free launch")
+
+        let kept: Bool = MainActor.assumeIsolated {
+            LicenceStore.turnOnProForThisRun(false) { remembered.append($0) }
+            return Relaunch.runsPro
+        }
+        c.expect(kept, true, "Pro ending mid-run is left to the next launch")
+        let notDaemon: Bool? = MainActor.assumeIsolated {
+            Relaunch.launchedWithPro = nil
+            LicenceStore.turnOnProForThisRun(true) { remembered.append($0) }
+            return Relaunch.launchedWithPro
+        }
+        c.expect(notDaemon, nil, "a process that is not the daemon has no run to turn on")
+        c.expect(remembered, [true],
+                 "turned on, the run is remembered as one with Pro, so a next launch without it says so; otherwise nothing is kept")
+    }
+
+    private func noUpdateCutoff(_ c: Checks) {
+        print("\nNo update cut-off")
+        let t0 = SelfTest.r6t0, day = SelfTest.r6day
+        for (age, label) in [(400.0, "more than a year"), (1_100.0, "three years")] {
+            var old = SelfTest.r6record(created: t0 - age * day)
+            old.apply(.granted(PolarValidation(
+                benefitID: PolarConfig.holdfnBenefitID, customerName: "", customerEmail: "",
+                licenceCreated: t0 - age * day, expiresAt: nil)), now: t0)
+            c.expect(Entitlement.resolve(record: old, trialStarted: nil, now: t0), .pro,
+                     "a licence bought \(label) ago is Pro, with nothing about updates ending")
+            c.expect(LicenceStore.diagnostics(for: old, now: t0), [], "and has nothing to report")
+        }
+        var said: [String] = [
+            LicenceMessage.revoked, LicenceMessage.notActivated, LicenceMessage.refusalUnconfirmed,
+            LicenceMessage.activationRefused, LicenceMessage.keyNotFound, LicenceMessage.couldNotSave,
+            LicenceMessage.unrecognisedBenefit, LicenceMessage.graceExpired(lastGood: t0),
+            LicenceMessage.offline(lastGood: t0, daysLeft: 3),
+        ]
+        for state in SelfTest.r6states {
+            said += LicenceStore.diagnostics(for: state.record, now: state.now)
+            if let row = LicenceStore.licenceProblem(for: state.record, now: state.now, runsPro: false) {
+                said += [row.title, row.detail]
+            }
+            if let notice = ProEnded.atLaunch(
+                hadPro: true, runsPro: false, record: state.record, trialStarted: t0, now: state.now)
+            {
+                said += [notice.title, notice.body]
+            }
+        }
+        for days in [1.0, 28, 30.5, 45] {
+            let now = t0 + days * day
+            for runsPro in [true, false] {
+                if let row = TrialReminder.menuRow(
+                    Entitlement.resolve(record: nil, trialStarted: t0, now: now), trialStarted: t0,
+                    hasLicence: false, now: now, runsPro: runsPro)
+                {
+                    said += [row.title, row.detail]
+                }
+            }
+        }
+        let cutoff = said.filter { $0.localizedCaseInsensitiveContains("update") || $0.localizedCaseInsensitiveContains("year") }
+        c.expect(cutoff, [], "no licence or trial sentence mentions updates ending (\(said.count) checked)")
     }
 }
