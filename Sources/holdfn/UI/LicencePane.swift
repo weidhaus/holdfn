@@ -405,13 +405,14 @@ struct LicencePane: View {
         return record.lastOutcome == .granted ? stamp : "\(stamp) — did not succeed"
     }
 
-    /// The typed key, checked for its shape here, so a fragment or a key for
-    /// the other app is named as such rather than sent to Polar and refused.
+    /// The typed key, or the key in what was pasted. A key for the other
+    /// app is named as such here rather than sent to Polar and refused.
     private func activate() {
-        guard let key = LicenceKey.extract(from: typed) else {
-            failure = LicenceKey.notAKey(typed)
+        if let why = LicenceKey.notAKey(typed) {
+            failure = why
             return
         }
+        let key = LicenceKey.extract(from: typed) ?? typed.trimmingCharacters(in: .whitespacesAndNewlines)
         typed = key
         activate(key: key, label: sendableLabel) { failure = $0 }
     }
@@ -495,9 +496,9 @@ enum LicenceLink {
 /// A licence key, as Polar issues them: the product's prefix and a UUID —
 /// HOLDFN, or AVIARY for the bundle — or the UUID alone.
 enum LicenceKey {
-    nonisolated(unsafe) private static let shape = try? Regex(
-        "(?:(?:HOLDFN|AVIARY)-)?[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}"
-    ).ignoresCase()
+    private static let uuid = "[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}"
+    nonisolated(unsafe) private static let shape = try? Regex("(?:(?:HOLDFN|AVIARY)-)?" + uuid).ignoresCase()
+    nonisolated(unsafe) private static let prefixed = try? Regex("(?:HOLDFN|AVIARY)-" + uuid).ignoresCase()
 
     /// The key `text` is, give or take surrounding whitespace, or nil.
     static func find(in text: String) -> String? {
@@ -506,23 +507,29 @@ enum LicenceKey {
         return candidate
     }
 
-    /// The key somewhere in `text`: on its own, or in the paragraph of the
-    /// purchase email it was copied with. Split into words first, so the UUID
-    /// inside a Meetfacts key is not taken for a bare HoldFn one.
+    /// The key in `text`: a HOLDFN- or AVIARY- key anywhere in it, on its
+    /// own or in the paragraph of the purchase email it was copied with, or
+    /// a bare UUID when that is all there is — among other words, a bare
+    /// UUID is as likely the order's number. Split into words first, so the
+    /// UUID inside a Meetfacts key is not taken for one.
     static func extract(from text: String) -> String? {
-        text.split { !($0.isLetter || $0.isNumber || $0 == "-") }
-            .lazy.compactMap { find(in: String($0)) }.first
+        let words = text.split { !($0.isLetter || $0.isNumber || $0 == "-") }.map(String.init)
+        if let prefixed, let key = words.first(where: { (try? prefixed.wholeMatch(in: $0)) != nil }) { return key }
+        return find(in: text)
     }
 
-    /// Why `text` will not be sent: said before any request, in place of a
-    /// "Polar does not recognise that key" for something that was never one.
-    static func notAKey(_ text: String) -> String {
-        if text.range(of: "MEETFACTS-", options: .caseInsensitive) != nil {
-            return "That is a Meetfacts key. HoldFn takes the key from a HoldFn or bundle purchase, "
-                + "starting HOLDFN- or AVIARY-."
+    /// Why `text` will not be sent, or nil to send it: only what is clearly
+    /// no key — nothing, or a Meetfacts key — said before any request.
+    /// Anything else goes to Polar, which knows every key it issued, one in
+    /// a shape this build has not seen included.
+    static func notAKey(_ text: String) -> String? {
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "Paste the licence key from your purchase email."
         }
-        return "That is not a whole licence key. It looks like HOLDFN-XXXXXXXX-XXXX-XXXX-XXXX-"
-            + "XXXXXXXXXXXX: copy the whole line from your purchase email."
+        guard extract(from: text) == nil, text.range(of: "MEETFACTS-", options: .caseInsensitive) != nil
+        else { return nil }
+        return "That is a Meetfacts key. HoldFn takes the key from a HoldFn or bundle purchase, "
+            + "starting HOLDFN- or AVIARY-."
     }
 }
 

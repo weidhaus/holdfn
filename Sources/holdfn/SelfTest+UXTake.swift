@@ -1367,13 +1367,24 @@ extension SelfTest {
                  "a bundle key in brackets, any case")
         c.expect(LicenceKey.extract(from: "Key: MEETFACTS-\(uuid)"), nil,
                  "the UUID inside a Meetfacts key is not taken for a bare one")
-        c.expect(LicenceKey.notAKey("MEETFACTS-\(uuid)").hasPrefix("That is a Meetfacts key."), true,
-                 "and is named for what it is")
-        c.expect(LicenceKey.extract(from: "HOLDFN-1A2B3C4D-5E6F"), nil, "half a key is no key")
-        c.expect(LicenceKey.notAKey("HOLDFN-1A2B3C4D-5E6F").hasPrefix("That is not a whole licence key."), true,
-                 "said plainly, before any request")
+        c.expect(LicenceKey.notAKey("MEETFACTS-\(uuid)")?.hasPrefix("That is a Meetfacts key."), true,
+                 "and is named for what it is, before any request")
+        c.expect(LicenceKey.notAKey("  \n")?.hasPrefix("Paste the licence key"), true, "nothing typed is not sent either")
+        c.expect(LicenceKey.extract(from: "HOLDFN-1A2B3C4D-5E6F"), nil, "half a key is not taken for a key")
+        c.expect([LicenceKey.notAKey("HOLDFN-1A2B3C4D-5E6F"), LicenceKey.notAKey("HOLDFN2-7Q9X-ABCD")], [nil, nil],
+                 "but goes to Polar, as a key in a shape this build has not seen must")
+        c.expect(LicenceKey.notAKey(email), nil, "and a HoldFn key is sent")
         c.expect(LicenceKey.find(in: "Your key: HOLDFN-\(uuid)"), nil,
                  "the clipboard offer still wants the key alone")
+
+        let order = "0F1E2D3C-4B5A-4968-8776-655443322110"
+        let receipt = """
+            Order \(order) — HoldFn Pro, 1 licence.
+            Your licence key: HOLDFN-\(uuid)
+            """
+        c.expect(LicenceKey.extract(from: receipt), "HOLDFN-\(uuid)", "the order's UUID before the key is passed over")
+        c.expect(LicenceKey.extract(from: "Order \(order)"), nil, "a bare UUID among other words is not taken")
+        c.expect(LicenceKey.extract(from: " \(uuid)\n"), uuid, "on its own, a bare UUID is the key")
     }
 
     private func deactivation(_ c: Checks) {
