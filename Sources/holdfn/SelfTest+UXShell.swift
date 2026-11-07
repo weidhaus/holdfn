@@ -1621,6 +1621,27 @@ extension SelfTest {
         c.expect(printed, "opened \(bundle)\nremoved com.holdfn.HoldFn.relaunch\n",
                  "run: it opens the bundle, path and all, then removes itself")
         c.expect(Date().timeIntervalSince(began) >= 0.4, true, "only once the old process has exited")
+
+        // A quit that never comes: given up after its wait, one second here.
+        let stays = Process()
+        stays.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        stays.arguments = ["20"]
+        try stays.run()
+        defer { stays.terminate() }
+        c.expect(open[2].contains("-lt \(Updater.comebackWait)"), true, "the job waits \(Updater.comebackWait) s at most")
+        let giveUp = Process()
+        giveUp.executableURL = URL(fileURLWithPath: "/bin/sh")
+        giveUp.arguments = ["-c", script.replacingOccurrences(of: "-lt \(Updater.comebackWait)", with: "-lt 1"),
+                            "sh", String(stays.processIdentifier), bundle]
+        let gaveUp = Pipe()
+        giveUp.standardOutput = gaveUp
+        let asked = Date()
+        try giveUp.run()
+        let said = String(decoding: gaveUp.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        giveUp.waitUntilExit()
+        c.expect(said, "removed com.holdfn.HoldFn.relaunch\n",
+                 "HoldFn still running then: it did not quit, so nothing is opened over it, and the job goes")
+        c.expect(Date().timeIntervalSince(asked) < 5, true, "without waiting for that process to end")
     }
 
     /// A second copy speaks up when a person opened it.

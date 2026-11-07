@@ -163,10 +163,15 @@ final class Updater: NSObject, SPUUpdaterDelegate {
     /// and the relaunched copy removes it as it starts (`cancelComeback`):
     /// opened over a running copy, it would bring up Settings.
     func updaterWillRelaunchApplication(_ updater: SPUUpdater) {
+        Self.endSheets()
+        Self.scheduleComeback(agent: Self.agentDescription() != nil, after: 60)
+    }
+
+    /// AppKit will not quit while a window has a sheet up.
+    static func endSheets() {
         for window in NSApp.windows {
             if let sheet = window.attachedSheet { window.endSheet(sheet) }
         }
-        Self.scheduleComeback(agent: Self.agentDescription() != nil, after: 60)
     }
 
     // MARK: - Handing over to launchd
@@ -226,17 +231,24 @@ final class Updater: NSObject, SPUUpdaterDelegate {
     /// The launchd job that brings HoldFn back once this process is gone.
     nonisolated static let comebackJob = "\(LoginItem.label).relaunch"
 
+    /// How long, in seconds, the job waits for this process to go.
+    nonisolated static let comebackWait = 30
+
     /// What that job runs, `seconds` from now: a kickstart of the LaunchAgent
     /// when there is one; otherwise, once process `pid` has exited, `open -g`
     /// of `bundle` — Launch Services' own start, as Finder's would be, kept
-    /// in the background. Then it removes itself. The pid and the path are
-    /// the script's arguments, so neither is ever parsed as shell. Pure.
+    /// in the background. A process still there `comebackWait` seconds on
+    /// did not quit after all, and the job gives up rather than open HoldFn
+    /// over it whenever it does. Then it removes itself. The pid and the
+    /// path are the script's arguments, so neither is ever parsed as shell.
+    /// Pure.
     nonisolated static func comeback(
         agent: Bool, after seconds: Int, uid: uid_t, pid: Int32, bundle: String
     ) -> [String] {
+        let wait = #"n=0; while [ $n -lt \#(comebackWait) ] && /bin/kill -0 "$1" 2>/dev/null; do /bin/sleep 1; n=$((n+1)); done"#
         let start = agent
             ? "/bin/launchctl kickstart -k gui/\(uid)/\(LoginItem.label)"
-            : #"while /bin/kill -0 "$1" 2>/dev/null; do /bin/sleep 1; done; /usr/bin/open -g "$2""#
+            : wait + #"; /bin/kill -0 "$1" 2>/dev/null || /usr/bin/open -g "$2""#
         let script = "/bin/sleep \(seconds); \(start); /bin/launchctl remove \(comebackJob)"
         return ["/bin/sh", "-c", script, "sh", String(pid), bundle]
     }

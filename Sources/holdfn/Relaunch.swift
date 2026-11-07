@@ -49,6 +49,8 @@ enum Relaunch {
     @discardableResult
     static func restart() -> Bool {
         if canRestart, !Updater.scheduleComeback(agent: agentRunsThis, after: agentRunsThis ? 2 : 1) { return false }
+        // A sheet up would refuse the quit, and the comeback would wait on it.
+        Updater.endSheets()
         NSApp.terminate(nil)
         return true
     }
