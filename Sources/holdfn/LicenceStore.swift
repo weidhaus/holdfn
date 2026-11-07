@@ -278,8 +278,9 @@ enum LicenceStore {
 
     /// Called once at launch, after the entitlement is resolved: one
     /// notification on the first launch without Pro after a run with it —
-    /// the trial over, or the licence no longer granting it. Remembered, so
-    /// the next launch says nothing more (`ProEnded`).
+    /// the trial over, or the licence no longer granting it. Remembered once
+    /// it is said (`remembersPro`), so the next launch says nothing more
+    /// (`ProEnded`); a quit before then, and the next launch says it.
     ///
     /// Waits for the launch's re-check first, however long it takes after
     /// launch stopped waiting for it: a Mac back online after a month gets
@@ -294,16 +295,28 @@ enum LicenceStore {
             guard let runsPro = Relaunch.launchedWithPro else { return }
             let defaults = UserDefaults.standard
             let hadPro = defaults.object(forKey: ProEnded.ranWithPro) as? Bool
-            defaults.set(runsPro, forKey: ProEnded.ranWithPro)
-            guard let notice = ProEnded.atLaunch(
+            let notice = ProEnded.atLaunch(
                 hadPro: hadPro, runsPro: runsPro, record: record(), trialStarted: Trial.started(), now: Date())
-            else { return }
-            let asked = Date()
-            while Notifications.isUndecided, Date().timeIntervalSince(asked) < Health.undecidedCap {
-                try? await Task.sleep(for: .seconds(1))
+            if let notice {
+                let asked = Date()
+                while Notifications.isUndecided, Date().timeIntervalSince(asked) < Health.undecidedCap {
+                    try? await Task.sleep(for: .seconds(1))
+                }
+                notifyUser(title: notice.title, body: notice.body)
             }
-            notifyUser(title: notice.title, body: notice.body)
+            if remembersPro(noticed: notice != nil, undecided: Notifications.isUndecided) {
+                defaults.set(runsPro, forKey: ProEnded.ranWithPro)
+            }
         }
+    }
+
+    /// Whether this launch's Pro is written down for the next to compare
+    /// with: at once when there was nothing to say; after the notice
+    /// otherwise, once macOS has answered — posted with notifications
+    /// allowed, or refused, which a later launch would not change. Still
+    /// unanswered, the notice went nowhere. Pure.
+    static func remembersPro(noticed: Bool, undecided: Bool) -> Bool {
+        !noticed || !undecided
     }
 
     /// Split out from the accessor above for the same reason `diagnostics` is:

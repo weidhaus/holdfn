@@ -15,6 +15,8 @@ struct UninstallSheet: View {
     /// The app could not go to the Trash.
     @State private var stuck = false
     @State private var working = false
+    /// Nothing was removed, and why (`Uninstall.refused`).
+    @State private var refused: String?
     /// The opt-in rows, unticked until someone ticks them.
     @State private var optedIn = false
 
@@ -79,6 +81,12 @@ struct UninstallSheet: View {
                     .foregroundStyle(Studio.textSecondary)
                 }
             }
+            if let refused {
+                Label(refused, systemImage: "exclamationmark.triangle")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Studio.errorInk)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack(spacing: Studio.Space.s) {
                 if working {
                     ProgressView()
@@ -97,9 +105,10 @@ struct UninstallSheet: View {
                         .disabled(working)
                     Button("Uninstall", role: .destructive) {
                         working = true
+                        refused = nil
                         onUninstall(optedIn) { gone in
                             working = false
-                            if gone { onQuit() } else { stuck = true }
+                            if gone { onQuit() } else if let why = Uninstall.refused { refused = why } else { stuck = true }
                         }
                     }
                     .disabled(working)

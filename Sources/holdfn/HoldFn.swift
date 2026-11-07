@@ -151,6 +151,9 @@ struct Run: ParsableCommand {
         reportStartupChecks(hotkey: settings.key, deviceUID: settings.deviceUID)
 
         let chosenModel = try Self.resolveModel(settings.modelID)
+        // Whisper's models out of ~/Documents, off the main thread; a
+        // Whisper load waits for it.
+        _ = ModelMove.atLaunch
         let transcriber = TranscriberFactory.make(for: chosenModel)
         let transcribers = TranscriberHolder(transcriber, modelID: chosenModel.id)
 
@@ -909,6 +912,13 @@ struct Run: ParsableCommand {
                     health.report("doctor.secure input", wording.title, detail: wording.detail)
                 }
                 secureHolder = holder
+            }
+            // Changes made since would not be saved, and the file's own
+            // settings are not in use.
+            if Config.isUnreadable {
+                health.report("config.unreadable", Config.unreadableTitle, detail: Config.unreadableDetail)
+            } else {
+                health.clear("config.unreadable", resolved: "its settings file reads again")
             }
             // A quiet return that has lasted a minute is news after all.
             health.releaseDeferred()
