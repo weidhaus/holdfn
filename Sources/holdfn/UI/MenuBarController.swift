@@ -491,6 +491,24 @@ final class MenuBarController: NSObject {
         onFinishSetup?()
     }
 
+    /// HoldFn opened again while it runs: from Finder or the Dock, which
+    /// Launch Services hands to this copy as a reopen event, or as a second
+    /// copy, which says so and quits (`Reopen`). Either way someone is
+    /// looking for it, and the menu-bar icon is easy to miss: the welcome
+    /// window if that is up, Settings otherwise.
+    func reopen() {
+        if OnboardingWindowController.shared.isShowing {
+            OnboardingWindowController.shared.bringForward()
+        } else {
+            openHub(nil)
+        }
+    }
+
+    /// The reopen event. Installed by `LaunchLink.listen`.
+    @objc func handleReopenEvent(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor) {
+        reopen()
+    }
+
     /// Why the hotkey cannot work, when it cannot.
     enum Blocked {
         case inputMonitoring

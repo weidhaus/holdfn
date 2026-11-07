@@ -107,10 +107,12 @@ struct Run: ParsableCommand {
         // One menu bar, one hotkey tap. Launching a second copy beside the
         // LaunchAgent one puts two icons up and registers two event taps for
         // the same key. First, so a second copy goes before it waits on
-        // anything.
+        // anything; opened by a person, it asks the running one for its
+        // window on the way (`Reopen`).
         if let running = otherRunningInstance() {
             FileHandle.standardError.write(Data(
                 "holdfn is already running (pid \(running)) — leaving it alone\n".utf8))
+            if Reopen.signals(arguments: CommandLine.arguments) { Reopen.ask(running) }
             throw ExitCode(0)
         }
 
