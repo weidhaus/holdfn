@@ -33,11 +33,13 @@ enum Studio {
     // MARK: Accent: Ocean
 
     /// Ocean as text and tint: the root `.tint` and the AccentColor asset.
-    /// Never a fill under white text (1.55:1 in dark), so no prominent buttons.
-    static let accentInk = dynamic(light: 0x1F4A80, dark: 0xB5D1FF)
+    /// HoldFn's blue (Branding/brand.md): 4.6:1 or more on the light grouped
+    /// backgrounds, 6.2:1 or more on the dark ones. Never a fill under white
+    /// text (2.3:1 in dark), so no prominent buttons.
+    static let accentInk = dynamic(light: 0x2F5BFF, dark: 0x8EAAFF)
     /// One value in both appearances, always under dark ink. Never anywhere
-    /// light: 1.39:1 on the light grouped background.
-    static let accentFill = Color(hex: 0xB5D1FF)
+    /// light: 2.0:1 on the light grouped background.
+    static let accentFill = Color(hex: 0x8EAAFF)
     static let onAccentFill = Color(hex: 0x171A1B)
 
     /// Recording and errors share one colour, as on the Mac, so neither is

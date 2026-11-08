@@ -9,11 +9,13 @@ import SwiftUI
 /// The app icon (`Brandmark`, `Branding/HoldFn.icon`) is the large mark, once
 /// in onboarding and once in About; everywhere else this flat mark (§2).
 enum BrandMark {
-    /// The caret on the system's backgrounds, in the control and on the Lock
-    /// Screen: 3.89:1 or more in both appearances (§2).
-    static let caretOnLight = Color(hex: 0x3A78D6)
-    /// Ocean: the caret in the Dynamic Island, which is always black.
-    static let ocean = Color(hex: 0x5E9BF5)
+    /// The caret is amber (Branding/brand.md, palette C): on dark
+    /// backgrounds and in the Dynamic Island, which is always black; 7.9:1 or
+    /// more on the dark system backgrounds (§2).
+    static let amber = Color(hex: 0xFFB547)
+    /// The caret on light backgrounds, the deeper amber. Decorative, 2.4:1 on
+    /// the light grouped background: the mark's state is in its weight (§2).
+    static let amberOnLight = Color(hex: 0xE08A00)
 
     /// Two lines of text and a caret, on a square grid, y up.
     struct Text {
@@ -78,17 +80,20 @@ enum BrandMark {
 }
 
 /// The flat mark, fitted to its frame with the grid's clear space: the lines
-/// in the foreground style, the caret in `caret`, the only coloured piece.
-/// `state` nil is the master; otherwise the glyph in that state.
+/// in the foreground style, the caret in `caret`, the only coloured piece
+/// (nil: amber, the deeper one on light). `state` nil is the master;
+/// otherwise the glyph in that state.
 struct Mark: View {
     var state: BrandMark.State?
-    var caret: Color = BrandMark.caretOnLight
+    var caret: Color?
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let text = state.map(BrandMark.glyph) ?? BrandMark.master
         ZStack {
             GridShape(path: Path(text.lines), grid: text.grid)
-            GridShape(path: Path(text.caretPath), grid: text.grid).fill(caret)
+            GridShape(path: Path(text.caretPath), grid: text.grid)
+                .fill(caret ?? (scheme == .dark ? BrandMark.amber : BrandMark.amberOnLight))
         }
         .aspectRatio(1, contentMode: .fit)
         .accessibilityHidden(true)

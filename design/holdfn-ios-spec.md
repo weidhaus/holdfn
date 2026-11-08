@@ -43,17 +43,19 @@ Three jobs, in this order:
 |---|---|---|---|
 | `textPrimary` | 14.14 / 15.78 | 19.35 / 15.68 / 12.84 | 4.5 |
 | `textSecondary` | 5.59 / 6.24 | 11.11 / 9.00 / 7.37 | 4.5 |
-| `accentInk` (Ocean `#1F4A80` / `#B5D1FF`) | 8.01 / 8.94 | 13.53 / 10.96 / 8.98 | 4.5 |
+| `accentInk` (Ocean `#2F5BFF` / `#8EAAFF`) | 4.63 / 5.17 | 9.34 / 7.57 / 6.20 | 4.5 |
 | `recordingInk` = `errorInk` (`#9A2D25` / `#FFB3AA`) | 6.78 / 7.56 | 12.28 / 9.95 / 8.15 | 4.5 |
 | `controlBorder` (non-text) | 4.00 / 4.46 | 6.50 / 5.27 / 4.32 | 3.0 |
-| `accentFill` `#B5D1FF` (non-text) | **1.39 / 1.55: not on light** | 13.53 / 10.96 / 8.98 | 3.0 |
-| Caret on light `#3A78D6` (non-text) | 3.89 / 4.34 | 4.84 / 3.92 / 3.21 | 3.0 |
-| Ocean `#5E9BF5` (non-text) | 2.51 / 2.81 | 7.48 / 6.06 / 4.97 | 3.0 |
-| white on `accentInk` | 8.94 | **1.55: not allowed** | |
+| `accentFill` `#8EAAFF` (non-text) | **2.01 / 2.25: not on light** | 9.34 / 7.57 / 6.20 | 3.0 |
+| Caret on light, amber `#E08A00` (non-text, decorative) | 2.41 / 2.69 | | |
+| Caret on dark, amber `#FFB547` (non-text) | | 11.95 / 9.68 / 7.93 | 3.0 |
+| white on `accentInk` | 5.17 | **2.25: not allowed** | |
 
-**The accent is allowed for:** the tint (toolbar buttons, links, picker values, checkmarks, command symbols); the level bars while recording (`accentInk`); the mark's caret (`#3A78D6` in the control and on the Lock Screen, the value that clears 3:1 on the system backgrounds in the table above in both appearances; on the Lock Screen material and in tinted or accessory renderings the state is carried by the caret's weight, not its colour; Ocean `#5E9BF5` in the Dynamic Island, which is always black).
+**The accent is allowed for:** the tint (toolbar buttons, links, picker values, checkmarks, command symbols); the level bars while recording (`accentInk`); the Dynamic Island's keyline (`#8EAAFF`, the island is always black).
 
-**Not allowed:** `accentFill` anywhere light; command-row text (a `textPrimary` title with a tinted symbol, as Chronato); `.borderedProminent` or glass-prominent buttons (white label on `accentInk` is 1.55:1 in dark); fills, cards, row backgrounds, decoration.
+**The caret is amber** (palette C, `Branding/brand.md`), and amber is nothing else: `#E08A00` on light, `#FFB547` on dark and in the Dynamic Island, picked by the colour scheme. The deeper amber is decorative (2.41:1 on the light grouped background); on the Lock Screen material and in tinted or accessory renderings the state is carried by the caret's weight, not its colour.
+
+**Not allowed:** `accentFill` anywhere light; command-row text (a `textPrimary` title with a tinted symbol, as Chronato); `.borderedProminent` or glass-prominent buttons (white label on `accentInk` is 2.25:1 in dark); fills, cards, row backgrounds, decoration.
 
 **Recording and errors share one colour** (`recordingInk` = `errorInk`, as on the Mac), so neither relies on it: recording is the dot **and** the word *Recording* **and** a ticking time; an error is `exclamationmark.triangle.fill` **and** words. Warnings: system orange symbol, text in `textPrimary`.
 
@@ -433,7 +435,7 @@ Nothing animates while idle.
 
 ### 6.1 Rules for system-drawn views
 
-Chronato's rules apply (its §10): the system re-renders archived control and Live Activity views in modes HoldFn doesn't control, so containers are the system's (the Lock Screen's material); text uses `.primary` and `.secondary`; buttons are `.bordered` with `.tint(.primary)`; the only colour is the caret, `#3A78D6` (≥ 3:1 on the system backgrounds in §2's table; on the Lock Screen material and in tinted or accessory renderings the state is carried by the caret's weight, not its colour), and Ocean `#5E9BF5` in the Dynamic Island. Times use `Text(timerInterval:)` with monospaced digits; nothing else animates. No transcript text on the Lock Screen or in the island: it is private and would not fit the 4 KB Live Activity budget ([ActivityKit](https://developer.apple.com/documentation/activitykit/displaying-live-data-with-live-activities)).
+Chronato's rules apply (its §10): the system re-renders archived control and Live Activity views in modes HoldFn doesn't control, so containers are the system's (the Lock Screen's material); text uses `.primary` and `.secondary`; buttons are `.bordered` with `.tint(.primary)`; the only colour is the caret, amber (§2): `#E08A00` on light and `#FFB547` on dark and in the Dynamic Island (on the Lock Screen material and in tinted or accessory renderings the state is carried by the caret's weight, not its colour). Times use `Text(timerInterval:)` with monospaced digits; nothing else animates. No transcript text on the Lock Screen or in the island: it is private and would not fit the 4 KB Live Activity budget ([ActivityKit](https://developer.apple.com/documentation/activitykit/displaying-live-data-with-live-activities)).
 
 ### 6.2 Live Activity and Dynamic Island
 
@@ -443,11 +445,11 @@ Every recording has a Live Activity: required when recording through `AudioRecor
 
 | Surface | Recording | Stopped (by a call or another app) |
 |---|---|---|
-| Island, compact | leading: the mark, *Listening* glyph (white lines, heavy Ocean caret); trailing: the time, Subheadline semibold, 60 pt wide | the system's (an ended activity) |
+| Island, compact | leading: the mark, *Listening* glyph (white lines, heavy amber caret); trailing: the time, Subheadline semibold, 60 pt wide | the system's (an ended activity) |
 | Island, minimal | the *Listening* mark | the system's |
 | Island, expanded | the mark; the time; "Recording"; **Stop** | the system's |
-| Lock Screen | the mark (caret `#3A78D6`); "Recording" and the time (Title 2, monospaced); "iPhone Microphone"; **Stop** | the *Idle* mark; "Stopped by a call at 14:22" or "Stopped: another app took the microphone"; "Everything before is kept."; no button |
-| Keyline | Ocean | none |
+| Lock Screen | the mark (amber caret); "Recording" and the time (Title 2, monospaced); "iPhone Microphone"; **Stop** | the *Idle* mark; "Stopped by a call at 14:22" or "Stopped: another app took the microphone"; "Everything before is kept."; no button |
+| Keyline | Ocean `#8EAAFF` | none |
 
 The caret is the live element: heavy and coloured while recording, thin and grey when stopped. **Stop** runs Stop Recording (§6.4), a `LiveActivityIntent`, so it runs in the app's process, where the recorder is. An intent runs in the widget extension unless it sets `openAppWhenRun` or adopts `AudioPlaybackIntent`, `ForegroundContinuableIntent`, `LiveActivityIntent` or `PushToTalkTransmissionIntent` ([Apple](https://developer.apple.com/documentation/widgetkit/adding-interactivity-to-widgets-and-live-activities)); `AudioRecordingIntent` is not on that list and does not inherit from `LiveActivityIntent` ([Apple](https://developer.apple.com/documentation/appintents/audiorecordingintent)). Whether Stop works while the iPhone is locked: S-3.
 
