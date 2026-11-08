@@ -83,7 +83,7 @@ struct SettingsView: View {
                         }
                     }
                     Toggle("Summarise Automatically", isOn: $automatically)
-                        // The system's green: the white knob on Ocean ink would be 1.55:1 in dark (§2).
+                        // The system's green: the white knob on Ocean ink would be 2.3:1 in dark (§2).
                         .tint(.green)
                 } header: {
                     Text("Summaries")
