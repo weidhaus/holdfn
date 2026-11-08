@@ -20,7 +20,10 @@ holdfn models download parakeet-tdt-0.6b   # optional — otherwise the first ru
 .build/release/holdfn install --launch-at-login   # optional — runs on login; from .build, so the app gets its full icon
 ```
 
-The model (~480 MB) downloads on first run if you skip the explicit step.
+The model (~480 MB) downloads on first run if you skip the explicit step. If
+[Meetfacts](https://github.com/weidhaus/meetfacts) already has it, HoldFn copies
+Meetfacts' checked files instead of downloading them; on APFS the copy takes no
+extra space. Meetfacts likewise copies HoldFn's files when you press Download.
 
 **Requires:** macOS 26+ on Apple Silicon (M1 or newer). Transcription runs on the Apple Neural Engine via CoreML, and HoldFn is built for arm64 only — there is no Intel build.
 

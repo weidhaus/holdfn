@@ -3,6 +3,7 @@ import ArgumentParser
 import CoreGraphics
 import CoreAudio
 import AVFoundation
+import FluidAudio
 import Foundation
 
 /// Tiny assertion accumulator: prints one line per check and remembers how
@@ -138,6 +139,32 @@ struct SelfTest: ParsableCommand {
             tail("whisper-base.en"), "argmaxinc/whisperkit-coreml/openai_whisper-base.en",
             "whisper by its WhisperKit id")
         c.expect(tail("omlx:whatever"), "nil", "a served model has no weights on this Mac")
+
+        print("\nParakeetTranscriber.copyFromMeetfacts")
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("holdfn-share-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: tmp) }
+        let theirs = tmp.appendingPathComponent("Meetfacts/Models")
+        let copy = theirs.appendingPathComponent("parakeet-tdt-0.6b-v3")
+        let ours = tmp.appendingPathComponent("FluidAudio/Models/parakeet-tdt-0.6b-v3")
+        for bundle in ["Preprocessor", "Encoder", "Decoder", "JointDecisionv3"] {
+            try? fm.createDirectory(at: copy.appendingPathComponent("\(bundle).mlmodelc"), withIntermediateDirectories: true)
+        }
+        fm.createFile(atPath: copy.appendingPathComponent("meetfacts-import.json").path, contents: Data("{}".utf8))
+        func take() -> Bool { ParakeetTranscriber.copyFromMeetfacts(.v3, into: ours, from: theirs) }
+        c.expect(take(), false, "a Meetfacts copy without the vocabulary is not taken")
+        fm.createFile(atPath: copy.appendingPathComponent("parakeet_vocab.json").path, contents: Data("{}".utf8))
+        try? fm.removeItem(at: copy.appendingPathComponent("meetfacts-import.json"))
+        c.expect(take(), false, "nor one Meetfacts never imported")
+        fm.createFile(atPath: copy.appendingPathComponent("meetfacts-import.json").path, contents: Data("{}".utf8))
+        c.expect(take(), true, "Meetfacts' imported copy is taken instead of a download")
+        c.expect(fm.fileExists(atPath: ours.appendingPathComponent("parakeet_vocab.json").path), true, "with its files")
+        c.expect(fm.fileExists(atPath: ours.appendingPathComponent("meetfacts-import.json").path), false,
+                 "but not Meetfacts' receipt")
+        c.expect((try? fm.contentsOfDirectory(atPath: ours.deletingLastPathComponent().path)) ?? [],
+                 ["parakeet-tdt-0.6b-v3"], "and no half copy is left beside it")
+        c.expect(fm.fileExists(atPath: copy.appendingPathComponent("meetfacts-import.json").path), true,
+                 "Meetfacts' own copy stays as it was")
     }
 
     /// Run only the sections whose name contains this.
