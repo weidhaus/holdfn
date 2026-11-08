@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.22 — 2026-11-08
+
+### Changed
+
+- If Meetfacts already has the speech model, HoldFn copies it instead of downloading 480 MB again. On most Macs the copy takes no extra disk space.
+
 ## 1.2.21 — 2026-11-07
 
 ### Changed
