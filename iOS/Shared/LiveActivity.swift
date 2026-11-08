@@ -87,7 +87,7 @@ struct LockScreenView: View {
     var body: some View {
         HStack(alignment: .top, spacing: Studio.Space.m) {
             Mark(state: state.phase == .recording ? .listening : .idle,
-                 caret: state.phase == .recording ? BrandMark.caretOnLight : .secondary)
+                 caret: state.phase == .recording ? nil : .secondary)
                 .frame(width: 44, height: 44)
             VStack(alignment: .leading, spacing: Studio.Space.xs) {
                 switch state.phase {
@@ -144,10 +144,10 @@ struct StopButton: View {
 }
 
 /// The Dynamic Island's mark, always on black: white lines and the heavy
-/// Ocean caret of *Listening*.
+/// amber caret of *Listening*.
 struct IslandMark: View {
     var body: some View {
-        Mark(state: .listening, caret: BrandMark.ocean)
+        Mark(state: .listening, caret: BrandMark.amber)
             .foregroundStyle(.white)
             .accessibilityElement()
             .accessibilityLabel("HoldFn, recording")

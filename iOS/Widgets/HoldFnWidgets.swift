@@ -52,7 +52,9 @@ struct RecordingLiveActivity: Widget {
             } minimal: {
                 IslandMark()
             }
-            .keylineTint(BrandMark.ocean)
+            // The blue that leads, its dark value (the island is always black);
+            // amber is the caret's alone.
+            .keylineTint(Studio.accentFill)
         }
     }
 }
