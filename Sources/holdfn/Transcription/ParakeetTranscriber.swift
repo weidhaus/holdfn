@@ -50,10 +50,12 @@ actor ParakeetTranscriber: Transcriber {
         // Not on disk yet: the download is HoldFn's, and once it is whole,
         // Uninstall's to remove — whether or not it then loads.
         defer { if !onDisk, AsrModels.modelsExist(at: folder, version: version) { DownloadedModels.add(id) } }
+        let present = onDisk || Self.copyFromMeetfacts(version, into: folder)
+        if present, !onDisk { logStamped("\(id): copied from Meetfacts' models instead of downloading") }
         let loaded = try await Self.oneAtATime {
             do {
-                return try await Self.fetch(version, offline: onDisk)
-            } catch where onDisk && !(error is CancellationError) {
+                return try await Self.fetch(version, offline: present)
+            } catch where present && !(error is CancellationError) {
                 guard try await !AsrModels.isModelValid(version: version) else { throw error }
                 logStamped("\(id): the weights on disk do not open — downloading them again")
                 return try await Self.fetch(version, offline: false)
@@ -65,6 +67,37 @@ actor ParakeetTranscriber: Transcriber {
         manager = asrManager
         ready.store(true, ordering: .releasing)
         FileHandle.standardError.write(Data("✓ \(model.id) ready\n".utf8))
+    }
+
+    static let meetfactsModels = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/Meetfacts/Models", isDirectory: true)
+
+    /// Meetfacts keeps the same Parakeet files in a folder of its own, each
+    /// checked against a pinned SHA-256 when it imported them and again on
+    /// every load. With none here yet and a copy there, HoldFn copies that
+    /// instead of downloading 480 MB; on APFS the copy is a clone and takes no
+    /// extra space. Only a copy Meetfacts imported (its receipt is beside it)
+    /// and that has every file FluidAudio loads is taken, and it is moved in
+    /// whole, so a copy that stops halfway leaves nothing behind.
+    static func copyFromMeetfacts(_ version: AsrModelVersion, into folder: URL, from models: URL = meetfactsModels) -> Bool {
+        let fm = FileManager.default
+        let source = models.appendingPathComponent(folder.lastPathComponent, isDirectory: true)
+        let receipt = "meetfacts-import.json"
+        guard fm.fileExists(atPath: source.appendingPathComponent(receipt).path),
+            AsrModels.modelsExist(at: source, version: version)
+        else { return false }
+        let staging = folder.deletingLastPathComponent()
+            .appendingPathComponent(".holdfn-copy-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: staging) }
+        do {
+            try fm.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.copyItem(at: source, to: staging)
+            try fm.removeItem(at: staging.appendingPathComponent(receipt))
+            try fm.moveItem(at: staging, to: folder)
+        } catch {
+            return false
+        }
+        return AsrModels.modelsExist(at: folder, version: version)
     }
 
     private static func fetch(_ version: AsrModelVersion, offline: Bool) async throws -> AsrModels {
