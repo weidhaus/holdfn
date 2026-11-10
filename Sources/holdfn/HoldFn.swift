@@ -294,8 +294,13 @@ struct Run: ParsableCommand {
             menuBar.onNotice = { [weak overlay] text in overlay?.showNotice(text) }
         }
         menuBar.onModelChange = { [weak menuBar] model in
+            // A failed swap sets the settings back to the model in use, so
+            // a stand-in's row goes then too (`clearUnknownModel`).
             if let short = ModelSpace.shortfall(for: model) {
-                return MainActor.assumeIsolated { menuBar?.setModel(transcribers.modelID, failure: short) }
+                return MainActor.assumeIsolated {
+                    menuBar?.setModel(transcribers.modelID, failure: short)
+                    Self.clearUnknownModel(from: health)
+                }
             }
             Task.detached {
                 let replacement = TranscriberFactory.make(for: model)
@@ -312,6 +317,7 @@ struct Run: ParsableCommand {
                     let why = ModelFailure.text(error)
                     await MainActor.run {
                         menuBar?.setModel(transcribers.modelID, failure: why)
+                        Self.clearUnknownModel(from: health)
                     }
                 }
             }

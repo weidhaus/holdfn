@@ -7,6 +7,7 @@ extension SelfTest {
     func r10(_ c: Checks) throws {
         standInRetry(c)
         offlineChoiceKept(c)
+        failedSwapClears(c)
         standInKept(c)
         try standInNotRecorded(c)
         meetfactsPinned(c)
@@ -96,6 +97,32 @@ extension SelfTest {
             }
             c.expect(loads, ["whisper-small.en", "whisper-small.en"], "back online, the model chosen offline downloads")
             c.expect(stored, ["parakeet-tdt-0.6b", "whisper-small.en"], "and the settings, set back when it failed, name it again")
+        }
+    }
+
+    /// Review #4: a swap away from the stand-in that fails, or has no room,
+    /// sets the settings back to the stand-in, and the row goes with it.
+    private func failedSwapClears(_ c: Checks) {
+        print("\nRun.clearUnknownModel — after a failed swap away from the stand-in")
+        r10Config("swap") { _ in
+            try? Config.set("model", to: "parakeet-tdt-0.6b-v4")
+            let (stored, rows): (String?, [Int]) = MainActor.assumeIsolated {
+                let menu = MenuBarController(
+                    settings: .init(hotkey: .default, deviceUID: nil, idleSeconds: 30, alwaysOn: false, modelID: "parakeet-tdt-0.6b"),
+                    statusBar: nil, storedLicence: { (nil, nil) })
+                let health = Health(alert: { _ in }, withdraw: { _ in }, ledger: AlertLedger(url: nil))
+                guard let standIn = ModelRegistry.find("parakeet-tdt-0.6b") else { return (nil, []) }
+                Run.reportUnknownModel("parakeet-tdt-0.6b-v4", using: standIn, to: health)
+                menu.setModel(standIn.id)
+                menu.choose(modelID: "whisper-large-v3-turbo")
+                let before = health.problems.count
+                // As `onModelChange` reports a load that failed, or a download with no room.
+                menu.setModel(standIn.id, failure: "there is not enough free space on this Mac")
+                Run.clearUnknownModel(from: health)
+                return (Config.string("model"), [before, health.problems.count])
+            }
+            c.expect(stored, "parakeet-tdt-0.6b", "the settings are set back to the stand-in, a model this build has")
+            c.expect(rows, [1, 0], "so the unknown model's row goes, not at the next launch")
         }
     }
 
