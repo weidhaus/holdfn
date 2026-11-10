@@ -95,9 +95,10 @@ extension SelfTest {
             note(health.problems.count, 2, "both in the menu")
             health.clear("doctor.secure input", resolved: "secure input is off again")
             note(sent.count, 0, "and its end is no banner")
+            // As a take reports it: the row stays until the minute check
+            // finds secure input off.
             let blocked = { (app: String) in
                 health.report("take.secureInput", "\(app) is blocking typing", title: "\(app) is blocking HoldFn’s typing")
-                health.clear("take.secureInput")
             }
             blocked("Terminal")
             note(sent.map(\.title), ["Terminal is blocking HoldFn’s typing"], "a take blocked by secure input alerts")
@@ -108,10 +109,15 @@ extension SelfTest {
             blocked("Terminal")
             note(sent.count, 1, "the same app blocking takes again that day, after a relaunch too, stays in the menu")
             blocked("1Password")
-            note(sent.count, 2, "another app is news")
+            note([sent.count == 2 ? "news" : "\(sent.count) sent", sent.last?.title ?? ""], ["news", "1Password is blocking HoldFn’s typing"],
+                 "another app blocking a take while the row is up is news, in its own name")
+            blocked("Terminal")
+            note(sent.count, 2, "and Terminal again that day is not")
+            health.clear("take.secureInput")
             clock += 86_400
             blocked("Terminal")
-            note(sent.count, 3, "and so is the next day")
+            note(sent.count, 3, "the next day is")
+            health.clear("take.secureInput")
             health.clear(Health.modelUnknownID)
             sent.removeAll()
             withdrawn.removeAll()

@@ -101,12 +101,20 @@ final class Health {
             || (notificationsUndecided() && now().timeIntervalSince(asked) < Self.undecidedCap)
     }
 
-    /// Raise `id`, or update its wording without alerting again.
+    /// Raise `id`, or update its wording without alerting again — unless
+    /// the update is news of its own (`ledgerKey`): another app blocking a
+    /// take is decided again.
     func report(_ id: String, _ text: String, title: String? = nil, detail: String? = nil) {
         if let i = problems.firstIndex(where: { $0.id == id }) {
             guard problems[i].text != text || problems[i].detail != detail else { return }
+            let news = Self.ledgerKey(id, text: text) != Self.ledgerKey(id, text: problems[i].text)
             problems[i].text = text
             problems[i].detail = detail
+            if news {
+                problems[i].title = title ?? "HoldFn — \(text)"
+                problems[i].decided = false
+                if !isHolding { decide(&problems[i]) }
+            }
             onChange?()
             return
         }
