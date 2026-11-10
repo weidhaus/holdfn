@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Round 10's fixes. Every file is in a scratch folder; the person's
 /// settings, models and Meetfacts' folder are never read or touched.
@@ -7,9 +8,19 @@ extension SelfTest {
         standInRetry(c)
         standInKept(c)
         try standInNotRecorded(c)
+        meetfactsPinned(c)
         print("\nAboutPane.installNote")
         c.expect([AboutPane.installNote.contains("idle"), AboutPane.installNote.contains("restarts")], [true, false],
                  "About › Updates says an update installs while the Mac is idle, as it has since 1.2.24")
+    }
+
+    /// A Meetfacts receipt naming `revision`, as its import writes one; by
+    /// default the revision HoldFn was tested with.
+    func meetfactsReceipt(revision: String? = ParakeetTranscriber.testedRevision(.v3)) -> Data {
+        let receipt: [String: Any] = [
+            "model": "parakeet-v3", "revision": revision ?? NSNull(), "importedAt": "2026-11-10T00:00:00Z", "files": [],
+        ]
+        return (try? JSONSerialization.data(withJSONObject: receipt)) ?? Data()
     }
 
     private func r10Scratch(_ name: String) -> URL {
@@ -121,5 +132,68 @@ extension SelfTest {
             c.expect([DownloadedModels.read(at: record).sorted(), [Config.bool(Run.modelRecordedKey) == true ? "noted" : "not"]],
                      [[parakeet.id], ["noted"]], "the launch that reads its own model records it, once")
         }
+    }
+
+    /// A Meetfacts store with a v3 import at the tested revision.
+    private func meetfactsStore(_ root: URL) -> (store: URL, copy: URL) {
+        let fm = FileManager.default
+        let store = root.appendingPathComponent("Meetfacts/Models")
+        let copy = store.appendingPathComponent("parakeet-tdt-0.6b-v3")
+        for bundle in ["Preprocessor", "Encoder", "Decoder", "JointDecisionv3"] {
+            try? fm.createDirectory(at: copy.appendingPathComponent("\(bundle).mlmodelc"), withIntermediateDirectories: true)
+        }
+        fm.createFile(atPath: copy.appendingPathComponent("parakeet_vocab.json").path, contents: Data("{}".utf8))
+        fm.createFile(atPath: copy.appendingPathComponent(ParakeetTranscriber.meetfactsReceipt).path, contents: meetfactsReceipt())
+        return (store, copy)
+    }
+
+    /// Cross-app P2 #1: Meetfacts' copy only at the revision HoldFn was
+    /// tested with, and never in the middle of Meetfacts' own swap.
+    private func meetfactsPinned(_ c: Checks) {
+        print("\nParakeetTranscriber.copyFromMeetfacts — the tested revision, under Meetfacts' lock")
+        let fm = FileManager.default
+        let tmp = r10Scratch("share")
+        defer { try? fm.removeItem(at: tmp) }
+        let (theirs, copy) = meetfactsStore(tmp)
+        let ours = tmp.appendingPathComponent("FluidAudio/Models/parakeet-tdt-0.6b-v3")
+        let receipt = copy.appendingPathComponent(ParakeetTranscriber.meetfactsReceipt)
+        func take(_ written: Data) -> Bool {
+            try? written.write(to: receipt)
+            return ParakeetTranscriber.copyFromMeetfacts(.v3, into: ours, from: theirs)
+        }
+        c.expect([take(meetfactsReceipt(revision: nil)), take(meetfactsReceipt(revision: String(repeating: "0", count: 40))),
+                  take(meetfactsReceipt(revision: ParakeetTranscriber.testedRevision(.v2))), take(Data("{\"revision\":".utf8))],
+                 [false, false, false, false],
+                 "not an unpinned import (revision null), another revision, v2's in v3's folder, or a receipt that does not read")
+        c.expect(fm.fileExists(atPath: ours.deletingLastPathComponent().path), false, "and nothing is made on HoldFn's side")
+        let linked = tmp.appendingPathComponent("Linked")
+        try? fm.createSymbolicLink(at: linked, withDestinationURL: theirs)
+        try? meetfactsReceipt().write(to: receipt)
+        c.expect(ParakeetTranscriber.copyFromMeetfacts(.v3, into: ours, from: linked), false,
+                 "nor from a store that is a link, which Meetfacts refuses as well")
+
+        // Meetfacts importing: its store held exclusively, as `HeldFolder.lock` holds it.
+        let held = Darwin.open(theirs.path, O_RDONLY | O_DIRECTORY)
+        flock(held, LOCK_EX)
+        let began = Date()
+        let refused = ParakeetTranscriber.copyFromMeetfacts(.v3, into: ours, from: theirs, waitingAtMost: 0.5)
+        let waited = Date().timeIntervalSince(began)
+        c.expect([refused, waited >= 0.5, waited < 5], [false, true, true],
+                 "held past the wait: not taken (\(String(format: "%.1f", waited)) s), and the model downloads")
+        let took = Mutex(false), done = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            let result = ParakeetTranscriber.copyFromMeetfacts(.v3, into: ours, from: theirs)
+            took.withLock { $0 = result }
+            done.signal()
+        }
+        usleep(400_000)
+        let early = fm.fileExists(atPath: ours.path)
+        // The swap, while the lock is held: what is there afterwards is what is copied.
+        fm.createFile(atPath: copy.appendingPathComponent("swapped-in").path, contents: Data())
+        flock(held, LOCK_UN)
+        Darwin.close(held)
+        _ = done.wait(timeout: .now() + 10)
+        c.expect([early, took.withLock { $0 }, fm.fileExists(atPath: ours.appendingPathComponent("swapped-in").path)],
+                 [false, true, true], "held for a moment: the copy waits for Meetfacts to let go, then takes the copy as it is after")
     }
 }

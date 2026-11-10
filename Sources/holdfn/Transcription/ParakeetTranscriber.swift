@@ -76,36 +76,78 @@ actor ParakeetTranscriber: Transcriber {
     /// checked against a pinned SHA-256 when it imported them and again on
     /// every load. With none here yet and a copy there, HoldFn copies that
     /// instead of downloading 480 MB; on APFS the copy is a clone and takes no
-    /// extra space. Only a copy Meetfacts imported (its receipt is beside it)
-    /// and that has every file FluidAudio loads is taken, and it is moved in
-    /// whole, so a copy that stops halfway leaves nothing behind.
+    /// extra space. Only a copy Meetfacts imported at the revision HoldFn was
+    /// tested with (`testedRevision`, named in its receipt beside it) and
+    /// that has every file FluidAudio loads is taken, and it is moved in
+    /// whole, so a copy that stops halfway leaves nothing behind. Any other
+    /// is left, and the model downloads as it would without Meetfacts.
+    ///
+    /// Under Meetfacts' store lock, shared: its imports and removals hold
+    /// the store folder itself, exclusively (`HeldFolder.lock` in its
+    /// LocalModels.swift), so the copy never lands in the middle of a swap.
+    /// A lock not given within `wait` seconds is a copy not taken.
     ///
     /// Not a folder or receipt that is a symbolic link: the folder copied as
     /// a link, and taking the receipt out of the copy deleted Meetfacts' own.
-    static func copyFromMeetfacts(_ version: AsrModelVersion, into folder: URL, from models: URL = meetfactsModels) -> Bool {
+    static func copyFromMeetfacts(
+        _ version: AsrModelVersion, into folder: URL, from models: URL = meetfactsModels, waitingAtMost wait: TimeInterval = 30
+    ) -> Bool {
         let fm = FileManager.default
-        let source = models.appendingPathComponent(folder.lastPathComponent, isDirectory: true)
-        let receipt = "meetfacts-import.json"
-        func isLink(_ url: URL) -> Bool {
-            // lstat: the item itself, not what it points to.
-            (try? fm.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType) == .typeSymbolicLink
+        // Opened as Meetfacts opens it, never through a link; closing it lets go of the lock.
+        let store = open(models.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard store >= 0 else { return false }
+        defer { close(store) }
+        let until = Date() + wait
+        while flock(store, LOCK_SH | LOCK_NB) != 0 {
+            guard errno == EWOULDBLOCK, Date() < until else { return false }
+            usleep(100_000)
         }
-        guard !isLink(source), !isLink(source.appendingPathComponent(receipt)),
-            fm.fileExists(atPath: source.appendingPathComponent(receipt).path),
-            AsrModels.modelsExist(at: source, version: version)
-        else { return false }
+        let source = models.appendingPathComponent(folder.lastPathComponent, isDirectory: true)
+        guard takes(version, from: source) else { return false }
         let staging = folder.deletingLastPathComponent()
             .appendingPathComponent(".holdfn-copy-\(UUID().uuidString)", isDirectory: true)
         defer { try? fm.removeItem(at: staging) }
         do {
             try fm.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
             try fm.copyItem(at: source, to: staging)
-            try fm.removeItem(at: staging.appendingPathComponent(receipt))
+            try fm.removeItem(at: staging.appendingPathComponent(meetfactsReceipt))
             try fm.moveItem(at: staging, to: folder)
         } catch {
             return false
         }
         return AsrModels.modelsExist(at: folder, version: version)
+    }
+
+    static let meetfactsReceipt = "meetfacts-import.json"
+
+    /// The revision of FluidInference's repository HoldFn was tested with,
+    /// as Meetfacts pins it (its LocalModelPins.swift). A copy of another,
+    /// or of none (`meetfacts models import --allow-unpinned`), may not run
+    /// on this FluidAudio, and HoldFn would have no way back from it.
+    static func testedRevision(_ version: AsrModelVersion) -> String? {
+        switch version {
+        case .v3: return "7dd20fe6b1797d35f5e3307e8b1732d9a178edfe"
+        case .v2: return "ee09c569f73759e6d44c9bd16766f477b2b36d39"
+        default: return nil
+        }
+    }
+
+    /// Meetfacts' copy at `source` is one `copyFromMeetfacts` takes:
+    /// neither it nor its receipt a link, the receipt naming the tested
+    /// revision, and every file FluidAudio loads there.
+    static func takes(_ version: AsrModelVersion, from source: URL) -> Bool {
+        struct Receipt: Decodable { let revision: String? }
+        let fm = FileManager.default
+        let receipt = source.appendingPathComponent(meetfactsReceipt)
+        func isLink(_ url: URL) -> Bool {
+            // lstat: the item itself, not what it points to.
+            (try? fm.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType) == .typeSymbolicLink
+        }
+        guard !isLink(source), !isLink(receipt), let tested = testedRevision(version),
+            let data = try? Data(contentsOf: receipt),
+            (try? JSONDecoder().decode(Receipt.self, from: data))?.revision == tested
+        else { return false }
+        return AsrModels.modelsExist(at: source, version: version)
     }
 
     private static func fetch(_ version: AsrModelVersion, offline: Bool) async throws -> AsrModels {
