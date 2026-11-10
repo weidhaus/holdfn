@@ -23,7 +23,9 @@ holdfn models download parakeet-tdt-0.6b   # optional — otherwise the first ru
 The model (~480 MB) downloads on first run if you skip the explicit step. If
 [Meetfacts](https://github.com/weidhaus/meetfacts) already has it, HoldFn copies
 Meetfacts' checked files instead of downloading them; on APFS the copy takes no
-extra space. Meetfacts likewise copies HoldFn's files when you press Download.
+extra space. It copies only files Meetfacts imported at the revision HoldFn was
+tested with, and downloads any others. Meetfacts likewise copies HoldFn's files
+when you press Download.
 
 **Requires:** macOS 26+ on Apple Silicon (M1 or newer). Transcription runs on the Apple Neural Engine via CoreML, and HoldFn is built for arm64 only — there is no Intel build.
 
@@ -177,6 +179,14 @@ holdfn --input-device "Yeti"                # name, prefix, or uid
 By default holdfn follows the system input. Pick a device by name, name prefix,
 or uid — `holdfn install` stores the **uid**, since names are not unique and
 change with the port a device is plugged into.
+
+### During a Meetfacts recording
+
+- With a Bluetooth mic chosen in HoldFn, a take during a Meetfacts recording
+  makes Meetfacts restart its microphone. Keep HoldFn on the built-in mic during
+  recorded calls.
+- Words dictated during a Meetfacts recording are also in that meeting's
+  transcript.
 
 ### How long the mic stays open
 
