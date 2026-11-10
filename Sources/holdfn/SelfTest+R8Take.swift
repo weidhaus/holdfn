@@ -138,6 +138,15 @@ extension SelfTest {
             ("Let's meet at 3, 3 o'clock.", "Let's meet at 3 o'clock.", "at 3, 3 o'clock: a restart"),
             ("We have 3, we have 3 options.", "We have 3 options.", "We have 3, we have 3: a restart"),
             ("Der Preis ist 3.200 Euro, also 3.200 Euro netto.", "Der Preis ist 3.200 Euro netto.", "3.200 Euro, also 3.200 Euro: a restart"),
+            ("Der Einbau ist morgen.", "Die Montage ist morgen.", "Montage is no Montag"),
+            ("Das dürfen wir nicht vergessen.", "Das dürfen wir nicht außer Acht lassen.", "außer Acht is no eight"),
+            ("Da musst du dich in Acht nehmen, das ist nicht ohne.", "Da musst du vorsichtig sein, das ist nicht ohne.", "nor is in Acht"),
+            ("Wir gehen zu zweit hin.", "Wir gehen gemeinsam hin.", "zu zweit"),
+            ("Ich muss erst einmal nachdenken.", "Ich muss zunächst nachdenken.", "erst einmal"),
+            ("Ein paar Leute haben gefragt.", "Einige Leute haben gefragt.", "ein paar"),
+            ("Lass uns das unter vier Augen besprechen.", "Lass uns das privat besprechen.", "unter vier Augen"),
+            ("Tausend Dank für die Hilfe!", "Vielen Dank für die Hilfe!", "tausend Dank"),
+            ("Sie trägt ihr Sonntagskleid.", "Sie trägt ihr bestes Kleid.", "Sonntagskleid is no Sunday"),
         ]
         for (original, rewrite, label) in same {
             c.expect([kept(original, rewrite), kept(rewrite, original)], [[], []], "\(label), either way")
@@ -149,6 +158,8 @@ extension SelfTest {
                  "a time with the same digit hides no lost count")
         c.expect(kept("We have 3 apples.", "We have three apples and three pears."), ["+three"], "a number word added, as a digit is")
         c.expect(kept("We have three apples and three pears.", "We have 3 apples."), ["three"], "and one dropped")
+        c.expect(kept("Wir sehen uns am Montag.", "Wir sehen uns bei der Montage."), ["Montag"], "Montage keeps no Montag")
+        c.expect(kept("Wir kommen in acht Tagen.", "Wir kommen in zehn Tagen."), ["acht", "+zehn"], "in acht Tagen is eight")
     }
 
     private func r8Refusals(_ c: Checks) {

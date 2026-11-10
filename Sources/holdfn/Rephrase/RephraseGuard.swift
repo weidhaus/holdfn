@@ -165,12 +165,14 @@ enum RephraseGuard {
 
     /// One word: folded (`text`), as written less the punctuation at its
     /// edges and any possessive 's (`shown`), whether it starts a sentence or
-    /// a line, and whether punctuation follows it.
+    /// a line, whether punctuation follows it, and whether it is a number
+    /// word that says none (`idioms`).
     private struct Word {
         let text: String
         let shown: String
         let initial: Bool
         let pause: Bool
+        var plain = false
     }
 
     private static let edges = CharacterSet.punctuationCharacters.union(.symbols)
@@ -193,8 +195,22 @@ enum RephraseGuard {
                 initial = ".!?:…".contains(raw.last ?? " ") && !titles.contains(text)
             }
         }
+        for i in out.indices {
+            // The noun, attention: "in Acht nehmen", "gib Acht". The number is "acht".
+            if out[i].shown == "Acht", !out[i].initial { out[i].plain = true }
+            for idiom in idioms where out[i...].prefix(idiom.count).map(\.text) == idiom {
+                for j in i..<i + idiom.count where numbers[out[j].text] != nil { out[j].plain = true }
+            }
+        }
         return out
     }
+
+    /// Number words that say no number. ponytail: a list; add an idiom
+    /// when one trips the guard.
+    private static let idioms: [[String]] = [
+        ["außer", "acht"], ["unter", "vier", "augen"], ["vier", "wänden"], ["tausend", "dank"], ["fünf", "gerade", "sein"],
+        ["um", "drei", "ecken"], ["keine", "zehn", "pferde"],
+    ]
 
     private static func isDigit(_ c: Character) -> Bool { c.isASCII && c.isNumber }
 
@@ -259,11 +275,11 @@ enum RephraseGuard {
     /// after a word, so "10 to 12" stays two numbers.
     private static func run(from start: Int, in words: [Word]) -> [String] {
         var run: [String] = []
+        func number(_ i: Int) -> Bool { words.indices.contains(i) && !words[i].plain && value(words[i].text) != nil }
         for i in start..<words.count {
             let word = words[i].text
-            let joins = value(word) != nil || modifiers.contains(word)
-                || (links.contains(word) && run.last.map { Int($0) == nil } == true
-                    && words.indices.contains(i + 1) && value(words[i + 1].text) != nil)
+            let joins = number(i) || modifiers.contains(word)
+                || (links.contains(word) && run.last.map { Int($0) == nil } == true && number(i + 1))
             guard joins, i == start || !words[i].initial else { break }
             run.append(word)
             if words[i].pause { break }
@@ -347,13 +363,20 @@ enum RephraseGuard {
         return map
     }()
 
+    /// Words that start as a date does and say none.
+    private static let notDates = [
+        "montage", "montagsmaler", "sonntagsbraten", "sonntagsfahrer", "sonntagsfrage", "sonntagskind", "sonntagskleid",
+        "sonntagsrede", "oktoberfest", "augusta", "augustin", "augustus",
+    ]
+
     /// Dates that are ordinary words too: only capitalised, mid-sentence.
     private static let ambiguous: Set<String> = ["may", "march", "mar", "sat", "sun", "wed", "jan"]
 
     private static func date(_ word: Word) -> Int? {
         if ambiguous.contains(word.text), word.initial || word.shown.first?.isUppercase != true { return nil }
         if let id = dates[word.text] { return id }
-        // "Donnerstagsmeeting", "Montagmorgen", "Fridays".
+        // "Donnerstagsmeeting", "Montagmorgen", "Fridays"; not "Montage".
+        guard !notDates.contains(where: { word.text.hasPrefix($0) }) else { return nil }
         return dates.first { $0.key.count >= 6 && word.text.hasPrefix($0.key) }?.value
     }
 
