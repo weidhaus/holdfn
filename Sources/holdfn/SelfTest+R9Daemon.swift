@@ -345,9 +345,11 @@ extension SelfTest {
         let folder = scratch("trial")
         defer { try? FileManager.default.removeItem(at: folder) }
         let mark = folder.appendingPathComponent("trial-seen")
-        Trial.observe(now: start + 20 * day, at: mark)
-        Trial.observe(now: start + 10 * day, at: mark)
-        Trial.observe(now: start + 20 * day + 1_800, at: mark)
+        // A run of HoldFn, on a continuous clock the steps move by hand.
+        var run = Trial.Launch()
+        Trial.observe(now: start + 20 * day, at: mark, continuous: 0, launch: run)
+        Trial.observe(now: start + 10 * day, at: mark, continuous: 60, launch: run)
+        Trial.observe(now: start + 20 * day + 1_800, at: mark, continuous: 1_800, launch: run)
         c.expect(Trial.seen(at: mark), start + 20 * day, "the mark only moves forward, an hour at a time")
         let seen = Trial.seen(at: mark)
         func left(_ now: Date) -> Entitlement {
@@ -357,6 +359,25 @@ extension SelfTest {
                  [.trial(daysLeft: 10), .trial(daysLeft: 5), .trial(daysLeft: 10)],
                  "set back ten days on day twenty: ten left, not twenty; forward again, counted as ever")
         c.expect(Trial.counted(from: start, seen: nil, now: start - day), start, "no mark yet: the start as stored")
+
+        // Day five: the clock set 45 days ahead for a minute while HoldFn runs, then put right.
+        try? FileManager.default.removeItem(at: mark)
+        run = Trial.Launch()
+        let five = start + 5 * day
+        func trial(_ now: Date) -> Entitlement {
+            Entitlement.resolve(record: nil, trialStarted: Trial.counted(from: start, seen: Trial.seen(at: mark), now: now), now: now)
+        }
+        Trial.observe(now: five, at: mark, continuous: 1_000, launch: run)
+        Trial.observe(now: five + 45 * day, at: mark, continuous: 1_060, launch: run)
+        Trial.observe(now: five + 120, at: mark, continuous: 1_120, launch: run)
+        c.expect(Trial.seen(at: mark), five, "the clock 45 days ahead for a minute, then back: the mark where it was")
+        c.expect(trial(five + 120), .trial(daysLeft: 25), "and 25 days left, as before it (before this fix: none)")
+        Trial.observe(now: five + 45 * day, at: mark, continuous: 1_000 + 7_200, launch: run)
+        c.expect(Trial.seen(at: mark), five + 7_200 + Trial.drift,
+                 "ahead for two hours: the mark follows the time truly gone by, not the clock")
+        c.expect(trial(five + 7_200 - 10 * day), .trial(daysLeft: 25), "and set back ten days after: still 25, not 35")
+        Trial.observe(now: five + 9 * day, at: mark, continuous: 1_000 + 9 * day, launch: run)
+        c.expect(trial(five + 9 * day), .trial(daysLeft: 16), "nine days on in the same run, counted as ever")
     }
 
     /// #14: parrot's vocabulary, stranded beside HoldFn's folder.

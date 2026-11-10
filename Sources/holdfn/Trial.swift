@@ -72,18 +72,54 @@ enum Trial {
     /// trial's file: a mark that only moves forward. Kept by Uninstall, as
     /// the trial is.
     ///
-    /// ponytail: a clock that jumped years ahead and was put right ends the
-    /// trial for good; ask Polar for the time if that is ever seen.
+    /// ponytail: a launch while the clock is far ahead, put right after,
+    /// still ends the trial for good (support deletes `trial-seen`); ask
+    /// Polar for the time if that is ever seen.
     static var seenURL: URL { supportURL.deletingLastPathComponent().appendingPathComponent("trial-seen") }
+
+    /// How far the date may run ahead of the continuous clock within one
+    /// run (`Launch`): a time server's correction, not a jump.
+    static let drift: TimeInterval = 10 * 60
+
+    /// Seconds on a clock that keeps counting through sleep and that setting
+    /// the date does not move.
+    static func continuousNow() -> TimeInterval {
+        Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1_000_000_000
+    }
+
+    /// This run's first look at the date, and the continuous clock then.
+    /// Only that look may move the mark far: after it, the date the mark
+    /// takes is at most that one plus the time truly gone by, and `drift`.
+    /// A clock set ahead for a minute while HoldFn runs moves it by a minute.
+    final class Launch: @unchecked Sendable {
+        static let shared = Launch()
+        private let lock = NSLock()
+        private var first: (date: Date, continuous: TimeInterval)?
+
+        /// `now`, no later than the first look allows.
+        func cap(_ now: Date, continuous: TimeInterval) -> Date {
+            lock.withLock {
+                guard let first else {
+                    first = (now, continuous)
+                    return now
+                }
+                return min(now, first.date + (continuous - first.continuous) + Trial.drift)
+            }
+        }
+    }
 
     static func seen(at url: URL = seenURL) -> Date? {
         guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
         return ISO8601DateFormatter().date(from: text.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    /// At launch and from the minute check: the mark moved up to `now`,
-    /// written once an hour at most, never moved back.
-    static func observe(now: Date = Date(), at url: URL = seenURL) {
+    /// At launch and from the minute check: the mark moved up to `now`, as
+    /// far as this run's clock allows (`Launch`), written once an hour at
+    /// most, never moved back.
+    static func observe(
+        now: Date = Date(), at url: URL = seenURL, continuous: TimeInterval = continuousNow(), launch: Launch = .shared
+    ) {
+        let now = launch.cap(now, continuous: continuous)
         if let seen = seen(at: url), now.timeIntervalSince(seen) < 3_600 { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? Data(ISO8601DateFormatter().string(from: now).utf8).write(to: url, options: .atomic)
