@@ -341,7 +341,13 @@ final class RecordingOverlay {
         let fallback = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? .zero
         let spot = Self.placement(anchors: FocusTarget.anchors(), screens: screens, fallback: fallback)
         window.setFrameOrigin(spot.origin)
-        if model.hangsFromTop != spot.hangsFromTop { model.hangsFromTop = spot.hangsFromTop }
+        // The window jumped there: so does the pill inside it.
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) {
+            if model.hangsFromTop != spot.hangsFromTop { model.hangsFromTop = spot.hangsFromTop }
+            if model.lead != spot.lead { model.lead = spot.lead }
+        }
     }
 
     // MARK: - Geometry, pure so `selftest` can drive it
@@ -352,26 +358,34 @@ final class RecordingOverlay {
         /// The pill hangs from the stage's top edge and grows downward, away
         /// from the line above it; otherwise it stands on the bottom edge.
         var hangsFromTop: Bool
+        /// Under a caret: where in the stage the pill's leading edge wants
+        /// to be (`pillX`), so it grows rightward, the way the text will.
+        /// nil: centred.
+        var lead: CGFloat? = nil
     }
 
     /// Just below the caret's line, on the caret's screen; above the line
-    /// when there is no room below; never over it. Without a caret, the
-    /// bottom centre of the screen holding the focused window — not the main
-    /// screen, which on a wide desk can be a whole display away.
+    /// when there is no room below; never over it. Its leading edge stays
+    /// put and the bars sit under the caret, so new words grow it rightward
+    /// instead of sliding the bars half their width to the left. Without a
+    /// caret, the bottom centre of the screen holding the focused window —
+    /// not the main screen, which on a wide desk can be a whole display away.
     nonisolated static func placement(
         anchors: FocusTarget.Anchors, screens: [CGRect], fallback: CGRect
     ) -> Placement {
         let gap: CGFloat = 6
         let margin: CGFloat = 8
         if let caret = anchors.caret, let visible = screen(holding: caret, in: screens) {
-            let x = stageX(centredOn: caret.midX, in: visible)
+            let pill = caret.minX - OverlayPill.leading
+            let x = stageX(leading: pill - inset, in: visible)
+            let lead = pill - x
             let top = caret.minY - gap
             if top - tallest >= visible.minY + margin {
-                return Placement(origin: CGPoint(x: x, y: top + inset - stage.height), hangsFromTop: true)
+                return Placement(origin: CGPoint(x: x, y: top + inset - stage.height), hangsFromTop: true, lead: lead)
             }
             let bottom = caret.maxY + gap
             if bottom + tallest <= visible.maxY - margin {
-                return Placement(origin: CGPoint(x: x, y: bottom - inset), hangsFromTop: false)
+                return Placement(origin: CGPoint(x: x, y: bottom - inset), hangsFromTop: false, lead: lead)
             }
         }
         let visible = anchors.window.flatMap { screen(holding: $0, in: screens) } ?? fallback
@@ -382,9 +396,22 @@ final class RecordingOverlay {
 
     /// The stage's x when centred on `x`, slid back onto the screen.
     private nonisolated static func stageX(centredOn x: CGFloat, in visible: CGRect) -> CGFloat {
-        let half = stage.width / 2
-        guard visible.width > stage.width else { return visible.midX - half }
-        return min(max(x, visible.minX + half), visible.maxX - half) - half
+        stageX(leading: x - stage.width / 2, in: visible)
+    }
+
+    /// The stage's x when it starts at `x`, slid back onto the screen.
+    private nonisolated static func stageX(leading x: CGFloat, in visible: CGRect) -> CGFloat {
+        guard visible.width > stage.width else { return visible.midX - stage.width / 2 }
+        return min(max(x, visible.minX), visible.maxX - stage.width)
+    }
+
+    /// The pill's x in the stage, `width` wide, for a `lead` from
+    /// `placement`: there, unless that would run it off the stage's
+    /// trailing edge — the screen's, once the stage is slid back onto it —
+    /// where it grows leftward instead. Never closer than the shadow's room
+    /// to either edge.
+    nonisolated static func pillX(lead: CGFloat, width: CGFloat) -> CGFloat {
+        max(inset, min(lead, stage.width - inset - width))
     }
 
     private nonisolated static func screen(holding rect: CGRect, in screens: [CGRect]) -> CGRect? {
@@ -572,6 +599,9 @@ final class OverlayModel: ObservableObject {
     @Published var shown = false
     @Published var rise: CGFloat = 0
     @Published var hangsFromTop = false
+    /// Under a caret, where the pill's leading edge wants to be in the
+    /// stage (`RecordingOverlay.Placement.lead`); nil centres it.
+    @Published var lead: CGFloat?
     /// The level the bars show, 0…1: up at once with the voice, and down
     /// by a fifth each update after it, as Mic Check's meter falls.
     private var level: Double = 0
@@ -646,16 +676,19 @@ struct OverlayPill: View {
     private var strongEdge: Bool { contrast == .increased || model.increaseContrast }
 
     var body: some View {
-        capsule
+        let lead = model.lead ?? 0
+        return capsule
             // One layer as it fades: the shadow under the fill showed
             // through it mid-fade.
             .compositingGroup()
             .opacity(model.shown ? 1 : 0)
             .offset(y: reduceMotion ? 0 : model.rise)
+            .alignmentGuide(.leading) { -RecordingOverlay.pillX(lead: lead, width: $0.width) }
             .padding(.vertical, RecordingOverlay.inset)
             .frame(
                 width: RecordingOverlay.stage.width, height: RecordingOverlay.stage.height,
-                alignment: model.hangsFromTop ? .top : .bottom)
+                alignment: Alignment(
+                    horizontal: model.lead == nil ? .center : .leading, vertical: model.hangsFromTop ? .top : .bottom))
             .environment(\.colorScheme, .dark)
     }
 

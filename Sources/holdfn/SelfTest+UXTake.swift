@@ -174,8 +174,8 @@ extension SelfTest {
 
         let middle = CGRect(x: 700, y: 500, width: 2, height: 18)
         c.expect(
-            place(caret: middle), .init(origin: CGPoint(x: 401, y: 388), hangsFromTop: true),
-            "mid-screen: centred on the caret, its top 6 pt under the line")
+            place(caret: middle), .init(origin: CGPoint(x: 658, y: 388), hangsFromTop: true, lead: 26),
+            "mid-screen: the bars under the caret, its top 6 pt under the line")
         let nearBottom = CGRect(x: 700, y: 40, width: 2, height: 18)
         c.expect(place(caret: nearBottom).hangsFromTop, false, "near the bottom it flips above the line")
         c.expect(clear(nearBottom), true, "and still clears the caret line")
@@ -192,7 +192,7 @@ extension SelfTest {
 
         let onWide = CGRect(x: 4000, y: 1000, width: 2, height: 20)
         c.expect(onScreen(place(caret: onWide), wide), true, "a caret on the ultrawide puts the pill there")
-        c.expect(place(caret: onWide).origin.x, 3701, "centred on that caret")
+        c.expect(place(caret: onWide).origin.x, 3958, "its bars under that caret")
         let wideBottom = CGRect(x: 4000, y: -280, width: 2, height: 20)
         c.expect(place(caret: wideBottom).hangsFromTop, false, "its bottom flips too, below the laptop's origin")
         c.expect(clear(wideBottom), true, "clear of the line there as well")
