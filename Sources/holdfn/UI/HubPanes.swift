@@ -40,7 +40,7 @@ struct GeneralPane: View {
 
             HubSection(
                 title: "Theme",
-                note: "The colour of selections, switches and buttons in HoldFn's windows. The menu bar icon and the recording overlay stay as they are."
+                note: "The colour of buttons, switches and checkboxes in HoldFn's windows. The menu bar icon and the recording overlay stay as they are."
             ) {
                 Picker("Theme", selection: $theme) {
                     ForEach(Studio.Theme.all) { option in
