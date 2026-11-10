@@ -352,9 +352,11 @@ extension SelfTest {
         }
         c.expect(real <= limit, true, "set in the pill’s font it fits the panel (\(real) pt)")
         c.expect(lines, 2, "and wraps to two lines rather than running off both ends")
+        // The widest glyph is the bars: six of 2.5 pt, 4 pt apart.
         c.expect(
-            RecordingOverlay.stage.width >= 14 + 44 + 12 + 1 + 12 + 16 + limit + 18, true,
-            "the widest pill — glyph, rule, lock and a full line — fits inside the stage")
+            RecordingOverlay.stage.width - 2 * RecordingOverlay.inset
+                >= OverlayPill.leading + 35 + 12 + 1 + 12 + 16 + limit + OverlayPill.trailing, true,
+            "the widest pill — glyph, rule, lock and a full line — fits inside the stage, its shadow's room kept")
     }
 
     private func takeStages(_ c: Checks) {

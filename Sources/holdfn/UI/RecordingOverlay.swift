@@ -637,11 +637,19 @@ struct OverlayPill: View {
     static let ink = Color(hex: Studio.Theme.ocean.inkDark)
     static let helperFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
     static let warningFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+    /// From the capsule's ends to what is in it, whatever the glyph: the
+    /// glyph's column is its own width. The trailing pad is 2 pt less,
+    /// because every line is set 2 pt wider than its words (`wrapWidth`).
+    nonisolated static let leading: CGFloat = 16
+    nonisolated static let trailing: CGFloat = leading - 2
 
     private var strongEdge: Bool { contrast == .increased || model.increaseContrast }
 
     var body: some View {
         capsule
+            // One layer as it fades: the shadow under the fill showed
+            // through it mid-fade.
+            .compositingGroup()
             .opacity(model.shown ? 1 : 0)
             .offset(y: reduceMotion ? 0 : model.rise)
             .padding(.vertical, RecordingOverlay.inset)
@@ -659,7 +667,8 @@ struct OverlayPill: View {
         let under = model.warning.flatMap { isListening ? ($0, Self.warningFont, Studio.errorInk) : nil }
             ?? helper.map { ($0, Self.helperFont, Studio.textSecondary) }
         return HStack(spacing: 12) {
-            glyph.frame(width: 44, height: 22)
+            // Both glyphs in one place while one gives way to the other.
+            ZStack { glyph }.frame(height: 22)
             Rectangle()
                 .fill(Color.white.opacity(strongEdge ? 0.4 : 0.14))
                 .frame(width: strongEdge ? 1 : 0.5, height: 22)
@@ -669,8 +678,8 @@ struct OverlayPill: View {
             }
             .lineLimit(2)
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 18)
+        .padding(.leading, Self.leading)
+        .padding(.trailing, Self.trailing)
         .padding(.vertical, 11)
         .frame(minHeight: 44)
         // Words wider than the capsule as it grows stay inside it.
@@ -744,25 +753,34 @@ struct OverlayPill: View {
         .foregroundStyle(colour)
     }
 
+    /// One glyph out, then the next in, inside the state's spring: the
+    /// bars and the spinner crossfaded through each other.
+    private static let swap = AnyTransition.asymmetric(
+        insertion: .opacity.animation(.easeOut(duration: 0.1).delay(0.08)),
+        removal: .opacity.animation(.easeOut(duration: 0.08)))
+
     @ViewBuilder
     private var glyph: some View {
         switch model.state {
         case .hidden, .recording, .handsFree:
-            Waveform(meter: model.meter)
+            Waveform(meter: model.meter).transition(Self.swap)
         case .transcribing, .waitingForModel, .rephrasing:
-            Spinner()
+            Spinner().transition(Self.swap)
         case .failed:
             Image(systemName: "exclamationmark.circle")
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(Studio.errorInk)
+                .transition(Self.swap)
         case .tip:
             Image(systemName: "info.circle")
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(Self.ink)
+                .transition(Self.swap)
         case .ready, .notice:
             Image(systemName: "doc.on.clipboard")
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(Self.ink)
+                .transition(Self.swap)
         }
     }
 }
