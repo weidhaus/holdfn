@@ -10,6 +10,62 @@ extension SelfTest {
         crashOrPowerLoss(c)
         try quietRows(c)
         updateMonth(c)
+        keychainErrors(c)
+    }
+
+    /// A keychain read error is not "no licence".
+    private func keychainErrors(_ c: Checks) {
+        print("\nSteadyVault, with a keychain that answers what the test says")
+        /// Answers from a script, then nothing stored; counts what it was asked.
+        final class Keychain: LicenceVault, @unchecked Sendable {
+            var answers: [LicenceLookup] = []
+            var asked = 0
+            func lookup() -> LicenceLookup {
+                asked += 1
+                return answers.isEmpty ? .absent : answers.removeFirst()
+            }
+            func read() -> LicenceRecord? { lookup().record }
+            func write(_ record: LicenceRecord) -> Bool { true }
+            func clear() {}
+        }
+        let now = AlertSim.workday(0)
+        let paid = LicenceRecord(
+            key: "HOLDFN-R9", activationID: "ACT-R9", benefitID: "b", customerName: "R", customerEmail: "r@example.com",
+            licenceCreated: now - 90 * 86_400, lastValidated: now - 86_400, lastCheck: now - 86_400,
+            clockAnchor: now - 86_400, refusedSince: nil, expiresAt: nil, lastOutcome: .granted, label: nil)
+        let locked = LicenceLookup.unreadable(errSecInteractionNotAllowed)
+
+        c.expect(KeychainVault.lookup(status: errSecItemNotFound, data: nil), .absent, "not found is no licence")
+        c.expect(KeychainVault.lookup(status: errSecInteractionNotAllowed, data: nil), locked,
+                 "a locked keychain is a keychain that would not answer")
+        c.expect(KeychainVault.lookup(status: errSecSuccess, data: Data("{".utf8)), .absent, "a broken seal is none, as before")
+
+        let keychain = Keychain()
+        let vault = SteadyVault(keychain, pause: 0)
+        keychain.answers = [locked, locked, .found(paid)]
+        c.expect(vault.lookup(), .found(paid), "two failed reads, then the licence: tried again, found")
+        keychain.answers = [locked, locked, locked]
+        c.expect(vault.lookup(), .found(paid), "a keychain that stops answering: the licence read before stands")
+        keychain.asked = 0
+        keychain.answers = [locked, locked, locked]
+        _ = vault.lookup()
+        c.expect(keychain.asked, 1, "and for a minute it is asked once a read, without the pauses")
+        keychain.answers = [.absent]
+        let gone = SteadyVault(keychain, pause: 0)
+        c.expect(gone.lookup(), .absent, "removed is removed")
+        keychain.answers = [locked, locked, locked]
+        c.expect(gone.lookup(), locked, "and nothing read before stays unreadable, not “no licence”")
+
+        let trial = now - 60 * 86_400
+        let before = ProEnded.atLaunch(hadPro: true, runsPro: false, record: nil, trialStarted: trial, now: now)
+        c.expect(before?.title, "Your HoldFn Pro trial has ended", "before: a read error at launch told a buyer their trial ended")
+        c.expect(LicenceStore.proEndedNotice(locked, hadPro: true, runsPro: false, trialStarted: trial, now: now), nil,
+                 "now nothing is said while the keychain will not answer")
+        c.expect(LicenceStore.proEndedNotice(.absent, hadPro: true, runsPro: false, trialStarted: trial, now: now)?.title,
+                 "Your HoldFn Pro trial has ended", "a trial that really ended still says so")
+        keychain.answers = [locked, locked, locked]
+        let menu = LicenceStore.stored(in: SteadyVault(keychain, pause: 0), trialStarted: { trial })
+        c.expect(menu.record == nil && menu.trialStarted == nil, true, "and the menu has no trial row to say it with")
     }
 
     /// A month of launches with an update out, on a Mac whose endpoint

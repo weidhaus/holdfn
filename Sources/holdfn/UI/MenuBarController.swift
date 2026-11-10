@@ -136,7 +136,7 @@ final class MenuBarController: NSObject {
     init(
         settings: Settings, statusBar: NSStatusBar? = .system,
         storedLicence: @escaping @MainActor () -> (record: LicenceRecord?, trialStarted: Date?) = {
-            (LicenceStore.record(), Trial.started())
+            LicenceStore.stored()
         }
     ) {
         self.settings = settings
