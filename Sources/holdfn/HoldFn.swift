@@ -153,6 +153,8 @@ struct Run: ParsableCommand {
         reportStartupChecks(hotkey: settings.key, deviceUID: settings.deviceUID)
 
         let (chosenModel, unknownModel) = try Self.resolveModel(settings.modelID, typed: model != nil)
+        // Before the move below, which takes only recorded models.
+        Self.recordModelOnce(chosenModel)
         // Whisper's models out of ~/Documents, off the main thread; a
         // Whisper load, and the look below at whether the model is here,
         // wait for it.
@@ -688,6 +690,20 @@ struct Run: ParsableCommand {
         }
         logStamped("the settings name model \(id), which this HoldFn does not have — using \(recommended.id)")
         return (recommended, id)
+    }
+
+    /// The settings' note that `DownloadedModels.backfill` has run: once.
+    static let modelRecordedKey = "model_recorded"
+
+    /// The model in use recorded as HoldFn's download, if its weights are
+    /// whole here and were never recorded (`DownloadedModels.backfill`).
+    /// Once: after that, a copy another app puts in a shared folder is
+    /// never taken for HoldFn's. Noted in the settings, so a file that does
+    /// not read tries again next launch, and finds it recorded.
+    static func recordModelOnce(_ model: TranscriptionModel, home: URL = ModelStore.home) {
+        guard Config.bool(modelRecordedKey) != true else { return }
+        DownloadedModels.backfill(model, home: home)
+        try? Config.set(modelRecordedKey, to: true)
     }
 
     /// The menu's row for a stored model this build does not know, if any.

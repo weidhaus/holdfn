@@ -163,6 +163,33 @@ enum DownloadedModels {
         }
     }
 
+    /// Once, at launch (`Run`): the model in use, whole in this home and
+    /// never recorded — downloaded before HoldFn kept a record (1.2.18) —
+    /// recorded as HoldFn's download, so the move out of ~/Documents and
+    /// Uninstall see it. A Whisper model is looked for in ~/Documents only
+    /// when it is not whole in HoldFn's own folder. True when it recorded it.
+    @discardableResult
+    static func backfill(
+        _ model: TranscriptionModel, home: URL = ModelStore.home, isLocal: (URL) -> Bool = TranscriptionModel.isLocal
+    ) -> Bool {
+        let record = url(home: home)
+        guard !read(at: record).contains(model.id) else { return false }
+        let places: [[URL]]
+        if let own = model.hubFolders(base: ModelStore.whisperBase(home: home)),
+            let old = model.hubFolders(base: ModelStore.legacyWhisperBase(home: home))
+        {
+            places = [[own.weights, own.cache], [old.weights, old.cache]]
+        } else {
+            places = weights(of: model, support: home.appendingPathComponent("Library/Application Support")).map { [[$0]] } ?? []
+        }
+        guard places.contains(where: { folders in
+            FileManager.default.fileExists(atPath: folders[0].path)
+                && TranscriptionModel.isWhole(TranscriptionModel.arriving(in: folders, isLocal: isLocal), sizeMB: model.sizeMB)
+        }) else { return false }
+        add(model.id, at: record)
+        logStamped("\(model.id): on disk from before HoldFn kept a record of its downloads — recorded now")
+        return true
+    }
 }
 
 /// Whisper's models, out of ~/Documents/huggingface and into HoldFn's own
