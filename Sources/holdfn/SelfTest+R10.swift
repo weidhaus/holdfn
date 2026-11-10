@@ -1,0 +1,58 @@
+import Foundation
+
+/// Round 10's fixes. Every file is in a scratch folder; the person's
+/// settings, models and Meetfacts' folder are never read or touched.
+extension SelfTest {
+    func r10(_ c: Checks) throws {
+        standInRetry(c)
+    }
+
+    private func r10Scratch(_ name: String) -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("holdfn-r10-\(name)-\(UUID().uuidString)").standardized
+    }
+
+    /// The settings file pointed at a scratch one for `body`.
+    private func r10Config(_ name: String, _ body: (URL) throws -> Void) rethrows {
+        let folder = r10Scratch(name)
+        setenv("HOLDFN_CONFIG", folder.appendingPathComponent("config.json").path, 1)
+        defer {
+            unsetenv("HOLDFN_CONFIG")
+            try? FileManager.default.removeItem(at: folder)
+        }
+        try body(folder)
+    }
+
+    /// #1: back online, the stand-in for a model this build lacks loads
+    /// again, and the settings still name the model they named.
+    private func standInRetry(_ c: Checks) {
+        print("\nMenuBarController.choose(persist:) — the retry once back online")
+        r10Config("retry") { _ in
+            guard let standIn = ModelRegistry.find("parakeet-tdt-0.6b") else { return c.expect(false, true, "the registry's models") }
+            try? Config.set("model", to: "parakeet-tdt-0.6b-v4")
+            let (loads, stored, rows, chosen): ([String], String?, [Int], String?) = MainActor.assumeIsolated {
+                let menu = MenuBarController(
+                    settings: .init(hotkey: .default, deviceUID: nil, idleSeconds: 30, alwaysOn: false, modelID: standIn.id),
+                    statusBar: nil, storedLicence: { (nil, nil) })
+                let health = Health(alert: { _ in }, withdraw: { _ in }, ledger: AlertLedger(url: nil))
+                Run.reportUnknownModel("parakeet-tdt-0.6b-v4", using: standIn, to: health)
+                var loads: [String] = []
+                menu.onModelChange = { loads.append($0.id) }
+                // The first load, offline: nothing in use, the stand-in failed.
+                menu.setModel(standIn.id, failure: "this Mac is offline")
+                menu.choose(modelID: standIn.id, persist: false)
+                let stored = Config.string("model")
+                menu.setModel(standIn.id)
+                Run.clearUnknownModel(from: health)
+                let after = health.problems.count
+                menu.choose(modelID: "parakeet-tdt-0.6b-v2")
+                menu.setModel("parakeet-tdt-0.6b-v2")
+                Run.clearUnknownModel(from: health)
+                return (loads, stored, [after, health.problems.count], Config.string("model"))
+            }
+            c.expect(loads, [standIn.id, "parakeet-tdt-0.6b-v2"], "the stand-in loads again, then the one chosen")
+            c.expect(stored, "parakeet-tdt-0.6b-v4", "the retry leaves the settings naming the model this build lacks")
+            c.expect(rows[0], 1, "so the menu's row for it stays once the stand-in loads")
+            c.expect([chosen, "\(rows[1])"], ["parakeet-tdt-0.6b-v2", "0"], "a model the person chooses is still saved, and the row goes")
+        }
+    }
+}

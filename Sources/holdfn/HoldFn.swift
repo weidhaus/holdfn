@@ -304,8 +304,7 @@ struct Run: ParsableCommand {
                     transcribers.swap(to: replacement, modelID: model.id)
                     await MainActor.run {
                         menuBar?.setModel(model.id)
-                        // A model chosen: the settings name one this build has.
-                        health.clear(Health.modelUnknownID)
+                        Self.clearUnknownModel(from: health)
                     }
                 } catch {
                     FileHandle.standardError.write(Data(
@@ -662,7 +661,7 @@ struct Run: ParsableCommand {
             let failed = menuBar.model.failed, let model = ModelRegistry.find(failed), !model.isDownloaded
         else { return }
         logStamped("back online — downloading \(failed) again")
-        menuBar.choose(modelID: failed)
+        menuBar.choose(modelID: failed, persist: false)
     }
 
     /// An update the last copy began installing (`UpdateAttempt`): said once
@@ -756,6 +755,15 @@ struct Run: ParsableCommand {
         health.report(
             Health.modelUnknownID, "HoldFn doesn't know the model in its settings",
             detail: "“\(id)” isn't a model this version of HoldFn has, so it's using \(model.displayName). Choose a model in Settings › Model, or update HoldFn.")
+    }
+
+    /// A model chosen: the row goes once the settings name one this build
+    /// has. Not after `downloadAgain`, which loaded the stand-in and left
+    /// them naming the model it lacks.
+    @MainActor
+    static func clearUnknownModel(from health: Health) {
+        guard !MenuBarController.storedModelUnknown else { return }
+        health.clear(Health.modelUnknownID)
     }
 
     /// Report permission problems and carry on.

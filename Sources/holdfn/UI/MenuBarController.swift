@@ -380,11 +380,20 @@ final class MenuBarController: NSObject {
         applyChange()
     }
 
-    func choose(modelID id: String) {
+    /// The settings name a model this build lacks, so the one in use stands
+    /// in for it (`Run.resolveModel`).
+    nonisolated static var storedModelUnknown: Bool {
+        Config.string("model").map { ModelRegistry.find($0) == nil } ?? false
+    }
+
+    /// `persist` false for a retry nobody asked for (`Run.downloadAgain`):
+    /// the model it loads may be the stand-in for one the settings name and
+    /// this build lacks, and the settings keep naming that one.
+    func choose(modelID id: String, persist keep: Bool = true) {
         // The same id again is a retry, when it is not the one serving takes.
         guard model.active != id, model.loading != id, let picked = ModelRegistry.find(id) else { return }
         settings.modelID = id
-        persist("model", id)
+        if keep { persist("model", id) }
         rebuildSubmenus()
         setModelLoading(picked)
         onModelChange?(picked)
