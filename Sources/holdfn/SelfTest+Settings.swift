@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// The settings window as Meetfacts has it: six panes in a toolbar, the
 /// window titled after the one open, closable only, and on the last pane
@@ -87,7 +88,59 @@ extension SelfTest {
         expect([0, 300.2, 2400].map { HubView.height(for: $0, screen: 1000) } + [HubView.height(for: 2400, screen: 480)],
                [560, 301, 860, 400],
                "a pane is as tall as it is, a long one scrolls under the screen's height, and none opens as a sliver")
+
+        // Meetfacts' page and cards (its Studio.Tokens), which have no
+        // Increase Contrast values of their own.
+        let looks: [NSAppearance.Name] = [
+            .aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua,
+        ]
+        expect(looks.map { String(format: "%06X", Self.hex(Studio.surface, $0)) }, ["F7F8F7", "1D2326", "F7F8F7", "1D2326"],
+               "the page is Meetfacts' surface, light, dark and both with Increase Contrast")
+        expect(looks.map { String(format: "%06X", Self.hex(Studio.raised, $0)) }, ["FFFFFF", "293237", "FFFFFF", "293237"],
+               "and a card is its raised")
+        var faint: [String] = []
+        for look in looks {
+            let dark = [.darkAqua, .accessibilityHighContrastDarkAqua].contains(look)
+            let inks: [(String, UInt32, Double)] = [
+                ("textPrimary", Self.hex(Studio.textPrimary, look), 4.5),
+                ("textSecondary", Self.hex(Studio.textSecondary, look), 4.5),
+                ("errorInk", Self.hex(Studio.errorInk, look), 4.5),
+                ("controlBorder", Self.hex(Studio.controlBorder, look), 3),
+            ] + Studio.Theme.all.map { ($0.id, dark ? $0.inkDark : $0.inkLight, 4.5) }
+            for (ground, colour) in [("page", Studio.surface), ("card", Studio.raised)] {
+                let back = Self.hex(colour, look)
+                for (name, ink, needed) in inks where Self.contrast(ink, back) < needed {
+                    faint.append("\(name) on the \(ground), \(look.rawValue)")
+                }
+            }
+        }
+        expect(faint, [], "every text ink 4.5:1 and the control border 3:1, on the page and on a card, in all four")
         return checks
+    }
+
+    /// `colour` as it resolves in `look`, as 0xRRGGBB.
+    @MainActor
+    private static func hex(_ colour: Color, _ look: NSAppearance.Name) -> UInt32 {
+        var value: UInt32 = 0
+        NSAppearance(named: look)?.performAsCurrentDrawingAppearance {
+            guard let rgb = NSColor(colour).usingColorSpace(.sRGB) else { return }
+            value = [rgb.redComponent, rgb.greenComponent, rgb.blueComponent]
+                .reduce(0) { $0 << 8 | UInt32(($1 * 255).rounded()) }
+        }
+        return value
+    }
+
+    /// WCAG's contrast ratio between two 0xRRGGBB colours.
+    private static func contrast(_ a: UInt32, _ b: UInt32) -> Double {
+        func luminance(_ hex: UInt32) -> Double {
+            func linear(_ shift: UInt32) -> Double {
+                let channel = Double((hex >> shift) & 0xFF) / 255
+                return channel <= 0.03928 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0)
+        }
+        let (x, y) = (luminance(a), luminance(b))
+        return (max(x, y) + 0.05) / (min(x, y) + 0.05)
     }
 }
 

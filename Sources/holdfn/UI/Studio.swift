@@ -16,7 +16,6 @@ import SwiftUI
 enum Studio {
     // MARK: Surfaces
 
-    static let canvas = dynamic(light: 0xF3F5F5, dark: 0x101315)
     static let surface = dynamic(light: 0xF7F8F7, dark: 0x1D2326)
     static let raised = dynamic(light: 0xFFFFFF, dark: 0x293237)
 
@@ -105,8 +104,8 @@ enum Studio {
         static let graphite = Theme(
             id: "graphite", label: "Graphite", inkLight: 0x3A464C, inkDark: 0xC3CED3,
             fill: 0xC3CED3)
-        /// HoldFn's blue (Branding/brand.md): 5.2:1 under white text and 4.7:1
-        /// on the canvas in light mode; 8.4:1 under dark text in dark mode.
+        /// HoldFn's blue (Branding/brand.md): 5.2:1 under white text and 4.9:1
+        /// on the surface in light mode; 8.4:1 under dark text in dark mode.
         static let ocean = Theme(
             id: "ocean", label: "Ocean", inkLight: 0x2F5BFF, inkDark: 0x8EAAFF, fill: 0x8EAAFF)
         static let moss = Theme(

@@ -60,9 +60,8 @@ struct HubView: View {
         // it is made has changed (`HubNavigation.open`).
         .id(navigation.opened)
         .frame(width: Self.width, height: Self.height(for: contentHeight))
-        // The page a step down from the cards, so a card is a surface rather
-        // than a hairline.
-        .background(Studio.canvas)
+        // Meetfacts' page: the surface, with the cards raised on it.
+        .background(Studio.surface)
         .tint(Studio.accentInk)
         .preferredColorScheme(navigation.appearance.colorScheme)
         .id(navigation.themeGeneration)
