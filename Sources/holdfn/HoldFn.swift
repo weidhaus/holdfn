@@ -180,6 +180,7 @@ struct Run: ParsableCommand {
             DispatchQueue.main.asyncAfter(deadline: .now() + Health.undecidedCap + 1) { health.releaseDeferred() }
             Notifications.prepare(onDecided: { health.releaseDeferred() })
         }
+        Self.noteOnboarded(allGranted: OnboardingView.allGranted)
         let firstRun = OnboardingWindowController.isNeeded
         if !firstRun { askNotifications() }
         // Checks the feed on its own schedule; Sparkle asks permission before
@@ -693,6 +694,16 @@ struct Run: ParsableCommand {
         }
         logStamped("the settings name model \(id), which this HoldFn does not have — using \(recommended.id)")
         return (recommended, id)
+    }
+
+    /// Every permission granted, and the welcome window not left part way:
+    /// onboarded, whether or not this install ever saw the window — one
+    /// from before 1.2.5, or `holdfn install`'s. Otherwise a permission an
+    /// OS update takes away brings the whole window back, at every launch.
+    @MainActor
+    static func noteOnboarded(allGranted: Bool) {
+        guard allGranted, Config.bool("onboarded") != true, OnboardingWindowController.reached == nil else { return }
+        try? Config.set("onboarded", to: true)
     }
 
     /// The settings' note that `DownloadedModels.backfill` has run: once.
