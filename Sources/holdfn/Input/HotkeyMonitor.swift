@@ -60,8 +60,9 @@ final class HotkeyMonitor {
     var isCapturing: Bool { onCapture != nil }
 
     /// Stop waiting. Every way out of recording calls this — Cancel, Esc,
-    /// Done, the window closing — because a capture left armed takes the next
-    /// modifier pressed anywhere, the ⌘ of a ⌘W included, as the new key.
+    /// another pane, the window closing — because a capture left armed takes
+    /// the next modifier pressed anywhere, the ⌘ of a ⌘W included, as the new
+    /// key.
     func cancelCapture() { onCapture = nil }
 
     /// Sticky Keys is on (`StickyKeys`): a tapped modifier stays down until

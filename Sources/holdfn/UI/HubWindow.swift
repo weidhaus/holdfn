@@ -1,14 +1,16 @@
 import AppKit
 import SwiftUI
 
-/// holdfn's one window: what you set once, in a place you can read.
+/// holdfn's one window, its settings, built as Meetfacts' Settings window is
+/// (HIG, Settings): a toolbar of panes that always shows which one is open,
+/// the window titled after it, no minimise or zoom, and the last pane again
+/// when it reopens.
 ///
 /// meetfacts's hub is a library with settings attached. holdfn has no library to
 /// show — it keeps the last transcript and nothing else, deliberately, because
 /// a log of everything ever dictated is not something it should create behind
-/// your back. So the window here is the settings, and it is called HoldFn
-/// rather than Settings because it is the whole of the app that is not a
-/// hotkey.
+/// your back. So the window here is the settings: the whole of the app that is
+/// not a hotkey.
 ///
 /// The menu bar keeps what you reach for mid-sentence: the microphone, the
 /// last transcript, and a way out.
@@ -16,8 +18,9 @@ import SwiftUI
 final class HubWindowController: NSObject, NSWindowDelegate {
     static let shared = HubWindowController()
     private var window: NSWindow?
-    /// The pane on show, kept by the one hosting view the window has.
-    let navigation = HubNavigation()
+    private var tabs: SettingsTabs?
+    /// What the panes are made from, shared by the six of them.
+    let navigation: HubNavigation
 
     /// The live settings. Set by the daemon at startup; nil when holdfn is
     /// running as a bare command, in which case the window shows what it can
@@ -26,6 +29,25 @@ final class HubWindowController: NSObject, NSWindowDelegate {
 
     /// How to stop holdfn altogether.
     var onQuit: (() -> Void)?
+
+    nonisolated static let lastPaneKey = "holdfn.settings.pane"
+    /// Where the last pane is kept, and the name the frame is saved under:
+    /// the person's own defaults, except in `selftest`.
+    private let defaults: UserDefaults
+    private let frameName: String?
+    /// The panes; stand-ins in `selftest`, which must not reach the keychain,
+    /// Polar or oMLX, as the real ones do as they are made.
+    private let panes: ((HubView.Pane) -> NSViewController)?
+
+    init(
+        defaults: UserDefaults = .standard, frameName: String? = "holdfn.settings",
+        navigation: HubNavigation = HubNavigation(), panes: ((HubView.Pane) -> NSViewController)? = nil
+    ) {
+        self.defaults = defaults
+        self.frameName = frameName
+        self.navigation = navigation
+        self.panes = panes
+    }
 
     /// Titled when the menu opens, because what it does is a setting.
     private let commandQItem = NSMenuItem(
@@ -40,46 +62,10 @@ final class HubWindowController: NSObject, NSWindowDelegate {
         NSApp.setActivationPolicy(.accessory)
     }
 
-    /// Open on `pane`, or on the first one.
+    /// Open on `pane`; with none — Settings…, ⌘, or HoldFn opened again —
+    /// on the one open last.
     func show(pane: HubView.Pane? = nil) {
-        navigation.open(pane)
-        if let window { return present(window) }
-
-        // The sidebar runs up under the traffic lights, as Onboarding's
-        // window does; an opaque bar said "HoldFn" a second time above the
-        // lockup. The content now takes the title bar's 32 pt too, so the
-        // window keeps the outer size it had. No minimise: a settings window
-        // has nothing to keep in the Dock (settings.md).
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 680, height: 592),
-            styleMask: [.titled, .closable, .fullSizeContentView],
-            backing: .buffered,
-            defer: false)
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-        window.contentView = NSHostingView(rootView: HubView(menuBar: menuBar, navigation: navigation))
-        window.setFrameAutosaveName("holdfn.hub")
-        window.isReleasedWhenClosed = false
-        window.delegate = self
-        self.window = window
-        followPane()
-        present(window)
-    }
-
-    /// The title, hidden, is the pane on show: the Window menu, Mission
-    /// Control and VoiceOver name the window by it.
-    private func followPane() {
-        withObservationTracking {
-            window?.title = navigation.pane.rawValue
-        } onChange: {
-            Task { @MainActor in self.followPane() }
-        }
-    }
-
-    private func present(_ window: NSWindow) {
-        if window.frameAutosaveName.isEmpty || !window.setFrameUsingName("holdfn.hub") {
-            window.center()
-        }
+        let window = prepare(pane)
         // .accessory means no ⌘-Tab entry and no menu bar — and no menu bar
         // means no Edit menu, which is where ⌘C lives. holdfn becomes a
         // regular app for as long as a window is open, and goes back to being
@@ -88,6 +74,86 @@ final class HubWindowController: NSObject, NSWindowDelegate {
         installMainMenu()
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+    }
+
+    /// The window, built if need be, on `pane` or the one open last —
+    /// everything `show` does short of putting it on screen.
+    @discardableResult
+    func prepare(_ requested: HubView.Pane?) -> NSWindow {
+        let pane = requested ?? HubView.Pane(rawValue: defaults.string(forKey: Self.lastPaneKey) ?? "") ?? .general
+        let window = self.window ?? makeWindow()
+        navigation.open(pane)
+        tabs?.select(pane)
+        // A new window opens on the first pane without a change of tab.
+        tabs?.fit()
+        window.title = pane.rawValue
+        applyAppearance()
+        return window
+    }
+
+    private func makeWindow() -> NSWindow {
+        let tabs = SettingsTabs()
+        tabs.tabStyle = .toolbar
+        for pane in HubView.Pane.allCases {
+            let host = panes?(pane) ?? hosting(pane)
+            host.title = pane.rawValue
+            let item = NSTabViewItem(viewController: host)
+            item.label = pane.rawValue
+            item.image = NSImage(systemSymbolName: pane.symbol, accessibilityDescription: nil)
+            item.identifier = pane.rawValue
+            tabs.addTabViewItem(item)
+        }
+        let window = NSWindow(contentViewController: tabs)
+        // Closable only: a settings window is quick to reopen with ⌘, and
+        // sizes itself to its pane, so minimise and zoom are dimmed.
+        window.styleMask = [.titled, .closable]
+        window.toolbarStyle = .preference
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        if let frameName {
+            window.setFrameAutosaveName(frameName)
+            if !window.setFrameUsingName(frameName) { window.center() }
+        } else {
+            window.center()
+        }
+        // A pane chosen in the toolbar is the one ⌘, opens next, and is made
+        // again if what it is made from changed, as one opened by a link is.
+        tabs.onSelect = { [weak self] pane in
+            guard let self else { return }
+            defaults.set(pane.rawValue, forKey: Self.lastPaneKey)
+            navigation.open(pane)
+        }
+        self.window = window
+        self.tabs = tabs
+        followAppearance()
+        return window
+    }
+
+    private func hosting(_ pane: HubView.Pane) -> NSViewController {
+        let host = NSHostingController(rootView: HubView(pane: pane, menuBar: menuBar, navigation: navigation))
+        // The pane's own size, so the window fits it rather than clipping it
+        // to whatever size the window last had.
+        host.sizingOptions = .preferredContentSize
+        return host
+    }
+
+    /// Light or dark as chosen in General, applied to the window itself so
+    /// the toolbar follows along with the pane.
+    private func applyAppearance() {
+        window?.appearance = navigation.appearance.colorScheme.flatMap {
+            NSAppearance(named: $0 == .dark ? .darkAqua : .aqua)
+        }
+    }
+
+    private func followAppearance() {
+        withObservationTracking {
+            _ = navigation.appearance
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.applyAppearance()
+                self?.followAppearance()
+            }
+        }
     }
 
     /// The standard Edit menu, and the two ways out. Shared with the welcome
@@ -147,5 +213,53 @@ extension HubWindowController: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         commandQItem.title = Config.commandQQuits()
             ? "Quit HoldFn" : "Close Window, Keep Listening"
+    }
+}
+
+/// The panes, as a toolbar, as Meetfacts' are. Titles the window after the
+/// pane chosen, and fits the window to it.
+final class SettingsTabs: NSTabViewController {
+    var onSelect: (HubView.Pane) -> Void = { _ in }
+
+    func select(_ pane: HubView.Pane) {
+        guard let index = tabViewItems.firstIndex(where: { $0.identifier as? String == pane.rawValue })
+        else { return }
+        selectedTabViewItemIndex = index
+    }
+
+    override func tabView(_ tabView: NSTabView, didSelect item: NSTabViewItem?) {
+        super.tabView(tabView, didSelect: item)
+        guard let raw = item?.identifier as? String, let pane = HubView.Pane(rawValue: raw) else { return }
+        view.window?.title = pane.rawValue
+        onSelect(pane)
+        fit()
+    }
+
+    /// A pane that grew or shrank — a section appeared, Pro came on.
+    override func preferredContentSizeDidChange(for viewController: NSViewController) {
+        super.preferredContentSizeDidChange(for: viewController)
+        if tabViewItems.indices.contains(selectedTabViewItemIndex),
+            tabViewItems[selectedTabViewItemIndex].viewController === viewController
+        {
+            fit()
+        }
+    }
+
+    /// The window to the pane in front, its top edge kept where it is, as a
+    /// Mac settings window changes size between panes. Animated only on
+    /// screen and without Reduce Motion; otherwise it is simply that size.
+    func fit() {
+        guard let window = view.window, tabViewItems.indices.contains(selectedTabViewItemIndex),
+            let pane = tabViewItems[selectedTabViewItemIndex].viewController
+        else { return }
+        let wanted = pane.preferredContentSize
+        let current = view.frame.size
+        guard wanted.width > 0, wanted.height > 0, wanted != current else { return }
+        var frame = window.frame
+        frame.size.width += wanted.width - current.width
+        frame.size.height += wanted.height - current.height
+        frame.origin.y -= wanted.height - current.height
+        let animate = window.isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        window.setFrame(frame, display: true, animate: animate)
     }
 }

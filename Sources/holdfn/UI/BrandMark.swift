@@ -308,8 +308,8 @@ enum BrandMark {
         return ctx.makeImage()!
     }
 
-    /// The tile alone, edge to edge, for HoldFn's own windows and menu (the
-    /// sidebar, About, the welcome and the menu's header): no icon margin, and
+    /// The tile alone, edge to edge, for HoldFn's own windows and menu
+    /// (About, the welcome and the menu's header): no icon margin, and
     /// no baked shadow or edge light, which brand.md keeps to the icns fallback.
     static func tileImage(points: CGFloat) -> NSImage {
         NSImage(size: NSSize(width: points, height: points), flipped: false) { @Sendable rect in

@@ -1,17 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// The window's contents: a source list and a pane, the same shape meetfacts uses.
-///
-/// A segmented strip across the top is the other native answer, and it is the
-/// one that makes a window look like a system dialog that wandered in. The two
-/// apps are siblings and should be recognisable as such.
+/// One pane of the settings window (`HubWindowController`), which puts the
+/// panes in its toolbar and the pane's name in its title, as Meetfacts does.
 struct HubView: View {
-    /// nil when holdfn is running as a bare command rather than as the daemon.
-    /// The dictation and model panes then say so instead of offering controls
-    /// that would write a setting nothing is listening to.
-    let menuBar: MenuBarController?
-
     enum Pane: String, CaseIterable, Identifiable {
         case general = "General"
         case dictation = "Dictation"
@@ -34,91 +26,25 @@ struct HubView: View {
         }
     }
 
-    /// The pane shown, set by the window as well as the sidebar.
+    let pane: Pane
+    /// nil when holdfn is running as a bare command rather than as the daemon.
+    /// The dictation and model panes then say so instead of offering controls
+    /// that would write a setting nothing is listening to.
+    let menuBar: MenuBarController?
     @Bindable var navigation: HubNavigation
-    @State private var appearance = AppearanceMode.named(Config.string("appearance"))
-    /// Bumped when the theme changes. Studio's colours are static lookups
-    /// rather than observable state, so nothing else would tell SwiftUI that
-    /// every accent in the window is now a different colour.
-    @State private var themeGeneration = 0
-
-    private var pane: Pane { navigation.pane }
-
-    init(menuBar: MenuBarController?, navigation: HubNavigation) {
-        self.menuBar = menuBar
-        self.navigation = navigation
-    }
+    /// The pane's own height, measured: the window is as tall as the pane
+    /// in front (`SettingsTabs.fit`), rather than every pane being as tall
+    /// as the longest one.
+    @State private var contentHeight: CGFloat = 0
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                sidebar
-                Divider().overlay(Studio.lineSubtle)
-                content
-            }
-            Divider().overlay(Studio.lineSubtle)
-            footer
-        }
-        .background(Studio.surface)
-        .tint(Studio.accentInk)
-        .preferredColorScheme(appearance.colorScheme)
-        .id(themeGeneration)
-        // Hand-edited in the file since the window last opened.
-        .onChange(of: navigation.opened) { appearance = AppearanceMode.named(Config.string("appearance")) }
-    }
-
-    /// A real list, so the arrow keys move through it and VoiceOver hears
-    /// which row is selected — the column of plain buttons it replaced had
-    /// neither.
-    private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: Studio.Space.s) {
-                // The lockup: the icon tile, then the name (Branding/brand.md).
-                BrandTile(points: 26)
-                Text("HoldFn")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(Studio.textPrimary)
-            }
-            .padding(.horizontal, Studio.Space.l)
-            .padding(.top, Studio.Space.l)
-            .padding(.bottom, Studio.Space.s)
-
-            List(selection: selection) {
-                // The sidebar's own selection and icon tint: a bar and a
-                // heavier label drawn over them made two selections.
-                ForEach(Pane.allCases) { item in
-                    Label(item.rawValue, systemImage: item.symbol).tag(item)
-                }
-            }
-            .listStyle(.sidebar)
-            .scrollContentBackground(.hidden)
-            .accessibilityLabel("Settings")
-        }
-        .frame(width: 184)
-        .frame(maxHeight: .infinity)
-        .background(Studio.sidebar)
-    }
-
-    /// The list's optional selection, onto a pane that always has one.
-    private var selection: Binding<Pane?> {
-        Binding(get: { pane }, set: { if let chosen = $0 { navigation.pane = chosen } })
-    }
-
-    @ViewBuilder
-    private var content: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Studio.Space.xl) {
-                if pane != .about {
-                    Text(pane.rawValue)
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(Studio.textPrimary)
-                        .accessibilityAddTraits(.isHeader)
-                }
                 // The licence pane says it beside the licence.
                 if pane != .licence { RestartForPro() }
                 switch pane {
                 case .general:
-                    GeneralPane(appearance: $appearance) { themeGeneration += 1 }
+                    GeneralPane(appearance: $navigation.appearance) { navigation.themeGeneration += 1 }
                 case .dictation: DictationPane(menuBar: menuBar, recording: $navigation.recordingKey)
                 case .vocabulary: VocabularyPane()
                 case .model: ModelPane(menuBar: menuBar)
@@ -128,43 +54,58 @@ struct HubView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(Studio.Space.xl)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // The page a step down from the cards, so a card is a surface rather
-        // than a hairline.
-        .background(Studio.canvas)
         // Made again, at the top, when an open finds what the pane reads as
         // it is made has changed (`HubNavigation.open`).
         .id(navigation.opened)
+        .frame(width: Self.width, height: Self.height(for: contentHeight))
+        // The page a step down from the cards, so a card is a surface rather
+        // than a hairline.
+        .background(Studio.canvas)
+        .tint(Studio.accentInk)
+        .preferredColorScheme(navigation.appearance.colorScheme)
+        .id(navigation.themeGeneration)
     }
 
-    private var footer: some View {
-        HStack {
-            // Not "nothing leaves this Mac": licences, updates and model
-            // downloads use the network, and About says exactly when.
-            Text(PrivacyLine.text(omlxHost: Config.omlxHost()))
-                .font(.system(size: 12))
-                .foregroundStyle(Studio.textSecondary)
-            Spacer()
-            Button("Done") { NSApp.keyWindow?.performClose(nil) }
-                .keyboardShortcut(navigation.recordingKey ? nil : .cancelAction)
-        }
-        .padding(Studio.Space.l)
+    /// Meetfacts' width, so the two settings windows are the same.
+    static let width: CGFloat = 600
+
+    /// The pane's height, up to what fits on the screen under the window's
+    /// title and toolbar; a taller pane scrolls. Not measured yet, 560, so
+    /// the window never opens as a sliver.
+    static func height(for content: CGFloat, screen: CGFloat? = NSScreen.main?.visibleFrame.height) -> CGFloat {
+        guard content > 0 else { return 560 }
+        return min(content, max(400, (screen ?? 900) - 140)).rounded(.up)
     }
 }
 
-/// Which pane the window shows. The window keeps one hosting view for its
-/// life, and opening it again sets this rather than building a new one:
-/// rebuilt, every open after the first cost 64 ms, most of it General's.
+/// What the panes are made from, shared by all six. The window keeps its
+/// panes for its life, and opening it again builds them again only when what
+/// they read as they are made has changed: rebuilt, every open after the
+/// first cost 64 ms, most of it General's.
 @MainActor
 @Observable
 final class HubNavigation {
-    var pane: HubView.Pane = .general
-    /// Bumped when an open builds the pane again (`HubView.content`).
+    /// Bumped when an open builds the panes again (`HubView`).
     private(set) var opened = 0
-    /// The Dictation pane is waiting for a key: Esc is its Cancel, not Done.
+    /// The Dictation pane is waiting for a key; the window closing lets it go.
     var recordingKey = false
+    /// Light, dark or the system's, as General sets it. The window and every
+    /// pane follow it.
+    var appearance = AppearanceMode.named(Config.string("appearance"))
+    /// Bumped when the theme changes. Studio's colours are static lookups
+    /// rather than observable state, so nothing else would tell SwiftUI that
+    /// every accent in the window is now a different colour.
+    var themeGeneration = 0
     @ObservationIgnored private var builtFrom: Inputs?
+    /// What the panes are made from now; fixed in `selftest`, which must not
+    /// read the keychain.
+    @ObservationIgnored private let current: @MainActor () -> Inputs
+
+    init(inputs current: @escaping @MainActor () -> Inputs = { .current() }) {
+        self.current = current
+    }
 
     /// What the panes read as they are made that can change with the window
     /// closed: the menu's switches and hand edits write the settings file,
@@ -189,28 +130,30 @@ final class HubNavigation {
         }
     }
 
-    /// Open on `pane`, or on the first one: built again when what it is
-    /// made from changed since the last open, as it was left otherwise.
-    /// Model and Licence ask oMLX, the keychain and Polar as they are made,
-    /// and are always made again. A key being recorded is let go by the
-    /// Dictation pane as it is replaced (`onDisappear`), or by the window
-    /// closing.
-    func open(_ pane: HubView.Pane?, inputs: Inputs = .current()) {
-        let pane = pane ?? .general
+    /// `pane` opened, by a link or from the toolbar: the panes built again
+    /// when what they are made from changed since the last open, as they
+    /// were left otherwise. Model and Licence ask oMLX, the keychain and
+    /// Polar as they are made, and are always made again. A key being
+    /// recorded is let go by the Dictation pane as it is replaced
+    /// (`onDisappear`), or by the window closing.
+    func open(_ pane: HubView.Pane) {
+        let inputs = current()
         if inputs != builtFrom || pane == .model || pane == .licence { opened += 1 }
+        // Hand-edited in the file since the window last opened.
+        if inputs.settings != builtFrom?.settings { appearance = AppearanceMode.named(Config.string("appearance")) }
         builtFrom = inputs
-        self.pane = pane
     }
 }
 
-/// The footer's promise, kept only where it is true: an oMLX server on
-/// another machine is sent the audio of every take its models transcribe.
+/// The first sentence of About's privacy paragraph, kept only where it is
+/// true: an oMLX server on another machine is sent the audio of every take
+/// its models transcribe, and is named.
 enum PrivacyLine {
     static func text(omlxHost: URL?) -> String {
         guard let host = omlxHost?.host(), !OMLX.isLoopback(host) else {
-            return "Dictation and audio stay on this Mac"
+            return "Dictation and audio stay on this Mac unless you use an oMLX server on another machine."
         }
-        return "Audio stays on this Mac, except with oMLX models, which send it to \(host)"
+        return "Audio stays on this Mac, except with oMLX models, which send it to \(host)."
     }
 }
 

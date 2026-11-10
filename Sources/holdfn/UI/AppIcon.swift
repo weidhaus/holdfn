@@ -26,8 +26,8 @@ enum AppIcon {
     /// macOS takes Assets.car when it is there (on 26 with the system's
     /// glass); holdfn.icns is for every other copy. The catalogue carries
     /// Branding/Accent.xcassets too, Ocean's ink (NSAccentColorName): the
-    /// focus rings, text selection and the sidebar's selection follow it
-    /// under the Multicolor accent, where they were the system's blue.
+    /// focus rings and text selection follow it under the Multicolor accent,
+    /// where they were the system's blue.
     /// Bundled from an installed copy, `info` is that copy's and names its
     /// Assets.car: those two keys are named again only for this one's.
     static func add(to info: inout [String: Any], resources: URL, binary: String) {

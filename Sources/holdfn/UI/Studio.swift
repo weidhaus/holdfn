@@ -17,7 +17,6 @@ enum Studio {
     // MARK: Surfaces
 
     static let canvas = dynamic(light: 0xF3F5F5, dark: 0x101315)
-    static let sidebar = dynamic(light: 0xE9EDEF, dark: 0x151A1D)
     static let surface = dynamic(light: 0xF7F8F7, dark: 0x1D2326)
     static let raised = dynamic(light: 0xFFFFFF, dark: 0x293237)
 
