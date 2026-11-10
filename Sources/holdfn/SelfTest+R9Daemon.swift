@@ -444,7 +444,12 @@ extension SelfTest {
         var current: String? = "airpods"
         var set: [String] = []
         var present: Set<String> = ["builtin", "airpods", "usb"]
-        let devices = BorrowedInput.Devices(defaultUID: { current }, setDefault: { uid in
+        var recordWhileAsked: [Bool] = []
+        let devices = BorrowedInput.Devices(defaultUID: {
+            recordWhileAsked.append(FileManager.default.fileExists(atPath: url.path))
+            return current
+        }, setDefault: { uid in
+            recordWhileAsked.append(FileManager.default.fileExists(atPath: url.path))
             guard present.contains(uid) else { return false }
             set.append(uid)
             current = uid
@@ -458,6 +463,8 @@ extension SelfTest {
         c.expect([said.contains("put back on builtin") ? "put back" : said, "\(set)", current ?? "nil"],
                  ["put back", "[\"builtin\"]", "builtin"], "the input recorded at the borrow is the default again")
         c.expect(FileManager.default.fileExists(atPath: url.path), false, "and the record is gone")
+        c.expect(recordWhileAsked, [false, false],
+                 "gone before the hardware is asked: a crash setting the default does not come back at every launch")
         BorrowedInput(restore: "builtin", set: "airpods").write(to: url)
         current = "usb"
         _ = restore()

@@ -395,12 +395,15 @@ struct BorrowedInput: Codable, Equatable {
     /// back is given back now, to the input recorded as it began — only
     /// while the default is still the headset it set, as an ordinary end
     /// does (`AudioDevices.shouldRestoreDefault`). The record goes either
-    /// way. What it did, for the log, or nil when there was none.
+    /// way, before the hardware is asked anything: a crash in there must not
+    /// come back at every launch. What it did, for the log, or nil when
+    /// there was none.
     @discardableResult
     static func restoreAfterCrash(at url: URL = url, devices: Devices = .system) -> String? {
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        defer { clear(at: url) }
-        guard let data = try? Data(contentsOf: url), let borrow = try? JSONDecoder().decode(Self.self, from: data) else {
+        let data = try? Data(contentsOf: url)
+        clear(at: url)
+        guard let data, let borrow = try? JSONDecoder().decode(Self.self, from: data) else {
             return "a borrowed input's record did not read — the default input is left as it is"
         }
         guard devices.defaultUID() == borrow.set else {
