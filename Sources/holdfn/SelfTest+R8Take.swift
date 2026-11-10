@@ -12,6 +12,7 @@ extension SelfTest {
         r8Ballistics(c)
         r8Guard(c)
         r8Refusals(c)
+        r8Timeout(c)
     }
 
     /// Wherever the caret is, the pill stays on the caret's screen whole;
@@ -128,5 +129,53 @@ extension SelfTest {
                  "nor one that says Ich kann … nicht about Friday")
         c.expect(Rephrase.declines("As a team we can ship it on Friday.", original: "as a team we can ship on friday"), false,
                  "nor As a team …")
+    }
+
+    /// The setting reaches the request, 5 s longer for the connection, and
+    /// a timeout is a timeout, not a server that is not there.
+    private func r8Timeout(_ c: Checks) {
+        print("\nRephrase — the oMLX timeout")
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ChatStub.self]
+        let session = URLSession.refusingRedirects(configuration)
+        defer { session.invalidateAndCancel() }
+        func rephrase(timeout: Double) -> RephraseFallback? {
+            do {
+                let reply = try runBlocking {
+                    try await OMLX.rephrase("hi", style: .rephrase, model: "m", timeout: timeout, session: session, key: nil)
+                }
+                return reply.isEmpty ? .empty : nil
+            } catch {
+                return error as? RephraseFallback ?? .failed("\(error)")
+            }
+        }
+        ChatStub.reset()
+        ChatStub.answer(200, #"{"choices":[{"message":{"content":"Hi."},"finish_reason":"stop"}]}"#)
+        _ = rephrase(timeout: 120)
+        _ = rephrase(timeout: 3)
+        c.expect(ChatStub.timeouts(), [125, 8], "120 s and 3 s set: the request waits 125 and 8, not URLSession's 60")
+        ChatStub.answer(ChatStub.timedOut, "")
+        c.expect(rephrase(timeout: 15), .timedOut, "URLSession's timeout is the timed-out note, not “isn’t answering”")
+        c.expect(OMLX.Trouble.timedOut.localizedDescription.contains("took too long"), true, "and so it is for a take sent to oMLX")
+        ChatStub.reset()
+
+        final class Box: @unchecked Sendable { var seen: Double?; var done = false }
+        let box = Box()
+        MainActor.assumeIsolated {
+            let rephraser = Rephraser()
+            rephraser.engine = { _, _, _, _, timeout in
+                box.seen = timeout
+                return "Fine."
+            }
+            var settings = RephraseSettings()
+            settings.timeout = 120
+            Task { @MainActor in
+                _ = await rephraser.rewrite("fine", style: .rephrase, request: RephraseRequest(settings: settings, modifierHeld: false))
+                box.done = true
+            }
+            let end = Date().addingTimeInterval(2)
+            while !box.done, Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        }
+        c.expect(box.seen, 120, "the settings' timeout reaches the engine")
     }
 }

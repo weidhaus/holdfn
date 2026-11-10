@@ -162,11 +162,14 @@ enum Rephrase {
         return !bare(folded(original)).contains(bare(reply[found]))
     }
 
-    /// One attempt with the chosen model.
-    static func attempt(_ text: String, style: RephraseStyle, model: RephraseModel, warm: AppleRephrase.Warm?) async throws -> String {
+    /// One attempt with the chosen model, given as long as the settings'
+    /// timeout gives the whole rewrite.
+    static func attempt(
+        _ text: String, style: RephraseStyle, model: RephraseModel, warm: AppleRephrase.Warm?, timeout: Double
+    ) async throws -> String {
         switch model {
         case .apple: return try await AppleRephrase.rewrite(text, style: style, warm: warm)
-        case .omlx(let name): return try await OMLX.rephrase(text, style: style, model: name)
+        case .omlx(let name): return try await OMLX.rephrase(text, style: style, model: name, timeout: timeout)
         }
     }
 }
@@ -336,19 +339,26 @@ extension OMLX {
     /// Send one take's text and get the rewrite back. A reply that stopped
     /// at `max_tokens` is a failure, never a result: half an email typed as
     /// if it were the whole of it would be worse than the take as spoken.
+    /// `timeout` is the settings' (3 to 120 s); the request waits 5 s
+    /// longer, so the race in `Rephrase.outcome` ends it, not URLSession's
+    /// 60 s default.
     static func rephrase(
-        _ text: String, style: RephraseStyle, model: String, session: URLSession = .noRedirects,
+        _ text: String, style: RephraseStyle, model: String, timeout: Double, session: URLSession = .noRedirects,
         key: String? = OMLXKey.current
     ) async throws -> String {
-        let request = try rephraseRequest(text, style: style, model: model, host: host, key: key)
+        let request = try rephraseRequest(text, style: style, model: model, host: host, key: key, timeout: timeout + 5)
         let data: Data
         let response: URLResponse
         do {
             (data, response) = try await send(request, session: session)
         } catch let trouble as Trouble {
-            // `send` throws only these two, and the pill gets a few words:
+            // `send` throws only these, and the pill gets a few words:
             // `.untrusted`'s own description is a paragraph.
-            throw RephraseFallback.unavailable(trouble == .untrusted ? "oMLX’s HTTPS couldn’t be verified" : "oMLX isn’t answering")
+            switch trouble {
+            case .timedOut: throw RephraseFallback.timedOut
+            case .untrusted: throw RephraseFallback.unavailable("oMLX’s HTTPS couldn’t be verified")
+            default: throw RephraseFallback.unavailable("oMLX isn’t answering")
+            }
         }
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
