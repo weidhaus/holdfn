@@ -396,14 +396,13 @@ extension SelfTest {
     /// "Dictation and audio stay on this Mac" only when they do.
     private func privacyLine(_ c: Checks) {
         print("\nPrivacyLine")
-        c.expect(PrivacyLine.text(omlxHost: nil), "Dictation and audio stay on this Mac", "no oMLX host: on this Mac")
-        c.expect(PrivacyLine.text(omlxHost: OMLX.address("127.0.0.1:8000")), "Dictation and audio stay on this Mac",
-                 "loopback: on this Mac")
-        c.expect(PrivacyLine.text(omlxHost: OMLX.address("localhost:9000")), "Dictation and audio stay on this Mac",
-                 "localhost too")
+        let local = "Dictation and audio stay on this Mac unless you use an oMLX server on another machine."
+        c.expect(PrivacyLine.text(omlxHost: nil), local, "no oMLX host: on this Mac")
+        c.expect(PrivacyLine.text(omlxHost: OMLX.address("127.0.0.1:8000")), local, "loopback: on this Mac")
+        c.expect(PrivacyLine.text(omlxHost: OMLX.address("localhost:9000")), local, "localhost too")
         let remote = PrivacyLine.text(omlxHost: OMLX.address("mac-studio.local:8000"))
         c.expect(remote.hasPrefix("Dictation and audio stay"), false, "another machine: the promise is not made")
-        c.expect(remote.contains("mac-studio.local"), true, "and the footer names where the audio goes")
+        c.expect(remote.contains("mac-studio.local"), true, "and About names where the audio goes")
     }
 
     /// The menu's last-take row: the opening words, and how the take ended.
@@ -1507,21 +1506,21 @@ extension SelfTest {
                  "a deleted file still drops the dictionary")
     }
 
-    /// The window keeps its hosting view; an open sets the pane, and builds
-    /// it again only when what it is made from changed.
+    /// The window keeps its panes; an open builds them again only when what
+    /// they are made from changed.
     private func hubNavigation(_ c: Checks) {
         print("\nHubNavigation")
         let seen: [String] = MainActor.assumeIsolated {
-            let nav = HubNavigation()
             var inputs = HubNavigation.Inputs(
                 settings: Date(timeIntervalSince1970: 1), vocabulary: nil, loginItem: true, pro: true, voiceOver: false)
+            let nav = HubNavigation(inputs: { inputs })
             var seen: [String] = []
-            @MainActor func open(_ pane: HubView.Pane?) {
-                nav.open(pane, inputs: inputs)
-                seen.append("\(nav.pane.rawValue) \(nav.opened)")
+            @MainActor func open(_ pane: HubView.Pane) {
+                nav.open(pane)
+                seen.append("\(pane.rawValue) \(nav.opened)")
             }
-            open(nil)
-            open(nil)
+            open(.general)
+            open(.general)
             inputs.settings = Date(timeIntervalSince1970: 2)
             open(.general)
             inputs.loginItem = false
@@ -1536,7 +1535,7 @@ extension SelfTest {
         }
         c.expect(seen, ["General 1", "General 1", "General 2", "Dictation 3", "Dictation 3", "About 4", "Model 5",
                         "Licence 6", "Licence 7"],
-                 "General by default; built again after the settings file, the login item or Pro changed, not otherwise; Model and Licence every time")
+                 "built again after the settings file, the login item or Pro changed, not otherwise; Model and Licence every time")
     }
 }
 

@@ -63,7 +63,7 @@ bundle without `Assets.car`.
 
 ## Usage
 
-- **The mark alone**, or the **app icon with the wordmark**: the icon tile, then "HoldFn" in SF Pro Semibold with slight negative tracking, the tile about twice the cap height (the hub's sidebar and About pane do this). Never the bare mark directly before the word: two lines and a caret in front of a name read as a menu button.
+- **The mark alone**, or the **app icon with the wordmark**: the icon tile, then "HoldFn" in SF Pro Semibold with slight negative tracking, the tile about twice the cap height (Settings › About does this, as Meetfacts' does). Never the bare mark directly before the word: two lines and a caret in front of a name read as a menu button.
 - In a one-colour version (black, white, ink or pale blue), lines and caret take the same colour (`mark.svg`, `currentColor`).
 - Don't rotate, mirror, outline or stretch the mark, round the cuts or square the tails, swap the lines' lengths, move the caret off the lower line or into the gap, or add a third line.
 - Leave clear space of at least a quarter of the mark's height on all sides.
@@ -125,5 +125,5 @@ by shape and weight.
 except `HoldFn.icon/icon.json`, which is edited by hand or in Icon Composer. It
 checks the rules first (the centring, the ink against Chronato's, the 16 px
 pixel grid, the palette's caret and lines) and stops if one breaks. `make test` checks the
-menu-bar glyph's (its 18 pt box and the caret's 2 pt, at 1x and 2x). The app draws its icon, the menu-bar glyph and the hub's icon
+menu-bar glyph's (its 18 pt box and the caret's 2 pt, at 1x and 2x). The app draws its icon, the menu-bar glyph and the tile in its windows
 from the same file, so there is one geometry to change.

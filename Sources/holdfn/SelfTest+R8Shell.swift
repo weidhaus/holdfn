@@ -17,14 +17,15 @@ extension SelfTest {
 
         // A served oMLX name this long made the Model popup, fixed to its
         // title, widen the card and the window to 997 pt.
+        let column = HubView.width - 2 * Studio.Space.xl
         let narrowest = MainActor.assumeIsolated { () -> CGFloat in
             let long = "mlx-community/Qwen3.8-27B-Instruct-abliterated-DWQ-MLX-4bit-v2-long-context"
             let section = RephraseSection(hotkey: .default, latch: nil, pro: true, preset: (apple: nil, served: [long]))
             return NSHostingController(rootView: section)
                 .sizeThatFits(in: CGSize(width: 10, height: CGFloat.greatestFiniteMagnitude)).width
         }
-        c.expect(narrowest <= 447, true,
-                 "Rephrase with a long oMLX name fits the hub's 447 pt column (narrowest \(Int(narrowest)) pt)")
+        c.expect(narrowest <= column, true,
+                 "Rephrase with a long oMLX name fits Settings' \(Int(column)) pt column (narrowest \(Int(narrowest)) pt)")
 
         let glyph = MainActor.assumeIsolated { Self.glyphColumns() }
         c.expect(glyph.idle.map { abs($0.left - $0.right) <= 1 }, [true, true],

@@ -9,6 +9,15 @@ import SwiftUI
 /// clicks to express the same thing and would fight anyone editing the file
 /// in their own editor.
 struct VocabularyPane: View {
+    /// The file and Pro as HoldFn has them; a scratch file in `selftest`.
+    let url: URL
+    let pro: Bool
+
+    init(url: URL = VocabularyCorrector.resolvedURL, pro: Bool = LicenceStore.allowsPro) {
+        self.url = url
+        self.pro = pro
+    }
+
     @State private var text = ""
     @State private var loaded = false
     /// The file as last read or written. Unsaved is a difference from it, not
@@ -22,8 +31,6 @@ struct VocabularyPane: View {
 
     private var saved: Bool { text == savedText }
 
-    private var url: URL { VocabularyCorrector.resolvedURL }
-
     /// What the corrector would actually load, which is not the same as the
     /// number of lines: comments and blanks do not count, and a term with
     /// aliases is still one term.
@@ -33,7 +40,7 @@ struct VocabularyPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Studio.Space.xl) {
-            if LicenceStore.allowsPro {
+            if pro {
                 editor
             } else {
                 // Named as the Pro pane's section is: the pane's title says Vocabulary.
@@ -46,6 +53,12 @@ struct VocabularyPane: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onAppear(perform: load)
+        // Another pane, the panes made again, or the window closing: an edit
+        // not saved yet is saved, as Rephrase's words are.
+        .onDisappear(perform: keep)
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { closing in
+            if (closing.object as? NSWindow)?.contentViewController is SettingsTabs { keep() }
+        }
         // Added from the menu while the pane is open: shown, unless there
         // are edits here the reload would throw away.
         .onReceive(NotificationCenter.default.publisher(for: .vocabularyFileChanged)) { _ in
@@ -141,6 +154,10 @@ struct VocabularyPane: View {
             read = nil
             failure = VocabularyText.unreadable
         }
+    }
+
+    private func keep() {
+        if !saved, read != nil { save() }
     }
 
     private func save() {

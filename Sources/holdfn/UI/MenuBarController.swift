@@ -766,7 +766,7 @@ final class MenuBarController: NSObject {
         if !Relaunch.restart() { flash(Relaunch.restartFailed, for: 30) }
     }
 
-    /// The hub window, on `pane` when given.
+    /// Settings, on `pane` when given, on the pane open last otherwise.
     func openHub(_ pane: HubView.Pane?) {
         let hub = HubWindowController.shared
         hub.menuBar = self

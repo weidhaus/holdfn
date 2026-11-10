@@ -160,8 +160,7 @@ struct GeneralPane: View {
 
 struct DictationPane: View {
     let menuBar: MenuBarController?
-    /// Recording a key. The window's, so that Esc cancels the recording
-    /// rather than closing the window around it.
+    /// Recording a key. The window's, so that closing the window lets it go.
     @Binding var recording: Bool
 
     @State private var key: Hotkey
@@ -940,12 +939,14 @@ struct AboutPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Studio.Space.xl) {
-            HStack(spacing: Studio.Space.m) {
-                // The lockup: the icon tile, then the name (Branding/brand.md).
-                BrandTile(points: 40)
+            // The lockup, as Meetfacts' About has it: the tile about twice
+            // the cap height, half the cap height from the name (Branding/brand.md).
+            HStack(spacing: 6) {
+                BrandTile(points: 32)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("HoldFn")
                         .font(.system(size: 22, weight: .semibold))
+                        .kerning(-0.3)
                         .foregroundStyle(Studio.textPrimary)
                     Text("Version \(version)")
                         .font(.system(size: 12))
@@ -985,7 +986,7 @@ struct AboutPane: View {
                 }
             }
 
-            Text("Dictation and audio stay on this Mac unless you use an oMLX server on another machine. Transcribing there sends it your recording; rephrasing there sends it the take's text. HoldFn uses the network for: activating a licence and checking it with Polar about once a week; checking for updates; and downloading speech models. It keeps the last transcript for 24 hours so a lost take can be recovered — no history, and you can turn it off under Dictation.")
+            Text(PrivacyLine.text(omlxHost: Config.omlxHost()) + " Transcribing there sends it your recording; rephrasing there sends it the take's text. HoldFn uses the network for: activating a licence and checking it with Polar about once a week; checking for updates; and downloading speech models. It keeps the last transcript for 24 hours so a lost take can be recovered — no history, and you can turn it off under Dictation.")
                 .font(.system(size: 12))
                 .foregroundStyle(Studio.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
