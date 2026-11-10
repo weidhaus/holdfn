@@ -37,6 +37,10 @@ final class Updater: NSObject, SPUUpdaterDelegate {
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.willPowerOffNotification, object: nil, queue: .main
         ) { _ in MainActor.assumeIsolated { Updater.shared.poweringOff = true } }
+        NotificationCenter.default.addObserver(forName: .takeStageChanged, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { Updater.shared.lastTake = Date() }
+        }
+        noteFailedInstall(runningBuild: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0")
     }
 
     /// Menu action. Sparkle shows its own window from here.
@@ -64,21 +68,43 @@ final class Updater: NSObject, SPUUpdaterDelegate {
         set { controller?.updater.automaticallyDownloadsUpdates = newValue }
     }
 
-    /// Called with the new version when a check finds one. The daily check was
-    /// already running; nothing told anyone about it. Sparkle's own prompt is
-    /// suppressed entirely once "automatically install" is ticked, and these
-    /// apps are LSUIElement with no window, so an update could sit staged
-    /// indefinitely with no sign of it anywhere.
+    /// Called with the new version when a check finds one, once a launch:
+    /// the menu row. The daily check was already running; nothing told anyone
+    /// about it. Sparkle's own prompt is suppressed entirely once
+    /// "automatically install" is ticked, and these apps are LSUIElement with
+    /// no window, so an update could sit staged indefinitely with no sign of
+    /// it anywhere.
     var onUpdateFound: ((String) -> Void)?
 
-    /// The same version arrives on every check until it is installed. Announce
-    /// it once rather than nagging daily.
+    /// Called once per version, ever: the notification. Remembered only in
+    /// memory, it was said again at every launch until the update went in.
+    var onUpdateNews: ((String) -> Void)?
+
+    /// Where "once per version" is kept, across launches.
+    lazy var ledger = AlertLedger.shared
+
+    /// The same version arrives on every check until it is installed.
     private var announced: String?
 
-    private func announce(_ version: String) {
+    func found(_ version: String) {
         guard announced != version else { return }
         announced = version
         onUpdateFound?(version)
+        let key = "update.available \(version)"
+        guard ledger.last(key) == nil else { return }
+        ledger.record(key, at: Date())
+        onUpdateNews?(version)
+    }
+
+    /// The last copy's install of a version did not go in (`UpdateAttempt.verdict`):
+    /// kept for good, so its notice is said once and no idle install
+    /// (`installIfIdle`) tries that version again. A managed Mac's endpoint
+    /// security refuses every one the same way (EACCES).
+    func noteFailedInstall(runningBuild: String, now: Date = Date(), at url: URL = UpdateAttempt.url) {
+        guard let attempt = UpdateAttempt.read(at: url),
+            [.announce, .show].contains(UpdateAttempt.verdict(attempt, runningBuild: runningBuild, now: now))
+        else { return }
+        ledger.record("update.failed \(attempt.build)", at: now)
     }
 
 
@@ -86,7 +112,7 @@ final class Updater: NSObject, SPUUpdaterDelegate {
 
     nonisolated func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
         let version = item.displayVersionString
-        Task { @MainActor in Updater.shared.announce(version) }
+        Task { @MainActor in Updater.shared.found(version) }
     }
 
     /// Sparkle quits HoldFn before its installer runs, so an installer that
@@ -95,12 +121,13 @@ final class Updater: NSObject, SPUUpdaterDelegate {
     /// was about to be installed is written down here for the copy that
     /// starts next to compare itself with (`UpdateAttempt.verdict`).
     ///
-    /// Only for an install HoldFn is alive for: Install and Relaunch. An
-    /// update installed automatically goes in as HoldFn quits, and nothing
-    /// is called then (`willInstallUpdateOnQuit`).
+    /// Only for an install HoldFn is alive for: Install and Relaunch, and
+    /// the idle install (`installIfIdle`). An update installed on quit goes
+    /// in as HoldFn quits, and nothing is called then (`willInstallUpdateOnQuit`).
     func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) {
         installsOnQuit = nil
-        Self.attempt(item).write()
+        installNow = nil
+        attempt(item).write()
     }
 
     /// The update Sparkle installs once HoldFn has quit, downloaded and
@@ -109,14 +136,23 @@ final class Updater: NSObject, SPUUpdaterDelegate {
     /// `willInstallUpdate` writes down an install it is told about.
     var installsOnQuit: UpdateAttempt?
 
-    /// False: Sparkle installs it on quit, as it would without this, and
-    /// its update cycles carry on.
+    /// Sparkle calls this only with automatic install on. True: HoldFn
+    /// installs it once the Mac is idle (`installIfIdle`, every minute). A
+    /// Mac up for a month ran the old build for the month, waiting on a quit.
+    /// False — a version tried already — Sparkle installs it on quit, as it
+    /// would without this, and its update cycles carry on.
     func updater(
         _ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem,
         immediateInstallationBlock immediateInstallHandler: @escaping () -> Void
     ) -> Bool {
-        installsOnQuit = Self.attempt(item)
-        return false
+        guard stage(attempt(item), install: immediateInstallHandler) else { return false }
+        if idleTimer == nil {
+            idleTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.installIfIdle() }
+            }
+            idleTimer?.tolerance = 10
+        }
+        return true
     }
 
     /// A skipped update is not installed on quit.
@@ -124,7 +160,82 @@ final class Updater: NSObject, SPUUpdaterDelegate {
         _ updater: SPUUpdater, userDidMake choice: SPUUserUpdateChoice, forUpdate updateItem: SUAppcastItem,
         state: SPUUserUpdateState
     ) {
-        if choice == .skip { installsOnQuit = nil }
+        if choice == .skip {
+            installsOnQuit = nil
+            installNow = nil
+        }
+    }
+
+    // MARK: - Installing while the Mac is idle
+
+    /// Sparkle's go-ahead for the update staged in `installsOnQuit`.
+    private var installNow: (() -> Void)?
+    private var idleTimer: Timer?
+    /// The last take's last stage, or launch: a launch is no time to install.
+    var lastTake = Date()
+
+    nonisolated static let idleAfter: TimeInterval = 10 * 60
+    /// No keyboard, mouse or trackpad for this long, as well, with the
+    /// screen unlocked: someone reading is not someone away.
+    nonisolated static let inputIdleAfter: TimeInterval = 5 * 60
+
+    /// Idle: no take under way and no window of HoldFn's open — the install
+    /// quits it, and Settings' unsaved vocabulary, an Uninstall sheet, the
+    /// welcome window or Sparkle's own go with it — and the screen locked,
+    /// or no take for `idleAfter` and no input for `inputIdleAfter`. Pure.
+    nonisolated static func isIdle(
+        busy: Bool, windowOpen: Bool, locked: Bool, sinceTake: TimeInterval, sinceInput: TimeInterval
+    ) -> Bool {
+        !busy && !windowOpen && (locked || (sinceTake >= idleAfter && sinceInput >= inputIdleAfter))
+    }
+
+    /// A window with a title bar is on screen: Settings, the welcome window,
+    /// Mic Check, Sparkle's. Not the menu bar's item nor the pill, which
+    /// have none.
+    static func windowOpen() -> Bool {
+        NSApp.windows.contains { $0.isVisible && $0.styleMask.contains(.titled) }
+    }
+
+    /// Seconds since the last keyboard, mouse or trackpad event in this
+    /// session. Read only, not a tap.
+    nonisolated static func sinceInput() -> TimeInterval {
+        CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+    }
+
+    /// Whether HoldFn installs `attempt` itself, through `install`, once the
+    /// Mac is idle. Once per version: one tried, or one the last copy failed
+    /// to install, is left for the quit.
+    func stage(_ attempt: UpdateAttempt, install: @escaping () -> Void) -> Bool {
+        installsOnQuit = attempt
+        guard ledger.last("update.tried \(attempt.build)") == nil, ledger.last("update.failed \(attempt.build)") == nil
+        else { return false }
+        installNow = install
+        return true
+    }
+
+    /// The staged update goes in now if the Mac is idle. Sparkle quits and
+    /// relaunches HoldFn (`updaterWillRelaunchApplication`), the take-waiting
+    /// relaunch included; a refused install brings this build back, which
+    /// says so once (`UpdateAttempt`) and does not try again.
+    func installIfIdle(
+        now: Date = Date(), locked: Bool = Updater.screenLocked(), windowOpen: Bool = Updater.windowOpen(),
+        sinceInput: TimeInterval = Updater.sinceInput()
+    ) {
+        guard let install = installNow, let attempt = installsOnQuit,
+            Self.isIdle(
+                busy: isBusy(), windowOpen: windowOpen, locked: locked, sinceTake: now.timeIntervalSince(lastTake),
+                sinceInput: sinceInput)
+        else { return }
+        installNow = nil
+        idleTimer?.invalidate()
+        idleTimer = nil
+        ledger.record("update.tried \(attempt.build)", at: now)
+        logStamped("update: installing \(attempt.version) while the Mac is idle")
+        install()
+    }
+
+    nonisolated static func screenLocked() -> Bool {
+        (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true
     }
 
     /// The Mac is logging out, restarting or shutting down: willPowerOff
@@ -158,8 +269,16 @@ final class Updater: NSObject, SPUUpdaterDelegate {
         attempt.write(to: url)
     }
 
-    private static func attempt(_ item: SUAppcastItem) -> UpdateAttempt {
-        UpdateAttempt(version: item.displayVersionString, build: item.versionString, download: item.fileURL, at: Date())
+    private func attempt(_ item: SUAppcastItem) -> UpdateAttempt {
+        attempt(version: item.displayVersionString, build: item.versionString, download: item.fileURL)
+    }
+
+    /// Dated now. A version whose failure was said already is said again
+    /// only by its menu row.
+    func attempt(version: String, build: String, download: URL?, at date: Date = Date()) -> UpdateAttempt {
+        var attempt = UpdateAttempt(version: version, build: build, download: download, at: date)
+        attempt.announced = ledger.last("update.failed \(build)") != nil
+        return attempt
     }
 
     /// A take is under way, from key-down until its text has landed. Set by

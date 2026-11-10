@@ -94,10 +94,10 @@ enum DownloadedModels {
     /// Two models may finish loading at once.
     private static let lock = NSLock()
 
+    /// What is recorded. A record that does not read is set aside and
+    /// rebuilt (`recorded`), never taken for none.
     static func read(at url: URL = url) -> Set<String> {
-        guard let data = try? Data(contentsOf: url), let ids = try? JSONDecoder().decode([String].self, from: data)
-        else { return [] }
-        return Set(ids)
+        lock.withLock { recorded(at: url) }
     }
 
     /// Nothing after Uninstall: the record is among what it removes.
@@ -112,32 +112,86 @@ enum DownloadedModels {
 
     /// Written back when `edit` says it changed something.
     private static func change(at url: URL, _ edit: (inout Set<String>) -> Bool) {
-        guard !Uninstall.done else { return }
         lock.withLock {
             var ids = recorded(at: url)
-            guard edit(&ids), let data = try? JSONEncoder().encode(ids.sorted()) else { return }
-            try? FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? data.write(to: url, options: .atomic)
+            guard edit(&ids) else { return }
+            write(ids, to: url)
         }
     }
 
-    /// What is recorded, to add to. A record that does not read is set
-    /// aside rather than written over with one id, and rebuilt from the
-    /// models in HoldFn's own folder beside it (`ModelStore`), which nothing
-    /// else downloads to. FluidAudio's folder is shared, so a Parakeet
-    /// model's record is lost with it: Uninstall then asks about that one.
+    private static func write(_ ids: Set<String>, to url: URL) {
+        guard !Uninstall.done, let data = try? JSONEncoder().encode(ids.sorted()) else { return }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: url, options: .atomic)
+    }
+
+    /// What is recorded. A record that does not read is set aside beside
+    /// it (`Config.badCopy`), never written over, and rebuilt from the
+    /// registry's models whose weights are in this home: any in HoldFn's
+    /// own folder for Whisper, which nothing else downloads to, and in
+    /// FluidAudio's, which other apps share, only the model the settings
+    /// name — a model in use is better recorded than lost, so Uninstall
+    /// still finds it; the others there may be another app's.
     private static func recorded(at url: URL) -> Set<String> {
         let fm = FileManager.default
         guard fm.fileExists(atPath: url.path) else { return [] }
         if let data = try? Data(contentsOf: url), let ids = try? JSONDecoder().decode([String].self, from: data) {
             return Set(ids)
         }
-        try? fm.moveItem(at: url, to: Config.badCopy(of: url))
-        let models = url.deletingLastPathComponent().appendingPathComponent("Models")
-        return Set(ModelRegistry.shared.filter { model in
-            model.hubFolders(base: models).map { fm.fileExists(atPath: $0.weights.path) } ?? false
+        let support = url.deletingLastPathComponent().deletingLastPathComponent()
+        let inUse = (Config.string("model").flatMap(ModelRegistry.find) ?? ModelRegistry.recommended())?.id
+        let ids = Set(ModelRegistry.shared.filter { model in
+            (model.engine == .whisperKit || model.id == inUse)
+                && (weights(of: model, support: support).map { fm.fileExists(atPath: $0.path) } ?? false)
         }.map(\.id))
+        let bad = Config.badCopy(of: url)
+        guard (try? fm.moveItem(at: url, to: bad)) != nil else { return ids }
+        Config.pruneBadCopies(of: url)
+        write(ids, to: url)
+        logStamped("\(url.lastPathComponent) did not read: kept as \(bad.lastPathComponent), rebuilt from the models here: "
+            + (ids.isEmpty ? "none" : ids.sorted().joined(separator: ", ")))
+        return ids
+    }
+
+    /// Where `model`'s weights land under `support`, an Application Support
+    /// folder (`TranscriptionModel.weightsURL`, for any home).
+    static func weights(of model: TranscriptionModel, support: URL) -> URL? {
+        switch model.engine {
+        case .whisperKit:
+            return model.hubFolders(base: support.appendingPathComponent("HoldFn/Models"))?.weights
+        case .parakeet:
+            return model.weightsURL.map { support.appendingPathComponent("FluidAudio/Models").appendingPathComponent($0.lastPathComponent) }
+        case .omlx:
+            return nil
+        }
+    }
+
+    /// Once, at launch (`Run`): the model in use, whole in this home and
+    /// never recorded — downloaded before HoldFn kept a record (1.2.18) —
+    /// recorded as HoldFn's download, so the move out of ~/Documents and
+    /// Uninstall see it. A Whisper model is looked for in ~/Documents only
+    /// when it is not whole in HoldFn's own folder. True when it recorded it.
+    @discardableResult
+    static func backfill(
+        _ model: TranscriptionModel, home: URL = ModelStore.home, isLocal: (URL) -> Bool = TranscriptionModel.isLocal
+    ) -> Bool {
+        let record = url(home: home)
+        guard !read(at: record).contains(model.id) else { return false }
+        let places: [[URL]]
+        if let own = model.hubFolders(base: ModelStore.whisperBase(home: home)),
+            let old = model.hubFolders(base: ModelStore.legacyWhisperBase(home: home))
+        {
+            places = [[own.weights, own.cache], [old.weights, old.cache]]
+        } else {
+            places = weights(of: model, support: home.appendingPathComponent("Library/Application Support")).map { [[$0]] } ?? []
+        }
+        guard places.contains(where: { folders in
+            FileManager.default.fileExists(atPath: folders[0].path)
+                && TranscriptionModel.isWhole(TranscriptionModel.arriving(in: folders, isLocal: isLocal), sizeMB: model.sizeMB)
+        }) else { return false }
+        add(model.id, at: record)
+        logStamped("\(model.id): on disk from before HoldFn kept a record of its downloads — recorded now")
+        return true
     }
 }
 

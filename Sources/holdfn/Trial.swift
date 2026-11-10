@@ -46,14 +46,83 @@ enum Trial {
         return "com.holdfn.HoldFn.trial"
     }
 
-    /// When the trial began, or nil if it never has.
+    /// When the trial began, as the days left are counted from it, or nil
+    /// if it never has.
     ///
     /// The earlier of the two records: a reinstall writes a new file beside a
     /// keychain item that remembers the first run, and the older date is the
-    /// true one.
-    static func started() -> Date? {
-        let dates = [fileDate(), keychainDate()].compactMap { $0 }
-        return dates.min()
+    /// true one. With the clock set back past the latest time HoldFn has seen
+    /// (`seen`), earlier still by as much, so the days counted to now are
+    /// those counted to then: setting the clock back buys no trial.
+    static func started(now: Date = Date()) -> Date? {
+        recorded().map { counted(from: $0, seen: seen(), now: now) }
+    }
+
+    private static func recorded() -> Date? {
+        [fileDate(), keychainDate()].compactMap { $0 }.min()
+    }
+
+    /// `start`, moved back by how far `now` is behind `seen`. Pure.
+    static func counted(from start: Date, seen: Date?, now: Date) -> Date {
+        guard let seen, seen > now else { return start }
+        return start.addingTimeInterval(-seen.timeIntervalSince(now))
+    }
+
+    /// The latest time this Mac's clock has shown HoldFn, kept beside the
+    /// trial's file: a mark that only moves forward. Kept by Uninstall, as
+    /// the trial is.
+    ///
+    /// ponytail: a launch while the clock is far ahead, put right after,
+    /// still ends the trial for good (support deletes `trial-seen`); ask
+    /// Polar for the time if that is ever seen.
+    static var seenURL: URL { supportURL.deletingLastPathComponent().appendingPathComponent("trial-seen") }
+
+    /// How far the date may run ahead of the continuous clock within one
+    /// run (`Launch`): a time server's correction, not a jump.
+    static let drift: TimeInterval = 10 * 60
+
+    /// Seconds on a clock that keeps counting through sleep and that setting
+    /// the date does not move.
+    static func continuousNow() -> TimeInterval {
+        Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1_000_000_000
+    }
+
+    /// This run's first look at the date, and the continuous clock then.
+    /// Only that look may move the mark far: after it, the date the mark
+    /// takes is at most that one plus the time truly gone by, and `drift`.
+    /// A clock set ahead for a minute while HoldFn runs moves it by a minute.
+    final class Launch: @unchecked Sendable {
+        static let shared = Launch()
+        private let lock = NSLock()
+        private var first: (date: Date, continuous: TimeInterval)?
+
+        /// `now`, no later than the first look allows.
+        func cap(_ now: Date, continuous: TimeInterval) -> Date {
+            lock.withLock {
+                guard let first else {
+                    first = (now, continuous)
+                    return now
+                }
+                return min(now, first.date + (continuous - first.continuous) + Trial.drift)
+            }
+        }
+    }
+
+    static func seen(at url: URL = seenURL) -> Date? {
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        return ISO8601DateFormatter().date(from: text.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// At launch and from the minute check: the mark moved up to `now`, as
+    /// far as this run's clock allows (`Launch`), written once an hour at
+    /// most, never moved back.
+    static func observe(
+        now: Date = Date(), at url: URL = seenURL, continuous: TimeInterval = continuousNow(), launch: Launch = .shared
+    ) {
+        let now = launch.cap(now, continuous: continuous)
+        if let seen = seen(at: url), now.timeIntervalSince(seen) < 3_600 { return }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data(ISO8601DateFormatter().string(from: now).utf8).write(to: url, options: .atomic)
     }
 
     /// Begin the trial if it has not begun, and repair a half-missing record.
@@ -66,9 +135,10 @@ enum Trial {
         // Whole seconds, because that is all the stored form keeps. Returning
         // the sub-second `now` would hand back a date that never equals what
         // the next read produces.
-        let begin = started() ?? Date(timeIntervalSince1970: now.timeIntervalSince1970.rounded(.down))
+        let begin = recorded() ?? Date(timeIntervalSince1970: now.timeIntervalSince1970.rounded(.down))
         if fileDate() != begin { writeFile(begin) }
         if keychainDate() != begin { writeKeychain(begin) }
+        observe(now: now)
         return begin
     }
 

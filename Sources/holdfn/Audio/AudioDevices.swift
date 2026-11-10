@@ -350,3 +350,68 @@ enum AudioDevices {
         return cf as String
     }
 }
+
+/// The default input a Bluetooth borrow gives back (`AudioCapture`), on
+/// disk while the borrow lasts: written as it begins, removed as it ends.
+/// A crash in between left the system input on the headset's call profile
+/// for good; the next launch puts it back (`restoreAfterCrash`). By uid,
+/// because a device's id need not outlive coreaudiod.
+struct BorrowedInput: Codable, Equatable {
+    /// The default input before the borrow.
+    var restore: String
+    /// The headset HoldFn made the default.
+    var set: String
+
+    static var url: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/holdfn/borrowed-input.json")
+    }
+
+    func write(to url: URL = Self.url) {
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(self).write(to: url, options: .atomic)
+    }
+
+    static func clear(at url: URL = url) {
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    /// What `restoreAfterCrash` asks of the hardware, so `selftest` can
+    /// stand in for it.
+    struct Devices {
+        var defaultUID: () -> String?
+        /// Make the input with this uid the default: false when it is not here.
+        var setDefault: (String) -> Bool
+
+        static var system: Devices {
+            Devices(
+                defaultUID: { AudioDevices.defaultInputID().flatMap(AudioDevices.device)?.uid },
+                setDefault: { uid in
+                    AudioDevices.inputs().first { $0.uid == uid }.map { AudioDevices.setDefaultInput($0.id) == noErr } ?? false
+                })
+        }
+    }
+
+    /// At launch, before the mic opens: a borrow the last run did not give
+    /// back is given back now, to the input recorded as it began — only
+    /// while the default is still the headset it set, as an ordinary end
+    /// does (`AudioDevices.shouldRestoreDefault`). The record goes either
+    /// way, before the hardware is asked anything: a crash in there must not
+    /// come back at every launch. What it did, for the log, or nil when
+    /// there was none.
+    @discardableResult
+    static func restoreAfterCrash(at url: URL = url, devices: Devices = .system) -> String? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let data = try? Data(contentsOf: url)
+        clear(at: url)
+        guard let data, let borrow = try? JSONDecoder().decode(Self.self, from: data) else {
+            return "a borrowed input's record did not read — the default input is left as it is"
+        }
+        guard devices.defaultUID() == borrow.set else {
+            return "the default input changed since the last run borrowed it — left as it is"
+        }
+        guard devices.setDefault(borrow.restore) else {
+            return "the default input from before the last run's borrow (\(borrow.restore)) is not here — left on \(borrow.set)"
+        }
+        return "the last run ended with the default input borrowed — put back on \(borrow.restore)"
+    }
+}

@@ -32,6 +32,14 @@ final class StreamingPreview {
         samples.suffix(window)
     }
 
+    /// Between passes: 0.6 s, and after each pass in a row that failed
+    /// twice as long, up to ten seconds. An oMLX server that is down
+    /// refuses at once, and was asked again every 0.6 s for the whole take.
+    /// Pure.
+    static func pause(afterFailures failures: Int) -> Duration {
+        .milliseconds(min(600 << min(failures, 5), 10_000))
+    }
+
     /// `snapshot` returns everything captured so far; it is polled from a
     /// background task, so it must be thread-safe.
     func start(
@@ -45,8 +53,9 @@ final class StreamingPreview {
             let minNew = 8_000    // >=0.5s of new audio between passes
             var lastCount = 0
             var announced = false
+            var failures = 0
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 600_000_000)
+                try? await Task.sleep(for: Self.pause(afterFailures: failures))
                 if Task.isCancelled { break }
                 // A pass would start the model loading — or join a first-run
                 // download — and the take's own transcription waits for that.
@@ -63,6 +72,7 @@ final class StreamingPreview {
                 lastCount = samples.count
                 do {
                     let text = try await transcriber.transcribe(Array(Self.previewed(samples)))
+                    failures = 0
                     if !text.isEmpty, !Task.isCancelled {
                         if !announced {
                             announced = true
@@ -73,6 +83,7 @@ final class StreamingPreview {
                 } catch is CancellationError {
                     // In-flight pass cancelled at take end — expected, not an error.
                 } catch {
+                    failures += 1
                     FileHandle.standardError.write(Data("preview pass failed: \(error)\n".utf8))
                 }
             }

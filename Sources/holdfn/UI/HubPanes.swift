@@ -29,9 +29,9 @@ struct GeneralPane: View {
         VStack(alignment: .leading, spacing: Studio.Space.xl) {
             HubSection(
                 title: "Startup",
-                note: AppLocation.isTemporary
+                note: LoginItem.startupNote ?? (AppLocation.isTemporary
                     ? "HoldFn is running from its disk image. Move it to Applications first, then turn this on."
-                    : "HoldFn lives in the menu bar. Without this it only runs when you open it."
+                    : "HoldFn lives in the menu bar. Without this it only runs when you open it.")
             ) {
                 Toggle("Open HoldFn at login", isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { setLoginItem() }
@@ -129,9 +129,9 @@ struct GeneralPane: View {
             if let plan = uninstall {
                 UninstallSheet(
                     rows: uninstallRows, hasLicence: hasLicence, onCancel: { uninstall = nil },
-                    onUninstall: { others, answer in
+                    onUninstall: { ticked, answer in
                         var plan = plan
-                        plan.optedIn = others
+                        plan.ticked = ticked
                         Uninstall.perform(plan, finished: answer)
                     },
                     onQuit: {

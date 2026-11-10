@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Optional user config at ~/.config/holdfn/config.json:
 ///
@@ -188,6 +189,20 @@ enum Config {
         // 0600 from its first byte, as `Config` writes settings.
         guard !fm.fileExists(atPath: copy.path), (try? PrivateFile.write(data, to: copy)) != nil else { return }
         FileHandle.standardError.write(Data("warning: kept a copy of the unreadable settings at \(copy.path)\n".utf8))
+        pruneBadCopies(of: path)
+    }
+
+    /// Set-aside copies kept beside a file (`badCopy`): the newest.
+    static let badCopiesKept = 3
+
+    /// All but the newest `badCopiesKept` of `url`'s set-aside copies go:
+    /// ten broken edits left ten. Their names sort by their date.
+    static func pruneBadCopies(of url: URL) {
+        let fm = FileManager.default
+        let folder = url.deletingLastPathComponent()
+        let prefix = url.lastPathComponent + ".bad-"
+        let copies = ((try? fm.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasPrefix(prefix) }.sorted()
+        for old in copies.dropLast(badCopiesKept) { try? fm.removeItem(at: folder.appendingPathComponent(old)) }
     }
 
     /// Where a file HoldFn could not read is kept rather than written over:
@@ -207,10 +222,17 @@ enum Config {
         // Emptied, it holds no settings, rather than broken ones.
         if data.allSatisfy({ [0x20, 0x09, 0x0A, 0x0D].contains($0) }) { return [:] }
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            FileHandle.standardError.write(Data(
-                "warning: \(path.path) is not valid JSON — ignoring it\n".utf8))
+            // Once per edit: it is read once a minute and at every key-down.
+            let modified = (try? FileManager.default.attributesOfItem(atPath: path.path))?[.modificationDate] as? Date
+            let edit = "\(path.path) \(modified?.timeIntervalSince1970 ?? 0)"
+            if warned.withLock({ last in defer { last = edit }; return last != edit }) {
+                FileHandle.standardError.write(Data("warning: \(path.path) is not valid JSON — ignoring it\n".utf8))
+            }
             return nil
         }
         return object
     }
+
+    /// The broken file, and its modification date, last warned about.
+    private static let warned = Mutex<String?>(nil)
 }

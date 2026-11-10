@@ -241,7 +241,12 @@ extension SelfTest {
         print("\nDownloadedModels.add")
         let fm = FileManager.default
         let home = scratchHome("record")
-        defer { try? fm.removeItem(at: home) }
+        // The rebuild reads the model the settings name: none here.
+        setenv("HOLDFN_CONFIG", home.appendingPathComponent("config.json").path, 1)
+        defer {
+            unsetenv("HOLDFN_CONFIG")
+            try? fm.removeItem(at: home)
+        }
         let record = DownloadedModels.url(home: home)
         try write(ModelStore.whisperBase(home: home)
             .appendingPathComponent("models/argmaxinc/whisperkit-coreml/openai_whisper-base.en/config.json"), bytes: 10)

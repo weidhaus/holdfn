@@ -8,17 +8,17 @@ struct UninstallSheet: View {
     /// A licence is stored, so the sheet says it stays.
     let hasLicence: Bool
     let onCancel: () -> Void
-    /// Carry it out, the opt-in rows too when ticked; the answer is whether
-    /// the app went to the Trash.
-    let onUninstall: (Bool, @escaping @MainActor (Bool) -> Void) -> Void
+    /// Carry it out, with the opt-in rows ticked, by title; the answer is
+    /// whether the app went to the Trash.
+    let onUninstall: (Set<String>, @escaping @MainActor (Bool) -> Void) -> Void
     let onQuit: () -> Void
     /// The app could not go to the Trash.
     @State private var stuck = false
     @State private var working = false
     /// Nothing was removed, and why (`Uninstall.refused`).
     @State private var refused: String?
-    /// The opt-in rows, unticked until someone ticks them.
-    @State private var optedIn = false
+    /// The opt-in rows ticked, by title: none until someone ticks one.
+    @State private var ticked: Set<String> = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: Studio.Space.m) {
@@ -56,7 +56,7 @@ struct UninstallSheet: View {
                 .studioCard()
                 ForEach(rows.indices.filter { rows[$0].optIn }, id: \.self) { i in
                     HStack(alignment: .firstTextBaseline) {
-                        Toggle(isOn: $optedIn) {
+                        Toggle(isOn: tick(rows[i].title)) {
                             Text(rows[i].title)
                                 .foregroundStyle(Studio.textPrimary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -105,7 +105,7 @@ struct UninstallSheet: View {
                     Button("Uninstall", role: .destructive) {
                         working = true
                         refused = nil
-                        onUninstall(optedIn) { gone in
+                        onUninstall(ticked) { gone in
                             working = false
                             if gone { onQuit() } else if let why = Uninstall.refused { refused = why } else { stuck = true }
                         }
@@ -118,6 +118,10 @@ struct UninstallSheet: View {
         .padding(Studio.Space.l)
         .frame(width: 440)
         .background(Studio.surface)
+    }
+
+    private func tick(_ title: String) -> Binding<Bool> {
+        Binding(get: { ticked.contains(title) }, set: { if $0 { ticked.insert(title) } else { ticked.remove(title) } })
     }
 
     private func size(_ bytes: Int64) -> some View {

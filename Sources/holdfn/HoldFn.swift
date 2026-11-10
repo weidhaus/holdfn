@@ -81,12 +81,24 @@ struct Run: ParsableCommand {
         // promotes the fact that ArgumentParser called us on the main thread
         // into the type system, so the AppKit setup below is cleanly isolated
         // without ever entering a Task.
+        // First, before this run writes anything.
+        let ranBefore = Self.ranBefore()
         // The trial begins because the app opened — no account, no email, no
         // sign-up. Idempotent, so this is also what puts the keychain record
         // back after a delete-and-reinstall.
         Trial.startIfNeeded()
         Config.dropRetired()
-        try MainActor.assumeIsolated { try runMain() }
+        try MainActor.assumeIsolated { try runMain(ranBefore: ranBefore) }
+    }
+
+    /// HoldFn has run on this Mac before this launch: its heartbeat, its
+    /// settings or Sparkle's last check are there. Read at the very start,
+    /// before this run writes any of them (`recordModelOnce`).
+    static func ranBefore(
+        files: [URL] = [Heartbeat.url, Config.path],
+        lastCheck: Any? = UserDefaults.standard.object(forKey: "SULastCheckTime")
+    ) -> Bool {
+        lastCheck != nil || files.contains { FileManager.default.fileExists(atPath: $0.path) }
     }
 
 
@@ -145,13 +157,16 @@ struct Run: ParsableCommand {
     }
 
     @MainActor
-    private func runMain() throws {
+    private func runMain(ranBefore: Bool) throws {
         try Self.giveWay()
+        Self.tidyUp()
         let settings = try resolveSettings()
 
         reportStartupChecks(hotkey: settings.key, deviceUID: settings.deviceUID)
 
-        let chosenModel = try Self.resolveModel(settings.modelID)
+        let (chosenModel, unknownModel) = try Self.resolveModel(settings.modelID, typed: model != nil)
+        // Before the move below, which takes only recorded models.
+        Self.recordModelOnce(chosenModel, ranBefore: ranBefore)
         // Whisper's models out of ~/Documents, off the main thread; a
         // Whisper load, and the look below at whether the model is here,
         // wait for it.
@@ -177,6 +192,7 @@ struct Run: ParsableCommand {
             DispatchQueue.main.asyncAfter(deadline: .now() + Health.undecidedCap + 1) { health.releaseDeferred() }
             Notifications.prepare(onDecided: { health.releaseDeferred() })
         }
+        Self.noteOnboarded(allGranted: OnboardingView.allGranted)
         let firstRun = OnboardingWindowController.isNeeded
         if !firstRun { askNotifications() }
         // Checks the feed on its own schedule; Sparkle asks permission before
@@ -225,12 +241,13 @@ struct Run: ParsableCommand {
         // A found update is announced in two places on purpose: the menu item
         // persists until it is installed, the notification is the one moment
         // the user is likely to notice it. Clicked, it opens Sparkle's window.
-        Updater.shared.onUpdateFound = { [weak menuBar] version in
-            menuBar?.setUpdateAvailable(version)
+        Updater.shared.onUpdateFound = { [weak menuBar] version in menuBar?.setUpdateAvailable(version) }
+        // Once per version, remembered across launches (`Updater.onUpdateNews`).
+        Updater.shared.onUpdateNews = { version in
             notifyUser(
                 title: "HoldFn \(version) is available",
                 body: "Click to install it, or choose “Update to \(version)” from the HoldFn menu.",
-                category: Notifications.updateCategory)
+                category: Notifications.updateCategory, id: Notifications.updateCategory)
         }
         Self.noteLastInstall(menuBar)
 
@@ -285,7 +302,11 @@ struct Run: ParsableCommand {
                 do {
                     try await replacement.warmUp()
                     transcribers.swap(to: replacement, modelID: model.id)
-                    await MainActor.run { menuBar?.setModel(model.id) }
+                    await MainActor.run {
+                        menuBar?.setModel(model.id)
+                        // A model chosen: the settings name one this build has.
+                        health.clear(Health.modelUnknownID)
+                    }
                 } catch {
                     FileHandle.standardError.write(Data(
                         "model \(model.id) failed to load: \(error.localizedDescription)\n".utf8))
@@ -321,6 +342,7 @@ struct Run: ParsableCommand {
         menuBar.soundCheckLevel = { [weak capture] in capture?.monitorLevel ?? 0 }
 
         health.onChange = { [weak menuBar] in menuBar?.setHealthProblems(health.problems) }
+        Self.reportUnknownModel(unknownModel, using: chosenModel, to: health)
         Notifications.onAction = { [weak menuBar] in Self.notificationAction($0, category: $1, menuBar: menuBar) }
 
         let session = TakeSession(
@@ -428,6 +450,8 @@ struct Run: ParsableCommand {
             readStickyKeys()
             // At launch too: a last transcript a day old goes.
             TranscriptRecall.expire()
+            // A Mac up for weeks moves the trial's clock mark too.
+            Trial.observe()
             // At launch and after a hand edit, the vocabulary is parsed here,
             // off the main thread, rather than as the next key goes down.
             if settings.take.pro { VocabularyCache.prepare() }
@@ -488,6 +512,23 @@ struct Run: ParsableCommand {
 
         FileHandle.standardError.write(Data(startupSummary(settings, model: chosenModel).utf8))
         app.run()
+    }
+
+    /// What a run puts right before it starts, in the copy that stays: a
+    /// second one never empties a log the running agent writes, nor gives
+    /// back an input it has borrowed.
+    @MainActor
+    private static func tidyUp() {
+        LoginItem.trimLogs()
+        LoginItem.atLaunch = LoginItem.repair(
+            executable: Bundle.main.executablePath,
+            installed: !AppLocation.isTemporary && Bundle.main.bundlePath.hasSuffix(".app"))
+        if Config.bool(parrotMergedKey) != true, Rebrand.mergeVocabulary() != nil {
+            try? Config.set(parrotMergedKey, to: true)
+        }
+        // A crash while a Bluetooth headset was borrowed left it the
+        // default input; put back before this run's mic opens.
+        if let restored = BorrowedInput.restoreAfterCrash() { logStamped("[audio] \(restored)") }
     }
 
     /// Resolution order for every setting: flag > config file > default.
@@ -647,7 +688,7 @@ struct Run: ParsableCommand {
                 notifyUser(
                     title: said.title,
                     body: "Something on this Mac stopped the update. Click to download it, then drag HoldFn into Applications.",
-                    category: Notifications.updateFailedCategory)
+                    category: Notifications.updateFailedCategory, id: Notifications.updateFailedCategory)
             }
         case .show:
             menuBar.setUpdateFailed(attempt)
@@ -655,21 +696,66 @@ struct Run: ParsableCommand {
     }
 
     /// The model this run will use: the one named, or the recommended default.
-    @MainActor
-    private static func resolveModel(_ modelID: String?) throws -> TranscriptionModel {
-        guard let id = modelID else {
-            guard let recommended = ModelRegistry.recommended() else {
-                FileHandle.standardError.write(Data("no models registered\n".utf8))
-                throw ExitCode(1)
-            }
-            return recommended
+    ///
+    /// Stops only on a `--model` typed just now. A stored id this build does
+    /// not know — a hand edit, a model taken out of the registry, a
+    /// downgrade — runs the recommended model instead and says so in the
+    /// menu (`unknown`), the id left in the file: exiting, launchd started
+    /// it again every ten seconds, before any menu bar could say why.
+    static func resolveModel(_ modelID: String?, typed: Bool) throws -> (model: TranscriptionModel, unknown: String?) {
+        guard let recommended = ModelRegistry.recommended() else {
+            FileHandle.standardError.write(Data("no models registered\n".utf8))
+            throw ExitCode(1)
         }
-        guard let found = ModelRegistry.find(id) else {
-            FileHandle.standardError.write(Data("unknown model: \(id)\n".utf8))
+        guard let id = modelID else { return (recommended, nil) }
+        if let found = ModelRegistry.find(id) { return (found, nil) }
+        FileHandle.standardError.write(Data("unknown model: \(id)\n".utf8))
+        guard !typed else {
             FileHandle.standardError.write(Data("run `holdfn models list` to see options.\n".utf8))
             throw ExitCode(1)
         }
-        return found
+        logStamped("the settings name model \(id), which this HoldFn does not have — using \(recommended.id)")
+        return (recommended, id)
+    }
+
+    /// Every permission granted, and the welcome window not left part way:
+    /// onboarded, whether or not this install ever saw the window — one
+    /// from before 1.2.5, or `holdfn install`'s. Otherwise a permission an
+    /// OS update takes away brings the whole window back, at every launch.
+    @MainActor
+    static func noteOnboarded(allGranted: Bool) {
+        guard allGranted, Config.bool("onboarded") != true, OnboardingWindowController.reached == nil else { return }
+        try? Config.set("onboarded", to: true)
+    }
+
+    /// The settings' note that parrot's vocabulary was merged
+    /// (`Rebrand.mergeVocabulary`): once, so a term taken out of HoldFn's
+    /// is not put back from parrot's at the next launch.
+    static let parrotMergedKey = "parrot_vocabulary_merged"
+
+    /// The settings' note that `DownloadedModels.backfill` has run: once.
+    static let modelRecordedKey = "model_recorded"
+
+    /// The model in use recorded as HoldFn's download, if its weights are
+    /// whole here and were never recorded (`DownloadedModels.backfill`).
+    /// Only when HoldFn `ranBefore` this launch: on a first launch, a model
+    /// already here is another app's, and Uninstall would remove it. Once
+    /// either way: after that, a copy another app puts in a shared folder
+    /// is never taken for HoldFn's. Noted in the settings, so a file that
+    /// does not read tries again next launch, and finds it recorded.
+    static func recordModelOnce(_ model: TranscriptionModel, home: URL = ModelStore.home, ranBefore: Bool) {
+        guard Config.bool(modelRecordedKey) != true else { return }
+        if ranBefore { DownloadedModels.backfill(model, home: home) }
+        try? Config.set(modelRecordedKey, to: true)
+    }
+
+    /// The menu's row for a stored model this build does not know, if any.
+    @MainActor
+    static func reportUnknownModel(_ id: String?, using model: TranscriptionModel, to health: Health) {
+        guard let id else { return }
+        health.report(
+            Health.modelUnknownID, "HoldFn doesn't know the model in its settings",
+            detail: "“\(id)” isn't a model this version of HoldFn has, so it's using \(model.displayName). Choose a model in Settings › Model, or update HoldFn.")
     }
 
     /// Report permission problems and carry on.

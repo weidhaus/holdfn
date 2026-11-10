@@ -30,6 +30,61 @@ enum Rebrand {
             to: home.appendingPathComponent("Library/Application Support/HoldFn", isDirectory: true))
     }
 
+    /// HoldFn's folders were there already, so parrot's were never moved
+    /// and its vocabulary was stranded: never found, never deleted. At
+    /// launch (once, `Run`): the terms parrot's files have and the one in
+    /// play lacks are added at its end — matched as Add Selection matches,
+    /// on the term before any aliases, ignoring case — the file written
+    /// whole and atomically, and logged. Parrot's files stay as they are;
+    /// Uninstall offers to remove them. Returns how many were added, or nil
+    /// when there is no parrot vocabulary or a file does not read.
+    @discardableResult
+    static func mergeVocabulary(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Int? {
+        let fm = FileManager.default
+        let sources = ["Library/Application Support/parrot/vocabulary.txt", ".config/parrot/vocabulary.txt"]
+            .map(home.appendingPathComponent).filter { fm.fileExists(atPath: $0.path) }
+        guard !sources.isEmpty else { return nil }
+        let new = home.appendingPathComponent("Library/Application Support/HoldFn/vocabulary.txt")
+        let legacy = home.appendingPathComponent(".config/holdfn/vocabulary.txt")
+        let target = fm.fileExists(atPath: new.path) || !fm.fileExists(atPath: legacy.path) ? new : legacy
+        guard var text = try? VocabularyText.read(target).text else { return nil }
+        var added: [String] = []
+        for source in sources {
+            guard let theirs = try? VocabularyText.read(source).text else { return nil }
+            let merged = union(text, theirs)
+            text = merged.text
+            added += merged.added
+        }
+        guard !added.isEmpty else { return 0 }
+        do {
+            try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: target, options: .atomic)
+        } catch {
+            return nil
+        }
+        logStamped("rebrand: \(added.count) term(s) from parrot's vocabulary added to \(target.path)")
+        return added.count
+    }
+
+    /// `text` with the lines of `other` whose term it lacks after it, each
+    /// term once. Pure.
+    static func union(_ text: String, _ other: String) -> (text: String, added: [String]) {
+        func term(_ line: Substring) -> String? {
+            let entry = line.trimmingCharacters(in: .whitespaces)
+            guard !entry.hasPrefix("#") else { return nil }
+            let word = entry.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).first ?? ""
+            let key = word.trimmingCharacters(in: .whitespaces).lowercased()
+            return key.isEmpty ? nil : key
+        }
+        var have = Set(text.split(whereSeparator: \.isNewline).compactMap(term))
+        let added = other.split(whereSeparator: \.isNewline).filter { line in
+            term(line).map { have.insert($0).inserted } ?? false
+        }.map { $0.trimmingCharacters(in: .whitespaces) }
+        guard !added.isEmpty else { return (text, []) }
+        let base = text.isEmpty || text.hasSuffix("\n") ? text : text + "\n"
+        return (base + added.joined(separator: "\n") + "\n", added)
+    }
+
     /// Best-effort throughout: a failed migration must leave the app starting
     /// on defaults, not refusing to start.
     private static func move(_ old: URL, to new: URL) {

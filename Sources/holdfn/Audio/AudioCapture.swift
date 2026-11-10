@@ -612,12 +612,18 @@ final class AudioCapture: @unchecked Sendable {
         // The earliest default is the one to give back: the person's own, not
         // one holdfn set for an earlier headset.
         borrowed = (restore: borrowed?.restore ?? current, set: device.id, at: ProcessInfo.processInfo.systemUptime)
+        // On disk too, until it is given back: a crash meanwhile is put
+        // right at the next launch (`BorrowedInput`).
+        if let restore = borrowed?.restore.flatMap(AudioDevices.device)?.uid {
+            BorrowedInput(restore: restore, set: device.uid).write()
+        }
         logStamped("[audio] borrowed the default input for \(device.name)")
     }
 
     private func releaseBorrowedDefault() {
         guard let borrowed else { return }
         self.borrowed = nil
+        BorrowedInput.clear()
         guard let restore = borrowed.restore else { return }
         guard AudioDevices.shouldRestoreDefault(
             current: AudioDevices.defaultInputID(), weSet: borrowed.set)
