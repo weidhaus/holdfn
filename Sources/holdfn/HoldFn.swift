@@ -151,7 +151,7 @@ struct Run: ParsableCommand {
 
         reportStartupChecks(hotkey: settings.key, deviceUID: settings.deviceUID)
 
-        let chosenModel = try Self.resolveModel(settings.modelID)
+        let (chosenModel, unknownModel) = try Self.resolveModel(settings.modelID, typed: model != nil)
         // Whisper's models out of ~/Documents, off the main thread; a
         // Whisper load, and the look below at whether the model is here,
         // wait for it.
@@ -285,7 +285,11 @@ struct Run: ParsableCommand {
                 do {
                     try await replacement.warmUp()
                     transcribers.swap(to: replacement, modelID: model.id)
-                    await MainActor.run { menuBar?.setModel(model.id) }
+                    await MainActor.run {
+                        menuBar?.setModel(model.id)
+                        // A model chosen: the settings name one this build has.
+                        health.clear(Health.modelUnknownID)
+                    }
                 } catch {
                     FileHandle.standardError.write(Data(
                         "model \(model.id) failed to load: \(error.localizedDescription)\n".utf8))
@@ -321,6 +325,7 @@ struct Run: ParsableCommand {
         menuBar.soundCheckLevel = { [weak capture] in capture?.monitorLevel ?? 0 }
 
         health.onChange = { [weak menuBar] in menuBar?.setHealthProblems(health.problems) }
+        Self.reportUnknownModel(unknownModel, using: chosenModel, to: health)
         Notifications.onAction = { [weak menuBar] in Self.notificationAction($0, category: $1, menuBar: menuBar) }
 
         let session = TakeSession(
@@ -655,21 +660,35 @@ struct Run: ParsableCommand {
     }
 
     /// The model this run will use: the one named, or the recommended default.
-    @MainActor
-    private static func resolveModel(_ modelID: String?) throws -> TranscriptionModel {
-        guard let id = modelID else {
-            guard let recommended = ModelRegistry.recommended() else {
-                FileHandle.standardError.write(Data("no models registered\n".utf8))
-                throw ExitCode(1)
-            }
-            return recommended
+    ///
+    /// Stops only on a `--model` typed just now. A stored id this build does
+    /// not know — a hand edit, a model taken out of the registry, a
+    /// downgrade — runs the recommended model instead and says so in the
+    /// menu (`unknown`), the id left in the file: exiting, launchd started
+    /// it again every ten seconds, before any menu bar could say why.
+    static func resolveModel(_ modelID: String?, typed: Bool) throws -> (model: TranscriptionModel, unknown: String?) {
+        guard let recommended = ModelRegistry.recommended() else {
+            FileHandle.standardError.write(Data("no models registered\n".utf8))
+            throw ExitCode(1)
         }
-        guard let found = ModelRegistry.find(id) else {
-            FileHandle.standardError.write(Data("unknown model: \(id)\n".utf8))
+        guard let id = modelID else { return (recommended, nil) }
+        if let found = ModelRegistry.find(id) { return (found, nil) }
+        FileHandle.standardError.write(Data("unknown model: \(id)\n".utf8))
+        guard !typed else {
             FileHandle.standardError.write(Data("run `holdfn models list` to see options.\n".utf8))
             throw ExitCode(1)
         }
-        return found
+        logStamped("the settings name model \(id), which this HoldFn does not have — using \(recommended.id)")
+        return (recommended, id)
+    }
+
+    /// The menu's row for a stored model this build does not know, if any.
+    @MainActor
+    static func reportUnknownModel(_ id: String?, using model: TranscriptionModel, to health: Health) {
+        guard let id else { return }
+        health.report(
+            Health.modelUnknownID, "HoldFn doesn't know the model in its settings",
+            detail: "“\(id)” isn't a model this version of HoldFn has, so it's using \(model.displayName). Choose a model in Settings › Model, or update HoldFn.")
     }
 
     /// Report permission problems and carry on.
