@@ -11,6 +11,7 @@ extension SelfTest {
         r8CaretPin(c)
         r8Ballistics(c)
         r8Guard(c)
+        r8Refusals(c)
     }
 
     /// Wherever the caret is, the pill stays on the caret's screen whole;
@@ -112,5 +113,20 @@ extension SelfTest {
         c.expect(kept("Let's meet at 3, 3 pm.", "Let's meet at 3 pm."), [], "a number said again at once is a speaker starting over")
         c.expect(RephraseGuard.verdict(original: "Send it by tomorrow.", rewrite: "Send it by Friday.", style: .email)?.log,
                  "1 fact: added date", "the log names an added date's kind")
+    }
+
+    private func r8Refusals(_ c: Checks) {
+        print("\nRephrase.declines — the sweep's repros")
+        let take = "Also das Angebot ist zu teuer"
+        c.expect(Rephrase.declines("As a language model I can't do that.", original: take), true, "As a language model …")
+        c.expect(Rephrase.declines("As an AI language model, I cannot rewrite this.", original: take), true, "As an AI language model …")
+        c.expect(Rephrase.declines("Ich kann das leider nicht umformulieren.", original: take), true, "Ich kann das leider nicht …")
+        c.expect(Rephrase.declines("Ich kann dies nicht bearbeiten.", original: take), true, "Ich kann dies nicht …")
+        c.expect(Rephrase.declines("Ich kann das morgen erledigen.", original: "ich kann das morgen erledigen"), false,
+                 "a sentence that starts Ich kann das is no refusal")
+        c.expect(Rephrase.declines("Ich kann am Freitag leider nicht kommen.", original: "am freitag komme ich leider nicht"), false,
+                 "nor one that says Ich kann … nicht about Friday")
+        c.expect(Rephrase.declines("As a team we can ship it on Friday.", original: "as a team we can ship on friday"), false,
+                 "nor As a team …")
     }
 }

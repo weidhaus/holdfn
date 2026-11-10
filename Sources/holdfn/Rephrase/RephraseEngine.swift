@@ -152,7 +152,7 @@ enum Rephrase {
     /// ponytail: a list of openings, which is how a small model words every
     /// refusal; widen it if one gets through.
     static func declines(_ reply: String, original: String) -> Bool {
-        let opening = #"(?i)^(?:i'm sorry|i am sorry|sorry, (?:but )?i\b|i apologi[sz]e|unfortunately, i\b|i can't|i cannot|i'm (?:not able|unable)|i am (?:not able|unable)|as an ai|es tut mir leid|leider kann ich|ich kann (?:dir|ihnen) (?:dabei |hier )?nicht)"#
+        let opening = #"(?i)^(?:i'm sorry|i am sorry|sorry, (?:but )?i\b|i apologi[sz]e|unfortunately, i\b|i can't|i cannot|i'm (?:not able|unable)|i am (?:not able|unable)|as an? (?:ai|language model)\b|es tut mir leid|leider kann ich|ich kann (?:dir|ihnen) (?:dabei |hier )?nicht|ich kann (?:das|dies|diesen text) (?:leider )?nicht\b)"#
         func folded(_ text: String) -> String { text.replacingOccurrences(of: "’", with: "'").lowercased() }
         // Compared without commas: Parakeet's "sorry I missed" is the
         // speaker's own "Sorry, I missed" once tidied.
