@@ -264,6 +264,12 @@ extension SelfTest {
     private func lowSpaceCopy(_ c: Checks) {
         print("\nModelSpace.shortfall — a copy from Meetfacts needs no room")
         guard let v2 = ModelRegistry.find("parakeet-tdt-0.6b-v2") else { return c.expect(false, true, "the registry's models") }
+        // Review #2: a copy refused after all, or a take after a refusal: the load checks again.
+        var kind: ModelFailure.Kind?
+        do { try ModelSpace.checkRoom(for: v2, available: 100_000_000) } catch { kind = ModelFailure.kind(error) }
+        let roomy = (try? ModelSpace.checkRoom(for: v2, available: 10_000_000_000)) != nil
+        c.expect([kind == .diskFull, roomy], [true, true],
+                 "the load itself starts no download that cannot fit, said as disk full; one that fits goes ahead")
         // Whether v2 is on this Mac is all that is looked at outside the scratch folder.
         guard !v2.isDownloaded else { return print("  skipped: Parakeet v2 is on this Mac, so nothing would download") }
         let fm = FileManager.default

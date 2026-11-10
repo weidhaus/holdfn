@@ -389,6 +389,15 @@ enum ModelSpace {
         return ModelFailure.diskFull(size: ModelStatus.size(model))
     }
 
+    /// At the load itself, before a download: one that cannot fit is not
+    /// begun, whatever let the load start — a copy from Meetfacts refused
+    /// after `shortfall` counted on it, or a take after `shortfall` said
+    /// no. `ModelFailure` says it as disk full.
+    static func checkRoom(for model: TranscriptionModel, available: Int64? = ModelSpace.freeSpace) throws {
+        guard let available, !fits(sizeMB: model.sizeMB, available: available) else { return }
+        throw CocoaError(.fileWriteOutOfSpace)
+    }
+
     static var freeSpace: Int64? {
         try? FileManager.default.homeDirectoryForCurrentUser
             .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])

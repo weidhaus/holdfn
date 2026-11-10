@@ -54,6 +54,7 @@ actor ParakeetTranscriber: Transcriber {
         defer { if !onDisk, AsrModels.modelsExist(at: folder, version: version) { DownloadedModels.add(id) } }
         let present = onDisk || Self.copyFromMeetfacts(version, into: folder)
         if present, !onDisk { logStamped("\(id): copied from Meetfacts' models instead of downloading") }
+        if !present { try ModelSpace.checkRoom(for: model) }
         let loaded = try await Self.oneAtATime {
             do {
                 return try await Self.fetch(version, offline: present)
