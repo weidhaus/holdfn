@@ -273,6 +273,34 @@ extension SelfTest {
                   [plist?["Label"] as? String ?? ""]], [[exe, "run", "--skip-doctor"], ["/logs/e"], [LoginItem.label]],
                  "the executable only; its other settings kept")
         c.expect(LoginItem.repair(at: url, executable: exe, installed: true), .fine, "the next launch finds it right")
+
+        // Copies that are there: HoldFn's executable stood in for by an empty one.
+        func copy(_ path: String) throws -> String {
+            let file = folder.appendingPathComponent(path)
+            try put(file, "")
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+            return file.path
+        }
+        func agent(naming named: String) throws -> Data {
+            let data = try PropertyListSerialization.data(
+                fromPropertyList: LoginItem.plist(executable: named, outLog: "/logs/o", errLog: "/logs/e"), format: .xml, options: 0)
+            try data.write(to: url)
+            return data
+        }
+        let other = try copy("Applications/HoldFn.app/Contents/MacOS/HoldFn")
+        let this = try copy("Downloads/HoldFn.app/Contents/MacOS/HoldFn")
+        let second = try agent(naming: other)
+        c.expect(LoginItem.repair(at: url, executable: this, installed: true), .elsewhere(other),
+                 "a second copy run from elsewhere, the one login opens still there: not taken over")
+        c.expect(try Data(contentsOf: url) == second, true, "its plist byte for byte")
+        let caseOnly = try agent(naming: folder.appendingPathComponent("Applications/holdfn.app/Contents/MacOS/HoldFn").path)
+        if (try? folder.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]))?.volumeSupportsCaseSensitiveNames == false {
+            c.expect(LoginItem.repair(at: url, executable: other, installed: true), .fine,
+                     "holdfn.app for HoldFn.app on a volume that ignores case: this copy, left alone")
+            c.expect(try Data(contentsOf: url) == caseOnly, true, "byte for byte")
+        } else {
+            print("  (the case-only check needs a case-insensitive volume; this one is not)")
+        }
         let notes: [String?] = MainActor.assumeIsolated {
             defer { LoginItem.atLaunch = .fine }
             LoginItem.atLaunch = .repaired(from: old)

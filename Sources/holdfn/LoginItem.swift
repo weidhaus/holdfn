@@ -100,9 +100,9 @@ enum LoginItem {
         /// It opened HoldFn where it was before the app moved, and opens
         /// this copy now.
         case repaired(from: String)
-        /// It opens another copy, and this one may not take it over: in its
-        /// disk image, translocated or a bare binary — or the plist could
-        /// not be written.
+        /// It opens another copy: one still there, or this one may not take
+        /// it over — in its disk image, translocated or a bare binary — or
+        /// the plist could not be written.
         case elsewhere(String)
     }
 
@@ -121,20 +121,22 @@ enum LoginItem {
         }
     }
 
-    /// At launch: the plist names an executable that is not this one — the
-    /// app was moved or renamed since, and launchd cannot start it at
-    /// login while the switch still shows on — so it is pointed at this
-    /// one, its other settings kept, and logged. Only from a real install
-    /// (`installed`): an app bundle not in its disk image or translocated
-    /// (`AppLocation`), which would point it at something gone by the next
-    /// login. A plist that does not read is left alone: launchd cannot load
-    /// it either.
+    /// At launch: the plist names an executable that is not this one and
+    /// is gone — the app was moved or renamed since, and launchd cannot
+    /// start it at login while the switch still shows on — so it is pointed
+    /// at this one, its other settings kept, and logged. One still there is
+    /// another copy, whose login a second copy run from elsewhere does not
+    /// take over. Only from a real install (`installed`): an app bundle not
+    /// in its disk image or translocated (`AppLocation`), which would point
+    /// it at something gone by the next login. A plist that does not read
+    /// is left alone: launchd cannot load it either.
     static func repair(at url: URL = plistURL, executable: String?, installed: Bool) -> Repair {
         guard let executable, let data = try? Data(contentsOf: url),
             var plist = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],
             var arguments = plist["ProgramArguments"] as? [String], let named = arguments.first,
-            URL(fileURLWithPath: named).resolvingSymlinksInPath() != URL(fileURLWithPath: executable).resolvingSymlinksInPath()
+            !samePath(named, executable)
         else { return .fine }
+        guard !FileManager.default.isExecutableFile(atPath: named) else { return .elsewhere(named) }
         arguments[0] = executable
         plist["ProgramArguments"] = arguments
         guard installed, let out = try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0),
@@ -142,6 +144,16 @@ enum LoginItem {
         else { return .elsewhere(named) }
         logStamped("open at login named \(named), which is not this copy — it opens \(executable) now")
         return .repaired(from: named)
+    }
+
+    /// One file: after symlinks, and without case on a volume that ignores
+    /// it, as APFS does by default — /Applications/holdfn.app is HoldFn.app.
+    static func samePath(_ named: String, _ executable: String) -> Bool {
+        let (a, b) = (URL(fileURLWithPath: named).resolvingSymlinksInPath(), URL(fileURLWithPath: executable).resolvingSymlinksInPath())
+        guard a.path != b.path else { return true }
+        let caseSensitive = (try? b.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]))?
+            .volumeSupportsCaseSensitiveNames ?? true
+        return !caseSensitive && a.path.lowercased() == b.path.lowercased()
     }
 
     /// Switch it on or off. One implementation, because the menu bar and the
