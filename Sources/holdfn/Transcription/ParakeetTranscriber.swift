@@ -93,31 +93,41 @@ actor ParakeetTranscriber: Transcriber {
     /// Not a folder or receipt that is a symbolic link: the folder copied as
     /// a link, and taking the receipt out of the copy deleted Meetfacts' own.
     ///
-    /// First, the copies cut short beside `folder` go (`sweepCopies`). In
-    /// this process one copy at a time, so none sweeps away another under way.
+    /// First, the copies cut short beside `folder` go (`sweepCopies`).
     static func copyFromMeetfacts(
         _ version: AsrModelVersion, into folder: URL, from models: URL = meetfactsModels, waitingAtMost wait: TimeInterval = 30
     ) -> Bool {
-        copying.withLock { _ in
-            sweepCopies(beside: folder)
-            return copy(version, into: folder, from: models, waitingAtMost: wait)
-        }
+        sweepCopies(beside: folder)
+        return copy(version, into: folder, from: models, waitingAtMost: wait)
     }
 
-    private static let copying = Mutex(())
-
     /// What a copy killed part way left — its `defer` never ran — beside
-    /// `folder`: each `.holdfn-copy-*` that is a folder itself. Never a link,
-    /// nor what one points to.
+    /// `folder`: each `.holdfn-copy-<pid>-<uuid>` whose process is gone, and
+    /// each named as 1.2.22 to 1.2.24 name it, `.holdfn-copy-<uuid>`, ten minutes old.
+    /// One another HoldFn is still making (`holdfn models download` while
+    /// the app loads) stays. A folder itself, never a link nor what one
+    /// points to.
     private static func sweepCopies(beside folder: URL) {
         let fm = FileManager.default
         let parent = folder.deletingLastPathComponent()
         for name in (try? fm.contentsOfDirectory(atPath: parent.path)) ?? [] where name.hasPrefix(stagingPrefix) {
             let dead = parent.appendingPathComponent(name)
             // lstat: a link is a link here, whatever it points to.
-            guard (try? fm.attributesOfItem(atPath: dead.path)[.type] as? FileAttributeType) == .typeDirectory else { continue }
+            guard let info = try? fm.attributesOfItem(atPath: dead.path),
+                info[.type] as? FileAttributeType == .typeDirectory,
+                abandoned(String(name.dropFirst(stagingPrefix.count)), modified: info[.modificationDate] as? Date)
+            else { continue }
             try? fm.removeItem(at: dead)
         }
+    }
+
+    /// A staging name's `<pid>-<uuid>` whose process has gone, or a bare
+    /// `<uuid>` last changed ten minutes ago.
+    private static func abandoned(_ tag: String, modified: Date?) -> Bool {
+        if UUID(uuidString: tag) != nil { return modified.map { Date().timeIntervalSince($0) > 600 } ?? false }
+        let parts = tag.split(separator: "-", maxSplits: 1)
+        guard parts.count == 2, let pid = Int32(parts[0]), pid > 0, UUID(uuidString: String(parts[1])) != nil else { return false }
+        return kill(pid, 0) == -1 && errno == ESRCH
     }
 
     private static let stagingPrefix = ".holdfn-copy-"
@@ -138,7 +148,7 @@ actor ParakeetTranscriber: Transcriber {
         let source = models.appendingPathComponent(folder.lastPathComponent, isDirectory: true)
         guard takes(version, from: source) else { return false }
         let staging = folder.deletingLastPathComponent()
-            .appendingPathComponent("\(stagingPrefix)\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("\(stagingPrefix)\(getpid())-\(UUID().uuidString)", isDirectory: true)
         defer { try? fm.removeItem(at: staging) }
         do {
             try fm.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
