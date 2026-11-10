@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.2.24 — 2026-11-10
+
+### Changed
+
+- Fewer notifications. A problem alerts at most once every six hours, even across restarts, and its banner disappears once the problem clears. There are no "working again" banners any more.
+- Secure input held by another app (for example Terminal's Secure Keyboard Entry) shows only in the menu. A banner appears when it actually blocks a take, at most once a day per app.
+- A chosen microphone that is simply off, such as AirPods in their case, shows a quiet row in the menu without a badge, and stays your choice.
+- "Update available" appears once per version. With automatic installs on, a downloaded update installs while the Mac is idle and no HoldFn window is open. If this Mac blocks the install, you hear about it once.
+- "HoldFn stopped unexpectedly" no longer appears after a power cut or a restart of the Mac.
+- HoldFn's log files are trimmed once they pass 2 MB.
+- Vocabulary words left behind under HoldFn's old name are added to your vocabulary.
+
+### Fixed
+
+- A speech model name HoldFn doesn't know no longer makes it restart every few seconds without a menu bar icon. It uses the recommended model and says so in the menu.
+- Open at login keeps working after you move HoldFn, and opening a second copy no longer takes it over.
+- A speech model downloaded before 1.2.18 is now counted as HoldFn's, so Uninstall and the model folder move find it. A model another app downloaded is never counted.
+- Setting the Mac's clock back no longer extends the trial, and a clock that jumps forward for a moment no longer ends it.
+- A keychain that can't be read for a moment no longer says your licence or trial has ended.
+- People who have used HoldFn since before 1.2.5 no longer see the welcome window again after a macOS update.
+- If HoldFn stopped while it had borrowed a Bluetooth headset's microphone, the Mac's usual microphone is set back at the next start.
+- The live preview waits longer between tries while oMLX is down.
+
 ## 1.2.23 — 2026-11-10
 
 ### Changed
