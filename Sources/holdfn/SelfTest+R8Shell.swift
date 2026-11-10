@@ -7,6 +7,8 @@ extension SelfTest {
     func r8Shell(_ c: Checks) throws {
         print("\nR8 · shell")
         c.expect(ModelStatus.percent(0.42), "42%", "a percentage as the pill says it, with no space")
+        c.expect([.nan, .infinity, -.infinity, -0.3, 1.7].map(ModelStatus.percent), ["0%", "0%", "0%", "0%", "99%"],
+                 "no trap on NaN or infinity, and 0 to 99 whatever the fraction")
 
         // onAccentLabel: the forced ink only while the window is active.
         let (active, inactive) = MainActor.assumeIsolated { (Self.labelInk(active: true), Self.labelInk(active: false)) }

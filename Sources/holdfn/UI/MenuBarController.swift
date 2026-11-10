@@ -1380,9 +1380,11 @@ final class ModelStatus {
     var downloadFraction: Double?
 
     /// "42%", as the pill, the menu and the Model pane all say it. Never
-    /// 100% before the load says it is done.
+    /// 100% before the load says it is done, never below 0%, and 0% for a
+    /// fraction that is no number, which `Int` would trap on.
     nonisolated static func percent(_ fraction: Double) -> String {
-        "\(Int(min(fraction, 0.99) * 100))%"
+        guard fraction.isFinite else { return "0%" }
+        return "\(Int(min(max(fraction, 0), 0.99) * 100))%"
     }
 
     nonisolated static func size(_ model: TranscriptionModel) -> String {
