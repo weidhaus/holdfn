@@ -17,7 +17,7 @@ final class MenuHeaderModel {
     /// "Not connected", beside the chosen microphone's name while it is so.
     var microphoneNote: String?
     var model = ""
-    /// "Loading…", "42 %", "Did not load": beside the model's name, while it is so.
+    /// "Loading…", "42%", "Did not load": beside the model's name, while it is so.
     var modelNote: String?
     /// A row was clicked: the menu opens the place that changes it.
     @ObservationIgnored var onRow: ((MenuHeaderRow) -> Void)?

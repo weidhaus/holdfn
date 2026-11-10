@@ -1379,9 +1379,10 @@ final class ModelStatus {
     /// (`TranscriptionModel.downloadedFraction`).
     var downloadFraction: Double?
 
-    /// "42 %". Never 100 % before the load says it is done.
+    /// "42%", as the pill, the menu and the Model pane all say it. Never
+    /// 100% before the load says it is done.
     nonisolated static func percent(_ fraction: Double) -> String {
-        "\(Int(min(fraction, 0.99) * 100)) %"
+        "\(Int(min(fraction, 0.99) * 100))%"
     }
 
     nonisolated static func size(_ model: TranscriptionModel) -> String {
