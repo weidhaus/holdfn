@@ -238,14 +238,16 @@ private struct SidebarRow: View {
     }
 }
 
-/// An explanation of the control above it, indented to sit under its label.
+/// An explanation of the control above it, at that control's words: under a
+/// checkbox or radio button indented to its label, after a field or a button
+/// flush with its edge (`indented: false`).
 @ViewBuilder
-func hubNote(_ text: String) -> some View {
+func hubNote(_ text: String, indented: Bool = true) -> some View {
     Text(text)
         .font(.system(size: 12))
         .foregroundStyle(Studio.textSecondary)
         .fixedSize(horizontal: false, vertical: true)
-        .padding(.leading, 20)
+        .padding(.leading, indented ? 20 : 0)
         .padding(.bottom, Studio.Space.xs)
 }
 

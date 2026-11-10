@@ -228,8 +228,9 @@ struct DictationPane: View {
                     }
                     hubNote(recording
                         ? "On the keyboard you type on, press one modifier key on its own and let go. HoldFn will listen for whatever key it hears, even one it has no name for."
-                        : "Record whichever key suits your keyboard. macOS creates Fn only for Apple keyboards, so pressing Fn on a third-party keyboard sends nothing at all.")
-                    if stickyKeys, !recording { hubNote(StickyKeys.note(key: key)) }
+                        : "Record whichever key suits your keyboard. macOS creates Fn only for Apple keyboards, so pressing Fn on a third-party keyboard sends nothing at all.",
+                        indented: false)
+                    if stickyKeys, !recording { hubNote(StickyKeys.note(key: key), indented: false) }
                 }
 
                 HubSection(title: "Hands-free") {
@@ -243,6 +244,8 @@ struct DictationPane: View {
                         }
                         .pickerStyle(.inline)
                         .labelsHidden()
+                        // The choices of the switch above, under its label.
+                        .padding(.leading, 20)
                         .disabled(!sticky)
                         .onChange(of: latch) { applyLatch(menuBar) }
                         hubNote("Hold the push-to-talk key and tap this one: the microphone stays open after you let go. Tap the push-to-talk key again to finish, or say the stop phrase.")

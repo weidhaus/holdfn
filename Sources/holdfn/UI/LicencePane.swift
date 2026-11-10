@@ -99,10 +99,12 @@ struct LicencePane: View {
 
     private var status: some View {
         HubSection(title: "Status") {
-            HStack(spacing: Studio.Space.s) {
+            HStack(spacing: 0) {
                 // The headline beside it says it: VoiceOver read "circle".
+                // In the checkboxes' column, so the notes below sit under its words.
                 Image(systemName: symbol)
                     .foregroundStyle(entitlement.allowsPro ? Studio.accentInk : Studio.textSecondary)
+                    .frame(width: 20, alignment: .leading)
                     .accessibilityHidden(true)
                 Text(headline)
                     .font(.system(size: 14, weight: .medium))
@@ -222,7 +224,7 @@ struct LicencePane: View {
             }
             hubNote(
                 "Sent to Polar so you can recognise this Mac in your customer portal, and "
-                    + "deactivate it there. Change it to anything you like.")
+                    + "deactivate it there. Change it to anything you like.", indented: false)
 
             // A button rather than a DisclosureGroup, whose triangle Full
             // Keyboard Access could not reach.

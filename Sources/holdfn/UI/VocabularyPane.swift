@@ -88,7 +88,7 @@ struct VocabularyPane: View {
             }
             // The next take, not this one: the corrector is built when a take
             // starts, so saying "applies immediately" would be a small lie.
-            hubNote("Takes started after saving use the new list.")
+            hubNote("Takes started after saving use the new list.", indented: false)
         }
     }
 
