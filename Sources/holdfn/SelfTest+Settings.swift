@@ -85,6 +85,14 @@ extension SelfTest {
         expect(open(controller().prepare(nil)), seen(.general), "a kept pane that no longer exists: General")
         expect(UserDefaults.standard.string(forKey: key), theirs, "the person's own defaults are not written")
 
+        first.prepare(.general)
+        first.navigation.recordingKey = true
+        first.prepare(.dictation)
+        let kept = first.navigation.recordingKey
+        first.prepare(.model)
+        expect([kept, first.navigation.recordingKey], [true, false],
+               "a key being recorded is kept on Dictation and let go as another pane is chosen")
+
         let old = MemoryStore()
         old.set("100 100 680 592 0 0 1440 900 ", forKey: "NSWindow Frame holdfn.hub")
         old.set("Model", forKey: key)

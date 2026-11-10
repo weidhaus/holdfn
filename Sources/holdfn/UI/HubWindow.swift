@@ -121,6 +121,12 @@ final class HubWindowController: NSObject, NSWindowDelegate {
         tabs.onSelect = { [weak self] pane in
             guard let self else { return }
             defaults.set(pane.rawValue, forKey: Self.lastPaneKey)
+            // A key being recorded is let go as its pane is left, without
+            // waiting on the Dictation pane's own `onDisappear`.
+            if pane != .dictation {
+                menuBar?.cancelRecordHotkey()
+                navigation.recordingKey = false
+            }
             navigation.open(pane)
         }
         self.window = window
