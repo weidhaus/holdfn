@@ -361,7 +361,7 @@ extension SelfTest {
                 try? fm.createDirectory(at: folder.appendingPathComponent("\(bundle).mlmodelc"), withIntermediateDirectories: true)
             }
             fm.createFile(atPath: folder.appendingPathComponent("parakeet_vocab.json").path, contents: Data("{}".utf8))
-            if receipt { fm.createFile(atPath: folder.appendingPathComponent("meetfacts-import.json").path, contents: Data("{}".utf8)) }
+            if receipt { fm.createFile(atPath: folder.appendingPathComponent("meetfacts-import.json").path, contents: meetfactsReceipt()) }
         }
         func listing(_ url: URL) -> [String] { ((try? fm.subpathsOfDirectory(atPath: url.path)) ?? []).sorted() }
         let real = tmp.appendingPathComponent("elsewhere/parakeet-tdt-0.6b-v3")
@@ -379,7 +379,7 @@ extension SelfTest {
         let folder = other.appendingPathComponent("parakeet-tdt-0.6b-v3")
         models(folder, receipt: false)
         let target = tmp.appendingPathComponent("elsewhere/receipt.json")
-        fm.createFile(atPath: target.path, contents: Data("{}".utf8))
+        fm.createFile(atPath: target.path, contents: meetfactsReceipt())
         try? fm.createSymbolicLink(at: folder.appendingPathComponent("meetfacts-import.json"), withDestinationURL: target)
         let otherBefore = listing(folder)
         c.expect(ParakeetTranscriber.copyFromMeetfacts(.v3, into: ours, from: other), false, "a receipt that is a link is refused")

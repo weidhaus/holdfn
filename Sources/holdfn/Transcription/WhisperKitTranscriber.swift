@@ -41,6 +41,7 @@ actor WhisperKitTranscriber: Transcriber {
         // Not whole on disk yet: the download is HoldFn's, and once it is
         // whole, Uninstall's to remove — whether or not it then loads.
         let fetches = !model.isWhole
+        if fetches { try ModelSpace.checkRoom(for: model) }
         defer { if fetches, model.isWhole { DownloadedModels.add(model.id) } }
         // HoldFn's own folder, not the Hub's ~/Documents (`ModelStore`). The
         // tokenizer goes there too: WhisperKit's default for it is this.

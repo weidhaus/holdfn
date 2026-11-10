@@ -52,7 +52,7 @@ extension SelfTest {
     }
 
     /// What `body` writes to stderr.
-    private func stderrText(_ body: () -> Void) -> String {
+    func stderrText(_ body: () -> Void) -> String {
         let file = scratch("stderr")
         let fd = Darwin.open(file.path, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
         let saved = Darwin.dup(STDERR_FILENO)
@@ -82,7 +82,7 @@ extension SelfTest {
                  "a known one, or none, raises nothing")
         guard let recommended else { return }
         let raised: [String] = MainActor.assumeIsolated {
-            let health = Health(alert: { _ in })
+            let health = Health(alert: { _ in }, withdraw: { _ in }, ledger: AlertLedger(url: nil))
             Run.reportUnknownModel(nil, using: recommended, to: health)
             Run.reportUnknownModel("parakeet-tdt-0.6b-v4", using: recommended, to: health)
             return health.problems.map { "\($0.id) \($0.detail?.contains("parakeet-tdt-0.6b-v4") == true)" }
@@ -184,7 +184,7 @@ extension SelfTest {
             .filter { $0.hasPrefix("downloaded-models.json.bad-") }.sorted()
         c.expect([aside.count, aside.contains("downloaded-models.json.bad-2020-01-01-000000") ? 1 : 0], [3, 0],
                  "the bad one set aside, three copies at most")
-        c.expect(Uninstall.modelFolders(downloaded: DownloadedModels.read(at: record)).ours
+        c.expect(Uninstall.modelFolders(home: home, downloaded: DownloadedModels.read(at: record)).ours
                     .contains("Library/Application Support/FluidAudio/Models/parakeet-tdt-0.6b-v3"), true,
                  "so Uninstall still takes the Parakeet model for HoldFn's")
     }

@@ -131,7 +131,7 @@ enum Uninstall {
         var others: [URL] = []
         for model in ModelRegistry.shared {
             guard let hub = model.hubFolders(base: old), let own = model.hubFolders(base: new) else {
-                if let weights = model.weightsURL {
+                if let weights = DownloadedModels.weights(of: model, support: home.appendingPathComponent("Library/Application Support")) {
                     if downloaded.contains(model.id) { ours.append(weights) } else { others.append(weights) }
                 }
                 continue

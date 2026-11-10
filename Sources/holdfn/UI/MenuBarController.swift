@@ -33,6 +33,10 @@ final class MenuBarController: NSObject {
     /// the daemon reports back through `setModelLoading` / `setModel`.
     var onModelChange: ((TranscriptionModel) -> Void)?
 
+    /// Called when the model in use is chosen while the settings name
+    /// another (`choose`): nothing loads, and the settings now name it.
+    var onModelKept: (() -> Void)?
+
     /// Which model is serving takes, which is loading, and what last failed.
     /// Observable, so the hub's Model pane follows it while it is open.
     let model = ModelStatus()
@@ -380,11 +384,27 @@ final class MenuBarController: NSObject {
         applyChange()
     }
 
-    func choose(modelID id: String) {
+    /// The settings name a model this build lacks, so the one in use stands
+    /// in for it (`Run.resolveModel`).
+    nonisolated static var storedModelUnknown: Bool {
+        Config.string("model").map { ModelRegistry.find($0) == nil } ?? false
+    }
+
+    /// `persist` false for the retry of the stand-in for a model the
+    /// settings name and this build lacks (`Run.downloadAgain`): the
+    /// settings keep naming that one.
+    func choose(modelID id: String, persist keep: Bool = true) {
+        // The one in use, while the settings name another — the stand-in
+        // for one this build lacks: kept, with no reload.
+        if keep, model.active == id, model.loading == nil, Config.string("model") != id {
+            persist("model", id)
+            onModelKept?()
+            return
+        }
         // The same id again is a retry, when it is not the one serving takes.
         guard model.active != id, model.loading != id, let picked = ModelRegistry.find(id) else { return }
         settings.modelID = id
-        persist("model", id)
+        if keep { persist("model", id) }
         rebuildSubmenus()
         setModelLoading(picked)
         onModelChange?(picked)

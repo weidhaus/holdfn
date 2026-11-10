@@ -150,13 +150,13 @@ struct SelfTest: ParsableCommand {
         for bundle in ["Preprocessor", "Encoder", "Decoder", "JointDecisionv3"] {
             try? fm.createDirectory(at: copy.appendingPathComponent("\(bundle).mlmodelc"), withIntermediateDirectories: true)
         }
-        fm.createFile(atPath: copy.appendingPathComponent("meetfacts-import.json").path, contents: Data("{}".utf8))
+        fm.createFile(atPath: copy.appendingPathComponent("meetfacts-import.json").path, contents: meetfactsReceipt())
         func take() -> Bool { ParakeetTranscriber.copyFromMeetfacts(.v3, into: ours, from: theirs) }
         c.expect(take(), false, "a Meetfacts copy without the vocabulary is not taken")
         fm.createFile(atPath: copy.appendingPathComponent("parakeet_vocab.json").path, contents: Data("{}".utf8))
         try? fm.removeItem(at: copy.appendingPathComponent("meetfacts-import.json"))
         c.expect(take(), false, "nor one Meetfacts never imported")
-        fm.createFile(atPath: copy.appendingPathComponent("meetfacts-import.json").path, contents: Data("{}".utf8))
+        fm.createFile(atPath: copy.appendingPathComponent("meetfacts-import.json").path, contents: meetfactsReceipt())
         c.expect(take(), true, "Meetfacts' imported copy is taken instead of a download")
         c.expect(fm.fileExists(atPath: ours.appendingPathComponent("parakeet_vocab.json").path), true, "with its files")
         c.expect(fm.fileExists(atPath: ours.appendingPathComponent("meetfacts-import.json").path), false,
@@ -241,6 +241,7 @@ struct SelfTest: ParsableCommand {
             ("r8Shell", r8Shell),
             ("r9Daemon", r9Daemon),
             ("r9Shell", r9Shell),
+            ("r10", r10),
         ]
     }
 

@@ -166,7 +166,7 @@ struct Run: ParsableCommand {
 
         let (chosenModel, unknownModel) = try Self.resolveModel(settings.modelID, typed: model != nil)
         // Before the move below, which takes only recorded models.
-        Self.recordModelOnce(chosenModel, ranBefore: ranBefore)
+        Self.recordModelOnce(chosenModel, ranBefore: ranBefore, standIn: unknownModel != nil)
         // Whisper's models out of ~/Documents, off the main thread; a
         // Whisper load, and the look below at whether the model is here,
         // wait for it.
@@ -294,8 +294,13 @@ struct Run: ParsableCommand {
             menuBar.onNotice = { [weak overlay] text in overlay?.showNotice(text) }
         }
         menuBar.onModelChange = { [weak menuBar] model in
+            // A failed swap sets the settings back to the model in use, so
+            // a stand-in's row goes then too (`clearUnknownModel`).
             if let short = ModelSpace.shortfall(for: model) {
-                return MainActor.assumeIsolated { menuBar?.setModel(transcribers.modelID, failure: short) }
+                return MainActor.assumeIsolated {
+                    menuBar?.setModel(transcribers.modelID, failure: short)
+                    Self.clearUnknownModel(from: health)
+                }
             }
             Task.detached {
                 let replacement = TranscriberFactory.make(for: model)
@@ -304,8 +309,7 @@ struct Run: ParsableCommand {
                     transcribers.swap(to: replacement, modelID: model.id)
                     await MainActor.run {
                         menuBar?.setModel(model.id)
-                        // A model chosen: the settings name one this build has.
-                        health.clear(Health.modelUnknownID)
+                        Self.clearUnknownModel(from: health)
                     }
                 } catch {
                     FileHandle.standardError.write(Data(
@@ -313,10 +317,12 @@ struct Run: ParsableCommand {
                     let why = ModelFailure.text(error)
                     await MainActor.run {
                         menuBar?.setModel(transcribers.modelID, failure: why)
+                        Self.clearUnknownModel(from: health)
                     }
                 }
             }
         }
+        menuBar.onModelKept = { Self.clearUnknownModel(from: health) }
         DownloadRetry().start { [weak menuBar] in Self.downloadAgain(menuBar) }
 
         // holdfn://licence: the handler goes in as launch begins, so the
@@ -655,14 +661,17 @@ struct Run: ParsableCommand {
     /// The first download, failed for want of a network, goes again by
     /// itself once the Mac is back online (`DownloadRetry`). Only the first:
     /// a model being swapped to is the person's to try again, and they are
-    /// looking.
+    /// looking. Saved as chosen, as a choice made offline was, except the
+    /// stand-in for a model the settings name and this build lacks.
     @MainActor
-    private static func downloadAgain(_ menuBar: MenuBarController?) {
+    static func downloadAgain(
+        _ menuBar: MenuBarController?, isDownloaded: (TranscriptionModel) -> Bool = { $0.isDownloaded }
+    ) {
         guard let menuBar, menuBar.model.active == nil, menuBar.model.loading == nil,
-            let failed = menuBar.model.failed, let model = ModelRegistry.find(failed), !model.isDownloaded
+            let failed = menuBar.model.failed, let model = ModelRegistry.find(failed), !isDownloaded(model)
         else { return }
         logStamped("back online — downloading \(failed) again")
-        menuBar.choose(modelID: failed)
+        menuBar.choose(modelID: failed, persist: !MenuBarController.storedModelUnknown)
     }
 
     /// An update the last copy began installing (`UpdateAttempt`): said once
@@ -741,10 +750,17 @@ struct Run: ParsableCommand {
     /// Only when HoldFn `ranBefore` this launch: on a first launch, a model
     /// already here is another app's, and Uninstall would remove it. Once
     /// either way: after that, a copy another app puts in a shared folder
-    /// is never taken for HoldFn's. Noted in the settings, so a file that
-    /// does not read tries again next launch, and finds it recorded.
-    static func recordModelOnce(_ model: TranscriptionModel, home: URL = ModelStore.home, ranBefore: Bool) {
-        guard Config.bool(modelRecordedKey) != true else { return }
+    /// is never taken for HoldFn's. Noted in the settings.
+    ///
+    /// Not for a `standIn`, the recommended model run for a stored id this
+    /// build lacks, nor while the settings do not read and it runs for
+    /// whatever they name: it is not the model the person chose, and may be
+    /// another app's. Nor noted as done, so the launch that reads the
+    /// person's model records that one.
+    static func recordModelOnce(
+        _ model: TranscriptionModel, home: URL = ModelStore.home, ranBefore: Bool, standIn: Bool = false
+    ) {
+        guard !standIn, !Config.isUnreadable, Config.bool(modelRecordedKey) != true else { return }
         if ranBefore { DownloadedModels.backfill(model, home: home) }
         try? Config.set(modelRecordedKey, to: true)
     }
@@ -756,6 +772,15 @@ struct Run: ParsableCommand {
         health.report(
             Health.modelUnknownID, "HoldFn doesn't know the model in its settings",
             detail: "“\(id)” isn't a model this version of HoldFn has, so it's using \(model.displayName). Choose a model in Settings › Model, or update HoldFn.")
+    }
+
+    /// A model chosen: the row goes once the settings name one this build
+    /// has. Not after `downloadAgain`, which loaded the stand-in and left
+    /// them naming the model it lacks.
+    @MainActor
+    static func clearUnknownModel(from health: Health) {
+        guard !MenuBarController.storedModelUnknown else { return }
+        health.clear(Health.modelUnknownID)
     }
 
     /// Report permission problems and carry on.

@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.2.25 — 2026-11-10
+
+### Fixed
+
+- A speech model name HoldFn doesn't know is no longer replaced when the Mac comes back online, and the menu row about it can be cleared with Use in Settings › Model.
+- A model you chose while offline is downloaded and kept once the Mac is back online.
+- HoldFn copies Meetfacts' speech model only when it is the exact version HoldFn was tested with, and every file has the recorded size. Otherwise it downloads its own.
+- An interrupted copy from Meetfacts no longer leaves a 480 MB folder behind.
+- Low disk space no longer blocks the copy from Meetfacts, which takes no extra space. A download that won't fit says the disk is full before it starts.
+- A broken settings file can no longer make HoldFn count another app's speech model as its own.
+- About › Updates says when an update installs: once the Mac is idle and no HoldFn window is open, or when HoldFn quits.
+
+### Notes
+
+- With a Bluetooth microphone chosen in HoldFn, a take during a Meetfacts recording makes Meetfacts restart its microphone. Keep HoldFn on the built-in microphone during recorded calls. Words you dictate during a Meetfacts recording are also in that meeting's transcript.
+
 ## 1.2.24 — 2026-11-10
 
 ### Changed
