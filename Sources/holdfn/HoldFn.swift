@@ -655,14 +655,17 @@ struct Run: ParsableCommand {
     /// The first download, failed for want of a network, goes again by
     /// itself once the Mac is back online (`DownloadRetry`). Only the first:
     /// a model being swapped to is the person's to try again, and they are
-    /// looking.
+    /// looking. Saved as chosen, as a choice made offline was, except the
+    /// stand-in for a model the settings name and this build lacks.
     @MainActor
-    private static func downloadAgain(_ menuBar: MenuBarController?) {
+    static func downloadAgain(
+        _ menuBar: MenuBarController?, isDownloaded: (TranscriptionModel) -> Bool = { $0.isDownloaded }
+    ) {
         guard let menuBar, menuBar.model.active == nil, menuBar.model.loading == nil,
-            let failed = menuBar.model.failed, let model = ModelRegistry.find(failed), !model.isDownloaded
+            let failed = menuBar.model.failed, let model = ModelRegistry.find(failed), !isDownloaded(model)
         else { return }
         logStamped("back online — downloading \(failed) again")
-        menuBar.choose(modelID: failed, persist: false)
+        menuBar.choose(modelID: failed, persist: !MenuBarController.storedModelUnknown)
     }
 
     /// An update the last copy began installing (`UpdateAttempt`): said once

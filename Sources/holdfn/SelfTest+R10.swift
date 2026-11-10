@@ -6,6 +6,7 @@ import Synchronization
 extension SelfTest {
     func r10(_ c: Checks) throws {
         standInRetry(c)
+        offlineChoiceKept(c)
         standInKept(c)
         try standInNotRecorded(c)
         meetfactsPinned(c)
@@ -57,7 +58,7 @@ extension SelfTest {
                 menu.onModelChange = { loads.append($0.id) }
                 // The first load, offline: nothing in use, the stand-in failed.
                 menu.setModel(standIn.id, failure: "this Mac is offline")
-                menu.choose(modelID: standIn.id, persist: false)
+                Run.downloadAgain(menu, isDownloaded: { _ in false })
                 let stored = Config.string("model")
                 menu.setModel(standIn.id)
                 Run.clearUnknownModel(from: health)
@@ -71,6 +72,30 @@ extension SelfTest {
             c.expect(stored, "parakeet-tdt-0.6b-v4", "the retry leaves the settings naming the model this build lacks")
             c.expect(rows[0], 1, "so the menu's row for it stays once the stand-in loads")
             c.expect([chosen, "\(rows[1])"], ["parakeet-tdt-0.6b-v2", "0"], "a model the person chooses is still saved, and the row goes")
+        }
+    }
+
+    /// Review #1: a model chosen while offline, which failed too, is the one
+    /// downloaded once back online, and the settings name it again.
+    private func offlineChoiceKept(_ c: Checks) {
+        print("\nRun.downloadAgain — a model chosen offline")
+        r10Config("offline") { _ in
+            let (loads, stored): ([String], [String?]) = MainActor.assumeIsolated {
+                let menu = MenuBarController(
+                    settings: .init(hotkey: .default, deviceUID: nil, idleSeconds: 30, alwaysOn: false, modelID: "parakeet-tdt-0.6b"),
+                    statusBar: nil, storedLicence: { (nil, nil) })
+                var loads: [String] = []
+                menu.onModelChange = { loads.append($0.id) }
+                // A fresh install, offline: Parakeet fails, then Whisper Small, chosen, fails too.
+                menu.setModel("parakeet-tdt-0.6b", failure: "this Mac is offline")
+                menu.choose(modelID: "whisper-small.en")
+                menu.setModel("parakeet-tdt-0.6b", failure: "this Mac is offline")
+                let reverted = Config.string("model")
+                Run.downloadAgain(menu, isDownloaded: { _ in false })
+                return (loads, [reverted, Config.string("model")])
+            }
+            c.expect(loads, ["whisper-small.en", "whisper-small.en"], "back online, the model chosen offline downloads")
+            c.expect(stored, ["parakeet-tdt-0.6b", "whisper-small.en"], "and the settings, set back when it failed, name it again")
         }
     }
 

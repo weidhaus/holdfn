@@ -390,9 +390,9 @@ final class MenuBarController: NSObject {
         Config.string("model").map { ModelRegistry.find($0) == nil } ?? false
     }
 
-    /// `persist` false for a retry nobody asked for (`Run.downloadAgain`):
-    /// the model it loads may be the stand-in for one the settings name and
-    /// this build lacks, and the settings keep naming that one.
+    /// `persist` false for the retry of the stand-in for a model the
+    /// settings name and this build lacks (`Run.downloadAgain`): the
+    /// settings keep naming that one.
     func choose(modelID id: String, persist keep: Bool = true) {
         // The one in use, while the settings name another — the stand-in
         // for one this build lacks: kept, with no reload.
