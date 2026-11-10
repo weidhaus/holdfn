@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.2.23 — 2026-11-10
+
+### Changed
+
+- The recording overlay's live text swaps cleanly instead of showing two lines at once, and stays inside the overlay.
+- The waveform follows your voice and settles smoothly, without the flicker.
+- Under a text cursor the overlay keeps its left edge as you talk, and it stays on screen at the edge of a display.
+- A warning or a hint in the overlay grows into place instead of jumping.
+- When Rephrase types a take as you said it, the overlay says that first, then why.
+- Settings has no repeated title bar, notes line up under the option they belong to, and the Rephrase choices sit in one column.
+- Checkboxes and radio buttons use your theme's colour. Focus rings, text selection and the selected row in the sidebar use Ocean blue.
+- A main button stays readable when its window isn't in front, for example during setup while you're in System Settings.
+- The menu bar icon is centred, and its badges are sharp on non-Retina displays.
+- Percentages read "42%" everywhere.
+
+### Fixed
+
+- A dictation with a very large number, or a long run of "hundred", no longer makes Rephrase crash HoldFn.
+- A long oMLX model name no longer widens Settings › Rephrase past the window.
+- Rephrase types the take as you said it when the rewrite turns "tomorrow" into a weekday or "a few" into a number, drops one of two numbers that are the same, or swaps groups of digits, as in a phone number or an IBAN.
+- Two more ways a model declines, in English and German, are caught instead of being typed.
+- oMLX waits as long as the timeout you set, up to 120 seconds, instead of giving up at 60. Settings no longer offers the oMLX dashboard for a server that never answered.
+- Settings left over from the removed ntfy alerts, including the server's token, are taken out of the settings file.
+
 ## 1.2.22 — 2026-11-08
 
 ### Changed
