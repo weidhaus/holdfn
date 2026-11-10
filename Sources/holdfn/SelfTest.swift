@@ -239,6 +239,8 @@ struct SelfTest: ParsableCommand {
             ("rephrase", rephrase),
             ("r8Take", r8Take),
             ("r8Shell", r8Shell),
+            ("r9Daemon", r9Daemon),
+            ("r9Shell", r9Shell),
         ]
     }
 

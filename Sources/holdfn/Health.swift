@@ -226,3 +226,12 @@ enum Heartbeat {
         return "It was last seen running at \(when) and has restarted. Dictation is available again."
     }
 }
+
+// Round 9 contract. The shell half fills these in; the daemon half reports `modelUnknownID`.
+extension Health {
+    /// A stored model id this build doesn't know: the daemon fell back to the recommended model.
+    nonisolated static let modelUnknownID = "model.unknown"
+
+    /// Problems that only show as a menu row, never as a banner.
+    nonisolated static func menuOnly(_ id: String) -> Bool { false }
+}
