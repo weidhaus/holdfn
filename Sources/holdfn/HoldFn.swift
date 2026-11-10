@@ -229,12 +229,13 @@ struct Run: ParsableCommand {
         // A found update is announced in two places on purpose: the menu item
         // persists until it is installed, the notification is the one moment
         // the user is likely to notice it. Clicked, it opens Sparkle's window.
-        Updater.shared.onUpdateFound = { [weak menuBar] version in
-            menuBar?.setUpdateAvailable(version)
+        Updater.shared.onUpdateFound = { [weak menuBar] version in menuBar?.setUpdateAvailable(version) }
+        // Once per version, remembered across launches (`Updater.onUpdateNews`).
+        Updater.shared.onUpdateNews = { version in
             notifyUser(
                 title: "HoldFn \(version) is available",
                 body: "Click to install it, or choose “Update to \(version)” from the HoldFn menu.",
-                category: Notifications.updateCategory)
+                category: Notifications.updateCategory, id: Notifications.updateCategory)
         }
         Self.noteLastInstall(menuBar)
 
@@ -675,7 +676,7 @@ struct Run: ParsableCommand {
                 notifyUser(
                     title: said.title,
                     body: "Something on this Mac stopped the update. Click to download it, then drag HoldFn into Applications.",
-                    category: Notifications.updateFailedCategory)
+                    category: Notifications.updateFailedCategory, id: Notifications.updateFailedCategory)
             }
         case .show:
             menuBar.setUpdateFailed(attempt)

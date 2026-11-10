@@ -82,6 +82,7 @@ enum Uninstall {
                 at(".config/holdfn"), at("Library/Application Support/HoldFn/vocabulary.txt"),
                 at("Library/Application Support/holdfn/heartbeat.json"),
                 at("Library/Application Support/HoldFn/downloaded-models.json"),
+                at("Library/Application Support/HoldFn/alerts.json"),
             ]),
             Item(title: "Preferences", paths: [at("Library/Preferences/\(id).plist")]),
             Item(title: "Logs", paths: ["holdfn.out.log", "holdfn.err.log", "holdfn.out.log.1", "holdfn.err.log.1"]
