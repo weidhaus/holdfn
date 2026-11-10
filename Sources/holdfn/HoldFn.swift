@@ -502,7 +502,8 @@ struct Run: ParsableCommand {
     }
 
     /// What a run puts right before it starts, in the copy that stays: a
-    /// second one never empties a log the running agent writes.
+    /// second one never empties a log the running agent writes, nor gives
+    /// back an input it has borrowed.
     @MainActor
     private static func tidyUp() {
         LoginItem.trimLogs()
@@ -512,6 +513,9 @@ struct Run: ParsableCommand {
         if Config.bool(parrotMergedKey) != true, Rebrand.mergeVocabulary() != nil {
             try? Config.set(parrotMergedKey, to: true)
         }
+        // A crash while a Bluetooth headset was borrowed left it the
+        // default input; put back before this run's mic opens.
+        if let restored = BorrowedInput.restoreAfterCrash() { logStamped("[audio] \(restored)") }
     }
 
     /// Resolution order for every setting: flag > config file > default.
