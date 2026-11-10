@@ -81,12 +81,24 @@ struct Run: ParsableCommand {
         // promotes the fact that ArgumentParser called us on the main thread
         // into the type system, so the AppKit setup below is cleanly isolated
         // without ever entering a Task.
+        // First, before this run writes anything.
+        let ranBefore = Self.ranBefore()
         // The trial begins because the app opened — no account, no email, no
         // sign-up. Idempotent, so this is also what puts the keychain record
         // back after a delete-and-reinstall.
         Trial.startIfNeeded()
         Config.dropRetired()
-        try MainActor.assumeIsolated { try runMain() }
+        try MainActor.assumeIsolated { try runMain(ranBefore: ranBefore) }
+    }
+
+    /// HoldFn has run on this Mac before this launch: its heartbeat, its
+    /// settings or Sparkle's last check are there. Read at the very start,
+    /// before this run writes any of them (`recordModelOnce`).
+    static func ranBefore(
+        files: [URL] = [Heartbeat.url, Config.path],
+        lastCheck: Any? = UserDefaults.standard.object(forKey: "SULastCheckTime")
+    ) -> Bool {
+        lastCheck != nil || files.contains { FileManager.default.fileExists(atPath: $0.path) }
     }
 
 
@@ -145,7 +157,7 @@ struct Run: ParsableCommand {
     }
 
     @MainActor
-    private func runMain() throws {
+    private func runMain(ranBefore: Bool) throws {
         try Self.giveWay()
         Self.tidyUp()
         let settings = try resolveSettings()
@@ -154,7 +166,7 @@ struct Run: ParsableCommand {
 
         let (chosenModel, unknownModel) = try Self.resolveModel(settings.modelID, typed: model != nil)
         // Before the move below, which takes only recorded models.
-        Self.recordModelOnce(chosenModel)
+        Self.recordModelOnce(chosenModel, ranBefore: ranBefore)
         // Whisper's models out of ~/Documents, off the main thread; a
         // Whisper load, and the look below at whether the model is here,
         // wait for it.
@@ -726,12 +738,14 @@ struct Run: ParsableCommand {
 
     /// The model in use recorded as HoldFn's download, if its weights are
     /// whole here and were never recorded (`DownloadedModels.backfill`).
-    /// Once: after that, a copy another app puts in a shared folder is
-    /// never taken for HoldFn's. Noted in the settings, so a file that does
-    /// not read tries again next launch, and finds it recorded.
-    static func recordModelOnce(_ model: TranscriptionModel, home: URL = ModelStore.home) {
+    /// Only when HoldFn `ranBefore` this launch: on a first launch, a model
+    /// already here is another app's, and Uninstall would remove it. Once
+    /// either way: after that, a copy another app puts in a shared folder
+    /// is never taken for HoldFn's. Noted in the settings, so a file that
+    /// does not read tries again next launch, and finds it recorded.
+    static func recordModelOnce(_ model: TranscriptionModel, home: URL = ModelStore.home, ranBefore: Bool) {
         guard Config.bool(modelRecordedKey) != true else { return }
-        DownloadedModels.backfill(model, home: home)
+        if ranBefore { DownloadedModels.backfill(model, home: home) }
         try? Config.set(modelRecordedKey, to: true)
     }
 

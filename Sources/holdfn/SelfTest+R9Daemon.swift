@@ -197,14 +197,35 @@ extension SelfTest {
         try sparseFile(weights.appendingPathComponent("Encoder.mlmodelc/weights/weight.bin"), bytes: 100_000_000)
         c.expect(DownloadedModels.backfill(parakeet, home: home), false, "a download stopped part way is not recorded")
         try sparseFile(weights.appendingPathComponent("Encoder.mlmodelc/weights/weight.bin"), bytes: UInt64(parakeet.sizeMB) * 1_000_000)
-        withScratchConfig("backfill") { _ in
-            Run.recordModelOnce(parakeet, home: home)
+
+        // Whether HoldFn ran here before: its heartbeat, its settings, or Sparkle's last check.
+        let heartbeat = home.appendingPathComponent("marks/heartbeat.json"), config = home.appendingPathComponent("marks/config.json")
+        let before = { Run.ranBefore(files: [heartbeat, config], lastCheck: nil) }
+        c.expect([before(), Run.ranBefore(files: [heartbeat, config], lastCheck: Date())], [false, true],
+                 "a fresh install has run nowhere; Sparkle's last check says it has")
+        try put(heartbeat, "{}")
+        let beat = before()
+        try FileManager.default.removeItem(at: heartbeat)
+        try put(config, "{}")
+        c.expect([beat, before()], [true, true], "and so do a heartbeat and a settings file")
+
+        withScratchConfig("fresh") { _ in
+            Run.recordModelOnce(parakeet, home: home, ranBefore: false)
             c.expect([DownloadedModels.read(at: record).sorted(), [Config.bool(Run.modelRecordedKey) == true ? "noted" : "not"]],
-                     [["parakeet-tdt-0.6b"], ["noted"]], "whole and never recorded: recorded as HoldFn's, and noted as done")
-            Run.recordModelOnce(parakeet, home: home)
+                     [[], ["noted"]],
+                     "a fresh install with another app's whole Parakeet in FluidAudio's folder: nothing recorded, noted as done")
+            Run.recordModelOnce(parakeet, home: home, ranBefore: true)
+            c.expect(DownloadedModels.read(at: record).isEmpty, true, "and the next launch does not take it either")
+        }
+        withScratchConfig("backfill") { _ in
+            Run.recordModelOnce(parakeet, home: home, ranBefore: true)
+            c.expect([DownloadedModels.read(at: record).sorted(), [Config.bool(Run.modelRecordedKey) == true ? "noted" : "not"]],
+                     [["parakeet-tdt-0.6b"], ["noted"]],
+                     "an upgrade from before 1.2.18, whole and never recorded: recorded as HoldFn's, and noted as done")
+            Run.recordModelOnce(parakeet, home: home, ranBefore: true)
             c.expect(DownloadedModels.read(at: record).sorted(), ["parakeet-tdt-0.6b"], "a second launch changes nothing")
             DownloadedModels.remove(parakeet.id, at: record)
-            Run.recordModelOnce(parakeet, home: home)
+            Run.recordModelOnce(parakeet, home: home, ranBefore: true)
             c.expect(DownloadedModels.read(at: record).isEmpty, true,
                      "once: a copy in the shared folder is not taken for HoldFn's at every launch")
         }
@@ -215,7 +236,9 @@ extension SelfTest {
         guard let old = base.hubFolders(base: ModelStore.legacyWhisperBase(home: home)) else { return }
         try sparseFile(old.weights.appendingPathComponent("AudioEncoder.mlmodelc/weights/weight.bin"),
                        bytes: UInt64(base.sizeMB) * 1_000_000)
-        c.expect(ModelMove(home: home).run(), [:], "unrecorded, the move out of ~/Documents leaves it")
+        withScratchConfig("fresh-whisper") { _ in Run.recordModelOnce(base, home: home, ranBefore: false) }
+        c.expect(ModelMove(home: home).run(), [:],
+                 "another WhisperKit app's, there at a fresh install: unrecorded, the move out of ~/Documents leaves it")
         c.expect(DownloadedModels.backfill(base, home: home), true, "Whisper's whole in ~/Documents: recorded")
         c.expect(ModelMove(home: home).run(), [base.id: .moved], "and the move takes it into HoldFn's folder")
     }
