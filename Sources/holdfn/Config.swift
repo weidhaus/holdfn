@@ -115,15 +115,27 @@ enum Config {
         try ownerOnly()
     }
 
-    /// Remove a key entirely, so it falls back to the built-in default.
-    /// Throws, as `set` does, when the file does not read.
-    static func remove(_ key: String) throws {
+    /// Remove keys entirely, so they fall back to the built-in defaults, in
+    /// one write, and none when none was there. Throws, as `set` does, when
+    /// the file does not read.
+    static func remove(_ keys: String...) throws {
         var object = try current()
-        guard object.removeValue(forKey: key) != nil else { return }
+        let before = object.count
+        for key in keys { object.removeValue(forKey: key) }
+        guard object.count < before else { return }
         let data = try JSONSerialization.data(
             withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
         try data.write(to: path, options: .atomic)
         try ownerOnly()
+    }
+
+    /// At launch: take out the keys an older HoldFn wrote and nothing reads
+    /// any more — its ntfy alerts, whose token sat in the file in plain
+    /// text. Once: after that there are none, and nothing is written. A
+    /// file that does not read is set aside and left as it is (`remove`),
+    /// and launch goes on.
+    static func dropRetired() {
+        try? remove("alerts_ntfy_url", "alerts_ntfy_token")
     }
 
     /// The file is there and is not settings HoldFn can read: a stray

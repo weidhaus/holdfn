@@ -14,6 +14,7 @@ extension SelfTest {
         r8Refusals(c)
         r8Timeout(c)
         r8Tips(c)
+        try r8RetiredKeys(c)
         r8LinkedMeetfacts(c)
     }
 
@@ -211,6 +212,40 @@ extension SelfTest {
                  "and copied, when the take went to the clipboard")
         c.expect(RephraseFallback.unavailable(AppleRephrase.Problem.unsupported.short).line(),
                  "Typed as spoken · this Mac can’t run Apple’s model", "lower case after the dot, as the other tips")
+    }
+
+    /// The ntfy keys come out once, in one atomic write that keeps every
+    /// other setting; a file that does not read is set aside and kept.
+    private func r8RetiredKeys(_ c: Checks) throws {
+        print("\nConfig.dropRetired — the old ntfy keys")
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent("holdfn-selftest-r8-config-\(UUID().uuidString)")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("config.json")
+        setenv("HOLDFN_CONFIG", file.path, 1)
+        defer {
+            unsetenv("HOLDFN_CONFIG")
+            try? fm.removeItem(at: folder)
+        }
+        Config.dropRetired()
+        c.expect(fm.fileExists(atPath: file.path), false, "no file: none is made")
+        try Data(#"{"hotkey":"right-option","alerts_ntfy_url":"https://ntfy.example.invalid/t","alerts_ntfy_token":"tk_secret","overlay":false}"#.utf8)
+            .write(to: file)
+        Config.dropRetired()
+        let read = Config.load() ?? [:]
+        c.expect(read.keys.sorted(), ["hotkey", "overlay"], "the two ntfy keys are gone, every other setting kept")
+        c.expect((try? String(contentsOf: file, encoding: .utf8))?.contains("tk_secret"), false, "the token with them")
+        c.expect((try? fm.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int), 0o600, "written owner-only")
+        let written = try? fm.attributesOfItem(atPath: file.path)[.modificationDate] as? Date
+        Thread.sleep(forTimeInterval: 1.1)
+        Config.dropRetired()
+        c.expect(try? fm.attributesOfItem(atPath: file.path)[.modificationDate] as? Date, written, "once: the next launch writes nothing")
+        let broken = Data(#"{"hotkey": “right-option”, "alerts_ntfy_token": "tk_secret"}"#.utf8)
+        try broken.write(to: file)
+        Config.dropRetired()
+        c.expect(try? Data(contentsOf: file), broken, "a file that does not read is never written over")
+        let aside = ((try? fm.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasPrefix("config.json.bad-") }
+        c.expect(aside.count, 1, "and a copy of it is set aside, as round 7 does")
     }
 
     /// A Meetfacts folder or receipt that is a link is refused, and neither
