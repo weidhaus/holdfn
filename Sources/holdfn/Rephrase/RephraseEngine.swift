@@ -24,20 +24,31 @@ enum RephraseFallback: Error, Equatable, Sendable {
     /// The rewrite dropped or made up a fact (`RephraseGuard`): its note.
     case kept(String)
 
-    /// The pill's note, once the take as spoken has landed: typed, or
-    /// `copied` when it could not be.
+    /// The pill's note, once the take as spoken has landed — typed, or
+    /// `copied` when it could not be — then why. The outcome first: the
+    /// pill holds two lines, and a long server message used to push it off
+    /// the end.
     func line(copied: Bool = false) -> String {
-        let landed = copied ? " · copied" : " · typed as spoken"
+        (copied ? "Copied as spoken · " : "Typed as spoken · ") + reason
+    }
+
+    private var reason: String {
         switch self {
-        case .timedOut: return "Rephrasing took too long" + landed
-        case .unavailable(let why): return why + landed
-        case .refused: return "The model declined to rewrite this" + landed
-        case .empty: return "The model sent nothing back" + landed
-        case .truncated: return "The rewrite was cut short" + landed
-        case .cancelled: return "Rephrase cancelled" + landed
-        case .failed(let why): return "Couldn’t rephrase: \(why)" + landed
+        case .timedOut: return "rephrasing took too long"
+        case .unavailable(let why): return why
+        case .refused: return "the model declined to rewrite it"
+        case .empty: return "the model sent nothing back"
+        case .truncated: return "the rewrite was cut short"
+        case .cancelled: return "Rephrase cancelled"
+        case .failed(let why): return "couldn’t rephrase: " + Self.clipped(why)
         case .kept(let note): return note
         }
+    }
+
+    /// A server's own words, cut to what fits beside the outcome.
+    nonisolated static func clipped(_ text: String, to limit: Int = 60) -> String {
+        guard text.count > limit else { return text }
+        return text.prefix(limit - 1).trimmingCharacters(in: .whitespaces) + "…"
     }
 }
 
@@ -188,7 +199,7 @@ enum AppleRephrase {
         var short: String {
             switch self {
             case .off: return "Apple Intelligence is off"
-            case .unsupported: return "This Mac can’t run Apple’s model"
+            case .unsupported: return "this Mac can’t run Apple’s model"
             case .downloading: return "Apple’s model is still downloading"
             case .other: return "Apple’s model isn’t available"
             }

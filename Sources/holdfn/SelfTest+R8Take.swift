@@ -13,6 +13,7 @@ extension SelfTest {
         r8Guard(c)
         r8Refusals(c)
         r8Timeout(c)
+        r8Tips(c)
     }
 
     /// Wherever the caret is, the pill stays on the caret's screen whole;
@@ -177,5 +178,37 @@ extension SelfTest {
             while !box.done, Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
         }
         c.expect(box.seen, 120, "the settings' timeout reaches the engine")
+    }
+
+    /// Every note after a fallback says first where the take went, holds a
+    /// server's message to a line, and fits the pill's two lines.
+    private func r8Tips(_ c: Checks) {
+        print("\nRephraseFallback.line — the pill's note")
+        let server = "model 'mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit' is not loaded; load it from the oMLX dashboard or the admin API first"
+        let note = RephraseGuard.verdict(original: "Wir treffen uns am Donnerstag um halb drei.", rewrite: "Wir treffen uns am Donnerstag.",
+                                         style: .rephrase)?.note ?? "?"
+        let all: [RephraseFallback] = [
+            .timedOut, .unavailable(AppleRephrase.Problem.off.short), .unavailable(AppleRephrase.Problem.unsupported.short),
+            .unavailable("oMLX’s HTTPS couldn’t be verified"), .refused, .empty, .truncated, .cancelled, .failed(server), .kept(note),
+        ]
+        let lines = all.flatMap { [$0.line(), $0.line(copied: true)] }
+        let fits: [Bool] = MainActor.assumeIsolated {
+            lines.map { line in
+                let words = line.replacingOccurrences(of: " · ", with: "\u{00A0}· ").split(separator: " ").map(String.init)
+                return RecordingOverlay.lineCount(words, width: OverlayModel.previewWidth - 4) { OverlayModel.measure($0) } <= 2
+            }
+        }
+        c.expect(fits, Array(repeating: true, count: lines.count), "each of the \(lines.count) notes fits the pill's two lines")
+        c.expect(RephraseFallback.failed(server).line(),
+                 "Typed as spoken · couldn’t rephrase: model 'mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit' is n…",
+                 "the outcome first, and a server's message cut at 60 characters")
+        c.expect(RephraseFallback.clipped(server).count, 60, "60, its ellipsis included")
+        c.expect(RephraseFallback.failed("model not loaded").line(), "Typed as spoken · couldn’t rephrase: model not loaded",
+                 "a short one whole")
+        c.expect(RephraseFallback.kept(note).line(), "Typed as spoken · the rewrite dropped halb drei", "the guard's note, capitalised as a line")
+        c.expect(RephraseFallback.kept(note).line(copied: true), "Copied as spoken · the rewrite dropped halb drei",
+                 "and copied, when the take went to the clipboard")
+        c.expect(RephraseFallback.unavailable(AppleRephrase.Problem.unsupported.short).line(),
+                 "Typed as spoken · this Mac can’t run Apple’s model", "lower case after the dot, as the other tips")
     }
 }

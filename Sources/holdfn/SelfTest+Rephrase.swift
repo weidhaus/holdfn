@@ -386,12 +386,11 @@ extension SelfTest {
         let worked = outcome { "Here is the rewritten text:\n\n\"The build failed again.\"" }
         c.expect(worked.text, "The build failed again.", "a rewrite: cleaned, and typed")
         c.expect(worked.fallback, nil, "with no note")
-        for fallback in [RephraseFallback.timedOut, .unavailable("Apple Intelligence is off"), .refused, .empty, .truncated, .cancelled, .failed("x")] {
-            c.expect(fallback.line().hasSuffix("· typed as spoken"), true, "the note for \(fallback) says the take was typed as spoken")
-            c.expect(fallback.line(copied: true).hasSuffix("· copied"), true, "or copied, when it was (focus moved, the Mac locked)")
+        for fallback in [RephraseFallback.timedOut, .unavailable("Apple Intelligence is off"), .refused, .empty, .truncated, .cancelled,
+                         .failed("x"), .kept("the rewrite dropped 3")] {
+            c.expect(fallback.line().hasPrefix("Typed as spoken · "), true, "the note for \(fallback) says first that the take was typed as spoken")
+            c.expect(fallback.line(copied: true).hasPrefix("Copied as spoken · "), true, "or copied, when it was (focus moved, the Mac locked)")
         }
-        c.expect(RephraseFallback.kept("kept as spoken: the rewrite dropped 3").line(copied: true),
-                 "kept as spoken: the rewrite dropped 3", "the guard's note is the same either way")
         #if canImport(FoundationModels)
             typealias G = LanguageModelSession.GenerationError
             let context = G.Context(debugDescription: "selftest")

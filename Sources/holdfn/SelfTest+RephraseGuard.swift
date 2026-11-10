@@ -65,12 +65,12 @@ extension SelfTest {
 
         print("\nRephraseGuard.verdict")
         let one = RephraseGuard.verdict(original: becker, rewrite: noTime, style: .rephrase)
-        c.expect(one?.note, "kept as spoken: the rewrite dropped halb drei", "the note names the first fact lost")
+        c.expect(one?.note, "the rewrite dropped halb drei", "the note names the first fact lost")
         c.expect(one?.log, "1 fact: dropped number word", "the log, its kind")
         let two = RephraseGuard.verdict(original: becker, rewrite: "Das Meeting am Donnerstag verschieben wir.", style: .rephrase)
         c.expect(two?.log, "2 facts: dropped name, dropped number word", "and the count, never the words")
         c.expect(RephraseGuard.verdict(original: "Let's meet on Thursday.", rewrite: "Let's meet on Thursday at 10.", style: .email)?.note,
-                 "kept as spoken: the rewrite added 10", "a made-up fact is named as added")
+                 "the rewrite added 10", "a made-up fact is named as added")
         c.expect(RephraseGuard.verdict(original: becker, rewrite: becker, style: .rephrase) == nil, true, "nothing lost: typed")
     }
 

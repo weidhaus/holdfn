@@ -24,7 +24,7 @@ enum RephraseGuard {
     static func verdict(original: String, rewrite: String, style: RephraseStyle) -> (note: String, log: String)? {
         let found = misses(original, rewrite, style)
         guard let first = found.first else { return nil }
-        let note = "kept as spoken: the rewrite \(first.added ? "added" : "dropped") \(first.fact.shown)"
+        let note = "the rewrite \(first.added ? "added" : "dropped") \(first.fact.shown)"
         let kinds = found.map { "\($0.added ? "added" : "dropped") \($0.fact.kind.rawValue)" }
         return (note, "\(found.count) fact\(found.count == 1 ? "" : "s"): " + kinds.joined(separator: ", "))
     }
