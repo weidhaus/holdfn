@@ -455,7 +455,7 @@ extension RecordingOverlay.State {
             // A percentage only while it is measured: the spec's "no
             // percentage without measurable progress".
             let waiting = downloaded.map {
-                "Downloading the speech model · \(Int((min(1, max(0, $0)) * 100).rounded(.down)))%"
+                "Downloading the speech model · \(ModelStatus.percent($0))"
             } ?? "Waiting for the speech model…"
             return words.map { ($0, waiting) } ?? (waiting, nil)
         case .rephrasing(let style, let escape):
@@ -542,9 +542,10 @@ final class OverlayModel: ObservableObject {
     static let barCount = 6
     /// Per-bar height multiplier — center bars peak higher than edge bars.
     private static let envelope: [Float] = [0.55, 0.85, 1.0, 1.0, 0.85, 0.55]
-    /// The widest the live words get, and the font they are set and measured in.
+    /// The widest the live words get, and the font they are set and measured
+    /// in. Tabular digits, so a percentage counting up keeps its width.
     nonisolated static let previewWidth: CGFloat = 420
-    static let previewFont = NSFont.systemFont(ofSize: 14, weight: .medium)
+    static let previewFont = NSFont.monospacedDigitSystemFont(ofSize: 14, weight: .medium)
 
     @Published var state: RecordingOverlay.State = .hidden
     let meter = LevelMeter()
@@ -623,8 +624,8 @@ struct OverlayPill: View {
     /// hub says the overlay is unaffected by it, and a state that changes
     /// colour with a preference is not a state.
     static let ink = Color(hex: Studio.Theme.ocean.inkDark)
-    static let helperFont = NSFont.systemFont(ofSize: 12)
-    static let warningFont = NSFont.systemFont(ofSize: 12, weight: .medium)
+    static let helperFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+    static let warningFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
 
     private var strongEdge: Bool { contrast == .increased || model.increaseContrast }
 
@@ -642,6 +643,10 @@ struct OverlayPill: View {
     private var capsule: some View {
         let (main, helper) = model.state.lines(
             preview: model.preview, hint: model.hint, downloaded: model.downloaded, connecting: model.connecting)
+        // One helper line, whose words change: two, swapped, stood on top
+        // of each other while the spring ran.
+        let under = model.warning.flatMap { isListening ? ($0, Self.warningFont, Studio.errorInk) : nil }
+            ?? helper.map { ($0, Self.helperFont, Studio.textSecondary) }
         return HStack(spacing: 12) {
             glyph.frame(width: 44, height: 22)
             Rectangle()
@@ -649,11 +654,7 @@ struct OverlayPill: View {
                 .frame(width: strongEdge ? 1 : 0.5, height: 22)
             VStack(alignment: .leading, spacing: 2) {
                 if let main { mainLine(main) }
-                if let warning = model.warning, isListening {
-                    helperLine(warning, font: Self.warningFont, colour: Studio.errorInk)
-                } else if let helper {
-                    helperLine(helper, font: Self.helperFont, colour: Studio.textSecondary)
-                }
+                if let under { helperLine(under.0, font: under.1, colour: under.2) }
             }
             .lineLimit(2)
         }
@@ -661,11 +662,15 @@ struct OverlayPill: View {
         .padding(.trailing, 18)
         .padding(.vertical, 11)
         .frame(minHeight: 44)
+        // Words wider than the capsule as it grows stay inside it.
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .circular))
         .background(Machined(strong: strongEdge))
         .fixedSize()
         .animation(reduceMotion ? nil : RecordingOverlay.spring, value: model.state)
         .animation(reduceMotion ? nil : RecordingOverlay.spring, value: model.previewTextWidth)
         .animation(reduceMotion ? nil : RecordingOverlay.spring, value: model.connecting)
+        .animation(reduceMotion ? nil : RecordingOverlay.spring, value: model.warning)
+        .animation(reduceMotion ? nil : RecordingOverlay.spring, value: model.hint)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(model.state.label(connecting: model.connecting) ?? "")
     }
@@ -694,6 +699,10 @@ struct OverlayPill: View {
             // with each "·" kept at the end of its line, not starting one.
             Text(isWords ? text : text.replacingOccurrences(of: " · ", with: "\u{00A0}· "))
                 .font(Font(OverlayModel.previewFont))
+                .monospacedDigit()
+                // New words replace the old at once: crossfaded, the two
+                // stood at two x positions while the pill grew.
+                .contentTransition(.identity)
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(
@@ -713,6 +722,8 @@ struct OverlayPill: View {
             if isHandsFree, !model.preview.isEmpty { lock(9) }
             Text(text)
                 .font(Font(font))
+                .monospacedDigit()
+                .contentTransition(.identity)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .frame(

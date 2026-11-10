@@ -902,11 +902,12 @@ extension SelfTest {
         print("\nRecordingOverlay.State.lines, the model downloading")
         typealias State = RecordingOverlay.State
         c.expect(
-            State.waitingForModel.lines(preview: "", downloaded: 0.426).main, "Downloading the speech model · 42%",
-            "a known download shows its percentage")
+            State.waitingForModel.lines(preview: "", downloaded: 0.426).main,
+            "Downloading the speech model · \(ModelStatus.percent(0.426))",
+            "a known download shows its percentage, as the menu writes it")
         c.expect(
-            State.waitingForModel.lines(preview: "Hi", downloaded: 1).helper, "Downloading the speech model · 100%",
-            "under the words too")
+            State.waitingForModel.lines(preview: "Hi", downloaded: 1).helper,
+            "Downloading the speech model · \(ModelStatus.percent(0.99))", "under the words too, and never 100 before it loads")
         c.expect(State.waitingForModel.lines(preview: "", downloaded: nil).main, "Waiting for the speech model…", "none without one")
     }
 
