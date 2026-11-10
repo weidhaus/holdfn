@@ -28,7 +28,11 @@ enum AppIcon {
     /// Branding/Accent.xcassets too, Ocean's ink (NSAccentColorName): the
     /// focus rings, text selection and the sidebar's selection follow it
     /// under the Multicolor accent, where they were the system's blue.
+    /// Bundled from an installed copy, `info` is that copy's and names its
+    /// Assets.car: those two keys are named again only for this one's.
     static func add(to info: inout [String: Any], resources: URL, binary: String) {
+        info["CFBundleIconName"] = nil
+        info["NSAccentColorName"] = nil
         if let icns = write(into: resources) { info["CFBundleIconFile"] = icns }
         guard let document = layeredSource(binary: binary) else { return }
         let minimum = info["LSMinimumSystemVersion"] as? String ?? "26.0"

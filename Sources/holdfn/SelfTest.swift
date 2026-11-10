@@ -1390,6 +1390,10 @@ struct SelfTest: ParsableCommand {
         c.expect(info["CFBundleIconFile"] as? String, "holdfn.icns", "the Info.plist names the icon drawn from BrandMark")
         c.expect(fm.fileExists(atPath: resources.appendingPathComponent("holdfn.icns").path), true, "and it is there")
         c.expect(info["CFBundleIconName"] as? String, nil, "a copy outside a checkout never runs actool")
+        var installed: [String: Any] = ["LSMinimumSystemVersion": "26.0", "CFBundleIconName": "HoldFn", "NSAccentColorName": "AccentColor"]
+        AppIcon.add(to: &installed, resources: resources, binary: resources.path + "/HoldFn.app/Contents/MacOS/holdfn")
+        c.expect([installed["CFBundleIconName"] == nil, installed["NSAccentColorName"] == nil], [true, true],
+                 "bundled from an installed copy, its Assets.car keys are not carried over to a bundle without one")
         let checkout = resources.appendingPathComponent("checkout", isDirectory: true)
         try fm.createDirectory(at: checkout.appendingPathComponent("Branding/HoldFn.icon"), withIntermediateDirectories: true)
         c.expect(
