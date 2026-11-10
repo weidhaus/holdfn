@@ -129,6 +129,13 @@ final class HubWindowController: NSObject, NSWindowDelegate {
         return window
     }
 
+    /// The sidebar window's saved frame, which 1.2.25 and before kept under
+    /// this name: removed at launch, when it is there.
+    static func forgetHubFrame(in defaults: PaneStore = UserDefaults.standard) {
+        let key = "NSWindow Frame holdfn.hub"
+        if defaults.string(forKey: key) != nil { defaults.removeObject(forKey: key) }
+    }
+
     private func hosting(_ pane: HubView.Pane) -> NSViewController {
         let host = NSHostingController(rootView: HubView(pane: pane, menuBar: menuBar, navigation: navigation))
         // The pane's own size, so the window fits it rather than clipping it
@@ -221,6 +228,7 @@ extension HubWindowController: NSMenuDelegate {
 protocol PaneStore {
     func string(forKey defaultName: String) -> String?
     func set(_ value: Any?, forKey defaultName: String)
+    func removeObject(forKey defaultName: String)
 }
 
 extension UserDefaults: PaneStore {}

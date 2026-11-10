@@ -532,6 +532,7 @@ struct Run: ParsableCommand {
         if Config.bool(parrotMergedKey) != true, Rebrand.mergeVocabulary() != nil {
             try? Config.set(parrotMergedKey, to: true)
         }
+        HubWindowController.forgetHubFrame()
         // A crash while a Bluetooth headset was borrowed left it the
         // default input; put back before this run's mic opens.
         if let restored = BorrowedInput.restoreAfterCrash() { logStamped("[audio] \(restored)") }

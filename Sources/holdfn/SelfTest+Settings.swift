@@ -85,6 +85,13 @@ extension SelfTest {
         expect(open(controller().prepare(nil)), seen(.general), "a kept pane that no longer exists: General")
         expect(UserDefaults.standard.string(forKey: key), theirs, "the person's own defaults are not written")
 
+        let old = MemoryStore()
+        old.set("100 100 680 592 0 0 1440 900 ", forKey: "NSWindow Frame holdfn.hub")
+        old.set("Model", forKey: key)
+        HubWindowController.forgetHubFrame(in: old)
+        expect([old.string(forKey: "NSWindow Frame holdfn.hub") ?? "gone", old.string(forKey: key) ?? "gone"],
+               ["gone", "Model"], "the sidebar window's saved frame is removed at launch, and nothing else")
+
         expect([0, 300.2, 2400].map { HubView.height(for: $0, screen: 1000) } + [HubView.height(for: 2400, screen: 480)],
                [560, 301, 860, 400],
                "a pane is as tall as it is, a long one scrolls under the screen's height, and none opens as a sliver")
@@ -149,4 +156,5 @@ private final class MemoryStore: PaneStore {
     private var values: [String: String] = [:]
     func string(forKey defaultName: String) -> String? { values[defaultName] }
     func set(_ value: Any?, forKey defaultName: String) { values[defaultName] = value as? String }
+    func removeObject(forKey defaultName: String) { values[defaultName] = nil }
 }
