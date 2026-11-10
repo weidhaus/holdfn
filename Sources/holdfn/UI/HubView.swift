@@ -85,8 +85,10 @@ struct HubView: View {
             .padding(.bottom, Studio.Space.s)
 
             List(selection: selection) {
+                // The sidebar's own selection and icon tint: a bar and a
+                // heavier label drawn over them made two selections.
                 ForEach(Pane.allCases) { item in
-                    SidebarRow(item: item, selected: pane == item).tag(item)
+                    Label(item.rawValue, systemImage: item.symbol).tag(item)
                 }
             }
             .listStyle(.sidebar)
@@ -210,31 +212,6 @@ enum PrivacyLine {
             return "Dictation and audio stay on this Mac"
         }
         return "Audio stays on this Mac, except with oMLX models, which send it to \(host)"
-    }
-}
-
-/// One row of the sidebar. Selection is a quiet accent tint, a 3 pt bar at
-/// the leading edge and a heavier label (the art direction's selected row), so
-/// it does not depend on the tint alone.
-private struct SidebarRow: View {
-    let item: HubView.Pane
-    let selected: Bool
-
-    var body: some View {
-        HStack(spacing: Studio.Space.s) {
-            Capsule()
-                .fill(selected ? Studio.accentInk : .clear)
-                .frame(width: 3, height: 16)
-            // The name beside it says it: VoiceOver read "gearshape".
-            Image(systemName: item.symbol)
-                .frame(width: 18)
-                .foregroundStyle(selected ? Studio.accentInk : Studio.textSecondary)
-                .accessibilityHidden(true)
-            Text(item.rawValue)
-                .font(.system(size: 13, weight: selected ? .semibold : .regular))
-                .foregroundStyle(Studio.textPrimary)
-        }
-        .padding(.vertical, 2)
     }
 }
 
