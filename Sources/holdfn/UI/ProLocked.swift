@@ -20,7 +20,7 @@ struct ProLocked: View {
         HStack(alignment: .firstTextBaseline, spacing: Studio.Space.s) {
             Image(systemName: "lock")
                 .font(.system(size: 11))
-                .foregroundStyle(Studio.textSecondary)
+                .foregroundStyle(Studio.accentInk)
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(feature.label) is a Pro feature")
                     .font(.system(size: 13, weight: .medium))
