@@ -103,8 +103,8 @@ extension SelfTest {
             RephraseGuard.kept(original: original, rewrite: rewrite, style: .rephrase)
         }
         print("\nRephraseGuard — the sweep's repros")
-        c.expect(kept("9000000000000000000 9000000000000000000", "Done."), [],
-                 "two nineteen-digit numbers side by side: no trap, and no fact")
+        c.expect(kept("9000000000000000000 9000000000000000000", "Done."), ["9000000000000000000 9000000000000000000"],
+                 "two nineteen-digit numbers side by side: no trap, and their digits one fact")
         let loop = Array(repeating: "hundred", count: 10).joined(separator: " ")
         c.expect(kept("We need \(loop) chairs.", "We need chairs."), [], "ten hundreds in a row, a speech model's loop: the same")
         c.expect(kept("Wir brauchen \(Array(repeating: "Hundert", count: 10).joined(separator: " ")) Stühle.", "Wir brauchen Stühle."), [],
@@ -147,6 +147,10 @@ extension SelfTest {
             ("Lass uns das unter vier Augen besprechen.", "Lass uns das privat besprechen.", "unter vier Augen"),
             ("Tausend Dank für die Hilfe!", "Vielen Dank für die Hilfe!", "tausend Dank"),
             ("Sie trägt ihr Sonntagskleid.", "Sie trägt ihr bestes Kleid.", "Sonntagskleid is no Sunday"),
+            ("Ruf mich unter 0176 123456 an.", "Ruf mich unter 0176 12 34 56 an.", "a phone number regrouped: the same digits"),
+            ("Wir sind twenty two people.", "Wir sind 22 people.", "twenty two, summed"),
+            ("Es kommen zweiundzwanzig Leute.", "Es kommen 22 Leute.", "zweiundzwanzig"),
+            ("Es kostet zwölf tausend Euro.", "Es kostet 12.000 Euro.", "zwölf tausend"),
         ]
         for (original, rewrite, label) in same {
             c.expect([kept(original, rewrite), kept(rewrite, original)], [[], []], "\(label), either way")
@@ -160,6 +164,16 @@ extension SelfTest {
         c.expect(kept("We have three apples and three pears.", "We have 3 apples."), ["three"], "and one dropped")
         c.expect(kept("Wir sehen uns am Montag.", "Wir sehen uns bei der Montage."), ["Montag"], "Montage keeps no Montag")
         c.expect(kept("Wir kommen in acht Tagen.", "Wir kommen in zehn Tagen."), ["acht", "+zehn"], "in acht Tagen is eight")
+        c.expect(kept("Ruf mich unter 0176 12 34 56 an.", "Ruf mich unter 0176 56 34 12 an."), ["0176 12 34 56", "+0176 56 34 12"],
+                 "a phone number's groups swapped")
+        c.expect(kept("Ruf mich unter 0176 56 34 12 an.", "Ruf mich unter 0176 12 34 56 an."), ["0176 56 34 12", "+0176 12 34 56"],
+                 "the other way")
+        let iban = "Die IBAN ist DE89 3704 0044 0532 0130 00.", swapped = "Die IBAN ist DE89 3704 0532 0044 0130 00."
+        c.expect([kept(iban, swapped).isEmpty, kept(swapped, iban).isEmpty], [false, false], "an IBAN with two groups swapped, either way")
+        c.expect(kept("Wir brauchen 2 3 Stühle.", "Wir brauchen 5 Stühle."), ["2 3", "+5"], "2 3 Stühle is not 5")
+        c.expect(kept("Wir brauchen 5 Stühle.", "Wir brauchen 2 3 Stühle."), ["5", "+2 3"], "nor 5 2 3")
+        c.expect(RephraseGuard.verdict(original: "Ruf 0176 12 34 56 an.", rewrite: "Ruf 0176 56 34 12 an.", style: .rephrase)?.log,
+                 "2 facts: dropped number, added number", "digits in a row are a number to the log")
     }
 
     private func r8Refusals(_ c: Checks) {

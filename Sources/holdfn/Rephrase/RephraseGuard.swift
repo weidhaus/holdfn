@@ -101,7 +101,9 @@ enum RephraseGuard {
                 // "one" alone is a pronoun as often as a number.
                 if let keys, run != ["one"], run.contains(where: { value($0) != nil }) {
                     let shown = words[i..<i + run.count].map(\.shown).joined(separator: " ")
-                    fact = Fact(kind: .numberWord, shown: shown, keys: keys, phrases: [run.joined(separator: " ")])
+                    // "0176 12 34 56" is digits, as "0176123456" is.
+                    let kind: Kind = run.allSatisfy { Int($0) != nil } ? .number : .numberWord
+                    fact = Fact(kind: kind, shown: shown, keys: keys, phrases: [run.joined(separator: " ")])
                 }
                 i += run.count
             } else {
@@ -288,8 +290,9 @@ enum RephraseGuard {
     }
 
     /// The digit forms a run may come back as: "halb drei" is 2:30 or 14:30,
-    /// "twelve thousand" 12000. A few common forms, no more. nil when it
-    /// adds up past what a number holds.
+    /// "twelve thousand" 12000, digits alone their digits in a row — "0176
+    /// 12 34 56" is 176123456, never their sum. A few common forms, no more.
+    /// nil when words add up past what a number holds.
     private static func readings(_ run: [String]) -> Set<String>? {
         let values = run.compactMap(value)
         guard let first = values.first, let last = values.last else { return [] }
@@ -308,8 +311,8 @@ enum RephraseGuard {
         if let mark = run.firstIndex(where: { $0 == "uhr" || $0 == "o'clock" }) {
             return cardinal(run[(mark + 1)...].compactMap(value)).map { clock(first, $0) }
         }
-        guard let whole = cardinal(values) else { return nil }
-        var forms: Set = ["\(whole)"]
+        guard let whole = run.allSatisfy({ Int($0) != nil }) ? key(run.joined()) : cardinal(values).map(String.init) else { return nil }
+        var forms: Set = [whole]
         if values.count == 2, first <= 12, (10..<60).contains(last) { forms.formUnion(clock(first, last)) }  // "two thirty"
         return forms
     }
