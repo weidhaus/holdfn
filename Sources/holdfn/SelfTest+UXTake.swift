@@ -1136,13 +1136,13 @@ extension SelfTest {
         c.expect(gate.take(0.5, now: 1), nil, "no pill showing its bars: no level reaches the main thread")
         gate.open = true
         c.expect(gate.take(0.2, now: 1), 0.2, "the pill shows them: the first level at once")
-        c.expect(gate.take(0.6, now: 1.01), nil, "the next ones within 30 ms are held")
-        c.expect(gate.take(0.1, now: 1.02), nil, "all of them")
-        c.expect(gate.take(0.3, now: 1.031), 0.6, "then the loudest of them, so a peak still shows")
+        c.expect(gate.take(0.6, now: 1.01), nil, "the next ones within 1/16 s are held")
+        c.expect(gate.take(0.1, now: 1.05), nil, "all of them")
+        c.expect(gate.take(0.3, now: 1.063), 0.6, "then the loudest of them, so a peak still shows")
         // A built-in mic: 512 frames at 48 kHz, 94 buffers a second.
         var shown = 0
         for i in 0..<94 where gate.take(0.1, now: 2 + Double(i) * 512 / 48_000) != nil { shown += 1 }
-        c.expect((28...33).contains(shown), true, "94 buffers a second reach the bars about 30 times (\(shown))")
+        c.expect((12...20).contains(shown), true, "94 buffers a second reach the bars 12 to 20 times, as the spec asks (\(shown))")
         _ = gate.take(0.9, now: 3)
         _ = gate.take(0.8, now: 3.01)
         gate.open = false

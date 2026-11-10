@@ -76,6 +76,8 @@ final class RecordingOverlay {
         ensureWindow()
         guard let window else { return }
         levelGate.withLock { $0.open = state.isListening }
+        // The bars go down to rest as the mic closes, rather than freeze.
+        if !state.isListening { withAnimation(Self.exit) { model.settle() } }
         // A new take starts clean, whether it opens listening or locked
         // hands-free from the menu; listening to hands-free is the same take.
         if state.isListening, !(window.isVisible && model.shown && model.state.isListening) { model.reset() }
@@ -117,7 +119,10 @@ final class RecordingOverlay {
             showWaiting()
             return
         }
-        withAnimation(Self.exit) { model.shown = false }
+        withAnimation(Self.exit) {
+            model.shown = false
+            model.settle()
+        }
         let orderOut = DispatchWorkItem { [weak self, weak window] in
             window?.orderOut(nil)
             self?.showWaiting()
@@ -210,12 +215,13 @@ final class RecordingOverlay {
 
     /// Which audio levels reach the bars: none while the pill is not
     /// showing them — switched off, a notice, the moment before it appears —
-    /// and, while it is, the loudest of every 30 ms, about thirty a second.
-    /// One per buffer, 94 a second, redrew the whole pill each time, and
-    /// with the window off screen kept its bars animating at a full core.
+    /// and, while it is, the loudest of every 1/16 s: sixteen a second,
+    /// inside the spec's 12 to 20. One per buffer, 94 a second, redrew the
+    /// whole pill each time, and with the window off screen kept its bars
+    /// animating at a full core; thirty a second flickered.
     /// Pure, so `selftest` can drive it.
     struct LevelGate {
-        static let interval = 0.03
+        static let interval = 1.0 / 16
         /// Opening or closing starts afresh: nothing held from before.
         var open = false {
             didSet {
@@ -539,8 +545,9 @@ final class LevelMeter: ObservableObject {
 /// Observable state for the SwiftUI pill.
 @MainActor
 final class OverlayModel: ObservableObject {
-    static let barCount = 6
-    /// Per-bar height multiplier — center bars peak higher than edge bars.
+    nonisolated static let barCount = 6
+    /// Each bar's share of the level, fixed: the centre ones peak higher.
+    /// The bars move with the voice, never with chance.
     private static let envelope: [Float] = [0.55, 0.85, 1.0, 1.0, 0.85, 0.55]
     /// The widest the live words get, and the font they are set and measured
     /// in. Tabular digits, so a percentage counting up keeps its width.
@@ -565,18 +572,22 @@ final class OverlayModel: ObservableObject {
     @Published var shown = false
     @Published var rise: CGFloat = 0
     @Published var hangsFromTop = false
+    /// The level the bars show, 0…1: up at once with the voice, and down
+    /// by a fifth each update after it, as Mic Check's meter falls.
+    private var level: Double = 0
 
-    func pushLevel(_ level: Float) {
-        if level > 0, warning != nil { warning = nil }
-        let shaped = min(1.0, sqrt(max(0, level)) * 3.4)
-        var next = [Float]()
-        next.reserveCapacity(Self.barCount)
-        for i in 0..<Self.barCount {
-            // Small per-bar jitter so the bars don't all move in lockstep.
-            let jitter = Float.random(in: 0.78...1.0)
-            next.append(shaped * Self.envelope[i] * jitter)
-        }
-        meter.levels = next
+    /// One level from `LevelGate`, as RMS, on Mic Check's 60 dB scale.
+    func pushLevel(_ rms: Float) {
+        if rms > 0, warning != nil { warning = nil }
+        let heard = SoundCheckView.meterFraction(rms)
+        level = heard >= level ? heard : max(heard, level * 0.8)
+        meter.levels = Self.envelope.map { $0 * Float(level) }
+    }
+
+    /// The bars at rest: the mic has closed.
+    func settle() {
+        level = 0
+        meter.levels = Array(repeating: 0, count: Self.barCount)
     }
 
     func setPreview(_ raw: String) {
@@ -590,7 +601,7 @@ final class OverlayModel: ObservableObject {
     }
 
     func reset() {
-        meter.levels = Array(repeating: 0, count: Self.barCount)
+        settle()
         preview = ""
         previewTextWidth = 0
         warning = nil
@@ -786,21 +797,24 @@ private struct Machined: View {
     }
 }
 
-/// No animation between levels: thirty a second move the bars on their
-/// own, and a 90 ms ease per bar kept the main thread busy.
+/// No animation between levels: sixteen a second move the bars on their
+/// own, and a 90 ms ease per bar kept the main thread busy. Each bar is
+/// set at its height, never scaled to it, so its ends stay round; at rest
+/// a bar is a dot.
 private struct Waveform: View {
     @ObservedObject var meter: LevelMeter
+    static let bar: CGFloat = 2.5
+    static let height: CGFloat = 22
 
     var body: some View {
         HStack(alignment: .center, spacing: 4) {
-            ForEach(Array(meter.levels.enumerated()), id: \.offset) { _, level in
+            ForEach(0..<OverlayModel.barCount, id: \.self) { i in
                 Capsule()
                     .fill(OverlayPill.ink)
-                    .frame(width: 2.5)
-                    .frame(maxHeight: .infinity)
-                    .scaleEffect(y: max(0.10, CGFloat(level)), anchor: .center)
+                    .frame(width: Self.bar, height: max(Self.bar, Self.height * CGFloat(meter.levels[i])))
             }
         }
+        .frame(height: Self.height)
     }
 }
 
