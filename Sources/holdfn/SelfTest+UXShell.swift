@@ -728,7 +728,7 @@ extension SelfTest {
                                  waitingForPermission: false, blocker: "Accessibility is off", model: .ready).attention,
                  true, "and is in the error ink")
         c.expect(line(blocker: "Accessibility is off", recording: true), "Listening · release Fn to finish", "a take outranks it")
-        c.expect(line(model: .downloading(0.42)), "Downloading the speech model · 42 %", "the first download, measured")
+        c.expect(line(model: .downloading(0.42)), "Downloading the speech model · 42%", "the first download, measured")
         c.expect(line(model: .downloading(nil)), "Downloading the speech model · hold Fn to dictate", "and before it can be")
         c.expect(line(model: .failed), "Not ready · the model did not load", "no model at all")
         let problems = [
@@ -749,7 +749,7 @@ extension SelfTest {
         c.expect([firstFailed.id, firstFailed.note], ["parakeet-tdt-0.6b", ModelNote.failed], "a failed first load says so")
         let downloading = HeaderLine.modelRow(active: nil, loading: "parakeet-tdt-0.6b", failed: nil,
                                               chosen: "parakeet-tdt-0.6b", downloading: true, fraction: 0.425)
-        c.expect(downloading.note, "42 %", "a download, by how much has arrived")
+        c.expect(downloading.note, "42%", "a download, by how much has arrived")
         c.expect(HeaderLine.silence(device: "MacBook Pro Microphone"),
                  "No audio from MacBook Pro Microphone · check the mic and mute", "silence names the device")
         c.expect(HeaderLine.silence(device: "Jabra Evolve2 65 Flex USB-C Headset Microphone").hasSuffix("… · check the mic and mute"),
@@ -851,7 +851,7 @@ extension SelfTest {
                  "never 100 % while a file is in transit")
         c.expect(M.downloadedFraction(bytes: 0, expectedMB: 483, inFlight: true), nil, "nothing yet, nothing to say")
         c.expect(M.downloadedFraction(bytes: 10, expectedMB: 0, inFlight: true), nil, "and nothing for an unknown size")
-        c.expect(ModelStatus.percent(0.999), "99 %", "said as a percentage, below 100")
+        c.expect(ModelStatus.percent(0.999), "99%", "said as a percentage, below 100")
 
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("holdfn-weights-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -1018,12 +1018,14 @@ extension SelfTest {
         let starts = zip(BrandMark.State.allCases, inked).filter { $0.0 != .transcribing }.map { $0.1.min() ?? -1 }
         c.expect(Set(starts).count, 1,
                  "the mark starts at the same x in every state, transcribing's bolder lines aside: it no longer jumps as a take starts over a problem")
-        c.expect(inked.map { ($0.max() ?? 0) >= 19 }, BrandMark.State.allCases.map { $0.badge != nil },
+        // Columns from the mark's box, which starts at markX in the image.
+        let mark = Int(BrandMark.markX)
+        c.expect(inked.map { ($0.max() ?? 0) >= mark + 19 }, BrandMark.State.allCases.map { $0.badge != nil },
                  "hands-free, loading and needs attention carry their badge, the others none")
         // The mark's ink ends at 16 pt (the upper line); at 20 the warning
         // sign stood apart from it, "weird spacing" in the menu bar.
         let badgeStarts = zip(BrandMark.State.allCases, inked).filter { $0.0.badge != nil }
-            .map { $0.1.filter { $0 >= 16 }.min() ?? 99 }
+            .map { $0.1.filter { $0 >= mark + 16 }.min().map { $0 - mark } ?? 99 }
         c.expect(badgeStarts.allSatisfy { $0 <= 18 }, true,
                  "each badge's ink starts 2 pt after the mark's: columns \(badgeStarts)")
         let header = MainActor.assumeIsolated { () -> CGFloat in
@@ -1793,7 +1795,7 @@ extension SelfTest {
         c.expect([false, true].map { cold.update(online: $0) }, [false, true], "started offline, the first route counts")
 
         c.expect(TryItStage.line(nil, key: "Fn", downloaded: 0.42, size: "1.6 GB")?.text,
-                 "Downloading the speech model · 42 % of 1.6 GB", "Try It says how big the download is")
+                 "Downloading the speech model · 42% of 1.6 GB", "Try It says how big the download is")
     }
 
     /// Where an unfinished welcome window opens again.

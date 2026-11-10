@@ -36,7 +36,8 @@ struct VocabularyPane: View {
             if LicenceStore.allowsPro {
                 editor
             } else {
-                HubSection(title: "Vocabulary") {
+                // Named as the Pro pane's section is: the pane's title says Vocabulary.
+                HubSection(title: "Terms") {
                     ProLocked(
                         feature: .vocabulary,
                         note: "Takes are still transcribed and still typed — names and jargon just come out as the model heard them.")
@@ -64,8 +65,8 @@ struct VocabularyPane: View {
                 .frame(minHeight: 220)
                 .scrollContentBackground(.hidden)
                 .padding(6)
-                .background(Studio.surface, in: RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Studio.controlBorder, lineWidth: 1))
+                .background(Studio.surface, in: RoundedRectangle(cornerRadius: Studio.Radius.control))
+                .overlay(RoundedRectangle(cornerRadius: Studio.Radius.control).stroke(Studio.controlBorder, lineWidth: 1))
 
             HStack(spacing: Studio.Space.s) {
                 Button { save() } label: { Text("Save").onAccentLabel() }
@@ -88,7 +89,7 @@ struct VocabularyPane: View {
             }
             // The next take, not this one: the corrector is built when a take
             // starts, so saying "applies immediately" would be a small lie.
-            hubNote("Takes started after saving use the new list.")
+            hubNote("Takes started after saving use the new list.", indented: false)
         }
     }
 

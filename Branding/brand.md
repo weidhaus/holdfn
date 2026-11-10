@@ -59,6 +59,7 @@ bundle without `Assets.car`.
 - **The app icon is the navy tile** with the pale blue lines and the amber caret, in both appearances. The light variant (paper tile, graphite lines, the deeper amber caret) is for print and light documents; it is not shipped as an icon.
 - **Amber is the caret only.** Never the lines, the tile, a large fill or small text.
 - The tile's soft top light is the only gradient: no bevel, no baked shadow, and the lines and caret are flat. In the Icon Composer icon the fills are flat and the system adds glass, light and shadow.
+- **The one exception is the icns fallback.** `BrandMark.drawIcon`, which draws `holdfn.icns` and `AppIcon.icns` for a bundle without `Assets.car`, keeps a soft drop shadow and a hairline of edge light, as icons before macOS 26 drew them. HoldFn's own windows and menu never show that icon: they draw the tile alone, edge to edge, with neither (`BrandMark.tileImage`), and in dark mode a 0.5 pt `lineSubtle` hairline around it, since the navy on the dark surface is 1.07:1.
 
 ## Usage
 
@@ -72,6 +73,11 @@ bundle without `Assets.car`.
 
 `BrandMark.glyphImage(_:)` in `Sources/holdfn/UI/BrandMark.swift`: an 18 pt
 template image, an optical redraw rather than a scaled copy, never tinted.
+Every state's image is as wide as the status item, 34 pt, with the mark's
+18 pt box in its middle (`markX`), so the idle mark is centred and stays put
+as a badge comes and goes on its right. At 1x the badges are drawn on the
+pixel grid (`State.pixels`), as the mark's lines are; at 2x they are the
+symbols named below.
 States differ by shape and weight, so each reads at a glance without colour,
 at 1x and 2x. The thin lines and caret are 1.5 pt at 2x and 1 px at 1x, so
 their straight edges sit on whole pixels at both; the caret always stays 2 pt
@@ -107,6 +113,7 @@ by shape and weight.
 
 - `mark.svg`: the flat mark in one colour (`currentColor`).
 - `logo.svg`: the two-colour flat mark for web pages, on its own. Lines ink `#0D1020` in light mode and pale blue `#DDE3FF` in dark mode; the caret `#E08A00` on light and `#FFB547` on dark.
+- `Accent.xcassets`: the app's accent colour, Ocean's ink (`#2F5BFF`, `#8EAAFF` in dark mode). `AppIcon.add` compiles it with `HoldFn.icon` into the same `Assets.car` and names it in `NSAccentColorName`, so focus rings and selections that the theme's tint does not reach take the blue rather than the system's.
 - `HoldFn.icon`: the Icon Composer document. `icon.json` holds the navy gradient fill and two glass layers, `Assets/lines.svg` and `Assets/caret.svg`, so the glass treats the caret as its own piece. It compiles with `actool` (absolute input path, `--app-icon HoldFn`, deployment target 26.0, the app's `LSMinimumSystemVersion`) into an `Assets.car` with the layered icon and its flattened sizes. `holdfn bundle` and `holdfn install` do this themselves when the binary was built in this checkout and Xcode's `actool` is there (`AppIcon.add`): the bundle gets `Contents/Resources/Assets.car` and `CFBundleIconName` `HoldFn`, as Chronato's `build-app.sh` does, so the released app carries it. A copy built anywhere else, or without `actool`, gets only `holdfn.icns`, which macOS 26 shows in its grey legacy tile: a debug `holdfn bundle` says so, and a release one refuses.
 - `AppIcon.icns`: every macOS size, 16 px from the pixel redraw, written by `AppIcon.write`, which draws the bundle's `holdfn.icns` (`CFBundleIconFile`) too: the fallback for a bundle without `Assets.car`.
 - `logo-1024.png`: the macOS icon at 1024 px, for presentations and the README.

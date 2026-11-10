@@ -74,10 +74,9 @@ struct HubView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: Studio.Space.s) {
                 // The lockup: the icon tile, then the name (Branding/brand.md).
-                Image(nsImage: BrandMark.iconImage(points: 32))
-                    .accessibilityHidden(true)
+                BrandTile(points: 26)
                 Text("HoldFn")
-                    .font(.system(size: 20, weight: .semibold))
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(Studio.textPrimary)
             }
             .padding(.horizontal, Studio.Space.l)
@@ -85,8 +84,10 @@ struct HubView: View {
             .padding(.bottom, Studio.Space.s)
 
             List(selection: selection) {
+                // The sidebar's own selection and icon tint: a bar and a
+                // heavier label drawn over them made two selections.
                 ForEach(Pane.allCases) { item in
-                    SidebarRow(item: item, selected: pane == item).tag(item)
+                    Label(item.rawValue, systemImage: item.symbol).tag(item)
                 }
             }
             .listStyle(.sidebar)
@@ -109,7 +110,7 @@ struct HubView: View {
             VStack(alignment: .leading, spacing: Studio.Space.xl) {
                 if pane != .about {
                     Text(pane.rawValue)
-                        .font(.system(size: 20, weight: .semibold))
+                        .font(.system(size: 22, weight: .semibold))
                         .foregroundStyle(Studio.textPrimary)
                         .accessibilityAddTraits(.isHeader)
                 }
@@ -213,39 +214,16 @@ enum PrivacyLine {
     }
 }
 
-/// One row of the sidebar. Selection is a quiet accent tint, a 3 pt bar at
-/// the leading edge and a heavier label (the art direction's selected row), so
-/// it does not depend on the tint alone.
-private struct SidebarRow: View {
-    let item: HubView.Pane
-    let selected: Bool
-
-    var body: some View {
-        HStack(spacing: Studio.Space.s) {
-            Capsule()
-                .fill(selected ? Studio.accentInk : .clear)
-                .frame(width: 3, height: 16)
-            // The name beside it says it: VoiceOver read "gearshape".
-            Image(systemName: item.symbol)
-                .frame(width: 18)
-                .foregroundStyle(selected ? Studio.accentInk : Studio.textSecondary)
-                .accessibilityHidden(true)
-            Text(item.rawValue)
-                .font(.system(size: 13, weight: selected ? .semibold : .regular))
-                .foregroundStyle(Studio.textPrimary)
-        }
-        .padding(.vertical, 2)
-    }
-}
-
-/// An explanation of the control above it, indented to sit under its label.
+/// An explanation of the control above it, at that control's words: under a
+/// checkbox or radio button indented to its label, after a field or a button
+/// flush with its edge (`indented: false`).
 @ViewBuilder
-func hubNote(_ text: String) -> some View {
+func hubNote(_ text: String, indented: Bool = true) -> some View {
     Text(text)
         .font(.system(size: 12))
         .foregroundStyle(Studio.textSecondary)
         .fixedSize(horizontal: false, vertical: true)
-        .padding(.leading, 20)
+        .padding(.leading, indented ? 20 : 0)
         .padding(.bottom, Studio.Space.xs)
 }
 
@@ -254,8 +232,6 @@ struct HubSection<Content: View>: View {
     let title: String
     var note: String?
     @ViewBuilder var content: Content
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         VStack(alignment: .leading, spacing: Studio.Space.s) {
@@ -274,17 +250,7 @@ struct HubSection<Content: View>: View {
             }
             .padding(Studio.Space.m)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Studio.raised, in: RoundedRectangle(cornerRadius: 10))
-            // One quiet shadow, in light only: white on near-white is 1.06:1,
-            // and a soft lift reads as a surface where a hairline reads as a
-            // form. On graphite the raised tone already separates it.
-            .shadow(color: .black.opacity(colorScheme == .dark ? 0 : 0.07), radius: 6, y: 1)
-            // Increase Contrast: a card is an outline, not a tone step.
-            .overlay {
-                if contrast == .increased {
-                    RoundedRectangle(cornerRadius: 10).stroke(Studio.controlBorder, lineWidth: 1)
-                }
-            }
+            .studioCard()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

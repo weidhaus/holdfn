@@ -45,18 +45,35 @@ final class HubWindowController: NSObject, NSWindowDelegate {
         navigation.open(pane)
         if let window { return present(window) }
 
+        // The sidebar runs up under the traffic lights, as Onboarding's
+        // window does; an opaque bar said "HoldFn" a second time above the
+        // lockup. The content now takes the title bar's 32 pt too, so the
+        // window keeps the outer size it had. No minimise: a settings window
+        // has nothing to keep in the Dock (settings.md).
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 680, height: 560),
-            styleMask: [.titled, .closable, .miniaturizable],
+            contentRect: NSRect(x: 0, y: 0, width: 680, height: 592),
+            styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false)
-        window.title = "HoldFn"
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
         window.contentView = NSHostingView(rootView: HubView(menuBar: menuBar, navigation: navigation))
         window.setFrameAutosaveName("holdfn.hub")
         window.isReleasedWhenClosed = false
         window.delegate = self
         self.window = window
+        followPane()
         present(window)
+    }
+
+    /// The title, hidden, is the pane on show: the Window menu, Mission
+    /// Control and VoiceOver name the window by it.
+    private func followPane() {
+        withObservationTracking {
+            window?.title = navigation.pane.rawValue
+        } onChange: {
+            Task { @MainActor in self.followPane() }
+        }
     }
 
     private func present(_ window: NSWindow) {

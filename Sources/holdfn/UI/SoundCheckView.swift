@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// The live level meter inside the menu's Sound Check submenu: one row per
 /// source, a name over a bar. Only draws — whoever owns the audio feeds it
@@ -27,7 +28,8 @@ final class SoundCheckView: NSView {
             bar.levelIndicatorStyle = .continuousCapacity
             bar.minValue = 0
             bar.maxValue = 1
-            // Green while speaking, amber when loud, red only near clipping.
+            // The accent while speaking, as onboarding's Mic Check meter
+            // (`reset`); amber when loud, red only near clipping.
             bar.warningValue = 0.85
             bar.criticalValue = 0.97
             bar.isEditable = false
@@ -53,10 +55,12 @@ final class SoundCheckView: NSView {
         bars[row].doubleValue = shown[row]
     }
 
+    /// Called as the submenu opens, so a theme chosen since shows.
     func reset() {
         for row in shown.indices {
             shown[row] = 0
             bars[row].doubleValue = 0
+            bars[row].fillColor = NSColor(Studio.accentInk)
         }
     }
 

@@ -238,6 +238,7 @@ struct SelfTest: ParsableCommand {
             ("r7Storage", r7Storage),
             ("rephrase", rephrase),
             ("r8Take", r8Take),
+            ("r8Shell", r8Shell),
         ]
     }
 

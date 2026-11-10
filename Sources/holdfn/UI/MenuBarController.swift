@@ -143,8 +143,8 @@ final class MenuBarController: NSObject {
         self.storedLicence = storedLicence
         // A fixed length, wide enough for the widest state: sized to each
         // image, a badge appearing shifted every item to HoldFn's left. The
-        // glyph is centred in it, as an item's image always is.
-        self.statusItem = statusBar?.statusItem(withLength: BrandMark.widestGlyph + 8)
+        // image is as wide as the item, its mark in the middle.
+        self.statusItem = statusBar?.statusItem(withLength: BrandMark.widestGlyph)
         // Every stored property is set; the menu items below take `self` as
         // their target, which is only legal once super.init has run.
         super.init()
@@ -1379,9 +1379,10 @@ final class ModelStatus {
     /// (`TranscriptionModel.downloadedFraction`).
     var downloadFraction: Double?
 
-    /// "42 %". Never 100 % before the load says it is done.
+    /// "42%", as the pill, the menu and the Model pane all say it. Never
+    /// 100% before the load says it is done.
     nonisolated static func percent(_ fraction: Double) -> String {
-        "\(Int(min(fraction, 0.99) * 100)) %"
+        "\(Int(min(fraction, 0.99) * 100))%"
     }
 
     nonisolated static func size(_ model: TranscriptionModel) -> String {

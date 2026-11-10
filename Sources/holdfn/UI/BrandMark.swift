@@ -84,6 +84,21 @@ enum BrandMark {
             default: return nil
             }
         }
+
+        /// The badge at 1x, drawn on the pixel grid as the mark's 1 px lines
+        /// are: beside them, the 7 pt symbols blurred. Rows top first, "#" a
+        /// pixel, no wider than the symbols.
+        var pixels: [String]? {
+            switch self {
+            case .handsFree:
+                return [".#####.", ".#...#.", ".#...#.", "#######", "#######", "#######", "#######", "#######"]
+            case .loading:
+                return ["..##..", "..##..", "..##..", "..##..", "..##..", "######", ".####.", "..##.."]
+            case .attention:
+                return ["...#...", "..###..", "..#.#..", ".##.##.", ".#####.", "###.###", "#######"]
+            default: return nil
+            }
+        }
     }
 
     /// The 18 pt glyph, before its badge: an optical redraw, not the master
@@ -130,31 +145,52 @@ enum BrandMark {
     /// read as a separate item.
     static let badgeX: CGFloat = 17
 
-    /// The widest state's image: the glyph, and the widest badge at `badgeX`,
-    /// to a whole even width, so the image centred in the status item
-    /// stays on whole pixels at 1x — the attention badge is 9 pt wide, the
-    /// others 8. The status item is given this much room in every state
-    /// (MenuBarController), because one sized to its image moved every
-    /// menu-bar item to the left of HoldFn's each time a take locked or a
-    /// model began loading.
-    static let widestGlyph: CGFloat = State.allCases.map { state in
-        (max(18, badgeImage(state).map { badgeX + $0.size.width } ?? 0) / 2).rounded(.up) * 2
-    }.max() ?? 18
+    /// Every state's image, and the status item, are this wide: twice the
+    /// widest badge's reach right of the mark's centre, to a whole even
+    /// width, so the 18 pt mark sits in the middle (`markX`) on whole pixels
+    /// at 1x — the attention badge reaches 26 pt, the others 25. The status
+    /// item is given this much room in every state (MenuBarController),
+    /// because one sized to its image moved every menu-bar item to the left
+    /// of HoldFn's each time a take locked or a model began loading.
+    static let widestGlyph: CGFloat = {
+        let reach = State.allCases.map { state in badgeImage(state).map { badgeX + $0.size.width } ?? 18 }.max() ?? 18
+        return (reach - 9).rounded(.up) * 2
+    }()
+
+    /// Where the mark's 18 pt box begins in the image: in the middle, so the
+    /// idle mark is centred in its item (it stood 5 pt from the left and 13
+    /// from the right), and a badge hangs to its right. The mark keeps this
+    /// place in every state.
+    static let markX: CGFloat = (widestGlyph - 18) / 2
+
+    /// A badge's pixels (`State.pixels`) where the symbol's ink would be.
+    static func pixelBadge(_ rows: [String]) -> CGPath {
+        let path = CGMutablePath(), top = ((18 + CGFloat(rows.count)) / 2).rounded(.down)
+        for (row, line) in rows.enumerated() {
+            for (column, pixel) in line.enumerated() where pixel == "#" {
+                path.addRect(CGRect(x: badgeX + 1 + CGFloat(column), y: top - 1 - CGFloat(row), width: 1, height: 1))
+            }
+        }
+        return path
+    }
 
     /// The glyph as one template image, its badge included, never tinted.
     /// The handler is `@Sendable` because AppKit calls it on whatever thread
     /// draws the image; otherwise Swift 6 pins it to the main actor and traps.
     static func glyphImage(_ state: State) -> NSImage {
-        // Every state as wide as the widest, the mark at its left: centred in
-        // the status item, the mark stays where it is as the state changes.
-        // Each sized to its own badge, it jumped 6 pt as a take began or
-        // ended while a problem showed.
+        // Every state as wide as the widest, the mark at `markX`: the mark
+        // stays where it is as the state changes. Each sized to its own
+        // badge, it jumped 6 pt as a take began or ended while a problem showed.
         let image = NSImage(size: NSSize(width: widestGlyph, height: 18), flipped: false) { @Sendable _ in
             guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
-            ctx.addPath(glyph(state, scale: abs(ctx.convertToDeviceSpace(CGSize(width: 1, height: 1)).width)))
+            let scale = abs(ctx.convertToDeviceSpace(CGSize(width: 1, height: 1)).width)
+            ctx.translateBy(x: markX, y: 0)
+            ctx.addPath(glyph(state, scale: scale))
+            let pixels = scale < 1.5 ? state.pixels : nil
+            if let pixels { ctx.addPath(pixelBadge(pixels)) }
             ctx.setFillColor(.black)
             ctx.fillPath()
-            if let badge = badgeImage(state) {
+            if pixels == nil, let badge = badgeImage(state) {
                 badge.draw(in: NSRect(origin: NSPoint(x: badgeX, y: ((18 - badge.size.height) / 2).rounded()),
                                       size: badge.size))
             }
@@ -228,11 +264,12 @@ enum BrandMark {
     /// The macOS icon in `canvas`: the Big Sur grid, an 824 squircle on the
     /// 1024 canvas, with a soft drop shadow and a hairline of light along the
     /// top edge, as the system draws glass. 16 device pixels or fewer get the
-    /// pixel redraw.
+    /// pixel redraw. The icns fallback only: a bundle with Assets.car gets the
+    /// system's glass, and the app's own windows use `tileImage`.
     static func drawIcon(_ ctx: CGContext, in canvas: CGRect, look: Look = .dark) {
         let k = canvas.width / 1024
         let rect = canvas.insetBy(dx: 100 * k, dy: 100 * k)
-        let tile = squircle(rect, radius: rect.width * 0.225)
+        let tile = squircle(rect, radius: rect.width * tileRadius)
         ctx.saveGState()
         ctx.saveGState()
         ctx.setShadow(offset: CGSize(width: 0, height: -10 * k), blur: 24 * k, color: color(0x000000, 0.35))
@@ -271,12 +308,22 @@ enum BrandMark {
         return ctx.makeImage()!
     }
 
-    /// The icon at any size in a window (the hub's sidebar and About).
-    static func iconImage(points: CGFloat) -> NSImage {
+    /// The tile alone, edge to edge, for HoldFn's own windows and menu (the
+    /// sidebar, About, the welcome and the menu's header): no icon margin, and
+    /// no baked shadow or edge light, which brand.md keeps to the icns fallback.
+    static func tileImage(points: CGFloat) -> NSImage {
         NSImage(size: NSSize(width: points, height: points), flipped: false) { @Sendable rect in
             guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
-            drawIcon(ctx, in: rect)
+            let look = Look.dark
+            fill(ctx, squircle(rect, radius: rect.width * tileRadius), look.tile)
+            var t = CGAffineTransform(translationX: rect.minX, y: rect.minY)
+                .scaledBy(x: rect.width / 64, y: rect.height / 64)
+            fill(ctx, master.lines.copy(using: &t)!, look.lines)
+            fill(ctx, master.caretPath.copy(using: &t)!, look.caret)
             return true
         }
     }
+
+    /// The tile's corner radius, as a share of its width.
+    static let tileRadius: CGFloat = 0.225
 }
