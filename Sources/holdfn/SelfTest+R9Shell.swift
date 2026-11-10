@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 /// Round 9's shell checks: weeks of use, upgrades and alert noise.
@@ -7,6 +8,50 @@ extension SelfTest {
         try alertMonths(c)
         try alertLedgerFile(c)
         crashOrPowerLoss(c)
+        try quietRows(c)
+    }
+
+    /// A chosen microphone that is off, and a model this build doesn't know:
+    /// a row each, neither a badge. A take that fails still is.
+    private func quietRows(_ c: Checks) throws {
+        print("\nMenuProblem.quiet, the menu without a status item")
+        let sandbox = FileManager.default.temporaryDirectory.appendingPathComponent("holdfn-r9-menu-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: sandbox, withIntermediateDirectories: true)
+        setenv("HOLDFN_CONFIG", sandbox.appendingPathComponent("config.json").path, 1)
+        defer {
+            unsetenv("HOLDFN_CONFIG")
+            try? FileManager.default.removeItem(at: sandbox)
+        }
+        let unknown = Health.Problem(
+            id: Health.modelUnknownID, text: "HoldFn doesn't know the model parakeet-tdt-0.6b-v4",
+            detail: "It is using Parakeet v2 instead.", title: "", since: Date())
+        let failed = Health.Problem(id: "take.failed", text: "HoldFn heard nothing", detail: nil, title: "", since: Date())
+        typealias Look = (glyph: String, rows: [String])
+        let looks: [Look] = MainActor.assumeIsolated {
+            let menu = MenuBarController(
+                settings: .init(hotkey: .default, deviceUID: "r9-no-such-microphone", idleSeconds: 30, alwaysOn: false,
+                                modelID: "parakeet-tdt-0.6b"),
+                statusBar: nil, storedLicence: { (nil, nil) })
+            @MainActor func look() -> Look {
+                let rows = menu.menu.items.filter { $0.action == NSSelectorFromString("problemClicked:") }
+                return (menu.glyphState.name, rows.map { "\($0.title) [\($0.image?.accessibilityDescription == "Problem" ? "warning" : "quiet")]" })
+            }
+            let off = look()
+            menu.setHealthProblems([unknown])
+            let both = look()
+            menu.setHealthProblems([unknown, failed])
+            let failing = look()
+            return [off, both, failing]
+        }
+        let mic = "Your chosen microphone is not connected [quiet]"
+        let model = "HoldFn doesn't know the model parakeet-tdt-0.6b-v4 [quiet]"
+        c.expect(looks[0].rows, [mic], "a chosen microphone that is off: a quiet row, the choice kept")
+        c.expect(looks[0].glyph, BrandMark.State.idle.name, "and no badge on the glyph (it had one before)")
+        c.expect(looks[1].rows, [mic, model], "an unknown stored model: a quiet row too")
+        c.expect(looks[1].glyph, BrandMark.State.idle.name, "still no badge")
+        c.expect(looks[2].rows.first, "HoldFn heard nothing [warning]", "a take that fails comes first, a warning")
+        c.expect(looks[2].glyph, BrandMark.State.attention.name, "and badges the glyph")
+        c.expect(MenuProblem(health: unknown).action, .hub(.model), "the unknown model's row opens the Model pane")
     }
 
     /// "Stopped unexpectedly" is for HoldFn's own crash, not the Mac's.
