@@ -294,6 +294,10 @@ Whichever is **earlier** wins, so reinstalling does not restart it. A
 determined person can clear both. Accepted: the people who would bother were
 never going to pay.
 
+Support: a trial ended by a forward clock jump (the app launched while the
+clock was far ahead) is recovered by deleting
+`~/Library/Application Support/<app>/trial-seen` (HoldFn's folder is `HoldFn`).
+
 ## Configuration
 
 Everything that has to change when the Polar products exist is in one file,
