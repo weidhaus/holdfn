@@ -166,7 +166,7 @@ struct Run: ParsableCommand {
 
         let (chosenModel, unknownModel) = try Self.resolveModel(settings.modelID, typed: model != nil)
         // Before the move below, which takes only recorded models.
-        Self.recordModelOnce(chosenModel, ranBefore: ranBefore)
+        Self.recordModelOnce(chosenModel, ranBefore: ranBefore, standIn: unknownModel != nil)
         // Whisper's models out of ~/Documents, off the main thread; a
         // Whisper load, and the look below at whether the model is here,
         // wait for it.
@@ -741,10 +741,17 @@ struct Run: ParsableCommand {
     /// Only when HoldFn `ranBefore` this launch: on a first launch, a model
     /// already here is another app's, and Uninstall would remove it. Once
     /// either way: after that, a copy another app puts in a shared folder
-    /// is never taken for HoldFn's. Noted in the settings, so a file that
-    /// does not read tries again next launch, and finds it recorded.
-    static func recordModelOnce(_ model: TranscriptionModel, home: URL = ModelStore.home, ranBefore: Bool) {
-        guard Config.bool(modelRecordedKey) != true else { return }
+    /// is never taken for HoldFn's. Noted in the settings.
+    ///
+    /// Not for a `standIn`, the recommended model run for a stored id this
+    /// build lacks, nor while the settings do not read and it runs for
+    /// whatever they name: it is not the model the person chose, and may be
+    /// another app's. Nor noted as done, so the launch that reads the
+    /// person's model records that one.
+    static func recordModelOnce(
+        _ model: TranscriptionModel, home: URL = ModelStore.home, ranBefore: Bool, standIn: Bool = false
+    ) {
+        guard !standIn, !Config.isUnreadable, Config.bool(modelRecordedKey) != true else { return }
         if ranBefore { DownloadedModels.backfill(model, home: home) }
         try? Config.set(modelRecordedKey, to: true)
     }

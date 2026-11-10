@@ -6,6 +6,7 @@ extension SelfTest {
     func r10(_ c: Checks) throws {
         standInRetry(c)
         standInKept(c)
+        try standInNotRecorded(c)
         print("\nAboutPane.installNote")
         c.expect([AboutPane.installNote.contains("idle"), AboutPane.installNote.contains("restarts")], [true, false],
                  "About › Updates says an update installs while the Mac is idle, as it has since 1.2.24")
@@ -88,6 +89,37 @@ extension SelfTest {
             c.expect(offered, [true, false], "the pane offers Use on the stand-in while the settings name a model this build lacks, and not after")
             c.expect(Config.string("model"), standIn.id, "chosen, the settings name it")
             c.expect([loads.count, kept, rows], [0, 1, 0], "nothing loads again, and the menu's row goes, once")
+        }
+    }
+
+    /// #4: the stand-in, or the default run while the settings do not read,
+    /// is not recorded as HoldFn's download, nor the backfill noted as done.
+    private func standInNotRecorded(_ c: Checks) throws {
+        print("\nRun.recordModelOnce — a stand-in")
+        guard let parakeet = ModelRegistry.find("parakeet-tdt-0.6b") else { return c.expect(false, true, "the registry's models") }
+        let fm = FileManager.default
+        let home = r10Scratch("backfill")
+        defer { try? fm.removeItem(at: home) }
+        let weights = home.appendingPathComponent(
+            "Library/Application Support/FluidAudio/Models/parakeet-tdt-0.6b-v3/Encoder.mlmodelc/weights/weight.bin")
+        try fm.createDirectory(at: weights.deletingLastPathComponent(), withIntermediateDirectories: true)
+        fm.createFile(atPath: weights.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: weights)
+        try handle.truncate(atOffset: UInt64(parakeet.sizeMB) * 1_000_000)
+        try handle.close()
+        let record = DownloadedModels.url(home: home)
+        try r10Config("backfill") { folder in
+            try? Config.set("model", to: "parakeet-tdt-0.6b-v4")
+            Run.recordModelOnce(parakeet, home: home, ranBefore: true, standIn: true)
+            c.expect([DownloadedModels.read(at: record).count, Config.bool(Run.modelRecordedKey) == true ? 1 : 0], [0, 0],
+                     "the stand-in for a model this build lacks: not recorded, and not noted as done")
+            try Data("{\"model\": \"whisper-small.en\",".utf8).write(to: folder.appendingPathComponent("config.json"))
+            Run.recordModelOnce(parakeet, home: home, ranBefore: true)
+            c.expect(DownloadedModels.read(at: record).count, 0, "nor the default, run while the settings do not read")
+            try Data("{\"model\": \"parakeet-tdt-0.6b\"}".utf8).write(to: folder.appendingPathComponent("config.json"))
+            Run.recordModelOnce(parakeet, home: home, ranBefore: true)
+            c.expect([DownloadedModels.read(at: record).sorted(), [Config.bool(Run.modelRecordedKey) == true ? "noted" : "not"]],
+                     [[parakeet.id], ["noted"]], "the launch that reads its own model records it, once")
         }
     }
 }
