@@ -136,7 +136,7 @@ final class MenuBarController: NSObject {
     init(
         settings: Settings, statusBar: NSStatusBar? = .system,
         storedLicence: @escaping @MainActor () -> (record: LicenceRecord?, trialStarted: Date?) = {
-            (LicenceStore.record(), Trial.started())
+            LicenceStore.stored()
         }
     ) {
         self.settings = settings
@@ -442,11 +442,11 @@ final class MenuBarController: NSObject {
         } ?? false
         if deviceMissing {
             items.append(.separator())
+            // Kept, not a warning: AirPods in their case are simply off.
             let missing = NSMenuItem(
                 title: "\(rememberedName ?? "Your chosen microphone") is not connected",
                 action: nil, keyEquivalent: "")
-            missing.image = NSImage(
-                systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: "Warning")
+            missing.image = NSImage(systemSymbolName: "mic.slash", accessibilityDescription: nil)
             missing.isEnabled = false
             items.append(missing)
             let forget = NSMenuItem(
@@ -986,7 +986,7 @@ final class MenuBarController: NSObject {
         if deviceMissing {
             let fallback = AudioDevices.defaultInput()?.name ?? "the system default"
             found.append(MenuProblem(
-                id: "mic.missing", title: "\(rememberedName ?? "Your chosen microphone") is not connected",
+                id: MenuProblem.micMissing, title: "\(rememberedName ?? "Your chosen microphone") is not connected",
                 detail: "Recording through \(fallback) until it is back.", action: .micCheck))
         }
         if let fn = MenuProblem.fnUsage(hotkey: settings.hotkey, usage: fnUsage) { found.append(fn) }
@@ -1003,13 +1003,12 @@ final class MenuBarController: NSObject {
         shownProblems = problems(licence: licence)
         let current = shownProblems
         guard !current.isEmpty else { return }
-        let symbol = NSImage(
-            systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: "Problem")
         for problem in current {
             let item = NSMenuItem(title: problem.title, action: #selector(problemClicked(_:)), keyEquivalent: "")
             item.target = self
             item.subtitle = problem.detail
-            item.image = symbol
+            item.image = NSImage(
+                systemSymbolName: problem.symbol, accessibilityDescription: problem.quiet ? nil : "Problem")
             item.representedObject = problem.action
             item.toolTip = problem.detail
             problemItems.append(item)
@@ -1094,15 +1093,9 @@ final class MenuBarController: NSObject {
     /// (Branding/brand.md). A take outranks a problem, and a problem a model
     /// that is still loading. The tooltip and VoiceOver name the problem.
     private func refreshGlyph() {
-        let current = shownProblems
-        let state: BrandMark.State =
-            isTranscribing ? .transcribing
-            : isRecording ? (isHandsFree ? .handsFree : .listening)
-            : !current.isEmpty ? .attention
-            : model.loading != nil ? .loading
-            : .idle
+        let state = glyphState
         let image = BrandMark.glyphImage(state)
-        let description = Self.glyphDescription(state, problems: current.map(\.title))
+        let description = Self.glyphDescription(state, problems: shownProblems.filter { !$0.quiet }.map(\.title))
         image.accessibilityDescription = description
         statusItem?.button?.image = image
         statusItem?.button?.toolTip = description
@@ -1149,6 +1142,15 @@ final class MenuBarController: NSObject {
         // icon or not: without one of its own it sat indented over nothing.
         dictationItem.image = NSImage(
             systemSymbolName: item.title == "Stop Dictation" ? "stop.circle" : "mic", accessibilityDescription: nil)
+    }
+
+    /// What the glyph shows. A quiet row (`MenuProblem.quiet`) is no badge.
+    var glyphState: BrandMark.State {
+        isTranscribing ? .transcribing
+            : isRecording ? (isHandsFree ? .handsFree : .listening)
+            : shownProblems.contains { !$0.quiet } ? .attention
+            : model.loading != nil ? .loading
+            : .idle
     }
 
     /// The glyph's tooltip and VoiceOver name: what it shows. During a take
@@ -1278,6 +1280,18 @@ struct MenuProblem: Equatable {
             action: .keyboardSettings)
     }
 
+    /// Worth a row, not a warning: no badge on the glyph, no triangle. A
+    /// chosen microphone that is off — AirPods in their case — while the
+    /// system default records, and a stored model this build doesn't know,
+    /// stood in for by the recommended one. A take that fails still badges.
+    var quiet: Bool { [Self.micMissing, Health.modelUnknownID].contains(id) }
+
+    static let micMissing = "mic.missing"
+
+    var symbol: String {
+        !quiet ? "exclamationmark.triangle.fill" : id == Self.micMissing ? "mic.slash" : "info.circle"
+    }
+
     /// Dictation cannot work until it is fixed: a permission, or another
     /// app holding secure input.
     var blocksDictation: Bool {
@@ -1318,7 +1332,8 @@ struct MenuProblem: Equatable {
         let action: Action =
             blocked[problem.id].map { .permission($0) }
             ?? (secure ? .secureInput
-                : Health.category(for: problem.id) != nil ? .micCheck : .hub(.general))
+                : Health.category(for: problem.id) != nil ? .micCheck
+                : problem.id == Health.modelUnknownID ? .hub(.model) : .hub(.general))
         self.init(
             id: secure ? "secure input" : problem.id, title: problem.text, detail: problem.detail,
             action: action)

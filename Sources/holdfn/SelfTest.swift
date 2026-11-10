@@ -2119,10 +2119,11 @@ struct SelfTest: ParsableCommand {
             func note(_ actual: Any?, _ expected: Any?, _ label: String) {
                 out.append(("\(actual.map { "\($0)" } ?? "nil")", "\(expected.map { "\($0)" } ?? "nil")", label))
             }
-            // A clock the steps move by hand: "resolved" only follows a
-            // problem that lasted a minute (SelfTest+UXShell covers the rest).
+            // A clock the steps move by hand (SelfTest+UXShell covers the
+            // rest), and a ledger in memory, not the person's.
             nonisolated(unsafe) var clock = Date(timeIntervalSince1970: 1_793_900_000)
-            let health = Health(now: { clock }) { alerts.append($0.title) }
+            let health = Health(
+                now: { clock }, alert: { alerts.append($0.title) }, withdraw: { _ in }, ledger: AlertLedger(url: nil))
             health.report("take.failed", "holdfn heard nothing", title: "holdfn heard nothing")
             note(alerts, ["holdfn heard nothing"], "the first failed take alerts, under its own title")
             health.report("take.failed", "holdfn heard nothing", title: "holdfn heard nothing")
@@ -2133,9 +2134,8 @@ struct SelfTest: ParsableCommand {
             note(health.summary, "holdfn caught no words (+1 more)", "the menu counts the rest")
             clock += 61
             health.clear("take.failed", resolved: "dictation is working again")
-            note(alerts.last, "HoldFn — dictation is working again", "a working take says it is over")
-            health.clear("take.failed", resolved: "again")
-            note(alerts.count, 3, "and only once")
+            note(alerts.count, 2, "a working take is not announced: the row goes")
+            note(health.summary, "accessibility: not granted", "and the menu has the rest")
             return out
         }
         for (actual, expected, label) in steps { c.expect(actual, expected, label) }
@@ -2144,7 +2144,8 @@ struct SelfTest: ParsableCommand {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("holdfn-beat-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: url) }
         Heartbeat.write(.init(at: Date(timeIntervalSince1970: 1_793_900_000), clean: false), to: url)
-        c.expect(Heartbeat.uncleanExit(Heartbeat.read(from: url)) != nil, true, "a crash is reported at the next launch")
+        c.expect(Heartbeat.uncleanExit(Heartbeat.read(from: url), bootedAt: Date(timeIntervalSince1970: 1_793_000_000)) != nil,
+                 true, "a crash is reported at the next launch")
         c.expect(Heartbeat.uncleanExit(.init(at: Date(), clean: true)), nil, "an orderly quit is not")
         c.expect(Heartbeat.uncleanExit(nil), nil, "nor is a first launch")
         try? FileManager.default.removeItem(at: url)

@@ -9,8 +9,33 @@ import Foundation
 /// worse than a check nobody wrote.
 protocol LicenceVault: Sendable {
     func read() -> LicenceRecord?
+    /// `read`, telling no record from a keychain that would not answer.
+    func lookup() -> LicenceLookup
     @discardableResult func write(_ record: LicenceRecord) -> Bool
     func clear()
+}
+
+extension LicenceVault {
+    func lookup() -> LicenceLookup { read().map(LicenceLookup.found) ?? .absent }
+}
+
+/// What reading the vault found. A keychain that will not answer — locked,
+/// securityd busy, errSecInteractionNotAllowed — is not "no licence".
+enum LicenceLookup: Equatable {
+    case found(LicenceRecord)
+    /// Nothing stored, or a record that fails its seal.
+    case absent
+    case unreadable(OSStatus)
+
+    var record: LicenceRecord? {
+        if case .found(let record) = self { return record }
+        return nil
+    }
+
+    var isUnreadable: Bool {
+        if case .unreadable = self { return true }
+        return false
+    }
 }
 
 /// The encoded record, plus a checksum over the bytes as stored.
@@ -108,15 +133,23 @@ struct KeychainVault: LicenceVault {
         return "com.holdfn.HoldFn.licence"
     }()
 
-    func read() -> LicenceRecord? {
+    func read() -> LicenceRecord? { lookup().record }
+
+    func lookup() -> LicenceLookup {
         var lookup = query
         lookup[kSecReturnData as String] = true
         lookup[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
-        guard SecItemCopyMatching(lookup as CFDictionary, &item) == errSecSuccess,
-            let data = item as? Data
-        else { return nil }
-        return LicenceEnvelope.open(data)
+        return Self.lookup(status: SecItemCopyMatching(lookup as CFDictionary, &item), data: item as? Data)
+    }
+
+    /// Only "not found" is no licence; any other failure is the keychain's. Pure.
+    static func lookup(status: OSStatus, data: Data?) -> LicenceLookup {
+        switch status {
+        case errSecSuccess: return data.flatMap(LicenceEnvelope.open).map(LicenceLookup.found) ?? .absent
+        case errSecItemNotFound: return .absent
+        default: return .unreadable(status)
+        }
     }
 
     @discardableResult
@@ -163,6 +196,75 @@ struct KeychainVault: LicenceVault {
     }
 }
 
+/// The keychain as the app reads it. A read the keychain will not answer
+/// is tried again, then answered with the record this run read last: read
+/// as nil, it turned Pro off and could tell a buyer their trial had ended.
+/// After a failure, reads for `backoff` try once, unpaused, so a keychain
+/// that stays shut does not stall the menu on every refresh.
+final class SteadyVault: LicenceVault, @unchecked Sendable {
+    let vault: LicenceVault
+    let tries: Int
+    let pause: TimeInterval
+    static let backoff: TimeInterval = 60
+
+    private let lock = NSLock()
+    private var last: LicenceRecord?
+    private var failedAt: Date?
+
+    init(_ vault: LicenceVault, tries: Int = 3, pause: TimeInterval = 0.1) {
+        self.vault = vault
+        self.tries = tries
+        self.pause = pause
+    }
+
+    func read() -> LicenceRecord? { lookup().record }
+
+    func lookup() -> LicenceLookup {
+        let shut = locked { failedAt }.map { Date().timeIntervalSince($0) < Self.backoff } ?? false
+        let rounds = shut ? 1 : tries
+        var status: OSStatus = 0
+        for attempt in 1...rounds {
+            switch vault.lookup() {
+            case .found(let record):
+                locked { (last, failedAt) = (record, nil) }
+                return .found(record)
+            case .absent:
+                locked { (last, failedAt) = (nil, nil) }
+                return .absent
+            case .unreadable(let code):
+                status = code
+                if attempt < rounds { Thread.sleep(forTimeInterval: pause) }
+            }
+        }
+        let known = locked {
+            failedAt = Date()
+            return last
+        }
+        if !shut {
+            logStamped("licence: the keychain would not answer (\(status))" + (known == nil ? "" : " — the licence read before stands"))
+        }
+        return known.map(LicenceLookup.found) ?? .unreadable(status)
+    }
+
+    @discardableResult
+    func write(_ record: LicenceRecord) -> Bool {
+        let written = vault.write(record)
+        if written { locked { last = record } }
+        return written
+    }
+
+    func clear() {
+        vault.clear()
+        locked { last = nil }
+    }
+
+    private func locked<T>(_ body: () -> T) -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return body()
+    }
+}
+
 /// Where a licence lives on this Mac, and what it entitles right now.
 ///
 /// The one place that answers "can this machine use Pro features?", so the
@@ -174,7 +276,7 @@ enum LicenceStore {
     /// entry in the customer portal says which app claimed it.
     static let product = "holdfn"
 
-    static let keychain: LicenceVault = KeychainVault()
+    static let keychain: LicenceVault = SteadyVault(KeychainVault())
 
     // MARK: - Reading
 
@@ -295,8 +397,9 @@ enum LicenceStore {
             guard let runsPro = Relaunch.launchedWithPro else { return }
             let defaults = UserDefaults.standard
             let hadPro = defaults.object(forKey: ProEnded.ranWithPro) as? Bool
-            let notice = ProEnded.atLaunch(
-                hadPro: hadPro, runsPro: runsPro, record: record(), trialStarted: Trial.started(), now: Date())
+            let stored = keychain.lookup()
+            let notice = proEndedNotice(
+                stored, hadPro: hadPro, runsPro: runsPro, trialStarted: Trial.started(), now: Date())
             if let notice {
                 let asked = Date()
                 while Notifications.isUndecided, Date().timeIntervalSince(asked) < Health.undecidedCap {
@@ -304,10 +407,32 @@ enum LicenceStore {
                 }
                 notifyUser(title: notice.title, body: notice.body)
             }
-            if remembersPro(noticed: notice != nil, undecided: Notifications.isUndecided) {
+            // Unread, this run's Pro says nothing about the licence: the
+            // next launch that reads it compares with the last that did.
+            if !stored.isUnreadable, remembersPro(noticed: notice != nil, undecided: Notifications.isUndecided) {
                 defaults.set(runsPro, forKey: ProEnded.ranWithPro)
             }
         }
+    }
+
+    /// `ProEnded.atLaunch` — but nothing while the keychain will not say
+    /// whether there is a licence: never "your trial has ended" to somebody
+    /// who may have paid. Pure.
+    static func proEndedNotice(
+        _ stored: LicenceLookup, hadPro: Bool?, runsPro: Bool, trialStarted: Date?, now: Date
+    ) -> ProEnded.Notice? {
+        guard !stored.isUnreadable else { return nil }
+        return ProEnded.atLaunch(hadPro: hadPro, runsPro: runsPro, record: stored.record, trialStarted: trialStarted, now: now)
+    }
+
+    /// The licence and the trial, as the menu's rows read them. No trial
+    /// while the keychain will not answer: its "trial ended" would be said
+    /// over a licence it may hold.
+    static func stored(
+        in vault: LicenceVault = keychain, trialStarted: () -> Date? = { Trial.started() }
+    ) -> (record: LicenceRecord?, trialStarted: Date?) {
+        let stored = vault.lookup()
+        return (stored.record, stored.isUnreadable ? nil : trialStarted())
     }
 
     /// Whether this launch's Pro is written down for the next to compare
@@ -488,6 +613,13 @@ enum LicenceStore {
     static func refreshInBackground(priority: TaskPriority = .utility) -> DispatchSemaphore {
         let stored = DispatchSemaphore(value: 0)
         launchCheck = Task.detached(priority: priority) {
+            // A keychain still shut at login is asked again for a minute:
+            // once it reads, Pro turns on for this run.
+            var waits = 0
+            while waits < 12, keychain.lookup().isUnreadable {
+                waits += 1
+                try? await Task.sleep(for: .seconds(5))
+            }
             let after = await refreshIfDue()
             stored.signal()
             await turnOnProForThisRun(after.allowsPro)

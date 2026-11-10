@@ -41,66 +41,80 @@ extension SelfTest {
             func note(_ actual: Any?, _ expected: Any?, _ label: String) {
                 out.append(("\(actual.map { "\($0)" } ?? "nil")", "\(expected.map { "\($0)" } ?? "nil")", label))
             }
-            let health = Health(now: { clock }) { sent.append($0) }
-            health.onboardingVisible = { holding }
+            nonisolated(unsafe) var withdrawn: [String] = []
+            // In memory: no check writes the person's own ledger.
+            let ledger = AlertLedger(url: nil)
+            @MainActor func launch() -> Health {
+                let health = Health(now: { clock }, alert: { sent.append($0) }, withdraw: { withdrawn.append($0) }, ledger: ledger)
+                health.onboardingVisible = { holding }
+                return health
+            }
+            var health = launch()
             let ok = "dictation is working again"
 
-            // One bad take is not an outage, and its end is not news.
+            // A failed take alerts under its own id, and its end is not news.
             let t0 = clock
             health.report("take.failed", "HoldFn heard nothing")
             note(sent.first?.category, Health.takeFailedCategory, "a failed take carries Open Mic Check")
-            clock += 30
+            note(sent.first?.id, "take.failed", "under the problem's id, so the next replaces it")
+            clock += 90
             health.clear("take.failed", resolved: ok)
-            note(sent.count, 1, "a take cleared within 60 s sends no resolved notice")
+            note(sent.count, 1, "a take that works again sends no resolved notice, however long the failure lasted")
+            note(withdrawn, ["take.failed"], "and takes the failed take's banner back")
 
-            // A microphone flapping every 30 s: quiet until ten minutes after
-            // the announced clear, however many quiet returns come between.
-            var quietReturns = 0
-            while clock < t0 + 30 + Health.cooldown - 30 {
-                clock += 30
+            // Returns inside six hours stay in the menu, across a relaunch too.
+            var returns = 0
+            while clock + 630 < t0 + Health.repeatAfter {
+                clock += 600
                 health.report("take.failed", "HoldFn heard nothing")
                 health.releaseDeferred()
                 clock += 30
                 health.clear("take.failed", resolved: ok)
-                quietReturns += 1
+                returns += 1
+                if returns == 10 { health = launch() }
             }
-            note(sent.count, 1, "\(quietReturns) returns inside ten minutes of the first clear stay quiet")
-            note(sent.map(\.title).contains("HoldFn — \(ok)"), false, "and none of them is said to be over")
-            clock = t0 + 30 + Health.cooldown
+            note(sent.count, 1, "\(returns) returns inside six hours, a relaunch among them, stay in the menu")
+            note(withdrawn.count, 1, "and an unannounced one has no banner to take back")
+            clock = t0 + Health.repeatAfter
             health.report("take.failed", "HoldFn heard nothing")
-            note(sent.count, 2, "ten minutes after the first clear, the next return alerts")
-
-            // That one lasts, ends with "resolved", and so its next return is news.
-            clock += 90
-            health.clear("take.failed", resolved: ok)
-            note(sent.last?.title, "HoldFn — \(ok)", "announced and over a minute long: resolved goes out")
-            clock += 30
-            health.report("take.failed", "HoldFn heard nothing")
-            note(sent.count, 4, "after a resolved notice, a return alerts at once")
-
-            // A quiet return that lasts is news after all, once.
-            clock += 10
+            note(sent.count, 2, "six hours after the last alert, the next return alerts")
             health.clear("take.failed")
-            clock += 30
-            health.report("take.failed", "HoldFn heard nothing")
-            health.releaseDeferred()
-            note(sent.count, 4, "a quiet return is not announced before it has lasted a minute")
-            clock += 61
-            health.releaseDeferred()
-            health.releaseDeferred()
-            note(sent.count, 5, "the minute timer announces one that lasted, once")
-            clock += 600
-            health.clear("take.failed")
+            health.report("take.standIn", "Next take uses MacBook Pro Microphone")
+            note(sent.count, 3, "another problem has its own six hours")
+            health.clear("take.standIn")
             sent.removeAll()
 
-            // A quiet return that never lasted is never "working again".
-            clock += 30
-            health.report("take.failed", "HoldFn heard nothing")
-            clock += 70
-            health.clear("take.failed", resolved: ok)
-            note(sent.count, 0, "a quiet return that was never announced gets no resolved notice")
+            // Secure input: the minute check is the menu's; a blocked take is
+            // news once a day per app.
+            health.report("doctor.secure input", "Secure input is on in Terminal")
+            health.report(Health.modelUnknownID, "HoldFn doesn't know the model parakeet-tdt-0.6b-v4")
+            note(sent.count, 0, "secure input as the minute check finds it, and an unknown model, are menu rows only")
+            note(health.problems.count, 2, "both in the menu")
+            health.clear("doctor.secure input", resolved: "secure input is off again")
+            note(sent.count, 0, "and its end is no banner")
+            let blocked = { (app: String) in
+                health.report("take.secureInput", "\(app) is blocking typing", title: "\(app) is blocking HoldFn’s typing")
+                health.clear("take.secureInput")
+            }
+            blocked("Terminal")
+            note(sent.map(\.title), ["Terminal is blocking HoldFn’s typing"], "a take blocked by secure input alerts")
+            clock += 600
+            blocked("Terminal")
+            clock += 7 * 3_600
+            health = launch()
+            blocked("Terminal")
+            note(sent.count, 1, "the same app blocking takes again that day, after a relaunch too, stays in the menu")
+            blocked("1Password")
+            note(sent.count, 2, "another app is news")
+            clock += 86_400
+            blocked("Terminal")
+            note(sent.count, 3, "and so is the next day")
+            health.clear(Health.modelUnknownID)
+            sent.removeAll()
+            withdrawn.removeAll()
 
-            // Held while the welcome window is up, then said once, if still true.
+            // Held while the welcome window is up, then decided once, if still true.
+            clock += Health.repeatAfter
             holding = true
             health.report("doctor.accessibility", "Accessibility is off", detail: "Turn it on.")
             health.report("doctor.microphone", "Microphone access is off")
@@ -109,6 +123,7 @@ extension SelfTest {
             health.clear("doctor.microphone", resolved: "microphone access is on again")
             health.releaseDeferred()
             note(sent.count, 0, "releasing while the hold lasts sends nothing")
+            note(withdrawn, [], "and a held problem that cleared had no banner to take back")
             holding = false
             health.releaseDeferred()
             note(sent.map(\.title), ["HoldFn — Accessibility is off"],
@@ -129,12 +144,13 @@ extension SelfTest {
             holding = false
             health.releaseDeferred()
             note(sent.map(\.title), ["HoldFn stopped unexpectedly"], "and goes out when the hold ends")
+            note(sent.first?.id, nil, "under an id of its own")
 
             // An unanswered notification prompt holds alerts for two minutes
             // after launch, and no longer.
             sent.removeAll()
             let launch = clock
-            let fresh = Health(now: { clock }) { sent.append($0) }
+            let fresh = Health(now: { clock }, alert: { sent.append($0) }, withdraw: { _ in }, ledger: AlertLedger(url: nil))
             fresh.notificationsUndecided = { true }
             fresh.report("take.failed", "HoldFn heard nothing")
             clock = launch + Health.undecidedCap - 1
@@ -152,7 +168,7 @@ extension SelfTest {
             // A first run asks after the welcome window: the cap runs from then.
             sent.removeAll()
             clock += 5 * 60
-            let late = Health(now: { clock }) { sent.append($0) }
+            let late = Health(now: { clock }, alert: { sent.append($0) }, withdraw: { _ in }, ledger: AlertLedger(url: nil))
             late.notificationsUndecided = { true }
             clock += 5 * 60
             late.notificationPromptShown()
@@ -1234,7 +1250,7 @@ extension SelfTest {
 
         let sent: [Health.Alert] = MainActor.assumeIsolated {
             var sent: [Health.Alert] = []
-            let health = Health(alert: { sent.append($0) })
+            let health = Health(alert: { sent.append($0) }, withdraw: { _ in }, ledger: AlertLedger(url: nil))
             health.report("doctor.microphone", "Microphone access is off")
             health.report("doctor.accessibility", "Accessibility is off")
             health.report("take.failed", "HoldFn heard nothing")

@@ -222,6 +222,14 @@ enum Notifications {
         }
     }
 
+    /// Take a problem's banner back: from Notification Center, and from
+    /// the banners waiting for a take's microphone to close.
+    static func withdraw(_ id: String) {
+        Banners.drop(id)
+        guard isBundled else { return }
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [id])
+    }
+
     static func name(of status: UNAuthorizationStatus) -> String {
         switch status {
         case .notDetermined: return "not determined"
@@ -235,9 +243,11 @@ enum Notifications {
 }
 
 /// `duringTake` posts it even while a take's microphone is open, which
-/// otherwise holds it (`Banners`).
-func notifyUser(title: String, body: String, category: String? = nil, duringTake: Bool = false) {
-    let banner = BannerHold.Banner(title: title, body: body, category: category)
+/// otherwise holds it (`Banners`). `id`, a problem's, makes it the one
+/// notification for that problem: it replaces the last, and
+/// `Notifications.withdraw` takes it back. Without one, each is its own.
+func notifyUser(title: String, body: String, category: String? = nil, duringTake: Bool = false, id: String? = nil) {
+    let banner = BannerHold.Banner(title: title, body: body, category: category, id: id)
     guard duringTake || !Banners.wait(banner) else {
         logStamped("notification held until the take's microphone closes: \(title)")
         return
@@ -265,8 +275,9 @@ private func postBanner(_ banner: BannerHold.Banner) {
     content.title = title
     content.body = body
     if let category { content.categoryIdentifier = category }
+    if let id = banner.id { content.threadIdentifier = id }
     UNUserNotificationCenter.current().add(
-        UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+        UNNotificationRequest(identifier: banner.id ?? UUID().uuidString, content: content, trigger: nil)
     ) { error in
         if let error {
             logStamped("notification failed (\(error.localizedDescription)): \(title)")
@@ -285,6 +296,7 @@ struct BannerHold {
         let title: String
         let body: String
         let category: String?
+        var id: String?
     }
 
     /// Longer than nearly any take, short enough that a problem raised in
@@ -313,6 +325,12 @@ struct BannerHold {
         }
         return held
     }
+
+    /// Its problem cleared before the take did: it is not news any more.
+    mutating func drop(_ id: String) {
+        held.removeAll { $0.id == id }
+        if held.isEmpty { since = nil }
+    }
 }
 
 /// The banners held for the take's microphone (`BannerHold`), looked at
@@ -332,6 +350,12 @@ enum Banners {
         lock.unlock()
         if first { look() }
         return waits
+    }
+
+    static func drop(_ id: String) {
+        lock.lock()
+        hold.drop(id)
+        lock.unlock()
     }
 
     private static func look() {
