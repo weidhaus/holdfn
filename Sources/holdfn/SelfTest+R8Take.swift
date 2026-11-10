@@ -14,6 +14,7 @@ extension SelfTest {
         r8Refusals(c)
         r8Timeout(c)
         r8Tips(c)
+        r8LinkedMeetfacts(c)
     }
 
     /// Wherever the caret is, the pill stays on the caret's screen whole;
@@ -210,5 +211,43 @@ extension SelfTest {
                  "and copied, when the take went to the clipboard")
         c.expect(RephraseFallback.unavailable(AppleRephrase.Problem.unsupported.short).line(),
                  "Typed as spoken · this Mac can’t run Apple’s model", "lower case after the dot, as the other tips")
+    }
+
+    /// A Meetfacts folder or receipt that is a link is refused, and neither
+    /// app's files change. In a scratch folder only.
+    private func r8LinkedMeetfacts(_ c: Checks) {
+        print("\nParakeetTranscriber.copyFromMeetfacts — links")
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("holdfn-r8-links-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: tmp) }
+        func models(_ folder: URL, receipt: Bool = true) {
+            for bundle in ["Preprocessor", "Encoder", "Decoder", "JointDecisionv3"] {
+                try? fm.createDirectory(at: folder.appendingPathComponent("\(bundle).mlmodelc"), withIntermediateDirectories: true)
+            }
+            fm.createFile(atPath: folder.appendingPathComponent("parakeet_vocab.json").path, contents: Data("{}".utf8))
+            if receipt { fm.createFile(atPath: folder.appendingPathComponent("meetfacts-import.json").path, contents: Data("{}".utf8)) }
+        }
+        func listing(_ url: URL) -> [String] { ((try? fm.subpathsOfDirectory(atPath: url.path)) ?? []).sorted() }
+        let real = tmp.appendingPathComponent("elsewhere/parakeet-tdt-0.6b-v3")
+        models(real)
+        let theirs = tmp.appendingPathComponent("Meetfacts/Models")
+        try? fm.createDirectory(at: theirs, withIntermediateDirectories: true)
+        try? fm.createSymbolicLink(at: theirs.appendingPathComponent("parakeet-tdt-0.6b-v3"), withDestinationURL: real)
+        let ours = tmp.appendingPathComponent("FluidAudio/Models/parakeet-tdt-0.6b-v3")
+        let realBefore = listing(real)
+        c.expect(ParakeetTranscriber.copyFromMeetfacts(.v3, into: ours, from: theirs), false, "a Meetfacts folder that is a link is refused")
+        c.expect(listing(real), realBefore, "and what it points to keeps its receipt and every file")
+        c.expect(fm.fileExists(atPath: ours.deletingLastPathComponent().path), false, "nothing is made on HoldFn's side")
+
+        let other = tmp.appendingPathComponent("Other/Models")
+        let folder = other.appendingPathComponent("parakeet-tdt-0.6b-v3")
+        models(folder, receipt: false)
+        let target = tmp.appendingPathComponent("elsewhere/receipt.json")
+        fm.createFile(atPath: target.path, contents: Data("{}".utf8))
+        try? fm.createSymbolicLink(at: folder.appendingPathComponent("meetfacts-import.json"), withDestinationURL: target)
+        let otherBefore = listing(folder)
+        c.expect(ParakeetTranscriber.copyFromMeetfacts(.v3, into: ours, from: other), false, "a receipt that is a link is refused")
+        c.expect([listing(folder) == otherBefore, fm.fileExists(atPath: target.path)], [true, true], "and neither it nor its target changes")
+        c.expect(fm.fileExists(atPath: ours.deletingLastPathComponent().path), false, "still nothing on HoldFn's side")
     }
 }
