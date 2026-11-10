@@ -103,6 +103,7 @@ struct LicencePane: View {
                 // The headline beside it says it: VoiceOver read "circle".
                 // In the checkboxes' column, so the notes below sit under its words.
                 Image(systemName: symbol)
+                    .font(.system(size: 13))
                     .foregroundStyle(entitlement.allowsPro ? Studio.accentInk : Studio.textSecondary)
                     .frame(width: 20, alignment: .leading)
                     .accessibilityHidden(true)
@@ -140,7 +141,8 @@ struct LicencePane: View {
         switch entitlement {
         case .pro: return "checkmark.seal"
         case .trial: return "clock"
-        case .free: return "circle"
+        // An empty circle read as a radio button.
+        case .free: return trialEnded == nil ? "seal" : "clock.badge.xmark"
         }
     }
 

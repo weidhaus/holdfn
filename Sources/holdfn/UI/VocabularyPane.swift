@@ -36,7 +36,8 @@ struct VocabularyPane: View {
             if LicenceStore.allowsPro {
                 editor
             } else {
-                HubSection(title: "Vocabulary") {
+                // Named as the Pro pane's section is: the pane's title says Vocabulary.
+                HubSection(title: "Terms") {
                     ProLocked(
                         feature: .vocabulary,
                         note: "Takes are still transcribed and still typed — names and jargon just come out as the model heard them.")
