@@ -29,8 +29,10 @@ extension SelfTest {
         let panes = HubView.Pane.allCases
         /// Each stand-in a different height, to see the window fit it.
         func height(_ pane: HubView.Pane) -> CGFloat { 300 + 40 * CGFloat(panes.firstIndex(of: pane) ?? 0) }
-        func controller() -> HubWindowController {
+        /// Stand-ins, or with `words` the real Vocabulary pane on that file.
+        func controller(words: URL? = nil) -> HubWindowController {
             HubWindowController(defaults: scratch, frameName: nil, navigation: HubNavigation(inputs: { fixed })) { pane in
+                if pane == .vocabulary, let words { return NSHostingController(rootView: VocabularyPane(url: words, pro: true)) }
                 let stand = NSViewController()
                 stand.view = NSView(frame: NSRect(x: 0, y: 0, width: HubView.width, height: height(pane)))
                 stand.preferredContentSize = stand.view.frame.size
@@ -113,6 +115,42 @@ extension SelfTest {
         let huge = SettingsTabs.fitted(NSRect(x: 100, y: 100, width: 600, height: 500), content: content,
                                        to: NSSize(width: HubView.width, height: 2000), within: visible)
         expect(huge.maxY, visible.maxY, "and one taller than the screen keeps its title bar on it")
+
+        // Words typed and not saved: kept as another pane is chosen, and as
+        // the window closes. On a file in a scratch folder.
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("holdfn-selftest-settings-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let words = folder.appendingPathComponent("vocabulary.txt")
+        try? Data("Weidhaus\n".utf8).write(to: words)
+        let editing = controller(words: words)
+        let editor = editing.prepare(.vocabulary)
+        editor.alphaValue = 0
+        editor.setFrameOrigin(NSPoint(x: -30000, y: -30000))
+        func pump() { RunLoop.main.run(until: Date().addingTimeInterval(0.3)) }
+        func type(_ text: String) {
+            pump()
+            func find(_ view: NSView) -> NSTextView? { (view as? NSTextView) ?? view.subviews.lazy.compactMap(find).first }
+            guard let field = editor.contentView.flatMap(find) else { return }
+            field.setSelectedRange(NSRange(location: (field.string as NSString).length, length: 0))
+            field.insertText(text, replacementRange: field.selectedRange())
+            pump()
+        }
+        func file() -> String { (try? String(contentsOf: words, encoding: .utf8)) ?? "unreadable" }
+        type("Meetfacts\n")
+        let unsaved = file()
+        (editor.contentViewController as? SettingsTabs)?.selectedTabViewItemIndex = panes.firstIndex(of: .model) ?? 0
+        pump()
+        expect([unsaved, file()], ["Weidhaus\n", "Weidhaus\nMeetfacts\n"],
+               "words typed in Vocabulary and not saved are saved as Model is chosen")
+        editing.prepare(.vocabulary)
+        type("Polar\n")
+        // Its own close only: the controller's would make this process an agent.
+        editor.delegate = nil
+        editor.close()
+        pump()
+        expect(file(), "Weidhaus\nMeetfacts\nPolar\n", "and as the window closes")
 
         expect([0, 300.2, 2400].map { HubView.height(for: $0, screen: 1000) } + [HubView.height(for: 2400, screen: 480)],
                [560, 301, 860, 400],
