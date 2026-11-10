@@ -267,10 +267,16 @@ extension SelfTest {
         c.expect(mode, 0o600, "owner-only")
         let litter = (try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.filter { $0 != "alerts.json" }
         c.expect(litter, [], "and written whole: nothing left beside it")
-        // Spelled as Uninstall spells it, so a case-sensitive volume does not keep it.
-        let plan = Uninstall.plan(home: FileManager.default.homeDirectoryForCurrentUser, uid: 501, modelFolders: [])
-        c.expect(plan.paths.contains(AlertLedger.url.path), true, "Uninstall names the ledger HoldFn writes, case and all")
-        c.expect(Trial.seenURL.deletingLastPathComponent(), AlertLedger.url.deletingLastPathComponent(),
+        // Spelled as Uninstall spells it, so a case-sensitive volume does not keep it. A plan for the scratch folder.
+        let plan = Uninstall.plan(home: folder, uid: 501, modelFolders: [])
+        let ledger = AlertLedger.url.path.dropFirst(FileManager.default.homeDirectoryForCurrentUser.standardized.path.count)
+        c.expect(plan.paths.contains(plan.home + ledger), true, "Uninstall names the ledger HoldFn writes, case and all")
+        // As a release has it: `HOLDFN_TRIAL` moves the trial in a debug build.
+        let moved = ProcessInfo.processInfo.environment["HOLDFN_TRIAL"]
+        unsetenv("HOLDFN_TRIAL")
+        let seen = Trial.seenURL
+        if let moved { setenv("HOLDFN_TRIAL", moved, 1) }
+        c.expect(seen.deletingLastPathComponent(), AlertLedger.url.deletingLastPathComponent(),
                  "trial-seen in the same Application Support folder")
     }
 }
