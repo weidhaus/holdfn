@@ -127,10 +127,11 @@ enum DownloadedModels {
 
     /// What is recorded. A record that does not read is set aside beside
     /// it (`Config.badCopy`), never written over, and rebuilt from the
-    /// registry's models whose weights are in this home: HoldFn's own
-    /// folder for Whisper, which nothing else downloads to, and FluidAudio's
-    /// for Parakeet — shared, but a model in use is better recorded than
-    /// lost, so the move out of ~/Documents and Uninstall still find it.
+    /// registry's models whose weights are in this home: any in HoldFn's
+    /// own folder for Whisper, which nothing else downloads to, and in
+    /// FluidAudio's, which other apps share, only the model the settings
+    /// name — a model in use is better recorded than lost, so Uninstall
+    /// still finds it; the others there may be another app's.
     private static func recorded(at url: URL) -> Set<String> {
         let fm = FileManager.default
         guard fm.fileExists(atPath: url.path) else { return [] }
@@ -138,8 +139,10 @@ enum DownloadedModels {
             return Set(ids)
         }
         let support = url.deletingLastPathComponent().deletingLastPathComponent()
+        let inUse = (Config.string("model").flatMap(ModelRegistry.find) ?? ModelRegistry.recommended())?.id
         let ids = Set(ModelRegistry.shared.filter { model in
-            weights(of: model, support: support).map { fm.fileExists(atPath: $0.path) } ?? false
+            (model.engine == .whisperKit || model.id == inUse)
+                && (weights(of: model, support: support).map { fm.fileExists(atPath: $0.path) } ?? false)
         }.map(\.id))
         let bad = Config.badCopy(of: url)
         guard (try? fm.moveItem(at: url, to: bad)) != nil else { return ids }

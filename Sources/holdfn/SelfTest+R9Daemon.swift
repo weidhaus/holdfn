@@ -166,12 +166,18 @@ extension SelfTest {
         let record = DownloadedModels.url(home: home)
         let support = home.appendingPathComponent("Library/Application Support")
         try put(support.appendingPathComponent("FluidAudio/Models/parakeet-tdt-0.6b-v3/parakeet_vocab.json"), "{}")
+        try put(support.appendingPathComponent("FluidAudio/Models/parakeet-tdt-0.6b-v2/parakeet_vocab.json"), "{}")
         try put(ModelStore.whisperBase(home: home)
             .appendingPathComponent("models/argmaxinc/whisperkit-coreml/openai_whisper-base.en/config.json"), "{}")
         for day in 1...3 { try put(support.appendingPathComponent("HoldFn/downloaded-models.json.bad-2020-01-0\(day)-000000"), "[") }
         try put(record, "[\"parakeet-tdt-0.6b\", \"whis")
-        c.expect(DownloadedModels.read(at: record), ["parakeet-tdt-0.6b", "whisper-base.en"],
-                 "read, not taken for none: rebuilt from the models here, Parakeet's in FluidAudio's folder included")
+        // No settings file: the model in use is the recommended one, Parakeet v3.
+        withScratchConfig("record") { _ in
+            c.expect(DownloadedModels.read(at: record), ["parakeet-tdt-0.6b", "whisper-base.en"],
+                     "read, not taken for none: rebuilt from HoldFn's folder and, in FluidAudio's, the model in use")
+        }
+        c.expect(DownloadedModels.read(at: record).contains("parakeet-tdt-0.6b-v2"), false,
+                 "not every registry model in that shared folder: Parakeet v2 there may be another app's")
         let written = (try? JSONDecoder().decode([String].self, from: Data(contentsOf: record))) ?? []
         c.expect(written, ["parakeet-tdt-0.6b", "whisper-base.en"], "and written back, so the next read finds it")
         let aside = try fm.contentsOfDirectory(atPath: record.deletingLastPathComponent().path)
