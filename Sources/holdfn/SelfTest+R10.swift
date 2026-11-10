@@ -6,6 +6,9 @@ extension SelfTest {
     func r10(_ c: Checks) throws {
         standInRetry(c)
         standInKept(c)
+        print("\nAboutPane.installNote")
+        c.expect([AboutPane.installNote.contains("idle"), AboutPane.installNote.contains("restarts")], [true, false],
+                 "About › Updates says an update installs while the Mac is idle, as it has since 1.2.24")
     }
 
     private func r10Scratch(_ name: String) -> URL {

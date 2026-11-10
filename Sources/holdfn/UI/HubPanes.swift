@@ -924,6 +924,9 @@ private extension View {
 // MARK: - About
 
 struct AboutPane: View {
+    /// When a downloaded update goes in (`Updater.installIfIdle`).
+    nonisolated static let installNote = "An update installs once the Mac is idle and no HoldFn window is open, or when HoldFn quits. Off, HoldFn asks first."
+
     /// Sparkle's switches, as it keeps them (`Updater.automaticallyChecks`).
     @State private var checks = Updater.shared.automaticallyChecks
     @State private var installs = Updater.shared.automaticallyInstalls
@@ -961,7 +964,7 @@ struct AboutPane: View {
                 Toggle("Download and install updates automatically", isOn: $installs)
                     .onChange(of: installs) { Updater.shared.automaticallyInstalls = installs }
                     .disabled(!checks)
-                hubNote("An update installs when HoldFn next quits or restarts. Off, HoldFn asks first.")
+                hubNote(Self.installNote)
                 Button {
                     Updater.shared.checkForUpdates()
                 } label: {
