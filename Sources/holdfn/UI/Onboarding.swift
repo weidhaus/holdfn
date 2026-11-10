@@ -215,12 +215,14 @@ struct OnboardingView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Spacer(minLength: Studio.Space.xl)
             page
                 .id(step)
                 // The same slide as Meetfacts' welcome: the two are siblings.
                 // With Reduce Motion, a crossfade: the screen changes in place.
                 .transition(reduceMotion ? .opacity : .push(from: .trailing))
+                // From the top, not centred: centred, the title stood
+                // anywhere from 173 to 217 pt and hopped as the screens slid.
+                .padding(.top, 48)
             Spacer(minLength: Studio.Space.l)
             dots
                 .padding(.bottom, Studio.Space.l)
@@ -278,7 +280,7 @@ struct OnboardingView: View {
                 text: "Your words appear wherever you are typing. Your speech is transcribed on this Mac.")
         case .microphone:
             screen(
-                symbol: "mic.fill", title: title(.microphone),
+                symbol: "mic", title: title(.microphone),
                 text: denied.contains(.microphone) ? Self.deniedText(.microphone) ?? ""
                     : (sticky ? "It transcribes only from one tap of \(keyName) to the next."
                         : "It transcribes only while you hold \(keyName).") + " Between takes, nothing it hears is kept.")
@@ -288,7 +290,7 @@ struct OnboardingView: View {
                 text: "Accessibility lets it put your words where your cursor is, in any app. Turn on HoldFn in the list that opens.")
         case .inputMonitoring:
             screen(
-                symbol: "keyboard.fill", title: title(.inputMonitoring),
+                symbol: "keyboard", title: title(.inputMonitoring),
                 text: denied.contains(.inputMonitoring) ? Self.deniedText(.inputMonitoring) ?? ""
                     : "Input Monitoring tells it when you press and let go. It looks at other keys only to tell a shortcut from dictation, and keeps nothing you type.")
         case .globeKey:
@@ -305,7 +307,7 @@ struct OnboardingView: View {
                 meter
             }
         case .tryIt:
-            screen(symbol: "text.bubble.fill", title: title(.tryIt), text: tryItText) {
+            screen(symbol: "text.bubble", title: title(.tryIt), text: tryItText) {
                 VStack(spacing: Studio.Space.s) {
                     if let modelFailure {
                         modelTrouble(modelFailure)
@@ -490,8 +492,9 @@ struct OnboardingView: View {
         @ViewBuilder extra: () -> some View = { EmptyView() }
     ) -> some View {
         VStack(spacing: Studio.Space.l) {
+            // Every hero in the same 96 pt box, every symbol outlined.
             if let hero {
-                hero.accessibilityHidden(true)
+                hero.frame(width: 96, height: 96).accessibilityHidden(true)
             } else {
                 Image(systemName: symbol)
                     .font(.system(size: 40, weight: .medium))
