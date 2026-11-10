@@ -275,7 +275,7 @@ struct OnboardingView: View {
         switch step {
         case .welcome:
             screen(
-                hero: AnyView(Image(nsImage: BrandMark.iconImage(points: 96))),
+                hero: AnyView(BrandTile(points: 80)),
                 title: title(.welcome),
                 text: "Your words appear wherever you are typing. Your speech is transcribed on this Mac.")
         case .microphone:

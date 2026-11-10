@@ -929,8 +929,7 @@ struct AboutPane: View {
         VStack(alignment: .leading, spacing: Studio.Space.xl) {
             HStack(spacing: Studio.Space.m) {
                 // The lockup: the icon tile, then the name (Branding/brand.md).
-                Image(nsImage: BrandMark.iconImage(points: 48))
-                    .accessibilityHidden(true)
+                BrandTile(points: 40)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("HoldFn")
                         .font(.system(size: 22, weight: .semibold))

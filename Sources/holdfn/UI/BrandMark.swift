@@ -228,11 +228,12 @@ enum BrandMark {
     /// The macOS icon in `canvas`: the Big Sur grid, an 824 squircle on the
     /// 1024 canvas, with a soft drop shadow and a hairline of light along the
     /// top edge, as the system draws glass. 16 device pixels or fewer get the
-    /// pixel redraw.
+    /// pixel redraw. The icns fallback only: a bundle with Assets.car gets the
+    /// system's glass, and the app's own windows use `tileImage`.
     static func drawIcon(_ ctx: CGContext, in canvas: CGRect, look: Look = .dark) {
         let k = canvas.width / 1024
         let rect = canvas.insetBy(dx: 100 * k, dy: 100 * k)
-        let tile = squircle(rect, radius: rect.width * 0.225)
+        let tile = squircle(rect, radius: rect.width * tileRadius)
         ctx.saveGState()
         ctx.saveGState()
         ctx.setShadow(offset: CGSize(width: 0, height: -10 * k), blur: 24 * k, color: color(0x000000, 0.35))
@@ -271,12 +272,22 @@ enum BrandMark {
         return ctx.makeImage()!
     }
 
-    /// The icon at any size in a window (the hub's sidebar and About).
-    static func iconImage(points: CGFloat) -> NSImage {
+    /// The tile alone, edge to edge, for HoldFn's own windows and menu (the
+    /// sidebar, About, the welcome and the menu's header): no icon margin, and
+    /// no baked shadow or edge light, which brand.md keeps to the icns fallback.
+    static func tileImage(points: CGFloat) -> NSImage {
         NSImage(size: NSSize(width: points, height: points), flipped: false) { @Sendable rect in
             guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
-            drawIcon(ctx, in: rect)
+            let look = Look.dark
+            fill(ctx, squircle(rect, radius: rect.width * tileRadius), look.tile)
+            var t = CGAffineTransform(translationX: rect.minX, y: rect.minY)
+                .scaledBy(x: rect.width / 64, y: rect.height / 64)
+            fill(ctx, master.lines.copy(using: &t)!, look.lines)
+            fill(ctx, master.caretPath.copy(using: &t)!, look.caret)
             return true
         }
     }
+
+    /// The tile's corner radius, as a share of its width.
+    static let tileRadius: CGFloat = 0.225
 }

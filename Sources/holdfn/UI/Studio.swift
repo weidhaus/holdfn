@@ -172,6 +172,24 @@ private struct OnAccentLabel: ViewModifier {
     }
 }
 
+/// HoldFn's tile in a window or the menu, `BrandMark.tileImage`. In dark mode
+/// a hairline: the navy on the dark surface was 1.07:1.
+struct BrandTile: View {
+    let points: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Image(nsImage: BrandMark.tileImage(points: points))
+            .overlay {
+                if colorScheme == .dark {
+                    RoundedRectangle(cornerRadius: points * BrandMark.tileRadius, style: .continuous)
+                        .strokeBorder(Studio.lineSubtle, lineWidth: 0.5)
+                }
+            }
+            .accessibilityHidden(true)
+    }
+}
+
 extension Color {
     init(hex: UInt32) {
         self.init(nsColor: NSColor(hex: hex))

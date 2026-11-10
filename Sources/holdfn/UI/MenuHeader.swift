@@ -38,7 +38,7 @@ struct MenuHeaderView: View {
 
     nonisolated static let width: CGFloat = 344
     nonisolated static let inset: CGFloat = 14
-    nonisolated static let icon: CGFloat = 40
+    nonisolated static let icon: CGFloat = 32
     nonisolated static let gap: CGFloat = 12
     /// What the state line has to fit in, in up to `stateLines` lines: its
     /// second half is the fix, and a cut one lost it.
@@ -48,8 +48,8 @@ struct MenuHeaderView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: Self.gap) {
-                Image(nsImage: BrandMark.iconImage(points: Self.icon))
-                    .accessibilityHidden(true)
+                // Edge to edge, so it starts where the rows' words do.
+                BrandTile(points: Self.icon)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("HoldFn")
                         .font(.system(size: 15, weight: .semibold))

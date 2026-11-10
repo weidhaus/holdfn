@@ -74,8 +74,7 @@ struct HubView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: Studio.Space.s) {
                 // The lockup: the icon tile, then the name (Branding/brand.md).
-                Image(nsImage: BrandMark.iconImage(points: 32))
-                    .accessibilityHidden(true)
+                BrandTile(points: 26)
                 Text("HoldFn")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(Studio.textPrimary)
