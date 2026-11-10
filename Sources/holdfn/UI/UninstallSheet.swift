@@ -53,8 +53,7 @@ struct UninstallSheet: View {
                 }
                 .padding(.horizontal, Studio.Space.m)
                 .padding(.vertical, Studio.Space.xs)
-                .background(Studio.raised, in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Studio.lineSubtle))
+                .studioCard()
                 ForEach(rows.indices.filter { rows[$0].optIn }, id: \.self) { i in
                     HStack(alignment: .firstTextBaseline) {
                         Toggle(isOn: $optedIn) {

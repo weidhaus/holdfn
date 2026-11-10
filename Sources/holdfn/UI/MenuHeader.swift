@@ -17,7 +17,7 @@ final class MenuHeaderModel {
     /// "Not connected", beside the chosen microphone's name while it is so.
     var microphoneNote: String?
     var model = ""
-    /// "Loading…", "42 %", "Did not load": beside the model's name, while it is so.
+    /// "Loading…", "42%", "Did not load": beside the model's name, while it is so.
     var modelNote: String?
     /// A row was clicked: the menu opens the place that changes it.
     @ObservationIgnored var onRow: ((MenuHeaderRow) -> Void)?
@@ -38,7 +38,7 @@ struct MenuHeaderView: View {
 
     nonisolated static let width: CGFloat = 344
     nonisolated static let inset: CGFloat = 14
-    nonisolated static let icon: CGFloat = 40
+    nonisolated static let icon: CGFloat = 32
     nonisolated static let gap: CGFloat = 12
     /// What the state line has to fit in, in up to `stateLines` lines: its
     /// second half is the fix, and a cut one lost it.
@@ -48,8 +48,8 @@ struct MenuHeaderView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: Self.gap) {
-                Image(nsImage: BrandMark.iconImage(points: Self.icon))
-                    .accessibilityHidden(true)
+                // Edge to edge, so it starts where the rows' words do.
+                BrandTile(points: Self.icon)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("HoldFn")
                         .font(.system(size: 15, weight: .semibold))
@@ -89,21 +89,21 @@ struct MenuHeaderView: View {
             Button { header.onRow?(which) } label: {
                 HStack(spacing: 8) {
                     Text(label)
-                        .foregroundStyle(.secondary)
+                        .modifier(MenuInk(.secondary))
                         .fixedSize()
                     Spacer(minLength: 8)
                     // First call on the width, and cut at the end: a name is
                     // told by how it starts. The spacer took half the room
                     // and the middle went, "Jabra E…USB-C)".
                     Text(value)
-                        .foregroundStyle(.primary)
+                        .modifier(MenuInk(.primary))
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .layoutPriority(1)
                     if let note {
                         Text(note)
-                            .foregroundStyle([ModelNote.failed, MicrophoneNote.missing].contains(note)
-                                ? AnyShapeStyle(Studio.errorInk) : AnyShapeStyle(.secondary))
+                            .modifier(MenuInk([ModelNote.failed, MicrophoneNote.missing].contains(note)
+                                ? AnyShapeStyle(Studio.errorInk) : AnyShapeStyle(.secondary)))
                             .lineLimit(1)
                             .fixedSize()
                     }
@@ -111,7 +111,7 @@ struct MenuHeaderView: View {
                     // submenu arrow says it.
                     Image(systemName: "chevron.right")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.tertiary)
+                        .modifier(MenuInk(.tertiary))
                         .accessibilityHidden(true)
                 }
                 .font(.system(size: 13))
@@ -130,7 +130,9 @@ struct MenuHeaderView: View {
     }
 }
 
-/// A header row as a menu item is: highlighted under the pointer.
+/// A header row as a menu item is: under the pointer, the menu's own
+/// selection behind it and its words in the selected item's colour. A 7 %
+/// grey read as a button in a web page, not as an item of this menu.
 private struct HeaderRowStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         HeaderRowBody(configuration: configuration)
@@ -142,11 +144,45 @@ private struct HeaderRowBody: View {
     @State private var hovering = false
 
     var body: some View {
+        let highlighted = hovering || configuration.isPressed
         configuration.label
-            .background(
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(Color.primary.opacity(configuration.isPressed ? 0.12 : hovering ? 0.07 : 0)))
+            .environment(\.menuRowHighlighted, highlighted)
+            .background {
+                if highlighted { MenuSelection().clipShape(RoundedRectangle(cornerRadius: Studio.Radius.control)) }
+            }
             .onHover { hovering = $0 }
+    }
+}
+
+/// What AppKit draws under a highlighted menu item: the selection material,
+/// emphasised, in the accent colour the menu's own items take.
+struct MenuSelection: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .selection
+        view.blendingMode = .withinWindow
+        view.state = .active
+        view.isEmphasized = true
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+}
+
+extension EnvironmentValues {
+    /// A header row is highlighted: its words take the selected item's colour.
+    @Entry var menuRowHighlighted = false
+}
+
+/// A header row's ink, or the selected menu item's while it is highlighted.
+private struct MenuInk: ViewModifier {
+    let ink: AnyShapeStyle
+    @Environment(\.menuRowHighlighted) private var highlighted
+
+    init(_ ink: some ShapeStyle) { self.ink = AnyShapeStyle(ink) }
+
+    func body(content: Content) -> some View {
+        content.foregroundStyle(highlighted ? AnyShapeStyle(Color(nsColor: .selectedMenuItemTextColor)) : ink)
     }
 }
 

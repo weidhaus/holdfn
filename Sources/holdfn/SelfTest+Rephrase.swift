@@ -386,12 +386,11 @@ extension SelfTest {
         let worked = outcome { "Here is the rewritten text:\n\n\"The build failed again.\"" }
         c.expect(worked.text, "The build failed again.", "a rewrite: cleaned, and typed")
         c.expect(worked.fallback, nil, "with no note")
-        for fallback in [RephraseFallback.timedOut, .unavailable("Apple Intelligence is off"), .refused, .empty, .truncated, .cancelled, .failed("x")] {
-            c.expect(fallback.line().hasSuffix("· typed as spoken"), true, "the note for \(fallback) says the take was typed as spoken")
-            c.expect(fallback.line(copied: true).hasSuffix("· copied"), true, "or copied, when it was (focus moved, the Mac locked)")
+        for fallback in [RephraseFallback.timedOut, .unavailable("Apple Intelligence is off"), .refused, .empty, .truncated, .cancelled,
+                         .failed("x"), .kept("the rewrite dropped 3")] {
+            c.expect(fallback.line().hasPrefix("Typed as spoken · "), true, "the note for \(fallback) says first that the take was typed as spoken")
+            c.expect(fallback.line(copied: true).hasPrefix("Copied as spoken · "), true, "or copied, when it was (focus moved, the Mac locked)")
         }
-        c.expect(RephraseFallback.kept("kept as spoken: the rewrite dropped 3").line(copied: true),
-                 "kept as spoken: the rewrite dropped 3", "the guard's note is the same either way")
         #if canImport(FoundationModels)
             typealias G = LanguageModelSession.GenerationError
             let context = G.Context(debugDescription: "selftest")
@@ -425,7 +424,7 @@ extension SelfTest {
                 board.releaseGlobally()
             }
             let rephraser = Rephraser()
-            rephraser.engine = { _, _, _, _ in
+            rephraser.engine = { _, _, _, _, _ in
                 try await Task.sleep(for: .seconds(600))
                 return "never"
             }
@@ -507,7 +506,7 @@ extension SelfTest {
         func reply(_ status: Int, _ json: String) -> (text: String?, fallback: RephraseFallback?) {
             ChatStub.answer(status, json)
             do {
-                return (try runBlocking { try await OMLX.rephrase("so um hi", style: .rephrase, model: "m", session: session, key: nil) }, nil)
+                return (try runBlocking { try await OMLX.rephrase("so um hi", style: .rephrase, model: "m", timeout: 15, session: session, key: nil) }, nil)
             } catch {
                 return (nil, error as? RephraseFallback)
             }
@@ -640,14 +639,17 @@ extension SelfTest {
 
 /// Answers a chat completion with whatever `answer` set, and a 307 with a
 /// redirect to elsewhere.test — which only a followed redirect would reach.
-private final class ChatStub: URLProtocol, @unchecked Sendable {
-    private static let state = Mutex<(status: Int, json: String, seen: [(host: String, body: Data)])>((200, "{}", []))
+final class ChatStub: URLProtocol, @unchecked Sendable {
+    private static let state = Mutex<(status: Int, json: String, seen: [(host: String, body: Data, timeout: Double)])>((200, "{}", []))
     static func answer(_ status: Int, _ json: String) { state.withLock { $0.status = status; $0.json = json } }
     /// A status that fails the request as an unverifiable certificate does.
     static let untrusted = -1
+    /// A status that fails it as URLSession's own timeout does.
+    static let timedOut = -2
     static func reset() { state.withLock { $0.seen = [] } }
     static func hosts() -> [String] { state.withLock { $0.seen.map(\.host) } }
     static func bodies() -> [Data] { state.withLock { $0.seen.map(\.body) } }
+    static func timeouts() -> [Double] { state.withLock { $0.seen.map(\.timeout) } }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -664,11 +666,11 @@ private final class ChatStub: URLProtocol, @unchecked Sendable {
         }
         let host = url.host() ?? ""
         let (status, json) = Self.state.withLock { state -> (Int, String) in
-            state.seen.append((host, body))
+            state.seen.append((host, body, request.timeoutInterval))
             return (state.status, state.json)
         }
-        if status == Self.untrusted {
-            client.urlProtocol(self, didFailWithError: URLError(.serverCertificateUntrusted))
+        if status == Self.untrusted || status == Self.timedOut {
+            client.urlProtocol(self, didFailWithError: URLError(status == Self.untrusted ? .serverCertificateUntrusted : .timedOut))
             return
         }
         if status == 307, host != "elsewhere.test" {

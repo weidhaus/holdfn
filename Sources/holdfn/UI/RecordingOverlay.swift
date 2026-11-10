@@ -76,6 +76,8 @@ final class RecordingOverlay {
         ensureWindow()
         guard let window else { return }
         levelGate.withLock { $0.open = state.isListening }
+        // The bars go down to rest as the mic closes, rather than freeze.
+        if !state.isListening { withAnimation(Self.exit) { model.settle() } }
         // A new take starts clean, whether it opens listening or locked
         // hands-free from the menu; listening to hands-free is the same take.
         if state.isListening, !(window.isVisible && model.shown && model.state.isListening) { model.reset() }
@@ -117,7 +119,10 @@ final class RecordingOverlay {
             showWaiting()
             return
         }
-        withAnimation(Self.exit) { model.shown = false }
+        withAnimation(Self.exit) {
+            model.shown = false
+            model.settle()
+        }
         let orderOut = DispatchWorkItem { [weak self, weak window] in
             window?.orderOut(nil)
             self?.showWaiting()
@@ -210,12 +215,13 @@ final class RecordingOverlay {
 
     /// Which audio levels reach the bars: none while the pill is not
     /// showing them — switched off, a notice, the moment before it appears —
-    /// and, while it is, the loudest of every 30 ms, about thirty a second.
-    /// One per buffer, 94 a second, redrew the whole pill each time, and
-    /// with the window off screen kept its bars animating at a full core.
+    /// and, while it is, the loudest of every 1/16 s: sixteen a second,
+    /// inside the spec's 12 to 20. One per buffer, 94 a second, redrew the
+    /// whole pill each time, and with the window off screen kept its bars
+    /// animating at a full core; thirty a second flickered.
     /// Pure, so `selftest` can drive it.
     struct LevelGate {
-        static let interval = 0.03
+        static let interval = 1.0 / 16
         /// Opening or closing starts afresh: nothing held from before.
         var open = false {
             didSet {
@@ -335,7 +341,13 @@ final class RecordingOverlay {
         let fallback = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? .zero
         let spot = Self.placement(anchors: FocusTarget.anchors(), screens: screens, fallback: fallback)
         window.setFrameOrigin(spot.origin)
-        if model.hangsFromTop != spot.hangsFromTop { model.hangsFromTop = spot.hangsFromTop }
+        // The window jumped there: so does the pill inside it.
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) {
+            if model.hangsFromTop != spot.hangsFromTop { model.hangsFromTop = spot.hangsFromTop }
+            if model.lead != spot.lead { model.lead = spot.lead }
+        }
     }
 
     // MARK: - Geometry, pure so `selftest` can drive it
@@ -346,26 +358,34 @@ final class RecordingOverlay {
         /// The pill hangs from the stage's top edge and grows downward, away
         /// from the line above it; otherwise it stands on the bottom edge.
         var hangsFromTop: Bool
+        /// Under a caret: where in the stage the pill's leading edge wants
+        /// to be (`pillX`), so it grows rightward, the way the text will.
+        /// nil: centred.
+        var lead: CGFloat? = nil
     }
 
     /// Just below the caret's line, on the caret's screen; above the line
-    /// when there is no room below; never over it. Without a caret, the
-    /// bottom centre of the screen holding the focused window — not the main
-    /// screen, which on a wide desk can be a whole display away.
+    /// when there is no room below; never over it. Its leading edge stays
+    /// put and the bars sit under the caret, so new words grow it rightward
+    /// instead of sliding the bars half their width to the left. Without a
+    /// caret, the bottom centre of the screen holding the focused window —
+    /// not the main screen, which on a wide desk can be a whole display away.
     nonisolated static func placement(
         anchors: FocusTarget.Anchors, screens: [CGRect], fallback: CGRect
     ) -> Placement {
         let gap: CGFloat = 6
         let margin: CGFloat = 8
         if let caret = anchors.caret, let visible = screen(holding: caret, in: screens) {
-            let x = stageX(centredOn: caret.midX, in: visible)
+            let pill = caret.minX - OverlayPill.leading
+            let x = stageX(leading: pill - inset, in: visible)
+            let lead = pill - x
             let top = caret.minY - gap
             if top - tallest >= visible.minY + margin {
-                return Placement(origin: CGPoint(x: x, y: top + inset - stage.height), hangsFromTop: true)
+                return Placement(origin: CGPoint(x: x, y: top + inset - stage.height), hangsFromTop: true, lead: lead)
             }
             let bottom = caret.maxY + gap
             if bottom + tallest <= visible.maxY - margin {
-                return Placement(origin: CGPoint(x: x, y: bottom - inset), hangsFromTop: false)
+                return Placement(origin: CGPoint(x: x, y: bottom - inset), hangsFromTop: false, lead: lead)
             }
         }
         let visible = anchors.window.flatMap { screen(holding: $0, in: screens) } ?? fallback
@@ -376,9 +396,22 @@ final class RecordingOverlay {
 
     /// The stage's x when centred on `x`, slid back onto the screen.
     private nonisolated static func stageX(centredOn x: CGFloat, in visible: CGRect) -> CGFloat {
-        let half = stage.width / 2
-        guard visible.width > stage.width else { return visible.midX - half }
-        return min(max(x, visible.minX + half), visible.maxX - half) - half
+        stageX(leading: x - stage.width / 2, in: visible)
+    }
+
+    /// The stage's x when it starts at `x`, slid back onto the screen.
+    private nonisolated static func stageX(leading x: CGFloat, in visible: CGRect) -> CGFloat {
+        guard visible.width > stage.width else { return visible.midX - stage.width / 2 }
+        return min(max(x, visible.minX), visible.maxX - stage.width)
+    }
+
+    /// The pill's x in the stage, `width` wide, for a `lead` from
+    /// `placement`: there, unless that would run it off the stage's
+    /// trailing edge — the screen's, once the stage is slid back onto it —
+    /// where it grows leftward instead. Never closer than the shadow's room
+    /// to either edge.
+    nonisolated static func pillX(lead: CGFloat, width: CGFloat) -> CGFloat {
+        max(inset, min(lead, stage.width - inset - width))
     }
 
     private nonisolated static func screen(holding rect: CGRect, in screens: [CGRect]) -> CGRect? {
@@ -455,7 +488,7 @@ extension RecordingOverlay.State {
             // A percentage only while it is measured: the spec's "no
             // percentage without measurable progress".
             let waiting = downloaded.map {
-                "Downloading the speech model · \(Int((min(1, max(0, $0)) * 100).rounded(.down)))%"
+                "Downloading the speech model · \(ModelStatus.percent($0))"
             } ?? "Waiting for the speech model…"
             return words.map { ($0, waiting) } ?? (waiting, nil)
         case .rephrasing(let style, let escape):
@@ -539,12 +572,14 @@ final class LevelMeter: ObservableObject {
 /// Observable state for the SwiftUI pill.
 @MainActor
 final class OverlayModel: ObservableObject {
-    static let barCount = 6
-    /// Per-bar height multiplier — center bars peak higher than edge bars.
+    nonisolated static let barCount = 6
+    /// Each bar's share of the level, fixed: the centre ones peak higher.
+    /// The bars move with the voice, never with chance.
     private static let envelope: [Float] = [0.55, 0.85, 1.0, 1.0, 0.85, 0.55]
-    /// The widest the live words get, and the font they are set and measured in.
+    /// The widest the live words get, and the font they are set and measured
+    /// in. Tabular digits, so a percentage counting up keeps its width.
     nonisolated static let previewWidth: CGFloat = 420
-    static let previewFont = NSFont.systemFont(ofSize: 14, weight: .medium)
+    static let previewFont = NSFont.monospacedDigitSystemFont(ofSize: 14, weight: .medium)
 
     @Published var state: RecordingOverlay.State = .hidden
     let meter = LevelMeter()
@@ -564,18 +599,25 @@ final class OverlayModel: ObservableObject {
     @Published var shown = false
     @Published var rise: CGFloat = 0
     @Published var hangsFromTop = false
+    /// Under a caret, where the pill's leading edge wants to be in the
+    /// stage (`RecordingOverlay.Placement.lead`); nil centres it.
+    @Published var lead: CGFloat?
+    /// The level the bars show, 0…1: up at once with the voice, and down
+    /// by a fifth each update after it, as Mic Check's meter falls.
+    private var level: Double = 0
 
-    func pushLevel(_ level: Float) {
-        if level > 0, warning != nil { warning = nil }
-        let shaped = min(1.0, sqrt(max(0, level)) * 3.4)
-        var next = [Float]()
-        next.reserveCapacity(Self.barCount)
-        for i in 0..<Self.barCount {
-            // Small per-bar jitter so the bars don't all move in lockstep.
-            let jitter = Float.random(in: 0.78...1.0)
-            next.append(shaped * Self.envelope[i] * jitter)
-        }
-        meter.levels = next
+    /// One level from `LevelGate`, as RMS, on Mic Check's 60 dB scale.
+    func pushLevel(_ rms: Float) {
+        if rms > 0, warning != nil { warning = nil }
+        let heard = SoundCheckView.meterFraction(rms)
+        level = heard >= level ? heard : max(heard, level * 0.8)
+        meter.levels = Self.envelope.map { $0 * Float(level) }
+    }
+
+    /// The bars at rest: the mic has closed.
+    func settle() {
+        level = 0
+        meter.levels = Array(repeating: 0, count: Self.barCount)
     }
 
     func setPreview(_ raw: String) {
@@ -589,7 +631,7 @@ final class OverlayModel: ObservableObject {
     }
 
     func reset() {
-        meter.levels = Array(repeating: 0, count: Self.barCount)
+        settle()
         preview = ""
         previewTextWidth = 0
         warning = nil
@@ -623,49 +665,65 @@ struct OverlayPill: View {
     /// hub says the overlay is unaffected by it, and a state that changes
     /// colour with a preference is not a state.
     static let ink = Color(hex: Studio.Theme.ocean.inkDark)
-    static let helperFont = NSFont.systemFont(ofSize: 12)
-    static let warningFont = NSFont.systemFont(ofSize: 12, weight: .medium)
+    static let helperFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+    static let warningFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+    /// From the capsule's ends to what is in it, whatever the glyph: the
+    /// glyph's column is its own width. The trailing pad is 2 pt less,
+    /// because every line is set 2 pt wider than its words (`wrapWidth`).
+    nonisolated static let leading: CGFloat = 16
+    nonisolated static let trailing: CGFloat = leading - 2
 
     private var strongEdge: Bool { contrast == .increased || model.increaseContrast }
 
     var body: some View {
-        capsule
+        let lead = model.lead ?? 0
+        return capsule
+            // One layer as it fades: the shadow under the fill showed
+            // through it mid-fade.
+            .compositingGroup()
             .opacity(model.shown ? 1 : 0)
             .offset(y: reduceMotion ? 0 : model.rise)
+            .alignmentGuide(.leading) { -RecordingOverlay.pillX(lead: lead, width: $0.width) }
             .padding(.vertical, RecordingOverlay.inset)
             .frame(
                 width: RecordingOverlay.stage.width, height: RecordingOverlay.stage.height,
-                alignment: model.hangsFromTop ? .top : .bottom)
+                alignment: Alignment(
+                    horizontal: model.lead == nil ? .center : .leading, vertical: model.hangsFromTop ? .top : .bottom))
             .environment(\.colorScheme, .dark)
     }
 
     private var capsule: some View {
         let (main, helper) = model.state.lines(
             preview: model.preview, hint: model.hint, downloaded: model.downloaded, connecting: model.connecting)
+        // One helper line, whose words change: two, swapped, stood on top
+        // of each other while the spring ran.
+        let under = model.warning.flatMap { isListening ? ($0, Self.warningFont, Studio.errorInk) : nil }
+            ?? helper.map { ($0, Self.helperFont, Studio.textSecondary) }
         return HStack(spacing: 12) {
-            glyph.frame(width: 44, height: 22)
+            // Both glyphs in one place while one gives way to the other.
+            ZStack { glyph }.frame(height: 22)
             Rectangle()
                 .fill(Color.white.opacity(strongEdge ? 0.4 : 0.14))
                 .frame(width: strongEdge ? 1 : 0.5, height: 22)
             VStack(alignment: .leading, spacing: 2) {
                 if let main { mainLine(main) }
-                if let warning = model.warning, isListening {
-                    helperLine(warning, font: Self.warningFont, colour: Studio.errorInk)
-                } else if let helper {
-                    helperLine(helper, font: Self.helperFont, colour: Studio.textSecondary)
-                }
+                if let under { helperLine(under.0, font: under.1, colour: under.2) }
             }
             .lineLimit(2)
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 18)
+        .padding(.leading, Self.leading)
+        .padding(.trailing, Self.trailing)
         .padding(.vertical, 11)
         .frame(minHeight: 44)
+        // Words wider than the capsule as it grows stay inside it.
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .circular))
         .background(Machined(strong: strongEdge))
         .fixedSize()
         .animation(reduceMotion ? nil : RecordingOverlay.spring, value: model.state)
         .animation(reduceMotion ? nil : RecordingOverlay.spring, value: model.previewTextWidth)
         .animation(reduceMotion ? nil : RecordingOverlay.spring, value: model.connecting)
+        .animation(reduceMotion ? nil : RecordingOverlay.spring, value: model.warning)
+        .animation(reduceMotion ? nil : RecordingOverlay.spring, value: model.hint)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(model.state.label(connecting: model.connecting) ?? "")
     }
@@ -694,6 +752,10 @@ struct OverlayPill: View {
             // with each "·" kept at the end of its line, not starting one.
             Text(isWords ? text : text.replacingOccurrences(of: " · ", with: "\u{00A0}· "))
                 .font(Font(OverlayModel.previewFont))
+                .monospacedDigit()
+                // New words replace the old at once: crossfaded, the two
+                // stood at two x positions while the pill grew.
+                .contentTransition(.identity)
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(
@@ -713,6 +775,8 @@ struct OverlayPill: View {
             if isHandsFree, !model.preview.isEmpty { lock(9) }
             Text(text)
                 .font(Font(font))
+                .monospacedDigit()
+                .contentTransition(.identity)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .frame(
@@ -722,25 +786,34 @@ struct OverlayPill: View {
         .foregroundStyle(colour)
     }
 
+    /// One glyph out, then the next in, inside the state's spring: the
+    /// bars and the spinner crossfaded through each other.
+    private static let swap = AnyTransition.asymmetric(
+        insertion: .opacity.animation(.easeOut(duration: 0.1).delay(0.08)),
+        removal: .opacity.animation(.easeOut(duration: 0.08)))
+
     @ViewBuilder
     private var glyph: some View {
         switch model.state {
         case .hidden, .recording, .handsFree:
-            Waveform(meter: model.meter)
+            Waveform(meter: model.meter).transition(Self.swap)
         case .transcribing, .waitingForModel, .rephrasing:
-            Spinner()
+            Spinner().transition(Self.swap)
         case .failed:
             Image(systemName: "exclamationmark.circle")
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(Studio.errorInk)
+                .transition(Self.swap)
         case .tip:
             Image(systemName: "info.circle")
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(Self.ink)
+                .transition(Self.swap)
         case .ready, .notice:
             Image(systemName: "doc.on.clipboard")
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(Self.ink)
+                .transition(Self.swap)
         }
     }
 }
@@ -775,21 +848,24 @@ private struct Machined: View {
     }
 }
 
-/// No animation between levels: thirty a second move the bars on their
-/// own, and a 90 ms ease per bar kept the main thread busy.
+/// No animation between levels: sixteen a second move the bars on their
+/// own, and a 90 ms ease per bar kept the main thread busy. Each bar is
+/// set at its height, never scaled to it, so its ends stay round; at rest
+/// a bar is a dot.
 private struct Waveform: View {
     @ObservedObject var meter: LevelMeter
+    static let bar: CGFloat = 2.5
+    static let height: CGFloat = 22
 
     var body: some View {
         HStack(alignment: .center, spacing: 4) {
-            ForEach(Array(meter.levels.enumerated()), id: \.offset) { _, level in
+            ForEach(0..<OverlayModel.barCount, id: \.self) { i in
                 Capsule()
                     .fill(OverlayPill.ink)
-                    .frame(width: 2.5)
-                    .frame(maxHeight: .infinity)
-                    .scaleEffect(y: max(0.10, CGFloat(level)), anchor: .center)
+                    .frame(width: Self.bar, height: max(Self.bar, Self.height * CGFloat(meter.levels[i])))
             }
         }
+        .frame(height: Self.height)
     }
 }
 

@@ -72,6 +72,12 @@ enum Studio {
         static let xxl: CGFloat = 32
     }
 
+    /// Two radii: a control (a field, the key cap, a text editor) and a card.
+    enum Radius {
+        static let control: CGFloat = 6
+        static let card: CGFloat = 10
+    }
+
     /// The transcript is a reading surface, so its measure is capped rather
     /// than filling whatever width the window happens to have.
     static let readingMeasure: CGFloat = 680
@@ -133,15 +139,54 @@ enum Studio {
 
 extension View {
     /// The label of a `.borderedProminent` button: `Studio.onAccentInk` while
-    /// it is enabled, the system's own grey when it is not.
+    /// it is enabled in an active window, the system's own otherwise. An
+    /// inactive window fills the button grey, and the forced white on it was
+    /// 1.26:1: onboarding's Continue vanished while System Settings was in front.
     func onAccentLabel() -> some View { modifier(OnAccentLabel()) }
+
+    /// The one card: the raised tone, and a quiet shadow in light mode only,
+    /// since white on near-white is 1.06:1 and a hairline reads as a form. On
+    /// graphite the tone step separates it. Increase Contrast: an outline.
+    func studioCard() -> some View { modifier(StudioCard()) }
+}
+
+private struct StudioCard: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Studio.Radius.card)
+        content
+            .background(Studio.raised, in: shape)
+            .shadow(color: .black.opacity(colorScheme == .dark ? 0 : 0.07), radius: 6, y: 1)
+            .overlay { if contrast == .increased { shape.stroke(Studio.controlBorder, lineWidth: 1) } }
+    }
 }
 
 private struct OnAccentLabel: ViewModifier {
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.appearsActive) private var active
 
     func body(content: Content) -> some View {
-        if enabled { content.foregroundStyle(Studio.onAccentInk) } else { content }
+        if enabled && active { content.foregroundStyle(Studio.onAccentInk) } else { content }
+    }
+}
+
+/// HoldFn's tile in a window or the menu, `BrandMark.tileImage`. In dark mode
+/// a hairline: the navy on the dark surface was 1.07:1.
+struct BrandTile: View {
+    let points: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Image(nsImage: BrandMark.tileImage(points: points))
+            .overlay {
+                if colorScheme == .dark {
+                    RoundedRectangle(cornerRadius: points * BrandMark.tileRadius, style: .continuous)
+                        .strokeBorder(Studio.lineSubtle, lineWidth: 0.5)
+                }
+            }
+            .accessibilityHidden(true)
     }
 }
 

@@ -40,7 +40,7 @@ struct GeneralPane: View {
 
             HubSection(
                 title: "Theme",
-                note: "The colour of selections, switches and buttons in HoldFn's windows. The menu bar icon and the recording overlay stay as they are."
+                note: "The colour of buttons, switches and checkboxes in HoldFn's windows. The menu bar icon and the recording overlay stay as they are."
             ) {
                 Picker("Theme", selection: $theme) {
                     ForEach(Studio.Theme.all) { option in
@@ -210,9 +210,9 @@ struct DictationPane: View {
                             .padding(.horizontal, Studio.Space.m)
                             .padding(.vertical, Studio.Space.s)
                             .background(
-                                RoundedRectangle(cornerRadius: 8).fill(Studio.surface))
+                                RoundedRectangle(cornerRadius: Studio.Radius.control).fill(Studio.surface))
                             .overlay(
-                                RoundedRectangle(cornerRadius: 8).stroke(
+                                RoundedRectangle(cornerRadius: Studio.Radius.control).stroke(
                                     recording ? Studio.accentInk : Studio.controlBorder,
                                     lineWidth: recording ? 2 : 1))
                         if menuBar.canRecordHotkey {
@@ -228,8 +228,9 @@ struct DictationPane: View {
                     }
                     hubNote(recording
                         ? "On the keyboard you type on, press one modifier key on its own and let go. HoldFn will listen for whatever key it hears, even one it has no name for."
-                        : "Record whichever key suits your keyboard. macOS creates Fn only for Apple keyboards, so pressing Fn on a third-party keyboard sends nothing at all.")
-                    if stickyKeys, !recording { hubNote(StickyKeys.note(key: key)) }
+                        : "Record whichever key suits your keyboard. macOS creates Fn only for Apple keyboards, so pressing Fn on a third-party keyboard sends nothing at all.",
+                        indented: false)
+                    if stickyKeys, !recording { hubNote(StickyKeys.note(key: key), indented: false) }
                 }
 
                 HubSection(title: "Hands-free") {
@@ -243,6 +244,8 @@ struct DictationPane: View {
                         }
                         .pickerStyle(.inline)
                         .labelsHidden()
+                        // The choices of the switch above, under its label.
+                        .padding(.leading, 20)
                         .disabled(!sticky)
                         .onChange(of: latch) { applyLatch(menuBar) }
                         hubNote("Hold the push-to-talk key and tap this one: the microphone stays open after you let go. Tap the push-to-talk key again to finish, or say the stop phrase.")
@@ -606,7 +609,7 @@ struct ModelPane: View {
     private func family(_ title: String, _ note: String, _ engine: Engine) -> some View {
         VStack(alignment: .leading, spacing: Studio.Space.xs) {
             Text(title)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Studio.textPrimary)
             Text(note)
                 .font(.system(size: 12))
@@ -809,7 +812,7 @@ struct ModelPane: View {
     private func label(_ text: String, _ state: RowState) -> some View {
         HStack(spacing: Studio.Space.s) {
             Text(text)
-                .font(.system(size: 14, weight: .medium))
+                .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(Studio.textPrimary)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -886,7 +889,9 @@ struct ModelPane: View {
         } catch {
             served = []
             let trouble = error as? OMLX.Trouble
-            omlxAnswered = trouble != .unreachable
+            // A timeout may be a host that never took the connection: no
+            // dashboard to open there.
+            omlxAnswered = trouble != .unreachable && trouble != .timedOut
             omlxNeedsKey = trouble == .needsKey
             // Said here, beside the field, rather than the error's own
             // wording, which points at this very pane from elsewhere.
@@ -926,8 +931,7 @@ struct AboutPane: View {
         VStack(alignment: .leading, spacing: Studio.Space.xl) {
             HStack(spacing: Studio.Space.m) {
                 // The lockup: the icon tile, then the name (Branding/brand.md).
-                Image(nsImage: BrandMark.iconImage(points: 48))
-                    .accessibilityHidden(true)
+                BrandTile(points: 40)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("HoldFn")
                         .font(.system(size: 22, weight: .semibold))

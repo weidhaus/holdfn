@@ -174,8 +174,8 @@ extension SelfTest {
 
         let middle = CGRect(x: 700, y: 500, width: 2, height: 18)
         c.expect(
-            place(caret: middle), .init(origin: CGPoint(x: 401, y: 388), hangsFromTop: true),
-            "mid-screen: centred on the caret, its top 6 pt under the line")
+            place(caret: middle), .init(origin: CGPoint(x: 658, y: 388), hangsFromTop: true, lead: 26),
+            "mid-screen: the bars under the caret, its top 6 pt under the line")
         let nearBottom = CGRect(x: 700, y: 40, width: 2, height: 18)
         c.expect(place(caret: nearBottom).hangsFromTop, false, "near the bottom it flips above the line")
         c.expect(clear(nearBottom), true, "and still clears the caret line")
@@ -192,7 +192,7 @@ extension SelfTest {
 
         let onWide = CGRect(x: 4000, y: 1000, width: 2, height: 20)
         c.expect(onScreen(place(caret: onWide), wide), true, "a caret on the ultrawide puts the pill there")
-        c.expect(place(caret: onWide).origin.x, 3701, "centred on that caret")
+        c.expect(place(caret: onWide).origin.x, 3958, "its bars under that caret")
         let wideBottom = CGRect(x: 4000, y: -280, width: 2, height: 20)
         c.expect(place(caret: wideBottom).hangsFromTop, false, "its bottom flips too, below the laptop's origin")
         c.expect(clear(wideBottom), true, "clear of the line there as well")
@@ -352,9 +352,11 @@ extension SelfTest {
         }
         c.expect(real <= limit, true, "set in the pill’s font it fits the panel (\(real) pt)")
         c.expect(lines, 2, "and wraps to two lines rather than running off both ends")
+        // The widest glyph is the bars: six of 2.5 pt, 4 pt apart.
         c.expect(
-            RecordingOverlay.stage.width >= 14 + 44 + 12 + 1 + 12 + 16 + limit + 18, true,
-            "the widest pill — glyph, rule, lock and a full line — fits inside the stage")
+            RecordingOverlay.stage.width - 2 * RecordingOverlay.inset
+                >= OverlayPill.leading + 35 + 12 + 1 + 12 + 16 + limit + OverlayPill.trailing, true,
+            "the widest pill — glyph, rule, lock and a full line — fits inside the stage, its shadow's room kept")
     }
 
     private func takeStages(_ c: Checks) {
@@ -902,11 +904,12 @@ extension SelfTest {
         print("\nRecordingOverlay.State.lines, the model downloading")
         typealias State = RecordingOverlay.State
         c.expect(
-            State.waitingForModel.lines(preview: "", downloaded: 0.426).main, "Downloading the speech model · 42%",
-            "a known download shows its percentage")
+            State.waitingForModel.lines(preview: "", downloaded: 0.426).main,
+            "Downloading the speech model · \(ModelStatus.percent(0.426))",
+            "a known download shows its percentage, as the menu writes it")
         c.expect(
-            State.waitingForModel.lines(preview: "Hi", downloaded: 1).helper, "Downloading the speech model · 100%",
-            "under the words too")
+            State.waitingForModel.lines(preview: "Hi", downloaded: 1).helper,
+            "Downloading the speech model · \(ModelStatus.percent(0.99))", "under the words too, and never 100 before it loads")
         c.expect(State.waitingForModel.lines(preview: "", downloaded: nil).main, "Waiting for the speech model…", "none without one")
     }
 
@@ -1135,13 +1138,13 @@ extension SelfTest {
         c.expect(gate.take(0.5, now: 1), nil, "no pill showing its bars: no level reaches the main thread")
         gate.open = true
         c.expect(gate.take(0.2, now: 1), 0.2, "the pill shows them: the first level at once")
-        c.expect(gate.take(0.6, now: 1.01), nil, "the next ones within 30 ms are held")
-        c.expect(gate.take(0.1, now: 1.02), nil, "all of them")
-        c.expect(gate.take(0.3, now: 1.031), 0.6, "then the loudest of them, so a peak still shows")
+        c.expect(gate.take(0.6, now: 1.01), nil, "the next ones within 1/16 s are held")
+        c.expect(gate.take(0.1, now: 1.05), nil, "all of them")
+        c.expect(gate.take(0.3, now: 1.063), 0.6, "then the loudest of them, so a peak still shows")
         // A built-in mic: 512 frames at 48 kHz, 94 buffers a second.
         var shown = 0
         for i in 0..<94 where gate.take(0.1, now: 2 + Double(i) * 512 / 48_000) != nil { shown += 1 }
-        c.expect((28...33).contains(shown), true, "94 buffers a second reach the bars about 30 times (\(shown))")
+        c.expect((12...20).contains(shown), true, "94 buffers a second reach the bars 12 to 20 times, as the spec asks (\(shown))")
         _ = gate.take(0.9, now: 3)
         _ = gate.take(0.8, now: 3.01)
         gate.open = false

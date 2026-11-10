@@ -79,11 +79,19 @@ actor ParakeetTranscriber: Transcriber {
     /// extra space. Only a copy Meetfacts imported (its receipt is beside it)
     /// and that has every file FluidAudio loads is taken, and it is moved in
     /// whole, so a copy that stops halfway leaves nothing behind.
+    ///
+    /// Not a folder or receipt that is a symbolic link: the folder copied as
+    /// a link, and taking the receipt out of the copy deleted Meetfacts' own.
     static func copyFromMeetfacts(_ version: AsrModelVersion, into folder: URL, from models: URL = meetfactsModels) -> Bool {
         let fm = FileManager.default
         let source = models.appendingPathComponent(folder.lastPathComponent, isDirectory: true)
         let receipt = "meetfacts-import.json"
-        guard fm.fileExists(atPath: source.appendingPathComponent(receipt).path),
+        func isLink(_ url: URL) -> Bool {
+            // lstat: the item itself, not what it points to.
+            (try? fm.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType) == .typeSymbolicLink
+        }
+        guard !isLink(source), !isLink(source.appendingPathComponent(receipt)),
+            fm.fileExists(atPath: source.appendingPathComponent(receipt).path),
             AsrModels.modelsExist(at: source, version: version)
         else { return false }
         let staging = folder.deletingLastPathComponent()

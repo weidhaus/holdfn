@@ -85,6 +85,7 @@ struct Run: ParsableCommand {
         // sign-up. Idempotent, so this is also what puts the keychain record
         // back after a delete-and-reinstall.
         Trial.startIfNeeded()
+        Config.dropRetired()
         try MainActor.assumeIsolated { try runMain() }
     }
 

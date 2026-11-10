@@ -24,20 +24,31 @@ enum RephraseFallback: Error, Equatable, Sendable {
     /// The rewrite dropped or made up a fact (`RephraseGuard`): its note.
     case kept(String)
 
-    /// The pill's note, once the take as spoken has landed: typed, or
-    /// `copied` when it could not be.
+    /// The pill's note, once the take as spoken has landed — typed, or
+    /// `copied` when it could not be — then why. The outcome first: the
+    /// pill holds two lines, and a long server message used to push it off
+    /// the end.
     func line(copied: Bool = false) -> String {
-        let landed = copied ? " · copied" : " · typed as spoken"
+        (copied ? "Copied as spoken · " : "Typed as spoken · ") + reason
+    }
+
+    private var reason: String {
         switch self {
-        case .timedOut: return "Rephrasing took too long" + landed
-        case .unavailable(let why): return why + landed
-        case .refused: return "The model declined to rewrite this" + landed
-        case .empty: return "The model sent nothing back" + landed
-        case .truncated: return "The rewrite was cut short" + landed
-        case .cancelled: return "Rephrase cancelled" + landed
-        case .failed(let why): return "Couldn’t rephrase: \(why)" + landed
+        case .timedOut: return "rephrasing took too long"
+        case .unavailable(let why): return why
+        case .refused: return "the model declined to rewrite it"
+        case .empty: return "the model sent nothing back"
+        case .truncated: return "the rewrite was cut short"
+        case .cancelled: return "Rephrase cancelled"
+        case .failed(let why): return "couldn’t rephrase: " + Self.clipped(why)
         case .kept(let note): return note
         }
+    }
+
+    /// A server's own words, cut to what fits beside the outcome.
+    nonisolated static func clipped(_ text: String, to limit: Int = 60) -> String {
+        guard text.count > limit else { return text }
+        return text.prefix(limit - 1).trimmingCharacters(in: .whitespaces) + "…"
     }
 }
 
@@ -149,10 +160,12 @@ enum Rephrase {
     /// A reply that is the model declining in prose — "I'm sorry, but I
     /// can't help with that" — rather than with an error: typed, it would
     /// land in the email. Not when the speaker said those words themselves.
-    /// ponytail: a list of openings, which is how a small model words every
-    /// refusal; widen it if one gets through.
+    /// "I can't" and "Ich kann das nicht" only with a verb about the text
+    /// after them: "Ich kann das leider nicht bis Freitag schaffen" is a
+    /// sentence. ponytail: a list of openings, which is how a small model
+    /// words every refusal; widen it if one gets through.
     static func declines(_ reply: String, original: String) -> Bool {
-        let opening = #"(?i)^(?:i'm sorry|i am sorry|sorry, (?:but )?i\b|i apologi[sz]e|unfortunately, i\b|i can't|i cannot|i'm (?:not able|unable)|i am (?:not able|unable)|as an ai|es tut mir leid|leider kann ich|ich kann (?:dir|ihnen) (?:dabei |hier )?nicht)"#
+        let opening = #"(?i)^(?:i'm sorry|i am sorry|sorry, (?:but )?i\b|i apologi[sz]e|unfortunately, i\b|(?:i can't|i cannot|i'm (?:not able|unable) to|i am (?:not able|unable) to) (?:help|assist|rewrite|rephrase|edit|revise|rework|comply|fulfil)|as an? (?:ai|language model)\b|es tut mir leid|leider kann ich|ich kann (?:dir|ihnen) (?:dabei |hier )?nicht|ich kann (?:das|dies|diesen text) (?:leider )?nicht (?:für (?:dich|sie) )?(?:umformulieren|bearbeiten|umschreiben|überarbeiten|helfen)\b)"#
         func folded(_ text: String) -> String { text.replacingOccurrences(of: "’", with: "'").lowercased() }
         // Compared without commas: Parakeet's "sorry I missed" is the
         // speaker's own "Sorry, I missed" once tidied.
@@ -162,11 +175,14 @@ enum Rephrase {
         return !bare(folded(original)).contains(bare(reply[found]))
     }
 
-    /// One attempt with the chosen model.
-    static func attempt(_ text: String, style: RephraseStyle, model: RephraseModel, warm: AppleRephrase.Warm?) async throws -> String {
+    /// One attempt with the chosen model, given as long as the settings'
+    /// timeout gives the whole rewrite.
+    static func attempt(
+        _ text: String, style: RephraseStyle, model: RephraseModel, warm: AppleRephrase.Warm?, timeout: Double
+    ) async throws -> String {
         switch model {
         case .apple: return try await AppleRephrase.rewrite(text, style: style, warm: warm)
-        case .omlx(let name): return try await OMLX.rephrase(text, style: style, model: name)
+        case .omlx(let name): return try await OMLX.rephrase(text, style: style, model: name, timeout: timeout)
         }
     }
 }
@@ -185,7 +201,7 @@ enum AppleRephrase {
         var short: String {
             switch self {
             case .off: return "Apple Intelligence is off"
-            case .unsupported: return "This Mac can’t run Apple’s model"
+            case .unsupported: return "this Mac can’t run Apple’s model"
             case .downloading: return "Apple’s model is still downloading"
             case .other: return "Apple’s model isn’t available"
             }
@@ -336,19 +352,26 @@ extension OMLX {
     /// Send one take's text and get the rewrite back. A reply that stopped
     /// at `max_tokens` is a failure, never a result: half an email typed as
     /// if it were the whole of it would be worse than the take as spoken.
+    /// `timeout` is the settings' (3 to 120 s); the request waits 5 s
+    /// longer, so the race in `Rephrase.outcome` ends it, not URLSession's
+    /// 60 s default.
     static func rephrase(
-        _ text: String, style: RephraseStyle, model: String, session: URLSession = .noRedirects,
+        _ text: String, style: RephraseStyle, model: String, timeout: Double, session: URLSession = .noRedirects,
         key: String? = OMLXKey.current
     ) async throws -> String {
-        let request = try rephraseRequest(text, style: style, model: model, host: host, key: key)
+        let request = try rephraseRequest(text, style: style, model: model, host: host, key: key, timeout: timeout + 5)
         let data: Data
         let response: URLResponse
         do {
             (data, response) = try await send(request, session: session)
         } catch let trouble as Trouble {
-            // `send` throws only these two, and the pill gets a few words:
+            // `send` throws only these, and the pill gets a few words:
             // `.untrusted`'s own description is a paragraph.
-            throw RephraseFallback.unavailable(trouble == .untrusted ? "oMLX’s HTTPS couldn’t be verified" : "oMLX isn’t answering")
+            switch trouble {
+            case .timedOut: throw RephraseFallback.timedOut
+            case .untrusted: throw RephraseFallback.unavailable("oMLX’s HTTPS couldn’t be verified")
+            default: throw RephraseFallback.unavailable("oMLX isn’t answering")
+            }
         }
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]

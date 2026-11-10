@@ -99,13 +99,16 @@ struct LicencePane: View {
 
     private var status: some View {
         HubSection(title: "Status") {
-            HStack(spacing: Studio.Space.s) {
+            HStack(spacing: 0) {
                 // The headline beside it says it: VoiceOver read "circle".
+                // In the checkboxes' column, so the notes below sit under its words.
                 Image(systemName: symbol)
+                    .font(.system(size: 13))
                     .foregroundStyle(entitlement.allowsPro ? Studio.accentInk : Studio.textSecondary)
+                    .frame(width: 20, alignment: .leading)
                     .accessibilityHidden(true)
                 Text(headline)
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(Studio.textPrimary)
             }
             hubNote(detail)
@@ -138,7 +141,8 @@ struct LicencePane: View {
         switch entitlement {
         case .pro: return "checkmark.seal"
         case .trial: return "clock"
-        case .free: return "circle"
+        // An empty circle read as a radio button.
+        case .free: return trialEnded == nil ? "seal" : "clock.badge.xmark"
         }
     }
 
@@ -222,7 +226,7 @@ struct LicencePane: View {
             }
             hubNote(
                 "Sent to Polar so you can recognise this Mac in your customer portal, and "
-                    + "deactivate it there. Change it to anything you like.")
+                    + "deactivate it there. Change it to anything you like.", indented: false)
 
             // A button rather than a DisclosureGroup, whose triangle Full
             // Keyboard Access could not reach.
@@ -231,7 +235,7 @@ struct LicencePane: View {
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.system(size: 10, weight: .semibold))
                         .rotationEffect(.degrees(showingDisclosure ? 90 : 0))
                         .accessibilityHidden(true)
                     Text("What gets sent to Polar")
@@ -301,7 +305,7 @@ struct LicencePane: View {
             Spacer(minLength: 0)
         }
         .padding(Studio.Space.m)
-        .background(Studio.accentInk.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
+        .background(Studio.accentInk.opacity(0.10), in: RoundedRectangle(cornerRadius: Studio.Radius.card))
     }
 
     private var disclosureRows: [(String, String)] {

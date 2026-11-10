@@ -17,7 +17,7 @@ final class Rephraser {
     private var running: (race: RephraseRace, text: String)?
     /// What does the rewriting: the model the settings name. A stand-in in
     /// `selftest`.
-    var engine: @Sendable (String, RephraseStyle, RephraseModel, AppleRephrase.Warm?) async throws -> String = Rephrase.attempt
+    var engine: @Sendable (String, RephraseStyle, RephraseModel, AppleRephrase.Warm?, Double) async throws -> String = Rephrase.attempt
 
     /// The key went down. Pro and the switch decide whether this take can
     /// be rephrased at all; without Pro a trigger word is typed as said.
@@ -67,9 +67,10 @@ final class Rephraser {
         let started = Date()
         let model = request.settings.model
         let warm = request.warm
+        let timeout = request.settings.timeout
         let engine = self.engine
-        let result = await Rephrase.outcome(of: text, timeout: request.settings.timeout, race: race) {
-            try await engine(text, style, model, warm)
+        let result = await Rephrase.outcome(of: text, timeout: timeout, race: race) {
+            try await engine(text, style, model, warm, timeout)
         }
         let took = String(format: "%.2fs", Date().timeIntervalSince(started))
         if let fallback = result.fallback {

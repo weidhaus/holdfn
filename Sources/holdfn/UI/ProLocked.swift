@@ -20,7 +20,7 @@ struct ProLocked: View {
         HStack(alignment: .firstTextBaseline, spacing: Studio.Space.s) {
             Image(systemName: "lock")
                 .font(.system(size: 11))
-                .foregroundStyle(Studio.textSecondary)
+                .foregroundStyle(Studio.accentInk)
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(feature.label) is a Pro feature")
                     .font(.system(size: 13, weight: .medium))
@@ -51,13 +51,22 @@ struct BuyPro: View {
 
     var body: some View {
         HStack(spacing: Studio.Space.s) {
-            Button("Buy HoldFn Pro…") { NSWorkspace.shared.open(Purchase.url(Purchase.pro)) }
+            // The only way through a lock, so the prominent one; beside the
+            // bundle, at the Licence pane's top, one of two.
+            if offerBundle {
+                Button("Buy HoldFn Pro…", action: buy)
+            } else {
+                Button(action: buy) { Text("Buy HoldFn Pro…").onAccentLabel() }
+                    .buttonStyle(.borderedProminent)
+            }
             if offerBundle {
                 Button("Bundle with Meetfacts…") { NSWorkspace.shared.open(Purchase.url(Purchase.bundle)) }
                     .help("HoldFn Pro and Meetfacts together, from the same checkout.")
             }
         }
     }
+
+    private func buy() { NSWorkspace.shared.open(Purchase.url(Purchase.pro)) }
 }
 
 enum Purchase {
@@ -124,7 +133,7 @@ struct RestartForPro: View {
         }
         .padding(Studio.Space.m)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Studio.accentInk.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
+        .background(Studio.accentInk.opacity(0.10), in: RoundedRectangle(cornerRadius: Studio.Radius.card))
     }
 
     private var restartNote: String {
