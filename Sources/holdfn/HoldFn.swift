@@ -509,6 +509,9 @@ struct Run: ParsableCommand {
         LoginItem.atLaunch = LoginItem.repair(
             executable: Bundle.main.executablePath,
             installed: !AppLocation.isTemporary && Bundle.main.bundlePath.hasSuffix(".app"))
+        if Config.bool(parrotMergedKey) != true, Rebrand.mergeVocabulary() != nil {
+            try? Config.set(parrotMergedKey, to: true)
+        }
     }
 
     /// Resolution order for every setting: flag > config file > default.
@@ -707,6 +710,11 @@ struct Run: ParsableCommand {
         guard allGranted, Config.bool("onboarded") != true, OnboardingWindowController.reached == nil else { return }
         try? Config.set("onboarded", to: true)
     }
+
+    /// The settings' note that parrot's vocabulary was merged
+    /// (`Rebrand.mergeVocabulary`): once, so a term taken out of HoldFn's
+    /// is not put back from parrot's at the next launch.
+    static let parrotMergedKey = "parrot_vocabulary_merged"
 
     /// The settings' note that `DownloadedModels.backfill` has run: once.
     static let modelRecordedKey = "model_recorded"

@@ -129,9 +129,9 @@ struct GeneralPane: View {
             if let plan = uninstall {
                 UninstallSheet(
                     rows: uninstallRows, hasLicence: hasLicence, onCancel: { uninstall = nil },
-                    onUninstall: { others, answer in
+                    onUninstall: { ticked, answer in
                         var plan = plan
-                        plan.optedIn = others
+                        plan.ticked = ticked
                         Uninstall.perform(plan, finished: answer)
                     },
                     onQuit: {

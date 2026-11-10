@@ -12,6 +12,7 @@ import AppKit
 /// FluidAudio's are shared with any other app built on the same libraries.
 /// The registry's other models found there — another app's, or downloaded
 /// by a build that kept no record — have a row of their own, unticked.
+/// So do parrot's folders and logs, left by HoldFn's old name.
 ///
 /// The plan is pure — paths and launchctl commands from the roots it is
 /// given — and is carried out through the file manager and launchctl it is
@@ -21,7 +22,8 @@ enum Uninstall {
     struct Item: Equatable {
         let title: String
         let paths: [String]
-        /// Removed only when ticked (`Plan.optedIn`): it may be another app's.
+        /// Removed only when ticked (`Plan.ticked`): it may be another app's,
+        /// or parrot's.
         var optIn = false
     }
 
@@ -34,10 +36,16 @@ enum Uninstall {
         let kept: [String]
         /// Folders other things live in or share. Never removed whole.
         let shared: [String]
-        /// The opt-in items were ticked.
-        var optedIn = false
+        /// The opt-in items ticked, by title.
+        var ticked: Set<String> = []
 
-        var paths: [String] { items.filter { !$0.optIn || optedIn }.flatMap(\.paths) }
+        /// Every opt-in item ticked, or none.
+        var optedIn: Bool {
+            get { items.allSatisfy { !$0.optIn || ticked.contains($0.title) } }
+            set { ticked = newValue ? Set(items.filter(\.optIn).map(\.title)) : [] }
+        }
+
+        var paths: [String] { items.filter { !$0.optIn || ticked.contains($0.title) }.flatMap(\.paths) }
 
         /// Whether `path` may be removed: one this plan names, written
         /// plainly (no `..`, no trailing slash), inside the home it was
@@ -79,6 +87,12 @@ enum Uninstall {
             Item(title: "Logs", paths: ["holdfn.out.log", "holdfn.err.log", "holdfn.out.log.1", "holdfn.err.log.1"]
                 .map { at("Library/Logs/" + $0) }),
             Item(title: otherModelsTitle, paths: otherModels.map(at), optIn: true),
+            // What parrot, HoldFn's old name, left where HoldFn's folders
+            // were already there (`Rebrand`): never removed unless ticked.
+            Item(title: parrotTitle, paths: [
+                ".config/parrot", "Library/Application Support/parrot", "Library/Caches/parrot",
+                "Library/Logs/parrot.out.log", "Library/Logs/parrot.err.log",
+            ].map(at), optIn: true),
         ]
         let whisperKit = "Documents/huggingface/models/argmaxinc/whisperkit-coreml"
         let shared = [
@@ -97,6 +111,7 @@ enum Uninstall {
     }
 
     static let otherModelsTitle = "Other speech models in shared folders (may be used by other apps)"
+    static let parrotTitle = "Settings, vocabulary and logs from parrot, HoldFn's old name"
 
     /// The registry's models' folders outside HoldFn's own, relative to
     /// `home`: FluidAudio's, and the Hub's old tree's — each Whisper model's
