@@ -147,6 +147,7 @@ struct Run: ParsableCommand {
     @MainActor
     private func runMain() throws {
         try Self.giveWay()
+        Self.tidyUp()
         let settings = try resolveSettings()
 
         reportStartupChecks(hotkey: settings.key, deviceUID: settings.deviceUID)
@@ -493,6 +494,13 @@ struct Run: ParsableCommand {
 
         FileHandle.standardError.write(Data(startupSummary(settings, model: chosenModel).utf8))
         app.run()
+    }
+
+    /// What a run puts right before it starts, in the copy that stays: a
+    /// second one never empties a log the running agent writes.
+    @MainActor
+    private static func tidyUp() {
+        LoginItem.trimLogs()
     }
 
     /// Resolution order for every setting: flag > config file > default.

@@ -40,13 +40,45 @@ enum LoginItem {
     }
 
     static func logPaths() throws -> (out: String, err: String) {
-        let dir = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Logs", isDirectory: true)
+        let dir = logFolder
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return (
             dir.appendingPathComponent("holdfn.out.log").path,
             dir.appendingPathComponent("holdfn.err.log").path
         )
+    }
+
+    /// How big the agent's logs get before a launch trims them.
+    static let logCap = 2_000_000
+
+    /// At launch: each of the agent's logs past `logCap` is copied whole to
+    /// `<name>.1`, over the copy there before, and emptied in place. Not
+    /// renamed: launchd holds it open, and would write on into the `.1`.
+    /// Emptying is safe for this process's own output only when it appends,
+    /// so stdout and stderr are set to append first; without that the next
+    /// line lands at the old length, past a hole of the old size. Returns
+    /// the logs trimmed. Parrot's old logs are not HoldFn's to trim
+    /// (`Uninstall`).
+    @discardableResult
+    static func trimLogs(in folder: URL = logFolder, cap: Int = logCap) -> [String] {
+        for fd in [STDOUT_FILENO, STDERR_FILENO] {
+            let flags = fcntl(fd, F_GETFL)
+            if flags >= 0, flags & O_APPEND == 0 { _ = fcntl(fd, F_SETFL, flags | O_APPEND) }
+        }
+        let fm = FileManager.default
+        return ["holdfn.err.log", "holdfn.out.log"].filter { name in
+            let log = folder.appendingPathComponent(name)
+            guard ((try? fm.attributesOfItem(atPath: log.path))?[.size] as? Int ?? 0) > cap else { return false }
+            let older = folder.appendingPathComponent(name + ".1")
+            try? fm.removeItem(at: older)
+            guard (try? fm.copyItem(at: log, to: older)) != nil, truncate(log.path, 0) == 0 else { return false }
+            logStamped("\(name) was past \(cap / 1_000_000) MB: kept as \(older.lastPathComponent), started again")
+            return true
+        }
+    }
+
+    static var logFolder: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs", isDirectory: true)
     }
 
     static func write(executable: String) throws {

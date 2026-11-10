@@ -76,7 +76,8 @@ enum Uninstall {
                 at("Library/Application Support/HoldFn/downloaded-models.json"),
             ]),
             Item(title: "Preferences", paths: [at("Library/Preferences/\(id).plist")]),
-            Item(title: "Logs", paths: [at("Library/Logs/holdfn.out.log"), at("Library/Logs/holdfn.err.log")]),
+            Item(title: "Logs", paths: ["holdfn.out.log", "holdfn.err.log", "holdfn.out.log.1", "holdfn.err.log.1"]
+                .map { at("Library/Logs/" + $0) }),
             Item(title: otherModelsTitle, paths: otherModels.map(at), optIn: true),
         ]
         let whisperKit = "Documents/huggingface/models/argmaxinc/whisperkit-coreml"
