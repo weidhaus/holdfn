@@ -318,7 +318,9 @@ extension Entitlement {
         // which is almost always over by then. It is not a lockout either
         // way: the free tier keeps everything already made.
         guard let trialStarted else { return .free }
-        let left = trialDays - Elapsed.days(from: trialStarted, to: now)
+        // Never more than the trial: a clock set back before its start
+        // read 65 days left.
+        let left = min(trialDays, trialDays - Elapsed.days(from: trialStarted, to: now))
         return left > 0 ? .trial(daysLeft: left) : .free
     }
 }
