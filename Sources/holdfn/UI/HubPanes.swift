@@ -609,7 +609,7 @@ struct ModelPane: View {
     private func family(_ title: String, _ note: String, _ engine: Engine) -> some View {
         VStack(alignment: .leading, spacing: Studio.Space.xs) {
             Text(title)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Studio.textPrimary)
             Text(note)
                 .font(.system(size: 12))
@@ -812,7 +812,7 @@ struct ModelPane: View {
     private func label(_ text: String, _ state: RowState) -> some View {
         HStack(spacing: Studio.Space.s) {
             Text(text)
-                .font(.system(size: 14, weight: .medium))
+                .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(Studio.textPrimary)
                 .lineLimit(1)
                 .truncationMode(.middle)

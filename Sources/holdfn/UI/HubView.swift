@@ -77,7 +77,7 @@ struct HubView: View {
                 Image(nsImage: BrandMark.iconImage(points: 32))
                     .accessibilityHidden(true)
                 Text("HoldFn")
-                    .font(.system(size: 20, weight: .semibold))
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(Studio.textPrimary)
             }
             .padding(.horizontal, Studio.Space.l)
@@ -111,7 +111,7 @@ struct HubView: View {
             VStack(alignment: .leading, spacing: Studio.Space.xl) {
                 if pane != .about {
                     Text(pane.rawValue)
-                        .font(.system(size: 20, weight: .semibold))
+                        .font(.system(size: 22, weight: .semibold))
                         .foregroundStyle(Studio.textPrimary)
                         .accessibilityAddTraits(.isHeader)
                 }

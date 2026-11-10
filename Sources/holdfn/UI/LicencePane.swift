@@ -107,7 +107,7 @@ struct LicencePane: View {
                     .frame(width: 20, alignment: .leading)
                     .accessibilityHidden(true)
                 Text(headline)
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(Studio.textPrimary)
             }
             hubNote(detail)
@@ -233,7 +233,7 @@ struct LicencePane: View {
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.system(size: 10, weight: .semibold))
                         .rotationEffect(.degrees(showingDisclosure ? 90 : 0))
                         .accessibilityHidden(true)
                     Text("What gets sent to Polar")

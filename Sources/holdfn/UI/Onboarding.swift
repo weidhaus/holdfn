@@ -508,7 +508,7 @@ struct OnboardingView: View {
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityFocused($titleFocused)
             Text(text)
-                .font(.system(size: 14))
+                .font(.system(size: 15))
                 .foregroundStyle(Studio.textSecondary)
                 .multilineTextAlignment(.center)
                 .lineSpacing(3)
@@ -539,7 +539,7 @@ struct OnboardingView: View {
         VStack(spacing: Studio.Space.s) {
             Button(action: primary) {
                 Text(primaryTitle)
-                    .font(.system(size: 14, weight: .semibold))
+                    .fontWeight(.semibold)
                     .frame(width: 240, height: 30)
                     .onAccentLabel()
             }
