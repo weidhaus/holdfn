@@ -1,4 +1,179 @@
-/// Round 9's shell checks. The shell half fills this in.
+import Foundation
+
+/// Round 9's shell checks: weeks of use, upgrades and alert noise.
 extension SelfTest {
-    func r9Shell(_ c: Checks) throws {}
+    func r9Shell(_ c: Checks) throws {
+        print("\nRound 9 · shell")
+        try alertMonths(c)
+        try alertLedgerFile(c)
+    }
+
+    /// The audit's month-long runs, through the policy as it is now. Each
+    /// launch reads the ledger back from a scratch file, as a relaunch would.
+    private func alertMonths(_ c: Checks) throws {
+        print("\nHealth over weeks (before round 9: 659 + 110 blocked, 170 and 448 banners)")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("holdfn-r9-alerts-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (secure, mic4, mic10) = MainActor.assumeIsolated {
+            @MainActor func make(_ name: String) -> AlertSim.Make {
+                let file = folder.appendingPathComponent("\(name).json")
+                return { now, alert, withdraw in
+                    Health(now: now, alert: alert, withdraw: withdraw, ledger: AlertLedger(url: file))
+                }
+            }
+            return (
+                AlertSim.secureInputMonth(make("secure")), AlertSim.micMonth(failing: 0.04, make("mic4")),
+                AlertSim.micMonth(failing: 0.10, make("mic10"))
+            )
+        }
+        print("  secure input, 22 workdays: \(secure.minute) from the minute check, \(secure.blocked) for blocked takes")
+        print("  a 4 % dongle, 30 days: \(mic4.failures) failed takes, \(mic4.banners) banners")
+        print("  a 10 % dongle, 30 days: \(mic10.failures) failed takes, \(mic10.banners) banners")
+        c.expect(secure.minute, 0, "Terminal holding secure input all month: no banner from the minute check")
+        c.expect(secure.offAgain, 0, "and no “off again”")
+        c.expect(secure.blocked, 22, "a take it blocked: one banner a workday, the 13:00 relaunch none")
+        c.expect(secure.left, 0, "each taken back once Terminal let go")
+        c.expect(mic4.failures, 89, "the 4 % dongle fails 89 takes of 2,400")
+        c.expect(mic4.banners, 34, "34 banners where there were 170: at most one per six hours")
+        c.expect(mic10.failures, 244, "the 10 % dongle fails 244")
+        c.expect(mic10.banners, 49, "49 where there were 448: at most twice in a working day")
+        c.expect(mic4.workingAgain + mic10.workingAgain, 0, "no “working again” in either")
+        c.expect(mic4.left + mic10.left, 0, "and nothing left in Notification Center once takes work")
+    }
+
+    /// The ledger's file: owner-only, written whole, and a bad one is empty.
+    private func alertLedgerFile(_ c: Checks) throws {
+        print("\nAlertLedger")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("holdfn-r9-ledger-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("alerts.json")
+        let at = AlertSim.workday(0)
+        let (read, kept, garbled, newest): (Date?, Int, Date?, Date?) = MainActor.assumeIsolated {
+            AlertLedger(url: file).record("take.failed", at: at)
+            let read = AlertLedger(url: file).last("take.failed")
+            let many = AlertLedger(url: file)
+            for i in 0..<100 { many.record("update.available 1.\(i)", at: at + Double(i)) }
+            let kept = AlertLedger(url: file).last("take.failed") == nil ? AlertLedger.limit : -1
+            try? Data("{not json".utf8).write(to: file)
+            let garbled = AlertLedger(url: file).last("update.available 1.99")
+            AlertLedger(url: file).record("take.failed", at: at)
+            return (read, kept, garbled, AlertLedger(url: file).last("take.failed"))
+        }
+        c.expect(read, at, "what one launch records, the next reads back")
+        c.expect(kept, AlertLedger.limit, "past \(AlertLedger.limit) entries the oldest fall off")
+        c.expect(garbled, nil, "a garbled file reads as an empty ledger")
+        c.expect(newest, at, "and the next record replaces it")
+        let mode = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.posixPermissions] as? Int
+        c.expect(mode, 0o600, "owner-only")
+        let litter = (try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.filter { $0 != "alerts.json" }
+        c.expect(litter, [], "and written whole: nothing left beside it")
+    }
+}
+
+/// Weeks of use on a clock the loop moves, through Health as the daemon drives it.
+@MainActor
+enum AlertSim {
+    /// A Health for one launch: the clock, where its alerts go, where its withdrawals go.
+    typealias Make = @MainActor (@escaping () -> Date, @escaping (Health.Alert) -> Void, @escaping (String) -> Void) -> Health
+
+    /// Notification Center, as far as the sim cares: what was posted, and what is still there.
+    final class Centre {
+        var posted: [Health.Alert] = []
+        var shown: [String: Health.Alert] = [:]
+        private var unnamed = 0
+        func post(_ alert: Health.Alert) {
+            posted.append(alert)
+            unnamed += 1
+            shown[alert.id ?? "\(unnamed)"] = alert
+        }
+        func withdraw(_ id: String) { shown[id] = nil }
+    }
+
+    /// Monday 2 November 2026, 09:00 UTC, plus `day` workdays.
+    nonisolated static func workday(_ day: Int) -> Date {
+        Date(timeIntervalSince1970: 1_793_610_000 + Double((day / 5) * 7 + day % 5) * 86_400)
+    }
+
+    /// 22 workdays, 09:00 to 17:00, with Terminal's Secure Keyboard Entry on:
+    /// Terminal is in front 15 times a day, for 4 to 17 minutes, and every
+    /// third time a take is dictated into it. HoldFn starts at 09:00 and again
+    /// at 13:00 (an update, a restart).
+    static func secureInputMonth(_ make: Make) -> (minute: Int, offAgain: Int, blocked: Int, left: Int) {
+        let centre = Centre()
+        var clock = workday(0)
+        for day in 0..<22 {
+            let start = workday(day)
+            var health = make({ clock }, centre.post, centre.withdraw)
+            var holder: String?
+            for minute in 0...480 {
+                clock = start + Double(minute) * 60
+                if minute == 240 {
+                    health = make({ clock }, centre.post, centre.withdraw)
+                    holder = nil
+                }
+                let stretch = (0..<15).first { k in
+                    let from = 32 * k + 1
+                    return minute >= from && minute < from + 4 + (7 * k + 3 * day) % 14
+                }
+                // The minute check, as `startHealthChecks` makes it.
+                let front = stretch == nil ? nil : "Terminal"
+                if let front {
+                    if front == holder {
+                        let wording = DoctorReport.secureInputWording(holder: front)
+                        health.report("doctor.secure input", wording.title, detail: wording.detail)
+                    }
+                } else {
+                    health.clear("doctor.secure input", resolved: "secure input is off again")
+                    health.clear("take.secureInput")
+                }
+                holder = front
+                health.releaseDeferred()
+                // A take into Terminal, 30 s after the check two minutes in.
+                if let k = stretch, k % 3 == 1, minute == 32 * k + 3 {
+                    clock += 30
+                    health.report(
+                        "take.secureInput", "Terminal is blocking typing", title: "Terminal is blocking HoldFn’s typing",
+                        detail: "Nothing was typed. The transcript is on the clipboard: press ⌘V.")
+                }
+            }
+        }
+        let titles = centre.posted.map(\.title)
+        return (
+            titles.filter { !$0.contains("blocking") }.count, titles.filter { $0.contains("off again") }.count,
+            titles.filter { $0.contains("blocking") }.count, centre.shown.count
+        )
+    }
+
+    /// 30 days, 80 takes a day from 09:00, one every six minutes, through a
+    /// dongle that drops `failing` of them. HoldFn starts each morning.
+    static func micMonth(failing: Double, _ make: Make) -> (failures: Int, banners: Int, workingAgain: Int, left: Int) {
+        let centre = Centre()
+        var clock = workday(0)
+        var seed: UInt64 = 2026
+        var failures = 0
+        for day in 0..<30 {
+            let start = workday(0) + Double(day) * 86_400
+            let health = make({ clock }, centre.post, centre.withdraw)
+            for minute in 0..<480 {
+                clock = start + Double(minute) * 60
+                health.releaseDeferred()
+                guard minute % 6 == 0 else { continue }
+                clock += 30
+                seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+                if Double(seed >> 11) / Double(1 << 53) < failing {
+                    failures += 1
+                    health.report(
+                        "take.failed", "HoldFn heard nothing from USB Audio", title: "HoldFn heard nothing from USB Audio",
+                        detail: "The microphone delivered no sound. Check it is connected, or choose another.")
+                } else {
+                    health.clear("take.failed", resolved: "dictation is working again")
+                    health.clear("take.standIn")
+                }
+            }
+        }
+        return (
+            failures, centre.posted.count, centre.posted.filter { $0.title.contains("working again") }.count,
+            centre.shown.count
+        )
+    }
 }
