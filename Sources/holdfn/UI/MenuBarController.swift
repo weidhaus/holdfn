@@ -143,8 +143,8 @@ final class MenuBarController: NSObject {
         self.storedLicence = storedLicence
         // A fixed length, wide enough for the widest state: sized to each
         // image, a badge appearing shifted every item to HoldFn's left. The
-        // glyph is centred in it, as an item's image always is.
-        self.statusItem = statusBar?.statusItem(withLength: BrandMark.widestGlyph + 8)
+        // image is as wide as the item, its mark in the middle.
+        self.statusItem = statusBar?.statusItem(withLength: BrandMark.widestGlyph)
         // Every stored property is set; the menu items below take `self` as
         // their target, which is only legal once super.init has run.
         super.init()

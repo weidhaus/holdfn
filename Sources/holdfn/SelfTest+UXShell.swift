@@ -1018,12 +1018,14 @@ extension SelfTest {
         let starts = zip(BrandMark.State.allCases, inked).filter { $0.0 != .transcribing }.map { $0.1.min() ?? -1 }
         c.expect(Set(starts).count, 1,
                  "the mark starts at the same x in every state, transcribing's bolder lines aside: it no longer jumps as a take starts over a problem")
-        c.expect(inked.map { ($0.max() ?? 0) >= 19 }, BrandMark.State.allCases.map { $0.badge != nil },
+        // Columns from the mark's box, which starts at markX in the image.
+        let mark = Int(BrandMark.markX)
+        c.expect(inked.map { ($0.max() ?? 0) >= mark + 19 }, BrandMark.State.allCases.map { $0.badge != nil },
                  "hands-free, loading and needs attention carry their badge, the others none")
         // The mark's ink ends at 16 pt (the upper line); at 20 the warning
         // sign stood apart from it, "weird spacing" in the menu bar.
         let badgeStarts = zip(BrandMark.State.allCases, inked).filter { $0.0.badge != nil }
-            .map { $0.1.filter { $0 >= 16 }.min() ?? 99 }
+            .map { $0.1.filter { $0 >= mark + 16 }.min().map { $0 - mark } ?? 99 }
         c.expect(badgeStarts.allSatisfy { $0 <= 18 }, true,
                  "each badge's ink starts 2 pt after the mark's: columns \(badgeStarts)")
         let header = MainActor.assumeIsolated { () -> CGFloat in
