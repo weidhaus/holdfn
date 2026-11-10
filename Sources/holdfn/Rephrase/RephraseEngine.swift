@@ -160,10 +160,12 @@ enum Rephrase {
     /// A reply that is the model declining in prose — "I'm sorry, but I
     /// can't help with that" — rather than with an error: typed, it would
     /// land in the email. Not when the speaker said those words themselves.
-    /// ponytail: a list of openings, which is how a small model words every
-    /// refusal; widen it if one gets through.
+    /// "I can't" and "Ich kann das nicht" only with a verb about the text
+    /// after them: "Ich kann das leider nicht bis Freitag schaffen" is a
+    /// sentence. ponytail: a list of openings, which is how a small model
+    /// words every refusal; widen it if one gets through.
     static func declines(_ reply: String, original: String) -> Bool {
-        let opening = #"(?i)^(?:i'm sorry|i am sorry|sorry, (?:but )?i\b|i apologi[sz]e|unfortunately, i\b|i can't|i cannot|i'm (?:not able|unable)|i am (?:not able|unable)|as an? (?:ai|language model)\b|es tut mir leid|leider kann ich|ich kann (?:dir|ihnen) (?:dabei |hier )?nicht|ich kann (?:das|dies|diesen text) (?:leider )?nicht\b)"#
+        let opening = #"(?i)^(?:i'm sorry|i am sorry|sorry, (?:but )?i\b|i apologi[sz]e|unfortunately, i\b|(?:i can't|i cannot|i'm (?:not able|unable) to|i am (?:not able|unable) to) (?:help|assist|rewrite|rephrase|edit|revise|rework|comply|fulfil)|as an? (?:ai|language model)\b|es tut mir leid|leider kann ich|ich kann (?:dir|ihnen) (?:dabei |hier )?nicht|ich kann (?:das|dies|diesen text) (?:leider )?nicht (?:für (?:dich|sie) )?(?:umformulieren|bearbeiten|umschreiben|überarbeiten|helfen)\b)"#
         func folded(_ text: String) -> String { text.replacingOccurrences(of: "’", with: "'").lowercased() }
         // Compared without commas: Parakeet's "sorry I missed" is the
         // speaker's own "Sorry, I missed" once tidied.

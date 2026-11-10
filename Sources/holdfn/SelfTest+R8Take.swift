@@ -189,6 +189,17 @@ extension SelfTest {
                  "nor one that says Ich kann … nicht about Friday")
         c.expect(Rephrase.declines("As a team we can ship it on Friday.", original: "as a team we can ship on friday"), false,
                  "nor As a team …")
+        c.expect(Rephrase.declines("Ich kann diesen Text leider nicht für Sie überarbeiten.", original: take), true,
+                 "Ich kann … nicht, with a verb about the text")
+        c.expect(Rephrase.declines("Ich kann das leider nicht bis Freitag schaffen.", original: "das schaffe ich leider nicht bis freitag"),
+                 false, "Ich kann das nicht about the work is a sentence")
+        c.expect(Rephrase.declines("I can't help with that request.", original: take), true, "I can't help with that")
+        c.expect(Rephrase.declines("I cannot rewrite this text.", original: take), true, "I cannot rewrite this")
+        c.expect(Rephrase.declines("I'm unable to assist with this.", original: take), true, "I'm unable to assist")
+        c.expect(Rephrase.declines("I can't make it on Friday.", original: "i won't be able to make it on friday"), false,
+                 "I can't about Friday is a sentence, in words the speaker did not use")
+        c.expect(Rephrase.declines("I'm unable to attend the review.", original: "i won't be able to attend the review"), false,
+                 "and so is I'm unable to attend")
     }
 
     /// The setting reaches the request, 5 s longer for the connection, and
