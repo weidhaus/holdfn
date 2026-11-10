@@ -1,11 +1,13 @@
 # Changelog
 
-## Unreleased
+## 1.2.26 — 2026-11-10
 
 ### Changed
 
 - Settings is a Mac settings window, the same as Meetfacts': the panes are in a toolbar, the window is named after the pane and fits it, and it opens on the pane you used last. The sidebar and the Done button are gone. Close the window with ⌘W or its close button.
 - About now names the oMLX server that receives your audio when it is on another Mac, as the line at the bottom of the window used to.
+- Words you add in Settings › Vocabulary are saved when you switch to another pane or close the window.
+- A tall pane no longer pushes the Settings window below the Dock.
 
 ## 1.2.25 — 2026-11-10
 
