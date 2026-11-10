@@ -53,29 +53,42 @@ enum RephraseGuard {
     private struct Reading {
         var facts: [Fact] = []
         var keys: Set<String> = []
-        /// How many times each key was said: "3 apples and 3 pears" is two
-        /// threes, and a rewrite with one of them lost one.
+        /// How many times each number was said, every time (`said`), and
+        /// with a speaker's restart once (`counts`): "3 apples and 3 pears"
+        /// is two threes either way, "at 3, 3 pm" said two and counts one.
+        var said: [String: Int] = [:]
         var counts: [String: Int] = [:]
+        /// A time's readings, as many times as one was said: "drei Uhr" is
+        /// 3 and 15, "halb drei" 230 and 1430. In neither tally above.
+        var clock: [String: Int] = [:]
         /// Every word, folded, between single spaces.
         var line = " "
 
-        /// This text keeps `fact` of `other`: a key or its words, and a
-        /// number as many times as `other` said it.
+        /// This text keeps `fact` of `other`: its words, or a key — and a
+        /// number with one reading, kept by its key, as many times as
+        /// `other` counts it. So a rewrite may say a restart once, and never
+        /// one of two threes said for two things. A time this says and
+        /// `other` does not may be one of them restated: "um drei Uhr mit 3
+        /// Kollegen" as "um 15:00 Uhr mit drei Kollegen".
         func has(_ fact: Fact, as other: Reading) -> Bool {
-            guard !fact.keys.isDisjoint(with: keys) || fact.phrases.contains(where: { line.contains(" \($0) ") }) else { return false }
-            guard fact.kind == .number, let key = fact.keys.first else { return true }
-            return counts[key, default: 0] >= other.counts[key, default: 0]
+            let keyed = !fact.keys.isDisjoint(with: keys)
+            guard keyed || fact.phrases.contains(where: { line.contains(" \($0) ") }) else { return false }
+            guard keyed, fact.kind == .number || fact.kind == .numberWord, fact.keys.count == 1, let key = fact.keys.first else { return true }
+            let restated = max(0, clock[key, default: 0] - other.clock[key, default: 0])
+            return said[key, default: 0] + restated >= other.counts[key, default: 0]
         }
+    }
 
-        mutating func note(_ found: Set<String>) {
-            keys.formUnion(found)
-            for key in found { counts[key, default: 0] += 1 }
-        }
+    /// One number said, words `from` through `to`, and what it reads as.
+    private struct Said {
+        let from: Int, to: Int
+        let keys: Set<String>
     }
 
     private static func read(_ text: String, german: Bool) -> Reading {
         let words = words(text)
         var out = Reading(line: " " + words.map(\.text).joined(separator: " ") + " ")
+        var spoken: [Said] = []
         var i = 0
         while i < words.count {
             let word = words[i]
@@ -84,7 +97,7 @@ enum RephraseGuard {
             if run.count > 1 || (run.count == 1 && Int(run[0]) == nil) {
                 // A run too big for a number is no fact (`cardinal`).
                 let keys = readings(run)
-                out.note(keys ?? [])
+                if let keys, !keys.isEmpty { spoken.append(Said(from: i, to: i + run.count - 1, keys: keys)) }
                 // "one" alone is a pronoun as often as a number.
                 if let keys, run != ["one"], run.contains(where: { value($0) != nil }) {
                     let shown = words[i..<i + run.count].map(\.shown).joined(separator: " ")
@@ -94,22 +107,58 @@ enum RephraseGuard {
             } else {
                 if word.text.contains(where: isDigit) {
                     fact = Fact(kind: .number, shown: word.shown, keys: [key(word.text)])
+                    spoken.append(Said(from: i, to: i, keys: [key(word.text)]))
                 } else if let date = date(word) {
                     fact = Fact(kind: .date, shown: word.shown, keys: ["d\(date)"])
+                    out.keys.insert("d\(date)")
                 } else if isName(i, in: words, german: german) {
                     let name = word.text
                     fact = Fact(kind: .name, shown: word.shown, phrases: [name, name + "s"] + (name.hasSuffix("s") ? [String(name.dropLast())] : []))
                 }
-                // "at 3, 3 pm": a number said again at once, a speaker
-                // starting over, is said once.
-                let again = fact?.kind == .number && i > 0 && words[i - 1].text.contains(where: isDigit)
-                    && [key(words[i - 1].text)] == fact?.keys
-                if !again { out.note(fact?.keys ?? []) }
                 i += 1
             }
             if let fact, !out.facts.contains(fact) { out.facts.append(fact) }
         }
+        tally(spoken, in: words, into: &out)
         return out
+    }
+
+    /// Each number into `said`, and into `counts` unless it is a speaker
+    /// starting over: the same number at once — "at 3, 3 pm", "um 3, 3
+    /// Uhr" — unless the first is a label, "Zimmer 3, 3 Personen"; or a
+    /// word or two on, after a pause, between the same words — "We have 3,
+    /// we have 3 options", "3.200 Euro, also 3.200 Euro netto". A time with
+    /// two readings goes into `clock`.
+    private static func tally(_ spoken: [Said], in words: [Word], into out: inout Reading) {
+        func text(_ i: Int) -> String? { words.indices.contains(i) ? words[i].text : nil }
+        for (n, one) in spoken.enumerated() {
+            out.keys.formUnion(one.keys)
+            guard one.keys.count == 1, let key = one.keys.first else {
+                for key in one.keys { out.clock[key, default: 0] += 1 }
+                continue
+            }
+            out.said[key, default: 0] += 1
+            let next = spoken.indices.contains(n + 1) ? spoken[n + 1] : nil
+            let restarts = next.map { $0.from == one.to + 1 && lead($0, in: words) == key && !isLabel(one.from - 1, in: words) } ?? false
+            let again = spoken[..<n].last(where: { $0.keys == one.keys }).map { last in
+                (2...3).contains(one.from - last.to) && words[last.to..<one.from].contains(where: \.pause)
+                    && (text(last.from - 1) == text(one.from - 1) || text(last.to + 1) == text(one.to + 1))
+            } ?? false
+            if !restarts && !again { out.counts[key, default: 0] += 1 }
+        }
+    }
+
+    /// The number a said one starts with: its own, or its first word's.
+    private static func lead(_ said: Said, in words: [Word]) -> String? {
+        said.keys.count == 1 ? said.keys.first : value(words[said.from].text).map(String.init)
+    }
+
+    /// "Zimmer 3", "Room 3": a number after a capitalised word mid-sentence
+    /// is its label, and the same number right after it a second fact.
+    private static func isLabel(_ i: Int, in words: [Word]) -> Bool {
+        guard words.indices.contains(i) else { return false }
+        let word = words[i]
+        return !word.initial && !word.pause && word.shown.first?.isUppercase == true && value(word.text) == nil && date(word) == nil
     }
 
     // MARK: - Words

@@ -11,6 +11,7 @@ extension SelfTest {
         r8CaretPin(c)
         r8Ballistics(c)
         r8Guard(c)
+        r8GuardReview(c)
         r8Refusals(c)
         r8Timeout(c)
         r8Tips(c)
@@ -117,6 +118,37 @@ extension SelfTest {
         c.expect(kept("Let's meet at 3, 3 pm.", "Let's meet at 3 pm."), [], "a number said again at once is a speaker starting over")
         c.expect(RephraseGuard.verdict(original: "Send it by tomorrow.", rewrite: "Send it by Friday.", style: .email)?.log,
                  "1 fact: added date", "the log names an added date's kind")
+    }
+
+    /// The review's repros: a faithful tidy-up is typed, either way round,
+    /// and a changed fact never is.
+    private func r8GuardReview(_ c: Checks) {
+        func kept(_ original: String, _ rewrite: String) -> [String] {
+            RephraseGuard.kept(original: original, rewrite: rewrite, style: .rephrase)
+        }
+        print("\nRephraseGuard — the review's repros, typed")
+        let same: [(String, String, String)] = [
+            ("Wir treffen uns um 15:00, also 3 Uhr nachmittags.", "Wir treffen uns um 15:00.", "15:00, also 3 Uhr: one time"),
+            ("Wir treffen uns um halb drei, also 14:30.", "Wir treffen uns um 14:30.", "halb drei, also 14:30: one time"),
+            ("We meet at 2:30, so half past two.", "We meet at 2:30.", "2:30, so half past two: one time"),
+            ("Wir treffen uns um drei Uhr mit 3 Kollegen.", "Wir treffen uns um 15:00 Uhr mit drei Kollegen.",
+             "drei Uhr and 3 Kollegen as 15:00 Uhr and drei Kollegen"),
+            ("Wir buchen Zimmer 3, 3 Personen.", "Wir buchen Zimmer 3 für 3 Personen.", "Zimmer 3, 3 Personen: two threes"),
+            ("Wir treffen uns um 3, 3 Uhr.", "Wir treffen uns um 3 Uhr.", "um 3, 3 Uhr: a restart"),
+            ("Let's meet at 3, 3 o'clock.", "Let's meet at 3 o'clock.", "at 3, 3 o'clock: a restart"),
+            ("We have 3, we have 3 options.", "We have 3 options.", "We have 3, we have 3: a restart"),
+            ("Der Preis ist 3.200 Euro, also 3.200 Euro netto.", "Der Preis ist 3.200 Euro netto.", "3.200 Euro, also 3.200 Euro: a restart"),
+        ]
+        for (original, rewrite, label) in same {
+            c.expect([kept(original, rewrite), kept(rewrite, original)], [[], []], "\(label), either way")
+        }
+
+        print("\nRephraseGuard — the review's repros, kept as spoken")
+        c.expect(kept("Wir buchen Zimmer 3, 3 Personen.", "Wir buchen Zimmer 3."), ["3"], "Zimmer 3, 3 Personen as Zimmer 3: the head count lost")
+        c.expect(kept("Wir treffen uns um drei Uhr mit 3 Kollegen.", "Wir treffen uns um drei Uhr mit Kollegen."), ["3"],
+                 "a time with the same digit hides no lost count")
+        c.expect(kept("We have 3 apples.", "We have three apples and three pears."), ["+three"], "a number word added, as a digit is")
+        c.expect(kept("We have three apples and three pears.", "We have 3 apples."), ["three"], "and one dropped")
     }
 
     private func r8Refusals(_ c: Checks) {
