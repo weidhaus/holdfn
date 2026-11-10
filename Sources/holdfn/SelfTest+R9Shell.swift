@@ -9,6 +9,82 @@ extension SelfTest {
         try alertLedgerFile(c)
         crashOrPowerLoss(c)
         try quietRows(c)
+        updateMonth(c)
+    }
+
+    /// A month of launches with an update out, on a Mac whose endpoint
+    /// security refuses Sparkle's installer.
+    private func updateMonth(_ c: Checks) {
+        print("\nUpdater over 30 launches (before round 9: 30 banners, 29 failed-install notices, no idle install)")
+        c.expect(Updater.isIdle(busy: false, locked: true, sinceTake: 0), true, "idle: the screen locked")
+        c.expect(Updater.isIdle(busy: false, locked: false, sinceTake: 9 * 60), false, "not nine minutes after a take")
+        c.expect(Updater.isIdle(busy: false, locked: false, sinceTake: 10 * 60), true, "but ten")
+        c.expect(Updater.isIdle(busy: true, locked: true, sinceTake: 3_600), false, "never with a take under way")
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("holdfn-r9-update-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let ledgerFile = folder.appendingPathComponent("alerts.json")
+        let file = folder.appendingPathComponent("update-attempt.json")
+        let download = URL(string: "https://holdfn.com/download/HoldFn-9.9.9.dmg")
+        let (rows, banners, newer, notices, tries, staged, waited) = MainActor.assumeIsolated {
+            var rows = 0, banners = 0, notices = 0, tries = 0, staged = 0
+            var waited = false
+            @MainActor func launch(at: Date) -> Updater {
+                let updater = Updater()
+                updater.ledger = AlertLedger(url: ledgerFile)
+                updater.onUpdateFound = { _ in rows += 1 }
+                updater.onUpdateNews = { _ in banners += 1 }
+                updater.lastTake = at
+                // `Run.noteLastInstall`, as the daemon has it.
+                if var attempt = UpdateAttempt.read(at: file) {
+                    switch UpdateAttempt.verdict(attempt, runningBuild: "100", now: at) {
+                    case .announce:
+                        notices += 1
+                        attempt.announced = true
+                        attempt.write(to: file)
+                    case .clear: UpdateAttempt.clear(at: file)
+                    case .none, .show: break
+                    }
+                }
+                updater.noteFailedInstall(runningBuild: "100", now: at, at: file)
+                return updater
+            }
+            for day in 0..<30 {
+                var at = AlertSim.workday(0) + Double(day) * 86_400
+                var updater = launch(at: at)
+                updater.found("9.9.9")
+                updater.found("9.9.9")
+                // Sparkle stages it; HoldFn waits for the Mac to be idle.
+                let install = {
+                    tries += 1
+                    // Sparkle's willInstallUpdate, then the refused installer
+                    // and the comeback: this build starts again.
+                    updater.attempt(version: "9.9.9", build: "999", download: download, at: at).write(to: file)
+                    at += 120
+                    updater = launch(at: at)
+                }
+                if updater.stage(updater.attempt(version: "9.9.9", build: "999", download: download, at: at), install: install) {
+                    staged += 1
+                    updater.installIfIdle(now: at + 5 * 60, locked: false)
+                    if day == 0 { waited = tries == 0 }
+                    updater.installIfIdle(now: at + 11 * 60, locked: false)
+                }
+                // Sparkle stages it again after the comeback; a quit at six.
+                _ = updater.stage(updater.attempt(version: "9.9.9", build: "999", download: download, at: at), install: install)
+                updater.installIfIdle(now: at + 3_600, locked: true)
+                updater.quitting(now: at + 9 * 3_600, to: file)
+            }
+            let next = launch(at: AlertSim.workday(0) + 30 * 86_400)
+            next.found("9.9.10")
+            return (rows, banners, banners - 1, notices, tries, staged, waited)
+        }
+        c.expect(rows, 31, "the menu row at every launch with an update out: 30 for 9.9.9, one for the next")
+        c.expect(banners - newer, 1, "the banner once for 9.9.9 over 30 launches")
+        c.expect(newer, 1, "and once for the next version")
+        c.expect(waited, true, "the staged update waits while a take was five minutes ago")
+        c.expect(staged, 1, "it is taken for an idle install once")
+        c.expect(tries, 1, "installed once, ten minutes after the last take; refused, never tried again")
+        c.expect(notices, 1, "and the refusal said once, with the download, over a month of quits")
     }
 
     /// A chosen microphone that is off, and a model this build doesn't know:
