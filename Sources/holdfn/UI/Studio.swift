@@ -133,15 +133,18 @@ enum Studio {
 
 extension View {
     /// The label of a `.borderedProminent` button: `Studio.onAccentInk` while
-    /// it is enabled, the system's own grey when it is not.
+    /// it is enabled in an active window, the system's own otherwise. An
+    /// inactive window fills the button grey, and the forced white on it was
+    /// 1.26:1: onboarding's Continue vanished while System Settings was in front.
     func onAccentLabel() -> some View { modifier(OnAccentLabel()) }
 }
 
 private struct OnAccentLabel: ViewModifier {
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.appearsActive) private var active
 
     func body(content: Content) -> some View {
-        if enabled { content.foregroundStyle(Studio.onAccentInk) } else { content }
+        if enabled && active { content.foregroundStyle(Studio.onAccentInk) } else { content }
     }
 }
 
