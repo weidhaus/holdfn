@@ -5,6 +5,7 @@ import Foundation
 extension SelfTest {
     func r10(_ c: Checks) throws {
         standInRetry(c)
+        standInKept(c)
     }
 
     private func r10Scratch(_ name: String) -> URL {
@@ -53,6 +54,37 @@ extension SelfTest {
             c.expect(stored, "parakeet-tdt-0.6b-v4", "the retry leaves the settings naming the model this build lacks")
             c.expect(rows[0], 1, "so the menu's row for it stays once the stand-in loads")
             c.expect([chosen, "\(rows[1])"], ["parakeet-tdt-0.6b-v2", "0"], "a model the person chooses is still saved, and the row goes")
+        }
+    }
+
+    /// #2: the stand-in in use, chosen in the Model pane, is kept: the
+    /// settings name it and the row goes, with nothing loaded again.
+    private func standInKept(_ c: Checks) {
+        print("\nMenuBarController.choose — the stand-in in use")
+        r10Config("kept") { _ in
+            guard let standIn = ModelRegistry.find("parakeet-tdt-0.6b") else { return c.expect(false, true, "the registry's models") }
+            try? Config.set("model", to: "parakeet-tdt-0.6b-v4")
+            let (loads, kept, offered, rows): ([String], Int, [Bool], Int) = MainActor.assumeIsolated {
+                let menu = MenuBarController(
+                    settings: .init(hotkey: .default, deviceUID: nil, idleSeconds: 30, alwaysOn: false, modelID: standIn.id),
+                    statusBar: nil, storedLicence: { (nil, nil) })
+                let health = Health(alert: { _ in }, withdraw: { _ in }, ledger: AlertLedger(url: nil))
+                Run.reportUnknownModel("parakeet-tdt-0.6b-v4", using: standIn, to: health)
+                var loads: [String] = [], kept = 0
+                menu.onModelChange = { loads.append($0.id) }
+                menu.onModelKept = {
+                    kept += 1
+                    Run.clearUnknownModel(from: health)
+                }
+                menu.setModel(standIn.id)
+                let before = MenuBarController.storedModelUnknown
+                menu.choose(modelID: standIn.id)
+                menu.choose(modelID: standIn.id)
+                return (loads, kept, [before, MenuBarController.storedModelUnknown], health.problems.count)
+            }
+            c.expect(offered, [true, false], "the pane offers Use on the stand-in while the settings name a model this build lacks, and not after")
+            c.expect(Config.string("model"), standIn.id, "chosen, the settings name it")
+            c.expect([loads.count, kept, rows], [0, 1, 0], "nothing loads again, and the menu's row goes, once")
         }
     }
 }

@@ -633,6 +633,14 @@ struct ModelPane: View {
             }
             Spacer(minLength: 0)
             switch state {
+            case .inUse where MenuBarController.storedModelUnknown:
+                // The stand-in for a model the settings name and this build
+                // lacks, as the menu's row says: chosen, it is kept.
+                Button("Use") {
+                    choose(model)
+                    disk += 1
+                }
+                .modelAction("Use", model.displayName)
             case .inUse, .loading:
                 EmptyView()
             case .failed:

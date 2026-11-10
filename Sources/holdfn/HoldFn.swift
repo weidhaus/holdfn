@@ -316,6 +316,7 @@ struct Run: ParsableCommand {
                 }
             }
         }
+        menuBar.onModelKept = { Self.clearUnknownModel(from: health) }
         DownloadRetry().start { [weak menuBar] in Self.downloadAgain(menuBar) }
 
         // holdfn://licence: the handler goes in as launch begins, so the
