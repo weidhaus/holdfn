@@ -503,6 +503,9 @@ struct Run: ParsableCommand {
     @MainActor
     private static func tidyUp() {
         LoginItem.trimLogs()
+        LoginItem.atLaunch = LoginItem.repair(
+            executable: Bundle.main.executablePath,
+            installed: !AppLocation.isTemporary && Bundle.main.bundlePath.hasSuffix(".app"))
     }
 
     /// Resolution order for every setting: flag > config file > default.

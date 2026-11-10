@@ -93,6 +93,57 @@ enum LoginItem {
         try data.write(to: url, options: .atomic)
     }
 
+    /// What the launch's look at the plist found (`repair`).
+    enum Repair: Equatable {
+        /// No plist, or it opens this copy.
+        case fine
+        /// It opened HoldFn where it was before the app moved, and opens
+        /// this copy now.
+        case repaired(from: String)
+        /// It opens another copy, and this one may not take it over: in its
+        /// disk image, translocated or a bare binary — or the plist could
+        /// not be written.
+        case elsewhere(String)
+    }
+
+    /// This launch's `repair`, for Settings.
+    @MainActor static var atLaunch = Repair.fine
+
+    /// Settings › Startup's note when the launch found the plist naming
+    /// another copy, or nil.
+    @MainActor static var startupNote: String? {
+        switch atLaunch {
+        case .fine: return nil
+        case .repaired(let old):
+            return "HoldFn was moved since this was turned on. It now opens from \(Bundle.main.bundlePath) at login, not \(old)."
+        case .elsewhere(let other):
+            return "At login this opens the copy of HoldFn at \(other), not this one."
+        }
+    }
+
+    /// At launch: the plist names an executable that is not this one — the
+    /// app was moved or renamed since, and launchd cannot start it at
+    /// login while the switch still shows on — so it is pointed at this
+    /// one, its other settings kept, and logged. Only from a real install
+    /// (`installed`): an app bundle not in its disk image or translocated
+    /// (`AppLocation`), which would point it at something gone by the next
+    /// login. A plist that does not read is left alone: launchd cannot load
+    /// it either.
+    static func repair(at url: URL = plistURL, executable: String?, installed: Bool) -> Repair {
+        guard let executable, let data = try? Data(contentsOf: url),
+            var plist = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],
+            var arguments = plist["ProgramArguments"] as? [String], let named = arguments.first,
+            URL(fileURLWithPath: named).resolvingSymlinksInPath() != URL(fileURLWithPath: executable).resolvingSymlinksInPath()
+        else { return .fine }
+        arguments[0] = executable
+        plist["ProgramArguments"] = arguments
+        guard installed, let out = try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0),
+            (try? out.write(to: url, options: .atomic)) != nil
+        else { return .elsewhere(named) }
+        logStamped("open at login named \(named), which is not this copy — it opens \(executable) now")
+        return .repaired(from: named)
+    }
+
     /// Switch it on or off. One implementation, because the menu bar and the
     /// hub window both offer this and a toggle that disagrees with itself is
     /// worse than one that does not exist.
