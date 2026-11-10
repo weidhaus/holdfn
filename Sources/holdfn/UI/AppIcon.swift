@@ -24,12 +24,25 @@ enum AppIcon {
     /// into Assets.car (CFBundleIconName) when this binary was built in a
     /// checkout and Xcode's actool is here, as Chronato's build-app.sh does.
     /// macOS takes Assets.car when it is there (on 26 with the system's
-    /// glass); holdfn.icns is for every other copy.
+    /// glass); holdfn.icns is for every other copy. The catalogue carries
+    /// Branding/Accent.xcassets too, Ocean's ink (NSAccentColorName): the
+    /// focus rings, text selection and the sidebar's selection follow it
+    /// under the Multicolor accent, where they were the system's blue.
     static func add(to info: inout [String: Any], resources: URL, binary: String) {
         if let icns = write(into: resources) { info["CFBundleIconFile"] = icns }
         guard let document = layeredSource(binary: binary) else { return }
         let minimum = info["LSMinimumSystemVersion"] as? String ?? "26.0"
-        if let name = compile(document, into: resources, minimum: minimum) { info["CFBundleIconName"] = name }
+        if let name = compile(document, into: resources, minimum: minimum) {
+            info["CFBundleIconName"] = name
+            info["NSAccentColorName"] = accentName
+        }
+    }
+
+    static let accentName = "AccentColor"
+
+    /// Branding/Accent.xcassets, beside the icon document.
+    static func accentCatalogue(beside document: URL) -> URL {
+        document.deletingLastPathComponent().appendingPathComponent("Accent.xcassets")
     }
 
     /// Branding/HoldFn.icon in the checkout `binary` was built in
@@ -56,8 +69,9 @@ enum AppIcon {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
         task.arguments = [
-            "actool", document.path, "--compile", out.path, "--platform", "macosx",
-            "--minimum-deployment-target", minimum, "--app-icon", name,
+            "actool", document.path, accentCatalogue(beside: document).path, "--compile", out.path,
+            "--platform", "macosx", "--minimum-deployment-target", minimum, "--app-icon", name,
+            "--accent-color", accentName,
             "--output-partial-info-plist", out.appendingPathComponent("partial.plist").path,
             "--output-format", "human-readable-text",
         ]
