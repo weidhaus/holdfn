@@ -317,8 +317,8 @@ struct OnboardingView: View {
                             .scrollContentBackground(.hidden)
                             .padding(Studio.Space.m)
                             .frame(height: 72)
-                            .background(Studio.raised, in: RoundedRectangle(cornerRadius: 12))
-                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Studio.controlBorder))
+                            .background(Studio.raised, in: RoundedRectangle(cornerRadius: Studio.Radius.control))
+                            .overlay(RoundedRectangle(cornerRadius: Studio.Radius.control).stroke(Studio.controlBorder))
                         stageLine
                     }
                     keyChooser
@@ -481,8 +481,7 @@ struct OnboardingView: View {
             }
             .padding(Studio.Space.m)
             .frame(maxWidth: 400)
-            .background(Studio.raised, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Studio.lineSubtle))
+            .studioCard()
         }
     }
 

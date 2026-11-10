@@ -64,8 +64,8 @@ struct VocabularyPane: View {
                 .frame(minHeight: 220)
                 .scrollContentBackground(.hidden)
                 .padding(6)
-                .background(Studio.surface, in: RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Studio.controlBorder, lineWidth: 1))
+                .background(Studio.surface, in: RoundedRectangle(cornerRadius: Studio.Radius.control))
+                .overlay(RoundedRectangle(cornerRadius: Studio.Radius.control).stroke(Studio.controlBorder, lineWidth: 1))
 
             HStack(spacing: Studio.Space.s) {
                 Button { save() } label: { Text("Save").onAccentLabel() }

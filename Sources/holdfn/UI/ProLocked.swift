@@ -124,7 +124,7 @@ struct RestartForPro: View {
         }
         .padding(Studio.Space.m)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Studio.accentInk.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
+        .background(Studio.accentInk.opacity(0.10), in: RoundedRectangle(cornerRadius: Studio.Radius.card))
     }
 
     private var restartNote: String {

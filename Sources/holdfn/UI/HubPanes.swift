@@ -210,9 +210,9 @@ struct DictationPane: View {
                             .padding(.horizontal, Studio.Space.m)
                             .padding(.vertical, Studio.Space.s)
                             .background(
-                                RoundedRectangle(cornerRadius: 8).fill(Studio.surface))
+                                RoundedRectangle(cornerRadius: Studio.Radius.control).fill(Studio.surface))
                             .overlay(
-                                RoundedRectangle(cornerRadius: 8).stroke(
+                                RoundedRectangle(cornerRadius: Studio.Radius.control).stroke(
                                     recording ? Studio.accentInk : Studio.controlBorder,
                                     lineWidth: recording ? 2 : 1))
                         if menuBar.canRecordHotkey {
