@@ -107,12 +107,7 @@ enum Config {
     static func set(_ key: String, to value: Any) throws {
         var object = try current()
         object[key] = value
-        try FileManager.default.createDirectory(
-            at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let data = try JSONSerialization.data(
-            withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
-        try data.write(to: path, options: .atomic)
-        try ownerOnly()
+        try write(object)
     }
 
     /// Remove keys entirely, so they fall back to the built-in defaults, in
@@ -123,10 +118,16 @@ enum Config {
         let before = object.count
         for key in keys { object.removeValue(forKey: key) }
         guard object.count < before else { return }
-        let data = try JSONSerialization.data(
-            withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
-        try data.write(to: path, options: .atomic)
-        try ownerOnly()
+        try write(object)
+    }
+
+    /// The settings back into the file, owner-only from its first byte
+    /// (`PrivateFile`): an atomic write lands with the umask, readable by
+    /// every account on the Mac until a chmod. Into the file a linked
+    /// config.json points to, so the link stays one.
+    private static func write(_ object: [String: Any]) throws {
+        let data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
+        try PrivateFile.write(data, to: path.resolvingSymlinksInPath())
     }
 
     /// At launch: take out the keys an older HoldFn wrote and nothing reads
@@ -197,12 +198,6 @@ enum Config {
         format.dateFormat = "yyyy-MM-dd-HHmmss"
         return url.deletingLastPathComponent()
             .appendingPathComponent(url.lastPathComponent + ".bad-" + format.string(from: date))
-    }
-
-    /// Settings are this account's own, and an atomic write lands with the
-    /// default umask — readable by every account on the Mac.
-    private static func ownerOnly() throws {
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path.path)
     }
 
     /// Re-read per lookup. Settings are resolved once at startup, so caching

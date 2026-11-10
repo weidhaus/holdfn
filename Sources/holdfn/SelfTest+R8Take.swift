@@ -16,6 +16,7 @@ extension SelfTest {
         r8Timeout(c)
         r8Tips(c)
         try r8RetiredKeys(c)
+        try r8LinkedConfig(c)
         r8LinkedMeetfacts(c)
     }
 
@@ -317,6 +318,35 @@ extension SelfTest {
         c.expect(try? Data(contentsOf: file), broken, "a file that does not read is never written over")
         let aside = ((try? fm.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasPrefix("config.json.bad-") }
         c.expect(aside.count, 1, "and a copy of it is set aside, as round 7 does")
+    }
+
+    /// A config.json that is a link stays one: set, remove and the launch's
+    /// clean-up write the file it points to, owner-only, and nothing else.
+    private func r8LinkedConfig(_ c: Checks) throws {
+        print("\nConfig.set — a linked config.json")
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent("holdfn-selftest-r8-link-\(UUID().uuidString)")
+        let dotfiles = folder.appendingPathComponent("dotfiles")
+        try fm.createDirectory(at: dotfiles, withIntermediateDirectories: true)
+        let real = dotfiles.appendingPathComponent("holdfn.json")
+        let link = folder.appendingPathComponent("config.json")
+        try Data(#"{"hotkey":"right-option","alerts_ntfy_token":"tk_secret"}"#.utf8).write(to: real)
+        chmod(real.path, 0o644)
+        try fm.createSymbolicLink(at: link, withDestinationURL: real)
+        setenv("HOLDFN_CONFIG", link.path, 1)
+        defer {
+            unsetenv("HOLDFN_CONFIG")
+            try? fm.removeItem(at: folder)
+        }
+        func mode(_ url: URL) -> Int? { try? fm.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int }
+        Config.dropRetired()
+        try Config.set("overlay", to: false)
+        try Config.remove("hotkey")
+        c.expect(try? fm.destinationOfSymbolicLink(atPath: link.path), real.path, "the link is still a link, to the same file")
+        c.expect(Config.load()?.keys.sorted(), ["overlay"], "the file it points to took all three writes")
+        c.expect(mode(real), 0o600, "and is owner-only, though it was 0644")
+        c.expect([(try? fm.contentsOfDirectory(atPath: dotfiles.path)) ?? [], (try? fm.contentsOfDirectory(atPath: folder.path).sorted()) ?? []],
+                 [["holdfn.json"], ["config.json", "dotfiles"]], "no temporary file is left, and nothing lands beside the link")
     }
 
     /// A Meetfacts folder or receipt that is a link is refused, and neither
