@@ -100,6 +100,20 @@ extension SelfTest {
         expect([old.string(forKey: "NSWindow Frame holdfn.hub") ?? "gone", old.string(forKey: key) ?? "gone"],
                ["gone", "Model"], "the sidebar window's saved frame is removed at launch, and nothing else")
 
+        // A Dock 80 pt tall, the menu bar above 900.
+        let visible = NSRect(x: 0, y: 80, width: 1440, height: 820)
+        let content = NSSize(width: HubView.width, height: 412)
+        let tall = NSSize(width: HubView.width, height: HubView.height(for: 2400, screen: visible.height))
+        let low = SettingsTabs.fitted(NSRect(x: 100, y: 100, width: 600, height: 500), content: content, to: tall,
+                                      within: visible)
+        expect(visible.contains(low), true, "a tall pane opened low on a short screen stays above the Dock")
+        let high = SettingsTabs.fitted(NSRect(x: 100, y: 300, width: 600, height: 500), content: content,
+                                       to: NSSize(width: HubView.width, height: 312), within: visible)
+        expect([high.maxY, high.height], [800, 400], "otherwise its top edge stays where it was")
+        let huge = SettingsTabs.fitted(NSRect(x: 100, y: 100, width: 600, height: 500), content: content,
+                                       to: NSSize(width: HubView.width, height: 2000), within: visible)
+        expect(huge.maxY, visible.maxY, "and one taller than the screen keeps its title bar on it")
+
         expect([0, 300.2, 2400].map { HubView.height(for: $0, screen: 1000) } + [HubView.height(for: 2400, screen: 480)],
                [560, 301, 860, 400],
                "a pane is as tall as it is, a long one scrolls under the screen's height, and none opens as a sliver")

@@ -59,7 +59,7 @@ struct HubView: View {
         // Made again, at the top, when an open finds what the pane reads as
         // it is made has changed (`HubNavigation.open`).
         .id(navigation.opened)
-        .frame(width: Self.width, height: Self.height(for: contentHeight))
+        .frame(width: Self.width, height: Self.height(for: contentHeight, screen: navigation.screen))
         // Meetfacts' page: the surface, with the cards raised on it.
         .background(Studio.surface)
         .tint(Studio.accentInk)
@@ -70,10 +70,10 @@ struct HubView: View {
     /// Meetfacts' width, so the two settings windows are the same.
     static let width: CGFloat = 600
 
-    /// The pane's height, up to what fits on the screen under the window's
-    /// title and toolbar; a taller pane scrolls. Not measured yet, 560, so
-    /// the window never opens as a sliver.
-    static func height(for content: CGFloat, screen: CGFloat? = NSScreen.main?.visibleFrame.height) -> CGFloat {
+    /// The pane's height, up to what fits on the window's screen (`screen`,
+    /// its visible height) under the title and toolbar; a taller pane
+    /// scrolls. Not measured yet, 560, so the window never opens as a sliver.
+    static func height(for content: CGFloat, screen: CGFloat?) -> CGFloat {
         guard content > 0 else { return 560 }
         return min(content, max(400, (screen ?? 900) - 140)).rounded(.up)
     }
@@ -93,6 +93,8 @@ final class HubNavigation {
     /// Light, dark or the system's, as General sets it. The window and every
     /// pane follow it.
     var appearance = AppearanceMode.named(Config.string("appearance"))
+    /// The visible height of the screen the window is on, which caps a pane's.
+    var screen: CGFloat?
     /// Bumped when the theme changes. Studio's colours are static lookups
     /// rather than observable state, so nothing else would tell SwiftUI that
     /// every accent in the window is now a different colour.

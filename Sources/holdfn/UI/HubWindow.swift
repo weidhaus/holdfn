@@ -62,6 +62,11 @@ final class HubWindowController: NSObject, NSWindowDelegate {
         NSApp.setActivationPolicy(.accessory)
     }
 
+    /// Moved to another display: the panes' height cap is that screen's.
+    func windowDidChangeScreen(_ notification: Notification) {
+        navigation.screen = (window?.screen ?? NSScreen.main)?.visibleFrame.height
+    }
+
     /// Open on `pane`; with none — Settings…, ⌘, or HoldFn opened again —
     /// on the one open last.
     func show(pane: HubView.Pane? = nil) {
@@ -82,6 +87,7 @@ final class HubWindowController: NSObject, NSWindowDelegate {
     func prepare(_ requested: HubView.Pane?) -> NSWindow {
         let pane = requested ?? HubView.Pane(rawValue: defaults.string(forKey: Self.lastPaneKey) ?? "") ?? .general
         let window = self.window ?? makeWindow()
+        navigation.screen = (window.screen ?? NSScreen.main)?.visibleFrame.height
         navigation.open(pane)
         tabs?.select(pane)
         // A new window opens on the first pane without a change of tab.
@@ -278,11 +284,20 @@ final class SettingsTabs: NSTabViewController {
         let wanted = pane.preferredContentSize
         let current = view.frame.size
         guard wanted.width > 0, wanted.height > 0, wanted != current else { return }
-        var frame = window.frame
-        frame.size.width += wanted.width - current.width
-        frame.size.height += wanted.height - current.height
-        frame.origin.y -= wanted.height - current.height
+        let frame = Self.fitted(window.frame, content: current, to: wanted, within: window.screen?.visibleFrame)
         let animate = window.isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         window.setFrame(frame, display: true, animate: animate)
+    }
+
+    /// `frame` grown or shrunk by its content going from `content` to
+    /// `wanted`, its top edge kept, then moved up as far as it must to stay
+    /// above the Dock: a tall pane low on a short screen ran under it. Pure.
+    static func fitted(_ frame: NSRect, content: NSSize, to wanted: NSSize, within visible: NSRect?) -> NSRect {
+        var frame = frame
+        frame.size.width += wanted.width - content.width
+        frame.size.height += wanted.height - content.height
+        frame.origin.y -= wanted.height - content.height
+        if let visible, frame.minY < visible.minY { frame.origin.y = min(visible.minY, visible.maxY - frame.height) }
+        return frame
     }
 }
