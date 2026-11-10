@@ -227,7 +227,10 @@ extension SelfTest {
         c.expect(ChatStub.timeouts(), [125, 8], "120 s and 3 s set: the request waits 125 and 8, not URLSession's 60")
         ChatStub.answer(ChatStub.timedOut, "")
         c.expect(rephrase(timeout: 15), .timedOut, "URLSession's timeout is the timed-out note, not “isn’t answering”")
-        c.expect(OMLX.Trouble.timedOut.localizedDescription.contains("took too long"), true, "and so it is for a take sent to oMLX")
+        let late = OMLX.Trouble.timedOut.localizedDescription
+        c.expect([late.contains("in time"), late == OMLX.Trouble.unreachable.localizedDescription], [true, false],
+                 "and so it is for a take sent to oMLX")
+        c.expect(late.contains("took too long to answer"), false, "never that a server answered: the connect may never have completed")
         ChatStub.reset()
 
         final class Box: @unchecked Sendable { var seen: Double?; var done = false }

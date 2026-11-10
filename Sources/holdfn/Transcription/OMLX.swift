@@ -114,7 +114,9 @@ enum OMLX {
     enum Trouble: Error, Equatable {
         case unreachable
         case untrusted
-        /// Connected, then nothing came back within the request's timeout.
+        /// Nothing came back within the request's timeout: a server there
+        /// and slow, or a connection that never opened. Which, URLSession
+        /// does not say.
         case timedOut
         case needsKey
         case noStatus
@@ -211,12 +213,13 @@ enum OMLX {
 
     /// Every transport failure is the same thing to a user — nothing is
     /// listening there — so they all arrive as one case rather than as
-    /// whatever URLSession happened to call it. With two exceptions: a TLS
-    /// failure and a timeout are a server that *is* there, and "no oMLX
-    /// server at ..." sends somebody looking for the wrong problem. The TLS one is what makes
+    /// whatever URLSession happened to call it. With two exceptions. A TLS
+    /// failure is a server that *is* there, and "no oMLX server at ..."
+    /// sends somebody looking for the wrong problem. That one is what makes
     /// the https default survivable: the commonest way to meet it is a server
     /// on the LAN that only speaks cleartext, and the message has to say so
-    /// rather than claim nothing is listening.
+    /// rather than claim nothing is listening. And a timeout, which may be
+    /// either: a cold model loading, or a connect that never completed.
     ///
     /// A redirect is not followed (`URLSession.noRedirects`): it would send
     /// the take and the key on to a host nobody typed.
@@ -226,9 +229,8 @@ enum OMLX {
         } catch let error as URLError where isTLSFailure(error.code) {
             throw Trouble.untrusted
         } catch let error as URLError where error.code == .timedOut {
-            // There, and slow: a cold model loading, a long rewrite. Not
-            // "no server at …", which sends somebody looking for the wrong
-            // problem.
+            // A cold model loading, a long rewrite, or a host that never
+            // took the connection: said as neither.
             throw Trouble.timedOut
         } catch {
             throw Trouble.unreachable
@@ -267,7 +269,7 @@ extension OMLX.Trouble: LocalizedError {
         case .unreachable:
             return "no oMLX server at \(OMLX.host.absoluteString)"
         case .timedOut:
-            return "oMLX at \(OMLX.host.absoluteString) took too long to answer"
+            return "no answer in time from oMLX at \(OMLX.host.absoluteString)"
         case .untrusted:
             return "\(OMLX.host.host() ?? OMLX.host.absoluteString) answered, but HoldFn could not open a verified HTTPS connection to it. Either that server does not speak HTTPS, or its certificate could not be verified. HoldFn does not send a recording to a server it cannot identify. Give that server a certificate this Mac trusts, or type the address with an explicit http:// to send the recording in the clear on purpose."
         case .needsKey:

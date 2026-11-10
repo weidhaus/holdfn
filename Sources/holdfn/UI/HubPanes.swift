@@ -889,7 +889,9 @@ struct ModelPane: View {
         } catch {
             served = []
             let trouble = error as? OMLX.Trouble
-            omlxAnswered = trouble != .unreachable
+            // A timeout may be a host that never took the connection: no
+            // dashboard to open there.
+            omlxAnswered = trouble != .unreachable && trouble != .timedOut
             omlxNeedsKey = trouble == .needsKey
             // Said here, beside the field, rather than the error's own
             // wording, which points at this very pane from elsewhere.
