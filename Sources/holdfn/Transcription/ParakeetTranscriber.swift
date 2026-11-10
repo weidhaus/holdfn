@@ -80,10 +80,12 @@ actor ParakeetTranscriber: Transcriber {
     /// every load. With none here yet and a copy there, HoldFn copies that
     /// instead of downloading 480 MB; on APFS the copy is a clone and takes no
     /// extra space. Only a copy Meetfacts imported at the revision HoldFn was
-    /// tested with (`testedRevision`, named in its receipt beside it) and
-    /// that has every file FluidAudio loads is taken, and it is moved in
+    /// tested with (`testedRevision`, named in its receipt beside it), whose
+    /// files still have the sizes it recorded, and that has every file
+    /// FluidAudio loads is taken (`refusal`), and it is moved in
     /// whole, so a copy that stops halfway leaves nothing behind. Any other
-    /// is left, and the model downloads as it would without Meetfacts.
+    /// is left, the reason logged, and the model downloads as it would
+    /// without Meetfacts.
     ///
     /// Under Meetfacts' store lock, shared: its imports and removals hold
     /// the store folder itself, exclusively (`HeldFolder.lock` in its
@@ -136,17 +138,26 @@ actor ParakeetTranscriber: Transcriber {
         _ version: AsrModelVersion, into folder: URL, from models: URL, waitingAtMost wait: TimeInterval
     ) -> Bool {
         let fm = FileManager.default
+        // Why not, said once in the log, by name only: no path but HoldFn's.
+        func refused(_ why: String) -> Bool {
+            logStamped("\(folder.lastPathComponent): not copied from Meetfacts' models (\(why)), downloading instead")
+            return false
+        }
         // Opened as Meetfacts opens it, never through a link; closing it lets go of the lock.
         let store = open(models.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard store >= 0 else { return false }
+        guard store >= 0 else {
+            return refused(errno == ENOENT ? "Meetfacts has none" : "its models folder: \(String(cString: strerror(errno)))")
+        }
         defer { close(store) }
         let until = Date() + wait
         while flock(store, LOCK_SH | LOCK_NB) != 0 {
-            guard errno == EWOULDBLOCK, Date() < until else { return false }
+            guard errno == EWOULDBLOCK, Date() < until else {
+                return refused("Meetfacts kept its models locked for \(Int(wait)) s")
+            }
             usleep(100_000)
         }
         let source = models.appendingPathComponent(folder.lastPathComponent, isDirectory: true)
-        guard takes(version, from: source) else { return false }
+        if let why = refusal(version, from: source) { return refused(why) }
         let staging = folder.deletingLastPathComponent()
             .appendingPathComponent("\(stagingPrefix)\(getpid())-\(UUID().uuidString)", isDirectory: true)
         defer { try? fm.removeItem(at: staging) }
@@ -179,25 +190,45 @@ actor ParakeetTranscriber: Transcriber {
     /// clone, which needs no room for a download (`ModelSpace.shortfall`).
     static func meetfactsHas(_ model: TranscriptionModel, in models: URL = meetfactsModels) -> Bool {
         guard model.engine == .parakeet, let folder = model.weightsURL?.lastPathComponent else { return false }
-        return takes(version(of: model), from: models.appendingPathComponent(folder, isDirectory: true))
+        return refusal(version(of: model), from: models.appendingPathComponent(folder, isDirectory: true)) == nil
     }
 
-    /// Meetfacts' copy at `source` is one `copyFromMeetfacts` takes:
-    /// neither it nor its receipt a link, the receipt naming the tested
-    /// revision, and every file FluidAudio loads there.
-    static func takes(_ version: AsrModelVersion, from source: URL) -> Bool {
-        struct Receipt: Decodable { let revision: String? }
+    /// Why Meetfacts' copy at `source` is not one `copyFromMeetfacts`
+    /// takes, or nil when it is: neither it nor its receipt a link, the
+    /// receipt naming the tested revision, every file it lists still a
+    /// file of the size it records, and every file FluidAudio loads there.
+    static func refusal(_ version: AsrModelVersion, from source: URL) -> String? {
+        struct Receipt: Decodable {
+            struct File: Decodable {
+                let path: String
+                let size: Int64
+            }
+            let revision: String?
+            let files: [File]
+        }
         let fm = FileManager.default
         let receipt = source.appendingPathComponent(meetfactsReceipt)
-        func isLink(_ url: URL) -> Bool {
-            // lstat: the item itself, not what it points to.
-            (try? fm.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType) == .typeSymbolicLink
+        // lstat: the item itself, not what it points to.
+        func info(_ url: URL) -> [FileAttributeKey: Any]? { try? fm.attributesOfItem(atPath: url.path) }
+        func isLink(_ url: URL) -> Bool { info(url)?[.type] as? FileAttributeType == .typeSymbolicLink }
+        guard !isLink(source), !isLink(receipt) else { return "its folder or import record is a link" }
+        guard let data = try? Data(contentsOf: receipt) else { return "Meetfacts has none it imported" }
+        guard let read = try? JSONDecoder().decode(Receipt.self, from: data), !read.files.isEmpty else {
+            return "its import record does not read"
         }
-        guard !isLink(source), !isLink(receipt), let tested = testedRevision(version),
-            let data = try? Data(contentsOf: receipt),
-            (try? JSONDecoder().decode(Receipt.self, from: data))?.revision == tested
-        else { return false }
-        return AsrModels.modelsExist(at: source, version: version)
+        guard let tested = testedRevision(version), let revision = read.revision else { return "it was imported unpinned" }
+        guard revision == tested else { return "revision \(revision.prefix(12)), not \(tested.prefix(12)) as tested" }
+        for file in read.files {
+            let names = file.path.split(separator: "/", omittingEmptySubsequences: false)
+            guard !names.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) else {
+                return "its import record names a file outside it"
+            }
+            let found = info(source.appendingPathComponent(file.path))
+            guard found?[.type] as? FileAttributeType == .typeRegular, (found?[.size] as? NSNumber)?.int64Value == file.size else {
+                return "\(file.path) is not the size Meetfacts recorded"
+            }
+        }
+        return AsrModels.modelsExist(at: source, version: version) ? nil : "files FluidAudio loads are missing"
     }
 
     private static func fetch(_ version: AsrModelVersion, offline: Bool) async throws -> AsrModels {

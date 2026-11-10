@@ -52,7 +52,7 @@ extension SelfTest {
     }
 
     /// What `body` writes to stderr.
-    private func stderrText(_ body: () -> Void) -> String {
+    func stderrText(_ body: () -> Void) -> String {
         let file = scratch("stderr")
         let fd = Darwin.open(file.path, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
         let saved = Darwin.dup(STDERR_FILENO)

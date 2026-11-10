@@ -11,6 +11,7 @@ extension SelfTest {
         standInKept(c)
         try standInNotRecorded(c)
         meetfactsPinned(c)
+        refusalsLogged(c)
         deadCopiesSwept(c)
         lowSpaceCopy(c)
         print("\nAboutPane.installNote")
@@ -18,11 +19,15 @@ extension SelfTest {
                  "About › Updates says an update installs while the Mac is idle, as it has since 1.2.24")
     }
 
-    /// A Meetfacts receipt naming `revision`, as its import writes one; by
-    /// default the revision HoldFn was tested with.
-    func meetfactsReceipt(revision: String? = ParakeetTranscriber.testedRevision(.v3)) -> Data {
+    /// A Meetfacts receipt naming `revision` and recording `files` by size,
+    /// as its import writes one; by default the revision HoldFn was tested
+    /// with, and the test copies' two-byte vocabulary.
+    func meetfactsReceipt(
+        revision: String? = ParakeetTranscriber.testedRevision(.v3), files: [String: Int] = ["parakeet_vocab.json": 2]
+    ) -> Data {
         let receipt: [String: Any] = [
-            "model": "parakeet-v3", "revision": revision ?? NSNull(), "importedAt": "2026-11-10T00:00:00Z", "files": [],
+            "model": "parakeet-v3", "revision": revision ?? NSNull(), "importedAt": "2026-11-10T00:00:00Z",
+            "files": files.map { ["path": $0.key, "size": $0.value, "sha256": String(repeating: "0", count: 64)] },
         ]
         return (try? JSONSerialization.data(withJSONObject: receipt)) ?? Data()
     }
@@ -250,6 +255,54 @@ extension SelfTest {
         _ = done.wait(timeout: .now() + 10)
         c.expect([early, took.withLock { $0 }, fm.fileExists(atPath: ours.appendingPathComponent("swapped-in").path)],
                  [false, true, true], "held for a moment: the copy waits for Meetfacts to let go, then takes the copy as it is after")
+    }
+
+    /// Review #5 and #6: a copy not taken says why in the log, by name
+    /// only; one whose files are not the sizes Meetfacts recorded is not
+    /// taken.
+    private func refusalsLogged(_ c: Checks) {
+        print("\nParakeetTranscriber.copyFromMeetfacts — why not, in the log")
+        let fm = FileManager.default
+        let tmp = r10Scratch("why")
+        defer { try? fm.removeItem(at: tmp) }
+        let (theirs, copy) = meetfactsStore(tmp)
+        let ours = tmp.appendingPathComponent("FluidAudio/Models/parakeet-tdt-0.6b-v3")
+        let receipt = copy.appendingPathComponent(ParakeetTranscriber.meetfactsReceipt)
+        var logged: [String] = []
+        func says(_ reason: String, wait: TimeInterval = 30) -> Bool {
+            var took = true
+            let line = stderrText { took = ParakeetTranscriber.copyFromMeetfacts(.v3, into: ours, from: theirs, waitingAtMost: wait) }
+            logged.append(line)
+            return !took && line.contains("parakeet-tdt-0.6b-v3: not copied from Meetfacts' models (\(reason)), downloading instead")
+        }
+        func with(_ written: Data, _ reason: String) -> Bool {
+            try? written.write(to: receipt)
+            return says(reason)
+        }
+        c.expect([with(meetfactsReceipt(revision: nil), "it was imported unpinned"),
+                  with(meetfactsReceipt(revision: String(repeating: "0", count: 40)), "revision 000000000000, not 7dd20fe6b179 as tested"),
+                  with(Data("{\"revision\":".utf8), "its import record does not read")],
+                 [true, true, true], "unpinned, another revision, or a record that does not read: each says so")
+        c.expect([with(meetfactsReceipt(files: ["parakeet_vocab.json": 3]), "parakeet_vocab.json is not the size Meetfacts recorded"),
+                  with(meetfactsReceipt(files: ["parakeet_vocab.json": 2, "Encoder.mlmodelc/weights/weight.bin": 445_187_200]),
+                       "Encoder.mlmodelc/weights/weight.bin is not the size Meetfacts recorded"),
+                  with(meetfactsReceipt(files: ["../../elsewhere/x": 2]), "its import record names a file outside it")],
+                 [true, true, true], "a file changed or gone since Meetfacts recorded its size, or one outside the copy: not taken")
+        let target = tmp.appendingPathComponent("record.json")
+        try? meetfactsReceipt().write(to: target)
+        try? fm.removeItem(at: receipt)
+        try? fm.createSymbolicLink(at: receipt, withDestinationURL: target)
+        let link = says("its folder or import record is a link")
+        try? fm.removeItem(at: receipt)
+        try? meetfactsReceipt().write(to: receipt)
+        let held = Darwin.open(theirs.path, O_RDONLY | O_DIRECTORY)
+        flock(held, LOCK_EX)
+        let locked = says("Meetfacts kept its models locked for 1 s", wait: 1)
+        Darwin.close(held)
+        c.expect([link, locked], [true, true], "a link, and a lock Meetfacts did not let go of, each say so")
+        c.expect(logged.filter { $0.contains(tmp.path) || $0.contains(tmp.lastPathComponent) }, [],
+                 "and no line names a folder: the model's name, and files inside it, only")
+        c.expect(ParakeetTranscriber.copyFromMeetfacts(.v3, into: ours, from: theirs), true, "every size as recorded: taken")
     }
 
     /// Cross-app P3 #3: what a copy killed part way left in FluidAudio's
