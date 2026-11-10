@@ -175,11 +175,31 @@ final class Updater: NSObject, SPUUpdaterDelegate {
     var lastTake = Date()
 
     nonisolated static let idleAfter: TimeInterval = 10 * 60
+    /// No keyboard, mouse or trackpad for this long, as well, with the
+    /// screen unlocked: someone reading is not someone away.
+    nonisolated static let inputIdleAfter: TimeInterval = 5 * 60
 
-    /// Idle: no take under way, and the screen locked or no take for
-    /// `idleAfter`. Pure.
-    nonisolated static func isIdle(busy: Bool, locked: Bool, sinceTake: TimeInterval) -> Bool {
-        !busy && (locked || sinceTake >= idleAfter)
+    /// Idle: no take under way and no window of HoldFn's open — the install
+    /// quits it, and Settings' unsaved vocabulary, an Uninstall sheet, the
+    /// welcome window or Sparkle's own go with it — and the screen locked,
+    /// or no take for `idleAfter` and no input for `inputIdleAfter`. Pure.
+    nonisolated static func isIdle(
+        busy: Bool, windowOpen: Bool, locked: Bool, sinceTake: TimeInterval, sinceInput: TimeInterval
+    ) -> Bool {
+        !busy && !windowOpen && (locked || (sinceTake >= idleAfter && sinceInput >= inputIdleAfter))
+    }
+
+    /// A window with a title bar is on screen: Settings, the welcome window,
+    /// Mic Check, Sparkle's. Not the menu bar's item nor the pill, which
+    /// have none.
+    static func windowOpen() -> Bool {
+        NSApp.windows.contains { $0.isVisible && $0.styleMask.contains(.titled) }
+    }
+
+    /// Seconds since the last keyboard, mouse or trackpad event in this
+    /// session. Read only, not a tap.
+    nonisolated static func sinceInput() -> TimeInterval {
+        CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
     }
 
     /// Whether HoldFn installs `attempt` itself, through `install`, once the
@@ -197,9 +217,14 @@ final class Updater: NSObject, SPUUpdaterDelegate {
     /// relaunches HoldFn (`updaterWillRelaunchApplication`), the take-waiting
     /// relaunch included; a refused install brings this build back, which
     /// says so once (`UpdateAttempt`) and does not try again.
-    func installIfIdle(now: Date = Date(), locked: Bool = Updater.screenLocked()) {
+    func installIfIdle(
+        now: Date = Date(), locked: Bool = Updater.screenLocked(), windowOpen: Bool = Updater.windowOpen(),
+        sinceInput: TimeInterval = Updater.sinceInput()
+    ) {
         guard let install = installNow, let attempt = installsOnQuit,
-            Self.isIdle(busy: isBusy(), locked: locked, sinceTake: now.timeIntervalSince(lastTake))
+            Self.isIdle(
+                busy: isBusy(), windowOpen: windowOpen, locked: locked, sinceTake: now.timeIntervalSince(lastTake),
+                sinceInput: sinceInput)
         else { return }
         installNow = nil
         idleTimer?.invalidate()

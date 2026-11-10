@@ -72,10 +72,16 @@ extension SelfTest {
     /// security refuses Sparkle's installer.
     private func updateMonth(_ c: Checks) {
         print("\nUpdater over 30 launches (before round 9: 30 banners, 29 failed-install notices, no idle install)")
-        c.expect(Updater.isIdle(busy: false, locked: true, sinceTake: 0), true, "idle: the screen locked")
-        c.expect(Updater.isIdle(busy: false, locked: false, sinceTake: 9 * 60), false, "not nine minutes after a take")
-        c.expect(Updater.isIdle(busy: false, locked: false, sinceTake: 10 * 60), true, "but ten")
-        c.expect(Updater.isIdle(busy: true, locked: true, sinceTake: 3_600), false, "never with a take under way")
+        func idle(busy: Bool = false, window: Bool = false, locked: Bool = false, take: TimeInterval, input: TimeInterval) -> Bool {
+            Updater.isIdle(busy: busy, windowOpen: window, locked: locked, sinceTake: take, sinceInput: input)
+        }
+        c.expect(idle(locked: true, take: 0, input: 0), true, "idle: the screen locked")
+        c.expect(idle(take: 9 * 60, input: 3_600), false, "not nine minutes after a take")
+        c.expect(idle(take: 10 * 60, input: 5 * 60), true, "but ten, with nothing typed or clicked for five")
+        c.expect(idle(take: 3_600, input: 4 * 60), false, "not while the keyboard or mouse was used four minutes ago")
+        c.expect(idle(busy: true, locked: true, take: 3_600, input: 3_600), false, "never with a take under way")
+        c.expect(idle(window: true, locked: true, take: 3_600, input: 3_600), false,
+                 "nor with a window of HoldFn's open, locked or not: Settings' unsaved words, an Uninstall sheet")
 
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("holdfn-r9-update-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -121,13 +127,15 @@ extension SelfTest {
                 }
                 if updater.stage(updater.attempt(version: "9.9.9", build: "999", download: download, at: at), install: install) {
                     staged += 1
-                    updater.installIfIdle(now: at + 5 * 60, locked: false)
+                    updater.installIfIdle(now: at + 5 * 60, locked: false, windowOpen: false, sinceInput: 3_600)
+                    updater.installIfIdle(now: at + 11 * 60, locked: true, windowOpen: true, sinceInput: 3_600)
+                    updater.installIfIdle(now: at + 11 * 60, locked: false, windowOpen: false, sinceInput: 60)
                     if day == 0 { waited = tries == 0 }
-                    updater.installIfIdle(now: at + 11 * 60, locked: false)
+                    updater.installIfIdle(now: at + 11 * 60, locked: false, windowOpen: false, sinceInput: 3_600)
                 }
                 // Sparkle stages it again after the comeback; a quit at six.
                 _ = updater.stage(updater.attempt(version: "9.9.9", build: "999", download: download, at: at), install: install)
-                updater.installIfIdle(now: at + 3_600, locked: true)
+                updater.installIfIdle(now: at + 3_600, locked: true, windowOpen: false, sinceInput: 3_600)
                 updater.quitting(now: at + 9 * 3_600, to: file)
             }
             let next = launch(at: AlertSim.workday(0) + 30 * 86_400)
@@ -137,7 +145,7 @@ extension SelfTest {
         c.expect(rows, 31, "the menu row at every launch with an update out: 30 for 9.9.9, one for the next")
         c.expect(banners - newer, 1, "the banner once for 9.9.9 over 30 launches")
         c.expect(newer, 1, "and once for the next version")
-        c.expect(waited, true, "the staged update waits while a take was five minutes ago")
+        c.expect(waited, true, "the staged update waits while a take was five minutes ago, a window is open, or the mouse moved")
         c.expect(staged, 1, "it is taken for an idle install once")
         c.expect(tries, 1, "installed once, ten minutes after the last take; refused, never tried again")
         c.expect(notices, 1, "and the refusal said once, with the download, over a month of quits")
