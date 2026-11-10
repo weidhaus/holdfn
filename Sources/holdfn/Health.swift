@@ -209,9 +209,9 @@ final class Health {
 /// which costs an alert at most. Health keys it by problem, Updater by version.
 @MainActor
 final class AlertLedger {
-    static let shared = AlertLedger(
-        url: FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/holdfn/alerts.json"))
+    nonisolated static let url = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/HoldFn/alerts.json")
+    static let shared = AlertLedger(url: url)
 
     /// Entries kept, the newest: what falls off is long past mattering.
     nonisolated static let limit = 64

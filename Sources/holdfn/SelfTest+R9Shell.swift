@@ -267,6 +267,11 @@ extension SelfTest {
         c.expect(mode, 0o600, "owner-only")
         let litter = (try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.filter { $0 != "alerts.json" }
         c.expect(litter, [], "and written whole: nothing left beside it")
+        // Spelled as Uninstall spells it, so a case-sensitive volume does not keep it.
+        let plan = Uninstall.plan(home: FileManager.default.homeDirectoryForCurrentUser, uid: 501, modelFolders: [])
+        c.expect(plan.paths.contains(AlertLedger.url.path), true, "Uninstall names the ledger HoldFn writes, case and all")
+        c.expect(Trial.seenURL.deletingLastPathComponent(), AlertLedger.url.deletingLastPathComponent(),
+                 "trial-seen in the same Application Support folder")
     }
 }
 
