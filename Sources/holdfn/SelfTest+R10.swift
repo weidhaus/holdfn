@@ -10,6 +10,7 @@ extension SelfTest {
         try standInNotRecorded(c)
         meetfactsPinned(c)
         deadCopiesSwept(c)
+        lowSpaceCopy(c)
         print("\nAboutPane.installNote")
         c.expect([AboutPane.installNote.contains("idle"), AboutPane.installNote.contains("restarts")], [true, false],
                  "About › Updates says an update installs while the Mac is idle, as it has since 1.2.24")
@@ -135,16 +136,17 @@ extension SelfTest {
         }
     }
 
-    /// A Meetfacts store with a v3 import at the tested revision.
-    private func meetfactsStore(_ root: URL) -> (store: URL, copy: URL) {
+    /// A Meetfacts store with an import of v3, or v2, at the tested revision.
+    private func meetfactsStore(_ root: URL, v2: Bool = false) -> (store: URL, copy: URL) {
         let fm = FileManager.default
         let store = root.appendingPathComponent("Meetfacts/Models")
-        let copy = store.appendingPathComponent("parakeet-tdt-0.6b-v3")
-        for bundle in ["Preprocessor", "Encoder", "Decoder", "JointDecisionv3"] {
+        let copy = store.appendingPathComponent(v2 ? "parakeet-tdt-0.6b-v2" : "parakeet-tdt-0.6b-v3")
+        for bundle in ["Preprocessor", "Encoder", "Decoder", v2 ? "JointDecision" : "JointDecisionv3"] {
             try? fm.createDirectory(at: copy.appendingPathComponent("\(bundle).mlmodelc"), withIntermediateDirectories: true)
         }
         fm.createFile(atPath: copy.appendingPathComponent("parakeet_vocab.json").path, contents: Data("{}".utf8))
-        fm.createFile(atPath: copy.appendingPathComponent(ParakeetTranscriber.meetfactsReceipt).path, contents: meetfactsReceipt())
+        fm.createFile(atPath: copy.appendingPathComponent(ParakeetTranscriber.meetfactsReceipt).path,
+                      contents: meetfactsReceipt(revision: ParakeetTranscriber.testedRevision(v2 ? .v2 : .v3)))
         return (store, copy)
     }
 
@@ -230,5 +232,24 @@ extension SelfTest {
         c.expect([ParakeetTranscriber.copyFromMeetfacts(.v3, into: ours, from: theirs) ? "copied" : "refused"] + names(),
                  ["copied", ".holdfn-copy-file", ".holdfn-copy-link", "parakeet-tdt-0.6b-v3", "speaker-diarization"],
                  "the next launch copies again, and no dead copy is left beside it")
+    }
+
+    /// #5: with too little room for a download, Meetfacts' copy is still
+    /// taken: a clone, which needs none.
+    private func lowSpaceCopy(_ c: Checks) {
+        print("\nModelSpace.shortfall — a copy from Meetfacts needs no room")
+        guard let v2 = ModelRegistry.find("parakeet-tdt-0.6b-v2") else { return c.expect(false, true, "the registry's models") }
+        // Whether v2 is on this Mac is all that is looked at outside the scratch folder.
+        guard !v2.isDownloaded else { return print("  skipped: Parakeet v2 is on this Mac, so nothing would download") }
+        let fm = FileManager.default
+        let tmp = r10Scratch("space")
+        defer { try? fm.removeItem(at: tmp) }
+        let (theirs, copy) = meetfactsStore(tmp, v2: true)
+        let full = ModelSpace.shortfall(for: v2, meetfacts: tmp.appendingPathComponent("none"), available: 100_000_000)
+        let copied = ModelSpace.shortfall(for: v2, meetfacts: theirs, available: 100_000_000)
+        try? meetfactsReceipt(revision: nil).write(to: copy.appendingPathComponent(ParakeetTranscriber.meetfactsReceipt))
+        let unpinned = ModelSpace.shortfall(for: v2, meetfacts: theirs, available: 100_000_000)
+        c.expect([full != nil, copied == nil, unpinned != nil], [true, true, true],
+                 "100 MB free: no room to download, but Meetfacts' pinned copy is taken; an unpinned one is not, so the room is needed")
     }
 }

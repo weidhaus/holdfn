@@ -377,15 +377,22 @@ enum ModelSpace {
     }
 
     /// What to say instead of starting a download that cannot fit, or nil
-    /// when it fits, is already here, or is not HoldFn's to fetch.
-    static func shortfall(for model: TranscriptionModel) -> String? {
-        guard model.weightsURL != nil, !model.isDownloaded,
-            let available = try? FileManager.default.homeDirectoryForCurrentUser
-                .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-                .volumeAvailableCapacityForImportantUsage,
-            !fits(sizeMB: model.sizeMB, available: available)
+    /// when it fits, is already here, is copied from Meetfacts instead (a
+    /// clone, which takes no room), or is not HoldFn's to fetch.
+    static func shortfall(
+        for model: TranscriptionModel, meetfacts: URL = ParakeetTranscriber.meetfactsModels,
+        available: Int64? = ModelSpace.freeSpace
+    ) -> String? {
+        guard model.weightsURL != nil, !model.isDownloaded, !ParakeetTranscriber.meetfactsHas(model, in: meetfacts),
+            let available, !fits(sizeMB: model.sizeMB, available: available)
         else { return nil }
         return ModelFailure.diskFull(size: ModelStatus.size(model))
+    }
+
+    static var freeSpace: Int64? {
+        try? FileManager.default.homeDirectoryForCurrentUser
+            .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            .volumeAvailableCapacityForImportantUsage
     }
 }
 

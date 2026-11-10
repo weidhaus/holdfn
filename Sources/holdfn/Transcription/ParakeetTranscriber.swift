@@ -23,7 +23,9 @@ actor ParakeetTranscriber: Transcriber {
 
     /// v2 is the English-only release; every other registry id maps to the
     /// multilingual v3 weights, so new ids don't silently fall back to v2.
-    private var version: AsrModelVersion {
+    private var version: AsrModelVersion { Self.version(of: model) }
+
+    static func version(of model: TranscriptionModel) -> AsrModelVersion {
         model.id.hasSuffix("-v2") ? .v2 : .v3
     }
 
@@ -160,6 +162,13 @@ actor ParakeetTranscriber: Transcriber {
         case .v2: return "ee09c569f73759e6d44c9bd16766f477b2b36d39"
         default: return nil
         }
+    }
+
+    /// Meetfacts has a copy of `model` that `copyFromMeetfacts` takes: a
+    /// clone, which needs no room for a download (`ModelSpace.shortfall`).
+    static func meetfactsHas(_ model: TranscriptionModel, in models: URL = meetfactsModels) -> Bool {
+        guard model.engine == .parakeet, let folder = model.weightsURL?.lastPathComponent else { return false }
+        return takes(version(of: model), from: models.appendingPathComponent(folder, isDirectory: true))
     }
 
     /// Meetfacts' copy at `source` is one `copyFromMeetfacts` takes:
