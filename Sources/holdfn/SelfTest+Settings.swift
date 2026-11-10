@@ -2,9 +2,9 @@ import AppKit
 
 /// The settings window as Meetfacts has it: six panes in a toolbar, the
 /// window titled after the one open, closable only, and on the last pane
-/// again. Built on stand-in panes, scratch defaults and no saved frame, and
-/// never put on screen: nothing here reads the keychain, Polar or oMLX, or
-/// writes the person's own defaults.
+/// again. Built on stand-in panes, a dictionary for the defaults and no saved
+/// frame, and never put on screen: nothing here reads the keychain, Polar or
+/// oMLX, or writes a preferences file.
 extension SelfTest {
     func settings(_ c: Checks) {
         print("\nHubWindowController")
@@ -21,11 +21,7 @@ extension SelfTest {
             checks.append(("\(actual)", actual == expected ? "\(actual)" : "\(expected)", label))
         }
         _ = NSApplication.shared
-        // One name, not one per run: macOS keeps an emptied suite's file.
-        let suite = "holdfn.selftest.settings"
-        guard let scratch = UserDefaults(suiteName: suite) else { return [("none", "a suite", "scratch defaults")] }
-        scratch.removePersistentDomain(forName: suite)
-        defer { scratch.removePersistentDomain(forName: suite) }
+        let scratch = MemoryStore()
         let key = HubWindowController.lastPaneKey
         let theirs = UserDefaults.standard.string(forKey: key)
         let fixed = HubNavigation.Inputs(settings: nil, vocabulary: nil, loginItem: false, pro: false, voiceOver: false)
@@ -93,4 +89,11 @@ extension SelfTest {
                "a pane is as tall as it is, a long one scrolls under the screen's height, and none opens as a sliver")
         return checks
     }
+}
+
+/// The last pane kept in memory, for `settings`.
+private final class MemoryStore: PaneStore {
+    private var values: [String: String] = [:]
+    func string(forKey defaultName: String) -> String? { values[defaultName] }
+    func set(_ value: Any?, forKey defaultName: String) { values[defaultName] = value as? String }
 }

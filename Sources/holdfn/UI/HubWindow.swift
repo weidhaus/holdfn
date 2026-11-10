@@ -33,14 +33,14 @@ final class HubWindowController: NSObject, NSWindowDelegate {
     nonisolated static let lastPaneKey = "holdfn.settings.pane"
     /// Where the last pane is kept, and the name the frame is saved under:
     /// the person's own defaults, except in `selftest`.
-    private let defaults: UserDefaults
+    private let defaults: PaneStore
     private let frameName: String?
     /// The panes; stand-ins in `selftest`, which must not reach the keychain,
     /// Polar or oMLX, as the real ones do as they are made.
     private let panes: ((HubView.Pane) -> NSViewController)?
 
     init(
-        defaults: UserDefaults = .standard, frameName: String? = "holdfn.settings",
+        defaults: PaneStore = UserDefaults.standard, frameName: String? = "holdfn.settings",
         navigation: HubNavigation = HubNavigation(), panes: ((HubView.Pane) -> NSViewController)? = nil
     ) {
         self.defaults = defaults
@@ -215,6 +215,15 @@ extension HubWindowController: NSMenuDelegate {
             ? "Quit HoldFn" : "Close Window, Keep Listening"
     }
 }
+
+/// Where the last pane is kept: the defaults, or in `selftest` a dictionary,
+/// since even a scratch suite of the defaults leaves a file in Preferences.
+protocol PaneStore {
+    func string(forKey defaultName: String) -> String?
+    func set(_ value: Any?, forKey defaultName: String)
+}
+
+extension UserDefaults: PaneStore {}
 
 /// The panes, as a toolbar, as Meetfacts' are. Titles the window after the
 /// pane chosen, and fits the window to it.
