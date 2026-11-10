@@ -30,7 +30,7 @@ final class Health {
         /// The alert's title, which a raise may word differently from the menu.
         var title: String
         let since: Date
-        /// Its alert went out, so its clear takes the banner back.
+        /// Its alert went out.
         var announced = false
         /// Whether it alerts is decided: when raised, or when a hold ends.
         var decided = false
@@ -117,13 +117,15 @@ final class Health {
         onChange?()
     }
 
-    /// Drop `id`, and take back its banner. `resolved`, the words its end
-    /// was once announced with, is no longer said: the row going is the news.
+    /// Drop `id`, and take back its banner: every time, so one an earlier
+    /// launch posted goes too; taking back one that is not there does
+    /// nothing. `resolved`, the words its end was once announced with, is
+    /// no longer said: the row going is the news.
     func clear(_ id: String, resolved: String? = nil) {
+        withdraw(id)
         guard let i = problems.firstIndex(where: { $0.id == id }) else { return }
         let gone = problems.remove(at: i)
         logStamped("resolved: \(gone.text)")
-        if gone.announced { withdraw(id) }
         onChange?()
     }
 

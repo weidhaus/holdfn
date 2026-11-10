@@ -74,11 +74,14 @@ extension SelfTest {
                 if returns == 10 { health = launch() }
             }
             note(sent.count, 1, "\(returns) returns inside six hours, a relaunch among them, stay in the menu")
-            note(withdrawn.count, 1, "and an unannounced one has no banner to take back")
+            note(withdrawn.count, returns + 1, "every clear takes its id's banner back, which costs nothing when there is none")
             clock = t0 + Health.repeatAfter
             health.report("take.failed", "HoldFn heard nothing")
             note(sent.count, 2, "six hours after the last alert, the next return alerts")
+            health = launch()
+            withdrawn.removeAll()
             health.clear("take.failed")
+            note(withdrawn, ["take.failed"], "a relaunch, then a take that works: the banner the last launch posted is taken back")
             health.report("take.standIn", "Next take uses MacBook Pro Microphone")
             note(sent.count, 3, "another problem has its own six hours")
             health.clear("take.standIn")
@@ -123,7 +126,7 @@ extension SelfTest {
             health.clear("doctor.microphone", resolved: "microphone access is on again")
             health.releaseDeferred()
             note(sent.count, 0, "releasing while the hold lasts sends nothing")
-            note(withdrawn, [], "and a held problem that cleared had no banner to take back")
+            note(withdrawn, ["doctor.microphone"], "and a held problem that cleared is only taken back, never sent")
             holding = false
             health.releaseDeferred()
             note(sent.map(\.title), ["HoldFn — Accessibility is off"],
