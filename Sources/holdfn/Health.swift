@@ -278,11 +278,24 @@ enum Heartbeat {
         return (try? Data(contentsOf: url)).flatMap { try? decoder.decode(Beat.self, from: $0) }
     }
 
-    /// What to tell the person about the previous run, or nil if it ended in order.
-    static func uncleanExit(_ beat: Beat?) -> String? {
+    /// What to tell the person about the previous run, or nil if it ended in
+    /// order — or if the Mac itself went down since its last beat: power
+    /// lost, a kernel panic, a forced restart. That was not HoldFn crashing,
+    /// and the person already knows. `bootedAt` nil (unknown) says it.
+    static func uncleanExit(_ beat: Beat?, bootedAt: Date? = bootTime()) -> String? {
         guard let beat, !beat.clean else { return nil }
+        if let bootedAt, bootedAt > beat.at { return nil }
         let when = beat.at.formatted(.dateTime.weekday().hour().minute())
         return "It was last seen running at \(when) and has restarted. Dictation is available again."
+    }
+
+    /// When this Mac started (`kern.boottime`), or nil if it will not say.
+    static func bootTime() -> Date? {
+        var mib = [CTL_KERN, KERN_BOOTTIME]
+        var boot = timeval()
+        var size = MemoryLayout<timeval>.size
+        guard sysctl(&mib, 2, &boot, &size, nil, 0) == 0, boot.tv_sec > 0 else { return nil }
+        return Date(timeIntervalSince1970: Double(boot.tv_sec) + Double(boot.tv_usec) / 1_000_000)
     }
 }
 

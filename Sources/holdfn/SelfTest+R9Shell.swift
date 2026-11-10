@@ -6,6 +6,21 @@ extension SelfTest {
         print("\nRound 9 · shell")
         try alertMonths(c)
         try alertLedgerFile(c)
+        crashOrPowerLoss(c)
+    }
+
+    /// "Stopped unexpectedly" is for HoldFn's own crash, not the Mac's.
+    private func crashOrPowerLoss(_ c: Checks) {
+        print("\nHeartbeat.uncleanExit, by boot time")
+        let beat = Heartbeat.Beat(at: AlertSim.workday(0), clean: false)
+        let crash = Heartbeat.uncleanExit(beat, bootedAt: beat.at - 3 * 3_600)
+        let powerLoss = Heartbeat.uncleanExit(beat, bootedAt: beat.at + 5 * 60)
+        c.expect(crash != nil, true, "killed or crashed, the Mac up since before its last beat: said at the next launch")
+        c.expect(powerLoss, nil, "power lost or a kernel panic, the Mac started after its last beat: nothing (both said before)")
+        c.expect(Heartbeat.uncleanExit(beat, bootedAt: nil) != nil, true, "a boot time it cannot read says it, as before")
+        c.expect(Heartbeat.uncleanExit(.init(at: beat.at, clean: true), bootedAt: beat.at - 60), nil, "an orderly quit is never news")
+        let booted = Heartbeat.bootTime()
+        c.expect(booted.map { $0 < Date() && $0 > Date() - 400 * 86_400 }, true, "kern.boottime reads as a date this side of now")
     }
 
     /// The audit's month-long runs, through the policy as it is now. Each

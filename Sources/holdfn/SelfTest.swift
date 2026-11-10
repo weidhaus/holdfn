@@ -2144,7 +2144,8 @@ struct SelfTest: ParsableCommand {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("holdfn-beat-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: url) }
         Heartbeat.write(.init(at: Date(timeIntervalSince1970: 1_793_900_000), clean: false), to: url)
-        c.expect(Heartbeat.uncleanExit(Heartbeat.read(from: url)) != nil, true, "a crash is reported at the next launch")
+        c.expect(Heartbeat.uncleanExit(Heartbeat.read(from: url), bootedAt: Date(timeIntervalSince1970: 1_793_000_000)) != nil,
+                 true, "a crash is reported at the next launch")
         c.expect(Heartbeat.uncleanExit(.init(at: Date(), clean: true)), nil, "an orderly quit is not")
         c.expect(Heartbeat.uncleanExit(nil), nil, "nor is a first launch")
         try? FileManager.default.removeItem(at: url)
