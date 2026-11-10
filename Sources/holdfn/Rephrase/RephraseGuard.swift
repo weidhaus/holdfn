@@ -1,8 +1,8 @@
 import Foundation
 
 /// The facts a rewrite may not lose: every number, time and date in the take,
-/// and every name, unless it asked for `.shorter`. Nor may it make up a number
-/// or a name. Apple's ~3B model drops "auf halb drei" from a German ramble
+/// and every name, unless it asked for `.shorter`. Nor may it make up a number,
+/// a date or a name, or say a number more or fewer times than the take did. Apple's ~3B model drops "auf halb drei" from a German ramble
 /// about half the time, whatever the prompt says, and an email typed with its
 /// time gone is worse than the take as spoken. Pure.
 ///
@@ -13,8 +13,8 @@ enum RephraseGuard {
     /// What kind of fact, for the log, which never sees the words.
     enum Kind: String { case number, numberWord = "number word", date, name }
 
-    /// The facts of `original` that `rewrite` lost, in order, then any number
-    /// or name it made up, as "+…". Empty: the rewrite may be typed.
+    /// The facts of `original` that `rewrite` lost, in order, then any number,
+    /// date or name it made up, as "+…". Empty: the rewrite may be typed.
     static func kept(original: String, rewrite: String, style: RephraseStyle) -> [String] {
         misses(original, rewrite, style).map { ($0.added ? "+" : "") + $0.fact.shown }
     }
@@ -32,8 +32,9 @@ enum RephraseGuard {
     private static func misses(_ original: String, _ rewrite: String, _ style: RephraseStyle) -> [(fact: Fact, added: Bool)] {
         let german = isGerman(original)
         let before = read(original, german: german), after = read(rewrite, german: german)
-        let dropped = before.facts.filter { (style != .shorter || $0.kind != .name) && !after.has($0) }
-        let added = after.facts.filter { ($0.kind == .name || $0.shown.contains(where: isDigit)) && !before.has($0) }
+        let dropped = before.facts.filter { (style != .shorter || $0.kind != .name) && !after.has($0, as: before) }
+        // "by tomorrow" as "by Friday", "a few people" as "three people".
+        let added = after.facts.filter { !before.has($0, as: after) }
         return dropped.map { ($0, false) } + added.map { ($0, true) }
     }
 
@@ -52,11 +53,23 @@ enum RephraseGuard {
     private struct Reading {
         var facts: [Fact] = []
         var keys: Set<String> = []
+        /// How many times each key was said: "3 apples and 3 pears" is two
+        /// threes, and a rewrite with one of them lost one.
+        var counts: [String: Int] = [:]
         /// Every word, folded, between single spaces.
         var line = " "
 
-        func has(_ fact: Fact) -> Bool {
-            !fact.keys.isDisjoint(with: keys) || fact.phrases.contains { line.contains(" \($0) ") }
+        /// This text keeps `fact` of `other`: a key or its words, and a
+        /// number as many times as `other` said it.
+        func has(_ fact: Fact, as other: Reading) -> Bool {
+            guard !fact.keys.isDisjoint(with: keys) || fact.phrases.contains(where: { line.contains(" \($0) ") }) else { return false }
+            guard fact.kind == .number, let key = fact.keys.first else { return true }
+            return counts[key, default: 0] >= other.counts[key, default: 0]
+        }
+
+        mutating func note(_ found: Set<String>) {
+            keys.formUnion(found)
+            for key in found { counts[key, default: 0] += 1 }
         }
     }
 
@@ -69,10 +82,11 @@ enum RephraseGuard {
             let run = run(from: i, in: words)
             var fact: Fact?
             if run.count > 1 || (run.count == 1 && Int(run[0]) == nil) {
+                // A run too big for a number is no fact (`cardinal`).
                 let keys = readings(run)
-                out.keys.formUnion(keys)
+                out.note(keys ?? [])
                 // "one" alone is a pronoun as often as a number.
-                if run != ["one"], run.contains(where: { value($0) != nil }) {
+                if let keys, run != ["one"], run.contains(where: { value($0) != nil }) {
                     let shown = words[i..<i + run.count].map(\.shown).joined(separator: " ")
                     fact = Fact(kind: .numberWord, shown: shown, keys: keys, phrases: [run.joined(separator: " ")])
                 }
@@ -86,7 +100,11 @@ enum RephraseGuard {
                     let name = word.text
                     fact = Fact(kind: .name, shown: word.shown, phrases: [name, name + "s"] + (name.hasSuffix("s") ? [String(name.dropLast())] : []))
                 }
-                out.keys.formUnion(fact?.keys ?? [])
+                // "at 3, 3 pm": a number said again at once, a speaker
+                // starting over, is said once.
+                let again = fact?.kind == .number && i > 0 && words[i - 1].text.contains(where: isDigit)
+                    && [key(words[i - 1].text)] == fact?.keys
+                if !again { out.note(fact?.keys ?? []) }
                 i += 1
             }
             if let fact, !out.facts.contains(fact) { out.facts.append(fact) }
@@ -205,12 +223,14 @@ enum RephraseGuard {
     }
 
     /// The digit forms a run may come back as: "halb drei" is 2:30 or 14:30,
-    /// "twelve thousand" 12000. A few common forms, no more.
-    private static func readings(_ run: [String]) -> Set<String> {
+    /// "twelve thousand" 12000. A few common forms, no more. nil when it
+    /// adds up past what a number holds.
+    private static func readings(_ run: [String]) -> Set<String>? {
         let values = run.compactMap(value)
         guard let first = values.first, let last = values.last else { return [] }
         if let link = run.firstIndex(where: links.contains) {
-            let minutes = ["viertel": 15, "quarter": 15, "half": 30][run[0]] ?? cardinal(run[..<link].compactMap(value))
+            guard let minutes = ["viertel": 15, "quarter": 15, "half": 30][run[0]] ?? cardinal(run[..<link].compactMap(value))
+            else { return nil }
             return ["nach", "past"].contains(run[link]) ? clock(last, minutes) : clock(last - 1, 60 - minutes)
         }
         switch run[0] {
@@ -221,24 +241,33 @@ enum RephraseGuard {
         default: break
         }
         if let mark = run.firstIndex(where: { $0 == "uhr" || $0 == "o'clock" }) {
-            return clock(first, cardinal(run[(mark + 1)...].compactMap(value)))
+            return cardinal(run[(mark + 1)...].compactMap(value)).map { clock(first, $0) }
         }
-        var forms: Set = ["\(cardinal(values))"]
+        guard let whole = cardinal(values) else { return nil }
+        var forms: Set = ["\(whole)"]
         if values.count == 2, first <= 12, (10..<60).contains(last) { forms.formUnion(clock(first, last)) }  // "two thirty"
         return forms
     }
 
-    /// "zwölf tausend" 12000, "twenty two" 22.
-    private static func cardinal(_ values: [Int]) -> Int {
-        var total = 0, current = 0
+    /// "zwölf tausend" 12000, "twenty two" 22. nil past Int's range: ten
+    /// "hundred"s in a row, a speech model repeating itself, or two
+    /// nineteen-digit numbers side by side, used to trap.
+    private static func cardinal(_ values: [Int]) -> Int? {
+        var total = 0, current = 0, over = false
         for value in values {
             switch value {
-            case 100: current = max(current, 1) * 100
-            case 1_000: total += max(current, 1) * 1_000; current = 0
-            default: current += value
+            case 100: (current, over) = max(current, 1).multipliedReportingOverflow(by: 100)
+            case 1_000:
+                let (thousands, past) = max(current, 1).multipliedReportingOverflow(by: 1_000)
+                (total, over) = total.addingReportingOverflow(thousands)
+                over = over || past
+                current = 0
+            default: (current, over) = current.addingReportingOverflow(value)
             }
+            if over { return nil }
         }
-        return total + current
+        let (sum, past) = total.addingReportingOverflow(current)
+        return past ? nil : sum
     }
 
     /// An hour and minute as `key` reads a time, twelve-hour and

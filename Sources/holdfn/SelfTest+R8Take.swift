@@ -2,12 +2,15 @@ import AppKit
 import Foundation
 
 /// UX round 8, the take's half: the pill hanging from a caret on every
-/// screen of a wide desk, and its bars' ballistics.
+/// screen of a wide desk, its bars' ballistics, and the regressions the
+/// round's sweep found in Rephrase, the settings file and the model copy.
+/// No model, no server, no real settings: a stub protocol and scratch files.
 extension SelfTest {
     func r8Take(_ c: Checks) throws {
         print("\nUX round 8 · take")
         r8CaretPin(c)
         r8Ballistics(c)
+        r8Guard(c)
     }
 
     /// Wherever the caret is, the pill stays on the caret's screen whole;
@@ -85,5 +88,29 @@ extension SelfTest {
         c.expect(again, true, "the same level draws the same bars every time: no chance in them")
         c.expect(shape.map { ($0 * 100).rounded() }, [55, 85, 100, 100, 85, 55], "each bar its fixed share, the centre highest")
         c.expect(rested, Array(repeating: 0, count: OverlayModel.barCount), "and the mic closed, they rest")
+    }
+
+    /// A run too big for a number is no fact, never a trap; a date or a
+    /// number word made up is a miss; a number said twice is two facts.
+    private func r8Guard(_ c: Checks) {
+        func kept(_ original: String, _ rewrite: String) -> [String] {
+            RephraseGuard.kept(original: original, rewrite: rewrite, style: .rephrase)
+        }
+        print("\nRephraseGuard — the sweep's repros")
+        c.expect(kept("9000000000000000000 9000000000000000000", "Done."), [],
+                 "two nineteen-digit numbers side by side: no trap, and no fact")
+        let loop = Array(repeating: "hundred", count: 10).joined(separator: " ")
+        c.expect(kept("We need \(loop) chairs.", "We need chairs."), [], "ten hundreds in a row, a speech model's loop: the same")
+        c.expect(kept("Wir brauchen \(Array(repeating: "Hundert", count: 10).joined(separator: " ")) Stühle.", "Wir brauchen Stühle."), [],
+                 "and ten Hunderts")
+        c.expect(kept("It costs twelve thousand dollars.", "It costs $12,000."), [], "a run that fits is still read")
+        c.expect(kept("Can you send it by tomorrow?", "Can you send it by Friday?"), ["+Friday"], "by tomorrow as by Friday: a made-up date")
+        c.expect(kept("A few people asked about it.", "Three people asked about it."), ["+Three"], "a few people as three: a made-up number word")
+        c.expect(kept("We have 3 apples and 3 pears.", "We have 3 apples and pears."), ["3"], "one of two threes dropped")
+        c.expect(kept("We have 3 apples.", "We have 3 apples and 3 pears."), ["+3"], "and one added")
+        c.expect(kept("We have three apples and 3 pears.", "We have 3 apples and 3 pears."), [], "three and 3 are two threes either way")
+        c.expect(kept("Let's meet at 3, 3 pm.", "Let's meet at 3 pm."), [], "a number said again at once is a speaker starting over")
+        c.expect(RephraseGuard.verdict(original: "Send it by tomorrow.", rewrite: "Send it by Friday.", style: .email)?.log,
+                 "1 fact: added date", "the log names an added date's kind")
     }
 }
