@@ -148,15 +148,15 @@ extension View {
     func studioCard() -> some View { modifier(StudioCard()) }
 }
 
+/// Meetfacts' Settings card: the raised fill on the page, no shadow, and the
+/// control ink round its edge only with Increase Contrast.
 private struct StudioCard: ViewModifier {
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Studio.Radius.card)
+        let shape = RoundedRectangle(cornerRadius: Studio.Radius.card, style: .continuous)
         content
             .background(Studio.raised, in: shape)
-            .shadow(color: .black.opacity(colorScheme == .dark ? 0 : 0.07), radius: 6, y: 1)
             .overlay { if contrast == .increased { shape.stroke(Studio.controlBorder, lineWidth: 1) } }
     }
 }
