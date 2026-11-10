@@ -89,8 +89,38 @@ actor ParakeetTranscriber: Transcriber {
     ///
     /// Not a folder or receipt that is a symbolic link: the folder copied as
     /// a link, and taking the receipt out of the copy deleted Meetfacts' own.
+    ///
+    /// First, the copies cut short beside `folder` go (`sweepCopies`). In
+    /// this process one copy at a time, so none sweeps away another under way.
     static func copyFromMeetfacts(
         _ version: AsrModelVersion, into folder: URL, from models: URL = meetfactsModels, waitingAtMost wait: TimeInterval = 30
+    ) -> Bool {
+        copying.withLock { _ in
+            sweepCopies(beside: folder)
+            return copy(version, into: folder, from: models, waitingAtMost: wait)
+        }
+    }
+
+    private static let copying = Mutex(())
+
+    /// What a copy killed part way left — its `defer` never ran — beside
+    /// `folder`: each `.holdfn-copy-*` that is a folder itself. Never a link,
+    /// nor what one points to.
+    private static func sweepCopies(beside folder: URL) {
+        let fm = FileManager.default
+        let parent = folder.deletingLastPathComponent()
+        for name in (try? fm.contentsOfDirectory(atPath: parent.path)) ?? [] where name.hasPrefix(stagingPrefix) {
+            let dead = parent.appendingPathComponent(name)
+            // lstat: a link is a link here, whatever it points to.
+            guard (try? fm.attributesOfItem(atPath: dead.path)[.type] as? FileAttributeType) == .typeDirectory else { continue }
+            try? fm.removeItem(at: dead)
+        }
+    }
+
+    private static let stagingPrefix = ".holdfn-copy-"
+
+    private static func copy(
+        _ version: AsrModelVersion, into folder: URL, from models: URL, waitingAtMost wait: TimeInterval
     ) -> Bool {
         let fm = FileManager.default
         // Opened as Meetfacts opens it, never through a link; closing it lets go of the lock.
@@ -105,7 +135,7 @@ actor ParakeetTranscriber: Transcriber {
         let source = models.appendingPathComponent(folder.lastPathComponent, isDirectory: true)
         guard takes(version, from: source) else { return false }
         let staging = folder.deletingLastPathComponent()
-            .appendingPathComponent(".holdfn-copy-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("\(stagingPrefix)\(UUID().uuidString)", isDirectory: true)
         defer { try? fm.removeItem(at: staging) }
         do {
             try fm.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)

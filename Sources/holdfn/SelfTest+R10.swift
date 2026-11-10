@@ -9,6 +9,7 @@ extension SelfTest {
         standInKept(c)
         try standInNotRecorded(c)
         meetfactsPinned(c)
+        deadCopiesSwept(c)
         print("\nAboutPane.installNote")
         c.expect([AboutPane.installNote.contains("idle"), AboutPane.installNote.contains("restarts")], [true, false],
                  "About › Updates says an update installs while the Mac is idle, as it has since 1.2.24")
@@ -195,5 +196,39 @@ extension SelfTest {
         _ = done.wait(timeout: .now() + 10)
         c.expect([early, took.withLock { $0 }, fm.fileExists(atPath: ours.appendingPathComponent("swapped-in").path)],
                  [false, true, true], "held for a moment: the copy waits for Meetfacts to let go, then takes the copy as it is after")
+    }
+
+    /// Cross-app P3 #3: what a copy killed part way left in FluidAudio's
+    /// folder goes at the next copy: only HoldFn's own staging folders,
+    /// never a link or what it points to.
+    private func deadCopiesSwept(_ c: Checks) {
+        print("\nParakeetTranscriber.copyFromMeetfacts — copies cut short")
+        let fm = FileManager.default
+        let tmp = r10Scratch("sweep")
+        defer { try? fm.removeItem(at: tmp) }
+        let (theirs, copy) = meetfactsStore(tmp)
+        let receipt = copy.appendingPathComponent(ParakeetTranscriber.meetfactsReceipt)
+        try? meetfactsReceipt(revision: nil).write(to: receipt)
+        let fluid = tmp.appendingPathComponent("FluidAudio/Models"), ours = fluid.appendingPathComponent("parakeet-tdt-0.6b-v3")
+        let dead = fluid.appendingPathComponent(".holdfn-copy-\(UUID().uuidString)")
+        try? fm.createDirectory(at: dead.appendingPathComponent("Encoder.mlmodelc/weights"), withIntermediateDirectories: true)
+        fm.createFile(atPath: dead.appendingPathComponent("Encoder.mlmodelc/weights/weight.bin").path, contents: Data(count: 1_000))
+        let elsewhere = tmp.appendingPathComponent("elsewhere")
+        try? fm.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        fm.createFile(atPath: elsewhere.appendingPathComponent("keep.bin").path, contents: Data(count: 10))
+        try? fm.createSymbolicLink(at: fluid.appendingPathComponent(".holdfn-copy-link"), withDestinationURL: elsewhere)
+        fm.createFile(atPath: fluid.appendingPathComponent(".holdfn-copy-file").path, contents: Data(count: 10))
+        try? fm.createDirectory(at: fluid.appendingPathComponent("speaker-diarization"), withIntermediateDirectories: true)
+        func names() -> [String] { ((try? fm.contentsOfDirectory(atPath: fluid.path)) ?? []).sorted() }
+
+        let refused = ParakeetTranscriber.copyFromMeetfacts(.v3, into: ours, from: theirs)
+        c.expect([refused ? "copied" : "refused"] + names(), ["refused", ".holdfn-copy-file", ".holdfn-copy-link", "speaker-diarization"],
+                 "the dead copy goes even when Meetfacts' is not taken; a link and a file of the same name stay, and so does the rest")
+        c.expect(fm.fileExists(atPath: elsewhere.appendingPathComponent("keep.bin").path), true, "and what the link points to is untouched")
+        try? fm.createDirectory(at: dead, withIntermediateDirectories: true)
+        try? meetfactsReceipt().write(to: receipt)
+        c.expect([ParakeetTranscriber.copyFromMeetfacts(.v3, into: ours, from: theirs) ? "copied" : "refused"] + names(),
+                 ["copied", ".holdfn-copy-file", ".holdfn-copy-link", "parakeet-tdt-0.6b-v3", "speaker-diarization"],
+                 "the next launch copies again, and no dead copy is left beside it")
     }
 }
