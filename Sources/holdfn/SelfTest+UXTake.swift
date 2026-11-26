@@ -312,6 +312,10 @@ extension SelfTest {
             c.expect(report(dead, 1), true, "a dead device (\(dead)) is news at once")
         }
         c.expect(report(.transcriptionFailed("x"), 1), true, "and so is the model failing")
+        c.expect(report(.serverUnreachable("x"), 1), false, "oMLX not answering has its dialog, not a Mic Check banner")
+        let server = TakeSession.message(for: .serverUnreachable("http://127.0.0.1:8000"), device: "Mic", micGranted: true)
+        c.expect(server.body.contains("http://127.0.0.1:8000"), true, "the dialog names the address that did not answer")
+        c.expect(server.body.contains("Settings › Model"), true, "and where another model is chosen")
     }
 
     private func pillTiming(_ c: Checks) {

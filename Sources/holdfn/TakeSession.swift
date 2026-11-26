@@ -601,6 +601,9 @@ final class TakeSession {
         case nothingRecognised(seconds: Double)
         /// The error, for the log only.
         case transcriptionFailed(String)
+        /// The oMLX server at this address did not answer: not running, or
+        /// not there. Nothing on this Mac's side fixes it, so it gets a dialog.
+        case serverUnreachable(String)
         /// The error, for the log only.
         case captureFailed(String)
     }
@@ -685,6 +688,9 @@ final class TakeSession {
         case .transcriptionFailed:
             return ("HoldFn couldn’t transcribe that take",
                 "The speech model stopped with an error. Try again; if it keeps happening, choose another model in Settings › Model.")
+        case .serverUnreachable(let address):
+            return ("HoldFn can’t reach oMLX",
+                "Nothing answered at \(address), so that take was not transcribed and nothing was typed. Start oMLX, or choose another model in Settings › Model.")
         case .captureFailed:
             return ("HoldFn couldn’t open the microphone",
                 "\(device) would not start. Check that it is connected, or choose another microphone in the HoldFn menu.")
@@ -703,6 +709,7 @@ final class TakeSession {
         case .unstable: return "\(device) dropped out"
         case .nothingRecognised: return "No words recognised · nothing typed"
         case .transcriptionFailed: return "Couldn’t transcribe · nothing typed"
+        case .serverUnreachable: return "oMLX not reachable · nothing typed"
         case .captureFailed: return "Couldn’t open \(device) · nothing typed"
         }
     }
@@ -742,6 +749,33 @@ final class TakeSession {
         if failureStreak > 1, let standIn {
             health.report("take.standIn", "Next take uses \(standIn.name)", title: message.title, detail: message.body)
         }
+        if case .serverUnreachable = failure { alertServer(message) }
+    }
+
+    /// The dialog for oMLX not answering, one at a time: takes failing
+    /// behind it say so in the pill. Shown once the take has landed, and the
+    /// app that was in front goes back there after OK.
+    private var serverAlertUp = false
+    private func alertServer(_ message: (title: String, body: String)) {
+        guard !serverAlertUp else { return }
+        serverAlertUp = true
+        DispatchQueue.main.async { [self] in
+            let before = NSWorkspace.shared.frontmostApplication
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = message.title
+            alert.informativeText = message.body
+            alert.addButton(withTitle: "OK")
+            alert.addButton(withTitle: "Open Model Settings")
+            NSApp.activate()
+            let answer = alert.runModal()
+            serverAlertUp = false
+            if answer == .alertSecondButtonReturn {
+                menuBar.openHub(.model)
+            } else if let before, before.processIdentifier != NSRunningApplication.current.processIdentifier {
+                before.activate()
+            }
+        }
     }
 
     /// Whether a failed take goes to Health — the menu and a notification —
@@ -755,6 +789,8 @@ final class TakeSession {
         case .connecting: return false
         case .silence, .nothingRecognised: return streak >= 2
         case .noBuffers, .noSignal, .captureFailed, .unstable, .transcriptionFailed: return true
+        // Its dialog is the alert; a banner offering Mic Check would be a second, wrong one.
+        case .serverUnreachable: return false
         }
     }
 
@@ -844,7 +880,10 @@ final class TakeSession {
             FileHandle.standardError.write(Data("transcription failed: \(error)\n".utf8))
             let current = generation.isCurrent(take)
             if reportable {
-                takeFailed(.transcriptionFailed("\(error)"), device: device, earlier: !current)
+                let trouble = error as? OMLX.Trouble
+                let failure: TakeFailure = trouble == .unreachable || trouble == .timedOut
+                    ? .serverUnreachable(OMLX.host.absoluteString) : .transcriptionFailed("\(error)")
+                takeFailed(failure, device: device, earlier: !current)
             } else if current {
                 endQuietly()
             }
