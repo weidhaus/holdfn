@@ -1,0 +1,4 @@
+{
+  "omlx_host" : "studio.local:8000",
+  "rephrase_model" : "omlx:my-text-model"
+}

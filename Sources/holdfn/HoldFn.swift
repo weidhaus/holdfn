@@ -10,14 +10,14 @@ struct HoldFn: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "holdfn",
         abstract: "Minimal macOS dictation daemon. Hold Fn, speak, release. Fn+Shift locks the mic open; tap Fn to finish.",
-        subcommands: [Run.self, Setup.self, Doctor.self, Models.self, Devices.self, Last.self, ConfigCommand.self, Install.self, BundleCommand.self, Transcribe.self, OverlayTest.self, OnboardingTest.self, SelfTest.self],
+        subcommands: [Run.self, Setup.self, Doctor.self, Models.self, Devices.self, Last.self, ConfigCommand.self, Install.self, BundleCommand.self, Transcribe.self, OverlayTest.self, OnboardingTest.self, SelfTest.self, SiteCapture.self],
         defaultSubcommand: Run.self
     )
 
     /// Before any subcommand, because every one of them reads settings, the
     /// licence or the vocabulary out of a directory the rebrand renamed.
     static func main() {
-        Rebrand.migrateStateDirectories()
+        if ProcessInfo.processInfo.environment["SITE_CAPTURE"] == nil { Rebrand.migrateStateDirectories() }
         main(nil)
     }
 }
