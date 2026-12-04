@@ -6,6 +6,12 @@
 
 <p align="center">A minimal macOS dictation daemon. Push-to-talk, on-device transcription, text inserted at the cursor.</p>
 
+<p align="center">
+  <a href="docs/media/holdfn.mp4"><img src="docs/media/holdfn.gif" width="720" alt="HoldFn demo: hold fn, speak, and the words are typed at the cursor in a chat window"></a>
+  <br>
+  <sub><a href="docs/media/holdfn.mp4">Watch with sound (MP4, 20 s)</a></sub>
+</p>
+
 Sibling of [Meetfacts](https://github.com/weidhaus/meetfacts).
 
 ## Install
