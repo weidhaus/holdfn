@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.27 — 2026-12-09
+
+### Added
+
+- HoldFn follows Meetfacts' oMLX address when it has none of its own — the two apps point at the same server, typed once.
+- When dictation runs through oMLX, the menu says so beside the model's name, and Settings › Model opens with a line naming the host your audio goes to — on this Mac or elsewhere.
+- "Clear…" in the Model settings reclaims every downloaded model but the one in use: with dictation running through oMLX, HoldFn's own downloads can all sit unused, and the sizes add up.
+
 ## 1.2.26 — 2026-11-10
 
 ### Changed
