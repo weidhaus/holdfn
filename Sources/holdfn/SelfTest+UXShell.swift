@@ -285,8 +285,8 @@ extension SelfTest {
                  Purchase.pro + "?locale=de", "German first: Polar's German checkout")
         c.expect(Purchase.url(Purchase.pro, languages: ["de"]).absoluteString,
                  Purchase.pro + "?locale=de", "bare de, the same")
-        c.expect(Purchase.url(Purchase.pro, languages: ["en-GB", "de-DE"]).absoluteString,
-                 Purchase.pro, "German second is not German preferred")
+        c.expect(Purchase.url(Purchase.bundle, languages: ["en-GB", "de-DE"]).absoluteString,
+                 Purchase.bundle, "German second is not German preferred")
         c.expect(Purchase.url(Purchase.pro, languages: []).absoluteString, Purchase.pro, "no preference, no locale")
     }
 
@@ -449,8 +449,8 @@ extension SelfTest {
                  [false, false, false], "nothing else does")
         let uuid = "1A2B3C4D-5E6F-4A1B-8C2D-3E4F5A6B7C8D"
         c.expect(LicenceKey.find(in: "HOLDFN-\(uuid)"), "HOLDFN-\(uuid)", "a HoldFn key is found")
-        c.expect(LicenceKey.find(in: "  holdfn-\(uuid.lowercased())\n"), "holdfn-\(uuid.lowercased())",
-                 "in any case, trimmed")
+        c.expect(LicenceKey.find(in: "  AVIARY-\(uuid.lowercased())\n"), "AVIARY-\(uuid.lowercased())",
+                 "a bundle key, trimmed, in any case")
         c.expect(LicenceKey.find(in: uuid), uuid, "and a bare key")
         c.expect(LicenceKey.find(in: "MEETFACTS-\(uuid)"), nil, "a Meetfacts key is not HoldFn's")
         c.expect(LicenceKey.find(in: "Your key: HOLDFN-\(uuid)"), nil, "a sentence is not a key")
@@ -774,6 +774,13 @@ extension SelfTest {
         let downloading = HeaderLine.modelRow(active: nil, loading: "parakeet-tdt-0.6b", failed: nil,
                                               chosen: "parakeet-tdt-0.6b", downloading: true, fraction: 0.425)
         c.expect(downloading.note, "42%", "a download, by how much has arrived")
+        let viaOMLX = HeaderLine.modelRow(active: "omlx:parakeet-tdt-0.6b-v3", loading: nil, failed: nil,
+                                          chosen: "omlx:parakeet-tdt-0.6b-v3", downloading: false, fraction: nil)
+        c.expect([viaOMLX.id, viaOMLX.note], ["omlx:parakeet-tdt-0.6b-v3", ModelNote.viaOMLX],
+                 "a served model says so beside its name — the same weights under a similar name are HoldFn's own")
+        let omlxLoading = HeaderLine.modelRow(active: "parakeet-tdt-0.6b", loading: "omlx:whisper-large", failed: nil,
+                                              chosen: "omlx:whisper-large", downloading: false, fraction: nil)
+        c.expect(omlxLoading.note, "Loading…", "and loading outranks the via-oMLX note")
         c.expect(HeaderLine.silence(device: "MacBook Pro Microphone"),
                  "No audio from MacBook Pro Microphone · check the mic and mute", "silence names the device")
         c.expect(HeaderLine.silence(device: "Jabra Evolve2 65 Flex USB-C Headset Microphone").hasSuffix("… · check the mic and mute"),
