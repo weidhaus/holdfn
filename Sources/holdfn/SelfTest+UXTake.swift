@@ -1456,8 +1456,8 @@ extension SelfTest {
             """
         c.expect(LicenceKey.extract(from: email), "HOLDFN-\(uuid)", "the key, out of the email paragraph it was copied with")
         c.expect(LicenceKey.extract(from: "  HOLDFN-\(uuid)\n"), "HOLDFN-\(uuid)", "on its own, trimmed")
-        c.expect(LicenceKey.extract(from: "(aviary-\(uuid.lowercased()))"), "aviary-\(uuid.lowercased())",
-                 "a bundle key in brackets, any case")
+        c.expect(LicenceKey.extract(from: "(holdfn-\(uuid.lowercased()))"), "holdfn-\(uuid.lowercased())",
+                 "a key in brackets, any case")
         c.expect(LicenceKey.extract(from: "Key: MEETFACTS-\(uuid)"), nil,
                  "the UUID inside a Meetfacts key is not taken for a bare one")
         c.expect(LicenceKey.notAKey("MEETFACTS-\(uuid)")?.hasPrefix("That is a Meetfacts key."), true,

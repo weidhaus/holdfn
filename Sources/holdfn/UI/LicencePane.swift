@@ -123,7 +123,7 @@ struct LicencePane: View {
             if !grants {
                 // Before the key field: the person reading "Free" or "Trial"
                 // has no key yet, and this is where one comes from.
-                BuyPro(offerBundle: true)
+                BuyPro()
                     .padding(.leading, 20)
                 hubNote("Polar's checkout opens in your browser. The key arrives by email; paste it below.")
             }
@@ -506,11 +506,11 @@ enum LicenceLink {
 }
 
 /// A licence key, as Polar issues them: the product's prefix and a UUID —
-/// HOLDFN, or AVIARY for the bundle — or the UUID alone.
+/// HOLDFN — or the UUID alone.
 enum LicenceKey {
     private static let uuid = "[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}"
-    nonisolated(unsafe) private static let shape = try? Regex("(?:(?:HOLDFN|AVIARY)-)?" + uuid).ignoresCase()
-    nonisolated(unsafe) private static let prefixed = try? Regex("(?:HOLDFN|AVIARY)-" + uuid).ignoresCase()
+    nonisolated(unsafe) private static let shape = try? Regex("(?:HOLDFN-)?" + uuid).ignoresCase()
+    nonisolated(unsafe) private static let prefixed = try? Regex("HOLDFN-" + uuid).ignoresCase()
 
     /// The key `text` is, give or take surrounding whitespace, or nil.
     static func find(in text: String) -> String? {
@@ -519,7 +519,7 @@ enum LicenceKey {
         return candidate
     }
 
-    /// The key in `text`: a HOLDFN- or AVIARY- key anywhere in it, on its
+    /// The key in `text`: a HOLDFN- key anywhere in it, on its
     /// own or in the paragraph of the purchase email it was copied with, or
     /// a bare UUID when that is all there is — among other words, a bare
     /// UUID is as likely the order's number. Split into words first, so the
@@ -540,8 +540,8 @@ enum LicenceKey {
         }
         guard extract(from: text) == nil, text.range(of: "MEETFACTS-", options: .caseInsensitive) != nil
         else { return nil }
-        return "That is a Meetfacts key. HoldFn takes the key from a HoldFn or bundle purchase, "
-            + "starting HOLDFN- or AVIARY-."
+        return "That is a Meetfacts key. HoldFn takes the key from a HoldFn purchase, "
+            + "starting HOLDFN-."
     }
 }
 

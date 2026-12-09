@@ -232,6 +232,7 @@ struct SelfTest: ParsableCommand {
             ("trial", trial),
             ("omlxIdentifiers", omlxIdentifiers),
             ("omlxKey", omlxKey),
+            ("siblingHost", siblingHost),
             ("modelWeights", modelWeights),
             ("hotkeyRecording", hotkeyRecording),
             ("r7Text", r7Text),
@@ -332,8 +333,8 @@ struct SelfTest: ParsableCommand {
             "✗ refusing to bundle a release build: PolarConfig.isConfigured is false",
             "a perfect certificate does not excuse an unfilled product id")
         c.expect(
-            detail(real, unset: ["bundleBenefitID", "organizationID"]),
-            "  still a placeholder: bundleBenefitID, organizationID",
+            detail(real, unset: ["holdfnBenefitID", "organizationID"]),
+            "  still a placeholder: holdfnBenefitID, organizationID",
             "and the refusal names every id, so nobody has to go and diff PolarConfig")
         c.expect(
             refusal("-", unset: ["organizationID"]),
@@ -383,16 +384,9 @@ struct SelfTest: ParsableCommand {
             "Meetfacts' licence-key benefit, prefix MEETFACTS — not HoldFn's, "
                 + "which is the swap the API's reverse ordering invites")
         c.expect(
-            PolarConfig.bundleBenefitID, "cb807c53-3b2d-445d-a5ca-7dd6ecf8dc7b",
-            "the two-app bundle benefit, prefix AVIARY — the id on the owner's own key")
-
-        // The bundle must unlock this app too. This is the one line of the
-        // four-id edit that is per-app rather than shared, so it is the one a
-        // copy-paste between the two repos silently gets wrong.
-        c.expect(
             PolarConfig.acceptedBenefitIDs,
-            [PolarConfig.holdfnBenefitID, PolarConfig.bundleBenefitID],
-            "HoldFn accepts its own benefit and the bundle, and nothing else")
+            [PolarConfig.holdfnBenefitID],
+            "HoldFn accepts its own benefit, and nothing else")
     }
 
     // MARK: - The licence gate
@@ -967,9 +961,9 @@ struct SelfTest: ParsableCommand {
 
         print("\nWhich benefits count")
         c.expect(
-            Entitlement.resolve(record: grantedRecord(benefit: PolarConfig.bundleBenefitID),
+            Entitlement.resolve(record: grantedRecord(benefit: PolarConfig.holdfnBenefitID),
                 trialStarted: nil, now: t0), .pro,
-            "the bundle benefit is Pro in this app too")
+            "this app's own benefit is Pro")
         c.expect(
             Entitlement.resolve(record: grantedRecord(benefit: "some-other-products-benefit"),
                 trialStarted: nil, now: t0), .free,
@@ -1009,7 +1003,7 @@ struct SelfTest: ParsableCommand {
         {
             c.expect(LicenceEnvelope.open(Data(text.utf8))?.key, good.key, "a sealed record opens")
             let edited = text.replacingOccurrences(
-                of: good.benefitID, with: PolarConfig.bundleBenefitID)
+                of: good.benefitID, with: PolarConfig.meetfactsBenefitID)
             c.expect(
                 LicenceEnvelope.open(Data(edited.utf8)) == nil, true,
                 "and one edited by hand fails its checksum and is ignored — tamper-evident, "
@@ -1048,7 +1042,7 @@ struct SelfTest: ParsableCommand {
                 // hole a hand edit can walk through.
                 if let text = String(data: envelope, encoding: .utf8) {
                     let picked = text.replacingOccurrences(
-                        of: good.benefitID, with: PolarConfig.bundleBenefitID)
+                        of: good.benefitID, with: PolarConfig.meetfactsBenefitID)
                     c.expect(
                         LicenceEnvelope.open(Data(picked.utf8)) == nil, true,
                         "and editing that one by hand still fails the checksum")
@@ -2406,5 +2400,48 @@ struct SelfTest: ParsableCommand {
             WhisperKitTranscriber.sanitize("[BLANK_AUDIO]"), "",
             "silence alone becomes empty text")
         c.expect(WhisperKitTranscriber.sanitize("   "), "", "whitespace alone becomes empty text")
+    }
+
+    /// HoldFn's oMLX address: its own `omlx_host`, else Meetfacts'.
+    private func siblingHost(_ c: Checks) throws {
+        print("\nConfig.siblingHost — HoldFn's own, else Meetfacts'")
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("holdfn-sibling-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let own = dir.appendingPathComponent("holdfn.json")
+        let sibling = dir.appendingPathComponent("meetfacts.json")
+
+        func write(_ url: URL, _ object: [String: Any]) {
+            if let data = try? JSONSerialization.data(withJSONObject: object) {
+                try? data.write(to: url)
+            }
+        }
+        func setEnv(_ key: String, _ value: String) -> String? {
+            let before = getenv(key).map { String(cString: $0) }
+            setenv(key, value, 1)
+            return before
+        }
+        func restore(_ key: String, _ before: String?) {
+            if let before { setenv(key, before, 1) } else { unsetenv(key) }
+        }
+        write(sibling, ["omlx_host": "http://127.0.0.1:9123"])
+        write(own, [:])
+        let restoreConfig = setEnv("HOLDFN_CONFIG", own.path)
+        let restoreSibling = setEnv("HOLDFN_SIBLING_CONFIG", sibling.path)
+        defer {
+            restore("HOLDFN_CONFIG", restoreConfig)
+            restore("HOLDFN_SIBLING_CONFIG", restoreSibling)
+        }
+        c.expect(
+            Config.omlxHost()?.absoluteString, "http://127.0.0.1:9123",
+            "with no host of its own, HoldFn follows the one Meetfacts is set to")
+        write(own, ["omlx_host": "http://127.0.0.1:8123"])
+        c.expect(
+            Config.omlxHost()?.absoluteString, "http://127.0.0.1:8123",
+            "and its own host wins when it has one")
+        try? FileManager.default.removeItem(at: own)
+        try? FileManager.default.removeItem(at: sibling)
+        c.expect(Config.omlxHost(), nil, "neither file has a host: nil, and the default port takes over")
     }
 }

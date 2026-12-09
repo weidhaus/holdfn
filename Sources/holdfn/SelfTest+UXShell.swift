@@ -285,8 +285,8 @@ extension SelfTest {
                  Purchase.pro + "?locale=de", "German first: Polar's German checkout")
         c.expect(Purchase.url(Purchase.pro, languages: ["de"]).absoluteString,
                  Purchase.pro + "?locale=de", "bare de, the same")
-        c.expect(Purchase.url(Purchase.bundle, languages: ["en-GB", "de-DE"]).absoluteString,
-                 Purchase.bundle, "German second is not German preferred")
+        c.expect(Purchase.url(Purchase.pro, languages: ["en-GB", "de-DE"]).absoluteString,
+                 Purchase.pro, "German second is not German preferred")
         c.expect(Purchase.url(Purchase.pro, languages: []).absoluteString, Purchase.pro, "no preference, no locale")
     }
 
@@ -449,8 +449,8 @@ extension SelfTest {
                  [false, false, false], "nothing else does")
         let uuid = "1A2B3C4D-5E6F-4A1B-8C2D-3E4F5A6B7C8D"
         c.expect(LicenceKey.find(in: "HOLDFN-\(uuid)"), "HOLDFN-\(uuid)", "a HoldFn key is found")
-        c.expect(LicenceKey.find(in: "  AVIARY-\(uuid.lowercased())\n"), "AVIARY-\(uuid.lowercased())",
-                 "a bundle key, trimmed, in any case")
+        c.expect(LicenceKey.find(in: "  holdfn-\(uuid.lowercased())\n"), "holdfn-\(uuid.lowercased())",
+                 "in any case, trimmed")
         c.expect(LicenceKey.find(in: uuid), uuid, "and a bare key")
         c.expect(LicenceKey.find(in: "MEETFACTS-\(uuid)"), nil, "a Meetfacts key is not HoldFn's")
         c.expect(LicenceKey.find(in: "Your key: HOLDFN-\(uuid)"), nil, "a sentence is not a key")

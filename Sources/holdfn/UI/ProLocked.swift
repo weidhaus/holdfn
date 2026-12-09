@@ -46,24 +46,9 @@ struct ProLocked: View {
 
 /// The way to Pro: Polar's checkout, in the browser.
 struct BuyPro: View {
-    /// The Meetfacts bundle as well, where there is room to explain it.
-    var offerBundle = false
-
     var body: some View {
-        HStack(spacing: Studio.Space.s) {
-            // The only way through a lock, so the prominent one; beside the
-            // bundle, at the Licence pane's top, one of two.
-            if offerBundle {
-                Button("Buy HoldFn Pro…", action: buy)
-            } else {
-                Button(action: buy) { Text("Buy HoldFn Pro…").onAccentLabel() }
-                    .buttonStyle(.borderedProminent)
-            }
-            if offerBundle {
-                Button("Bundle with Meetfacts…") { NSWorkspace.shared.open(Purchase.url(Purchase.bundle)) }
-                    .help("HoldFn Pro and Meetfacts together, from the same checkout.")
-            }
-        }
+        Button(action: buy) { Text("Buy HoldFn Pro…").onAccentLabel() }
+            .buttonStyle(.borderedProminent)
     }
 
     private func buy() { NSWorkspace.shared.open(Purchase.url(Purchase.pro)) }
@@ -71,7 +56,6 @@ struct BuyPro: View {
 
 enum Purchase {
     static let pro = "https://buy.polar.sh/polar_cl_kCHm1nUmeD26yiD1yrdFsqoYAudPKBziqqYQt4WniEb"
-    static let bundle = "https://buy.polar.sh/polar_cl_RSwLYMVnvF0ECCj4mCmNPny3xAdC1yITpM36c2bi32y"
 
     /// Polar's checkout in German for someone whose Mac prefers German, and
     /// in its default otherwise — `locale` is only ever set to a language the
