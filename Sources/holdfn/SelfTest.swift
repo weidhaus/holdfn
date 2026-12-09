@@ -140,6 +140,37 @@ struct SelfTest: ParsableCommand {
             "whisper by its WhisperKit id")
         c.expect(tail("omlx:whatever"), "nil", "a served model has no weights on this Mac")
 
+        print("\nTranscriptionModel.clearCandidates")
+        let parakeet = TranscriptionModel(
+            id: "parakeet-tdt-0.6b", displayName: "Parakeet Multilingual", engine: .parakeet,
+            whisperKitID: nil, sizeMB: 483, languages: ["multi"], recommended: true)
+        let whisper = TranscriptionModel(
+            id: "whisper-base.en", displayName: "Whisper Base (English)", engine: .whisperKit,
+            whisperKitID: "openai_whisper-base.en", sizeMB: 145, languages: ["en"], recommended: false)
+        let served = TranscriptionModel(
+            id: "omlx:parakeet", displayName: "parakeet", engine: .omlx,
+            whisperKitID: nil, sizeMB: 0, languages: ["multi"], recommended: false)
+        let all = [parakeet, whisper, served]
+        let onDisk = Set(["parakeet-tdt-0.6b", "whisper-base.en"])
+        c.expect(
+            TranscriptionModel.clearCandidates(all, active: nil) { onDisk.contains($0.id) }.map(\.id),
+            ["parakeet-tdt-0.6b", "whisper-base.en"],
+            "every download is a candidate, and a served model never is — its disk is not HoldFn's")
+        c.expect(
+            TranscriptionModel.clearCandidates(all, active: "parakeet-tdt-0.6b") { onDisk.contains($0.id) }.map(\.id),
+            ["whisper-base.en"],
+            "the model dictation runs on keeps its weights")
+        c.expect(
+            TranscriptionModel.clearCandidates(all, active: "omlx:parakeet") { onDisk.contains($0.id) }.map(\.id),
+            ["parakeet-tdt-0.6b", "whisper-base.en"],
+            "oMLX transcribing makes every download clearable — the case the bulk Clear exists for")
+        c.expect(
+            TranscriptionModel.clearCandidates(all, active: nil) { _ in false }.map(\.id),
+            [], "nothing downloaded, nothing to clear")
+        c.expect(ModelStatus.sizeLabel(483), "483 MB", "megabytes")
+        c.expect(ModelStatus.sizeLabel(1620), "1.6 GB", "gigabytes, one decimal")
+        c.expect(ModelStatus.sizeLabel(1000), "1.0 GB", "and the boundary between them")
+
         print("\nParakeetTranscriber.copyFromMeetfacts")
         let fm = FileManager.default
         let tmp = fm.temporaryDirectory.appendingPathComponent("holdfn-share-\(UUID().uuidString)")
@@ -232,6 +263,7 @@ struct SelfTest: ParsableCommand {
             ("trial", trial),
             ("omlxIdentifiers", omlxIdentifiers),
             ("omlxKey", omlxKey),
+            ("siblingHost", siblingHost),
             ("modelWeights", modelWeights),
             ("hotkeyRecording", hotkeyRecording),
             ("r7Text", r7Text),
@@ -2406,5 +2438,48 @@ struct SelfTest: ParsableCommand {
             WhisperKitTranscriber.sanitize("[BLANK_AUDIO]"), "",
             "silence alone becomes empty text")
         c.expect(WhisperKitTranscriber.sanitize("   "), "", "whitespace alone becomes empty text")
+    }
+
+    /// HoldFn's oMLX address: its own `omlx_host`, else Meetfacts'.
+    private func siblingHost(_ c: Checks) throws {
+        print("\nConfig.siblingHost — HoldFn's own, else Meetfacts'")
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("holdfn-sibling-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let own = dir.appendingPathComponent("holdfn.json")
+        let sibling = dir.appendingPathComponent("meetfacts.json")
+
+        func write(_ url: URL, _ object: [String: Any]) {
+            if let data = try? JSONSerialization.data(withJSONObject: object) {
+                try? data.write(to: url)
+            }
+        }
+        func setEnv(_ key: String, _ value: String) -> String? {
+            let before = getenv(key).map { String(cString: $0) }
+            setenv(key, value, 1)
+            return before
+        }
+        func restore(_ key: String, _ before: String?) {
+            if let before { setenv(key, before, 1) } else { unsetenv(key) }
+        }
+        write(sibling, ["omlx_host": "http://127.0.0.1:9123"])
+        write(own, [:])
+        let restoreConfig = setEnv("HOLDFN_CONFIG", own.path)
+        let restoreSibling = setEnv("HOLDFN_SIBLING_CONFIG", sibling.path)
+        defer {
+            restore("HOLDFN_CONFIG", restoreConfig)
+            restore("HOLDFN_SIBLING_CONFIG", restoreSibling)
+        }
+        c.expect(
+            Config.omlxHost()?.absoluteString, "http://127.0.0.1:9123",
+            "with no host of its own, HoldFn follows the one Meetfacts is set to")
+        write(own, ["omlx_host": "http://127.0.0.1:8123"])
+        c.expect(
+            Config.omlxHost()?.absoluteString, "http://127.0.0.1:8123",
+            "and its own host wins when it has one")
+        try? FileManager.default.removeItem(at: own)
+        try? FileManager.default.removeItem(at: sibling)
+        c.expect(Config.omlxHost(), nil, "neither file has a host: nil, and the default port takes over")
     }
 }

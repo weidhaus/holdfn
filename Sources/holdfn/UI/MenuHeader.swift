@@ -234,7 +234,11 @@ enum HeaderLine {
         if let loading {
             return (loading, downloading ? fraction.map(ModelStatus.percent) ?? "Downloading…" : "Loading…")
         }
-        if let active { return (active, nil) }
+        if let active {
+            // Loading and failure notes outrank this one; a model that is
+            // running gets said which one it is.
+            return (active, OMLX.name(in: active) == nil ? nil : ModelNote.viaOMLX)
+        }
         if let failed { return (failed, ModelNote.failed) }
         return (chosen, nil)
     }
@@ -304,6 +308,10 @@ enum DictationItem {
 
 enum ModelNote {
     static let failed = "Did not load"
+    /// Beside a model served by oMLX rather than downloaded: the same
+    /// weights under a similar name are HoldFn's own, and which of the two
+    /// transcribes is the one thing the menu must never leave to guesswork.
+    static let viaOMLX = "via oMLX"
 }
 
 enum MicrophoneNote {
