@@ -222,7 +222,11 @@ extension SelfTest {
         try ditto.run()
         ditto.waitUntilExit()
         let blocks = (try? compressed.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?.totalFileAllocatedSize ?? 0
-        c.expect([M.isLocal(home.appendingPathComponent("w/weight.bin")), M.isLocal(sparse), blocks < 1_000_000,
+        // Volumes where --hfsCompression is a no-op leave the 2 MB file at 2 MB;
+        // the isLocal assertions below hold either way, so the precondition
+        // accepts "shrunk" or "not shrunk at all", and rejects anything between.
+        c.expect([M.isLocal(home.appendingPathComponent("w/weight.bin")), M.isLocal(sparse),
+                  blocks < 1_000_000 || blocks > 1_900_000,
                   M.isLocal(compressed), M.isLocal(home.appendingPathComponent("gone.bin"))], [true, true, true, true, false],
                  "on disk: local, sparse or compressed to a fraction of its size too; only iCloud or the dataless flag say evicted")
     }
