@@ -774,6 +774,13 @@ extension SelfTest {
         let downloading = HeaderLine.modelRow(active: nil, loading: "parakeet-tdt-0.6b", failed: nil,
                                               chosen: "parakeet-tdt-0.6b", downloading: true, fraction: 0.425)
         c.expect(downloading.note, "42%", "a download, by how much has arrived")
+        let viaOMLX = HeaderLine.modelRow(active: "omlx:parakeet-tdt-0.6b-v3", loading: nil, failed: nil,
+                                          chosen: "omlx:parakeet-tdt-0.6b-v3", downloading: false, fraction: nil)
+        c.expect([viaOMLX.id, viaOMLX.note], ["omlx:parakeet-tdt-0.6b-v3", ModelNote.viaOMLX],
+                 "a served model says so beside its name — the same weights under a similar name are HoldFn's own")
+        let omlxLoading = HeaderLine.modelRow(active: "parakeet-tdt-0.6b", loading: "omlx:whisper-large", failed: nil,
+                                              chosen: "omlx:whisper-large", downloading: false, fraction: nil)
+        c.expect(omlxLoading.note, "Loading…", "and loading outranks the via-oMLX note")
         c.expect(HeaderLine.silence(device: "MacBook Pro Microphone"),
                  "No audio from MacBook Pro Microphone · check the mic and mute", "silence names the device")
         c.expect(HeaderLine.silence(device: "Jabra Evolve2 65 Flex USB-C Headset Microphone").hasSuffix("… · check the mic and mute"),

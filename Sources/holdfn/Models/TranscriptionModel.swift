@@ -120,6 +120,18 @@ extension TranscriptionModel {
         try FileManager.default.removeItem(at: weightsURL)
         DownloadedModels.remove(id)
     }
+
+    /// What a bulk clear would delete: HoldFn's own downloaded weights, none
+    /// of them the model dictation is running on — deleting the in-use one
+    /// would leave the next take waiting for a download. A served model has
+    /// no weights of its own: the server's disk is not HoldFn's to clean.
+    /// `downloaded` is a parameter so the rule is checkable without a disk.
+    static func clearCandidates(
+        _ models: [TranscriptionModel], active: String?,
+        downloaded: (TranscriptionModel) -> Bool = { $0.isDownloaded }
+    ) -> [TranscriptionModel] {
+        models.filter { $0.engine != .omlx && $0.id != active && downloaded($0) }
+    }
 }
 
 extension TranscriptionModel {

@@ -1422,10 +1422,13 @@ final class ModelStatus {
         return "\(Int(min(max(fraction, 0), 0.99) * 100))%"
     }
 
-    nonisolated static func size(_ model: TranscriptionModel) -> String {
-        model.sizeMB >= 1000
-            ? String(format: "%.1f GB", Double(model.sizeMB) / 1000)
-            : "\(model.sizeMB) MB"
+    nonisolated static func size(_ model: TranscriptionModel) -> String { sizeLabel(model.sizeMB) }
+
+    /// "483 MB" / "1.6 GB": one model's registry size, or a clear's total.
+    nonisolated static func sizeLabel(_ megabytes: Int) -> String {
+        megabytes >= 1000
+            ? String(format: "%.1f GB", Double(megabytes) / 1000)
+            : "\(megabytes) MB"
     }
 }
 

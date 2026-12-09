@@ -745,15 +745,25 @@ extension SelfTest {
 
     private func landingOrder(_ c: Checks) {
         print("\nTakeSession.inTurn")
-        final class Log { var landed: [Int] = [] }
+        // landed is appended and read on the main actor — inTurn's landing task
+        // inherits it; endedAt is written from the detached work tasks, under
+        // the lock. Hence @unchecked: each piece of state has exactly one guard.
+        final class Log: @unchecked Sendable {
+            var landed: [Int] = []
+            private let lock = NSLock()
+            private var endedAt: [Int: Date] = [:]
+            func markEnded(_ take: Int) { lock.lock(); endedAt[take] = Date(); lock.unlock() }
+            func ended(_ take: Int) -> Date? { lock.lock(); defer { lock.unlock() }; return endedAt[take] }
+        }
         let began = Date()
+        let log = Log()
         let landed: [Int] = MainActor.assumeIsolated {
-            let log = Log()
             var tail: Task<Void, Never>?
             // The first take transcribes slowest; all three run at once.
             for (take, delay) in [(1, 0.3), (2, 0.0), (3, 0.1)] {
                 tail = TakeSession.inTurn(after: tail) { () -> Int in
                     try? await Task.sleep(for: .seconds(delay))
+                    log.markEnded(take)
                     return take
                 } land: { take in
                     log.landed.append(take)
@@ -765,7 +775,12 @@ extension SelfTest {
         }
         let took = Date().timeIntervalSince(began)
         c.expect(landed, [1, 2, 3], "takes land in the order they were spoken, whichever finished first")
-        c.expect(took < 0.38, true, "while their transcriptions ran side by side (\(String(format: "%.2f", took)) s, not 0.4)")
+        // Side by side means the short takes ended while the slow one was still
+        // asleep. Wall clock alone cannot tell that apart once scheduling noise
+        // pushes 0.3 s of overlap past the serial 0.4 s, as it does on a loaded
+        // machine — the endings can.
+        c.expect((log.ended(3) ?? .distantPast) < (log.ended(1) ?? .distantPast), true,
+                 "while their transcriptions ran side by side (\(String(format: "%.2f", took)) s wall; the 0.1 s take ended before the 0.3 s one)")
 
         print("\nTakeSession.KeyWait")
         var wait = TakeSession.KeyWait(now: 0)

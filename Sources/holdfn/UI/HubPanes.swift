@@ -558,6 +558,11 @@ struct ModelPane: View {
     /// Bumped after a removal. `isDownloaded` reads the disk rather than any
     /// state SwiftUI watches, so something has to say the rows are stale.
     @State private var disk = 0
+    /// The bulk clear asks before it deletes, in place: a sheet for two
+    /// buttons is a window for one decision.
+    @State private var confirmingClear = false
+    /// What a clear removed, until the pane is opened again.
+    @State private var clearedNote: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Studio.Space.xl) {
@@ -575,6 +580,7 @@ struct ModelPane: View {
                         .foregroundStyle(Studio.errorInk)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                activeEngine
                 builtIn
                 custom
             }
@@ -586,6 +592,27 @@ struct ModelPane: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .task { await refresh() }
+    }
+
+    /// Which engine is transcribing now, first and above the sections: with
+    /// an oMLX model chosen, everything below is about models that are not
+    /// the one in use — and "connected to oMLX" reads as "using oMLX" from
+    /// either side. One line at the top says which, and where.
+    @ViewBuilder
+    private var activeEngine: some View {
+        if let active = menuBar?.model.active, let name = OMLX.name(in: active) {
+            VStack(alignment: .leading, spacing: 3) {
+                Label("Dictation runs through oMLX — \(name)", systemImage: "cpu")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Studio.textPrimary)
+                Text(onThisMac
+                    ? "The oMLX server on this Mac transcribes your audio. The models below are downloaded, but not in use."
+                    : "Your audio is transcribed on \(OMLX.host.host() ?? "that server"), not on this Mac. The models below are not in use.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Studio.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     // MARK: - HoldFn's own models
@@ -601,6 +628,75 @@ struct ModelPane: View {
             family("Parakeet", "Fast, and the default. Built for Apple Silicon.", .parakeet)
             Divider().overlay(Studio.lineSubtle).padding(.vertical, Studio.Space.xs)
             family("Whisper", "Slower, and better on accents and mixed languages.", .whisperKit)
+            if !downloadCandidates.isEmpty {
+                Divider().overlay(Studio.lineSubtle).padding(.vertical, Studio.Space.xs)
+                downloadedClear
+            }
+        }
+    }
+
+    /// HoldFn's own downloads a clear would take: every downloaded model but
+    /// the one dictation runs on. Read per draw — the rows beside it read the
+    /// disk the same way, and `disk` says when to.
+    private var downloadCandidates: [TranscriptionModel] {
+        _ = disk
+        return TranscriptionModel.clearCandidates(ModelRegistry.shared, active: menuBar?.model.active)
+    }
+
+    /// The downloads in one line, and the way to reclaim them all: the per-row
+    /// Remove is one model at a time, and dictation running through oMLX can
+    /// leave every one of them sitting unused with nothing saying so.
+    @ViewBuilder
+    private var downloadedClear: some View {
+        if let clearedNote {
+            Text(clearedNote)
+                .font(.system(size: 12))
+                .foregroundStyle(Studio.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            let candidates = downloadCandidates
+            let megabytes = candidates.reduce(0) { $0 + $1.sizeMB }
+            let names = candidates.count == 1 ? candidates[0].displayName : "\(candidates.count) models"
+            HStack(spacing: Studio.Space.s) {
+                Text("HoldFn's downloads on this Mac: \(names) · \(ModelStatus.sizeLabel(megabytes))")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Studio.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if confirmingClear {
+                    Button("Delete now") { clearDownloaded() }
+                    Button("Keep") { confirmingClear = false }
+                } else {
+                    Button("Clear…") { confirmingClear = true }
+                        .help("Deletes the weights of every downloaded model but the one in use. Choosing a model again downloads it again.")
+                }
+            }
+        }
+    }
+
+    private func clearDownloaded() {
+        let candidates = downloadCandidates
+        var removed: [String] = []
+        var failed: [String] = []
+        for model in candidates {
+            do {
+                try model.removeWeights()
+                removed.append(model.displayName)
+            } catch {
+                failed.append(model.displayName)
+            }
+        }
+        disk += 1
+        confirmingClear = false
+        if removed.isEmpty {
+            failure = failed.isEmpty
+                ? "No downloaded models were removed."
+                : "Could not remove: \(failed.joined(separator: ", "))."
+        } else {
+            failure = failed.isEmpty
+                ? nil
+                : "Removed \(removed.joined(separator: ", ")) — \(failed.joined(separator: ", ")) could not be."
+            clearedNote = "Removed \(removed.count == 1 ? removed[0] : "\(removed.count) models"). Choosing one again downloads it again."
         }
     }
 
@@ -714,7 +810,9 @@ struct ModelPane: View {
         return HStack(alignment: .firstTextBaseline, spacing: Studio.Space.m) {
             VStack(alignment: .leading, spacing: 3) {
                 label(name, state(of: id))
-                Text("served by oMLX")
+                Text(onThisMac
+                    ? "served by oMLX on this Mac"
+                    : "served by oMLX at \(OMLX.host.host() ?? "that server") — your audio goes there")
                     .font(.system(size: 12))
                     .foregroundStyle(Studio.textSecondary)
             }

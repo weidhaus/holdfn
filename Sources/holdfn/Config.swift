@@ -80,9 +80,41 @@ enum Config {
     /// user's own network's business, not something holdfn can promise — "on
     /// this Mac" becomes "on that one", and `OMLX.address` supplies https for
     /// anything that is not loopback because of it.
+    ///
+    /// With no `omlx_host` of its own, HoldFn follows the address Meetfacts
+    /// is set to (`siblingHost()`): the two apps are siblings and point at
+    /// the same oMLX, and typing the address twice — keeping the two files
+    /// in step when the server moves — is friction for nothing.
     static func omlxHost() -> URL? {
-        guard let typed = string("omlx_host") else { return nil }
-        return OMLX.address(typed)
+        if let typed = string("omlx_host") { return OMLX.address(typed) }
+        if let typed = siblingHost() { return OMLX.address(typed) }
+        return nil
+    }
+
+    /// Meetfacts' `omlx_host`, when it has one.
+    ///
+    /// Read-only: Meetfacts' file is another application's, and HoldFn has no
+    /// business editing it — the same rule `OMLXKey` applies to oMLX's own
+    /// settings. A file that is not there, or does not parse, answers nil and
+    /// HoldFn runs on its own config or the default port.
+    ///
+    /// Overridable through HOLDFN_SIBLING_CONFIG so a check can point it at
+    /// a fixture, as `path` is by HOLDFN_CONFIG.
+    static func siblingHost() -> String? {
+        let url: URL
+        if let override = ProcessInfo.processInfo.environment["HOLDFN_SIBLING_CONFIG"],
+            !override.isEmpty
+        {
+            url = URL(fileURLWithPath: (override as NSString).expandingTildeInPath)
+        } else {
+            url = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent(".config/meetfacts/config.json")
+        }
+        guard let data = try? Data(contentsOf: url),
+            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let host = object["omlx_host"] as? String, !host.isEmpty
+        else { return nil }
+        return host
     }
 
     /// The spoken phrase that finishes a hands-free take, or nil when it is
