@@ -158,8 +158,12 @@ extension SelfTest {
         let sandbox = FileManager.default.temporaryDirectory.appendingPathComponent("holdfn-r9-menu-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: sandbox, withIntermediateDirectories: true)
         setenv("HOLDFN_CONFIG", sandbox.appendingPathComponent("config.json").path, 1)
+        // 🌐 set to Do Nothing: the Mac's own setting adds a warning row of
+        // its own, which is not what this check is about.
+        setenv("HOLDFN_FN_USAGE", "0", 1)
         defer {
             unsetenv("HOLDFN_CONFIG")
+            unsetenv("HOLDFN_FN_USAGE")
             try? FileManager.default.removeItem(at: sandbox)
         }
         let unknown = Health.Problem(
