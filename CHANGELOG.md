@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.28 — 2026-12-10
+
+### Fixed
+
+- HoldFn follows Meetfacts' oMLX address only when that server runs on this Mac. An address on another machine no longer sends your dictation there without HoldFn asking, and "Use This Mac" stays chosen instead of snapping back.
+
 ## 1.2.27 — 2026-12-09
 
 ### Added
