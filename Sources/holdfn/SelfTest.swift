@@ -333,7 +333,7 @@ struct SelfTest: ParsableCommand {
     /// What this cannot prove: that `run()` still consults the predicate in a
     /// Release build. Nothing inside `#if !DEBUG` is reachable from here. That
     /// one needs `swift build -c release` and
-    /// `holdfn bundle --identity - ; echo $?` on a Mac — see README,
+    /// `holdfn bundle --identity - ; echo $?` on a Mac — see docs/development.md,
     /// "Shipping a release".
     private func releaseGate(_ c: Checks) {
         let real = "Developer ID Application: Someone (5SB3S8ESR3)"
