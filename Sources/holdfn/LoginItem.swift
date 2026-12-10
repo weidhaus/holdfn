@@ -146,6 +146,36 @@ enum LoginItem {
         return .repaired(from: named)
     }
 
+    /// After a `repair`: launchd still holds the definition it loaded at
+    /// login, which opens the copy that is gone, until the next login — a
+    /// crash in between brought nothing back (holdfn#81). So the job is
+    /// booted out and bootstrapped from the repaired plist. Only when it is
+    /// loaded (`agent`, `launchctl print`) and runs nothing: its executable
+    /// is gone, and a copy still running would have stopped this one before
+    /// it got here, so the bootout stops no HoldFn. The bootstrap's start
+    /// (`RunAtLoad`) finds this copy running and leaves without a window
+    /// (`Reopen.signals`), as at login beside a copy opened by hand. Once
+    /// more if the bootstrap fails, in case the bootout was still under way.
+    /// `launchctl` runs one command and gives its status. Returns what ran.
+    @discardableResult
+    static func reload(
+        at url: URL = plistURL, agent: String?, uid: uid_t = getuid(), pause: () -> Void = { usleep(500_000) },
+        launchctl: ([String]) -> Int32
+    ) -> [[String]] {
+        guard let agent, Updater.value(of: "pid", in: agent) == nil else { return [] }
+        let commands = [["bootout", "gui/\(uid)/\(label)"], ["bootstrap", "gui/\(uid)", url.path]]
+        var ran = [commands[0]]
+        _ = launchctl(commands[0])
+        ran.append(commands[1])
+        if launchctl(commands[1]) != 0 {
+            pause()
+            ran.append(commands[1])
+            let status = launchctl(commands[1])
+            if status != 0 { logStamped("open at login: launchctl bootstrap exited \(status); it opens this copy from the next login") }
+        }
+        return ran
+    }
+
     /// One file: after symlinks, and without case on a volume that ignores
     /// it, as APFS does by default — /Applications/holdfn.app is HoldFn.app.
     static func samePath(_ named: String, _ executable: String) -> Bool {

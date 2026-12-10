@@ -1648,8 +1648,10 @@ extension SelfTest {
         c.expect(agent[2].hasPrefix("/bin/sleep 2; ") && agent[2].contains("/bin/launchctl kickstart -k gui/501/com.holdfn.HoldFn; }")
                  && agent[2].hasSuffix("; /bin/launchctl remove com.holdfn.HoldFn.relaunch") && !agent[2].contains("open -g"), true,
                  "with the LaunchAgent: kickstart it once the install is done, then remove the job")
-        c.expect(agent[2].contains("/usr/bin/pgrep -x Autoupdate >/dev/null") && agent[2].contains(#"[ "$gone" -ge 2 ] && break"#),
-                 true, "done means Sparkle's installer gone, seen twice: a refused install is back in seconds, not a minute")
+        c.expect(agent[2].contains(#"/usr/bin/pgrep -f '[A]utoupdate com\.holdfn\.HoldFn ' >/dev/null"#)
+                 && agent[2].contains(#"[ "$gone" -ge 2 ] && break"#),
+                 true, "done means HoldFn's own Sparkle installer gone, seen twice: a refused install is back in seconds, not a minute")
+        try installerMatch(c)
         let odd = "/Users/x/My \"Apps\"; rm -rf ~/HoldFn.app"
         let open = Updater.comeback(agent: false, after: 2, waitForInstall: true, uid: 501, pid: 4242, bundle: odd, build: "299; reboot")
         c.expect(Array(open.suffix(4)), ["sh", "4242", odd, "299; reboot"],
@@ -1700,7 +1702,7 @@ extension SelfTest {
             arguments[2] = arguments[2].replacingOccurrences(of: "/usr/bin/open -g", with: "echo opened")
                 .replacingOccurrences(of: "/bin/launchctl kickstart -k", with: "echo kickstarted")
                 .replacingOccurrences(of: "/bin/launchctl remove", with: "echo removed")
-                .replacingOccurrences(of: "/usr/bin/pgrep -x Autoupdate", with: "/bin/kill -0 \(installer.processIdentifier) 2>/dev/null")
+                .replacingOccurrences(of: Updater.installerRunning, with: "/bin/kill -0 \(installer.processIdentifier) 2>/dev/null")
             if let wait { arguments[2] = arguments[2].replacingOccurrences(of: "-lt \(Updater.comebackWait) ]", with: "-lt \(wait) ]") }
             let shell = Process()
             shell.executableURL = URL(fileURLWithPath: arguments[0])
@@ -1735,6 +1737,47 @@ extension SelfTest {
                  [true, true, true, true, true, true],
                  "the installer already gone: back in about 5 s; installing for 6 s: about 8 s; a new build in the bundle: "
                     + "done, straight away; the old copy never gone: nothing started; a restart: once this copy has gone (\(back) s)")
+    }
+
+    /// The installer check, run for real: a process laid out as Sparkle 2
+    /// starts `Autoupdate` (`<path>/Autoupdate <host bundle id> <home> <user>`),
+    /// once for Meetfacts and once for HoldFn. Only HoldFn's counts.
+    private func installerMatch(_ c: Checks) throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("holdfn-autoupdate-\(UUID().uuidString)")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        // A script named Autoupdate, run with Sparkle's arguments, so argv
+        // reads "/bin/sh <dir>/Autoupdate <bundle id> <home> <user>".
+        let fake = dir.appendingPathComponent("Autoupdate")
+        try "#!/bin/sh\n/bin/sleep 20\nexit 0\n".write(to: fake, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+        func installer(for id: String) throws -> Process {
+            let task = Process()
+            task.executableURL = fake
+            task.arguments = [id, "/Users/x", "x"]
+            try task.run()
+            return task
+        }
+        func found() -> Bool {
+            let check = Process()
+            check.executableURL = URL(fileURLWithPath: "/bin/sh")
+            check.arguments = ["-c", "\(Updater.installerRunning) >/dev/null"]
+            guard (try? check.run()) != nil else { return false }
+            check.waitUntilExit()
+            return check.terminationStatus == 0
+        }
+        var seen = [found()]
+        let meetfacts = try installer(for: "com.meetfacts.Meetfacts")
+        defer { meetfacts.terminate() }
+        Thread.sleep(forTimeInterval: 0.3)
+        seen.append(found())
+        let holdfn = try installer(for: "com.holdfn.HoldFn")
+        defer { holdfn.terminate() }
+        Thread.sleep(forTimeInterval: 0.3)
+        seen.append(found())
+        c.expect(seen, [false, false, true],
+                 "no installer: none; Meetfacts' installer is not HoldFn's (holdfn#84); HoldFn's own is found")
     }
 
     /// A second copy speaks up when a person opened it.

@@ -38,10 +38,23 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
     }
 
     /// The last screen offers to open at login: not set up already (the
-    /// LaunchAgent's plist), an app bundle, and not one running from its
-    /// disk image (`AppLocation`).
+    /// LaunchAgent's plist), an app bundle, not one running from its disk
+    /// image (`AppLocation`), and a first install. A reinstall, or a
+    /// download after Uninstall, never offers it again (owner's call,
+    /// holdfn#83): Settings › Startup still has the switch.
     static var offersLogin: Bool {
-        !LoginItem.isEnabled && !AppLocation.isTemporary && Bundle.main.bundlePath.hasSuffix(".app")
+        offersLogin(installedBefore: installedBefore, begun: reached != nil)
+            && !LoginItem.isEnabled && !AppLocation.isTemporary && Bundle.main.bundlePath.hasSuffix(".app")
+    }
+
+    /// HoldFn's trial was on record when this run began (`Run`): it was on
+    /// this Mac before.
+    static var installedBefore = false
+
+    /// A first install, or one whose welcome was begun and left: its trial
+    /// is this install's own, written on the launch that began it. Pure.
+    nonisolated static func offersLogin(installedBefore: Bool, begun: Bool) -> Bool {
+        !installedBefore || begun
     }
 
     /// On screen now. Alerts wait until it is not (`Health.holdAlerts`).

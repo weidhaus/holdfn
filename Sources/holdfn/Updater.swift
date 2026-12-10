@@ -430,6 +430,14 @@ final class Updater: NSObject, SPUUpdaterDelegate {
     /// started while the bundle is being swapped.
     nonisolated static let comebackInstallLimit = 60
 
+    /// True while Sparkle's installer for this app runs. Sparkle 2 starts it
+    /// as `Autoupdate <host bundle id> <home> <user>`, so the bundle id tells
+    /// HoldFn's installer from Meetfacts' (a bare `pgrep -x Autoupdate` saw
+    /// both). The bracket keeps the pattern from matching the comeback
+    /// job's own `sh -c`, whose arguments hold this very text.
+    nonisolated static let installerRunning =
+        "/usr/bin/pgrep -f '[A]utoupdate \(LoginItem.label.replacingOccurrences(of: ".", with: #"\."#)) '"
+
     /// What that job runs, `seconds` from now. Once process `pid` has exited
     /// — within `comebackWait` seconds, or never, and then nothing is
     /// started: it did not quit after all — a kickstart of the LaunchAgent
@@ -442,7 +450,7 @@ final class Updater: NSObject, SPUUpdaterDelegate {
     /// build other than `build` is one that worked, and Sparkle's relaunch
     /// brings HoldFn back, so nothing is started: two starts at once, and
     /// the one that lost asked the other for its window. No `Autoupdate`
-    /// process left (seen twice, a second apart) with the build unchanged
+    /// process of HoldFn's left (seen twice, a second apart) with the build unchanged
     /// is one that was refused, or `comebackInstallLimit` up: then it
     /// starts HoldFn. A refused install left the menu bar empty for a fixed
     /// minute; now it is a few seconds. A restart and a hand-off have no
@@ -454,7 +462,7 @@ final class Updater: NSObject, SPUUpdaterDelegate {
         agent: Bool, after seconds: Int, waitForInstall: Bool, uid: uid_t, pid: Int32, bundle: String, build: String
     ) -> [String] {
         let start = agent ? "/bin/launchctl kickstart -k gui/\(uid)/\(LoginItem.label)" : #"/usr/bin/open -g "$2""#
-        let installer = "/usr/bin/pgrep -x Autoupdate >/dev/null"
+        let installer = "\(installerRunning) >/dev/null"
         let quit = #"i=0; while /bin/kill -0 "$1" 2>/dev/null && [ "$i" -lt \#(comebackWait) ]; do /bin/sleep 1; i=$((i+1)); done; "#
         let install = !waitForInstall ? ""
             : #"/bin/sleep 3; new=; gone=0; while [ "$i" -lt \#(comebackInstallLimit) ]; do "#

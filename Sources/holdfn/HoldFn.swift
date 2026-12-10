@@ -83,12 +83,18 @@ struct Run: ParsableCommand {
         // without ever entering a Task.
         // First, before this run writes anything.
         let ranBefore = Self.ranBefore()
+        // A trial on record before this run starts one: HoldFn was on this
+        // Mac before, and Uninstall keeps the trial (holdfn#83).
+        let installedBefore = Trial.started() != nil
         // The trial begins because the app opened — no account, no email, no
         // sign-up. Idempotent, so this is also what puts the keychain record
         // back after a delete-and-reinstall.
         Trial.startIfNeeded()
         Config.dropRetired()
-        try MainActor.assumeIsolated { try runMain(ranBefore: ranBefore) }
+        try MainActor.assumeIsolated {
+            OnboardingWindowController.installedBefore = installedBefore
+            try runMain(ranBefore: ranBefore)
+        }
     }
 
     /// HoldFn has run on this Mac before this launch: its heartbeat, its
@@ -480,6 +486,18 @@ struct Run: ParsableCommand {
         LoginItem.atLaunch = LoginItem.repair(
             executable: Bundle.main.executablePath,
             installed: !AppLocation.isTemporary && Bundle.main.bundlePath.hasSuffix(".app"))
+        if case .repaired = LoginItem.atLaunch {
+            LoginItem.reload(agent: Updater.agentDescription()) { arguments in
+                let task = Process()
+                task.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+                task.arguments = arguments
+                task.standardOutput = FileHandle.nullDevice
+                task.standardError = FileHandle.nullDevice
+                guard (try? task.run()) != nil else { return -1 }
+                task.waitUntilExit()
+                return task.terminationStatus
+            }
+        }
         if Config.bool(parrotMergedKey) != true, Rebrand.mergeVocabulary() != nil {
             try? Config.set(parrotMergedKey, to: true)
         }
@@ -617,7 +635,7 @@ struct Run: ParsableCommand {
     /// stand-in for a model the settings name and this build lacks.
     @MainActor
     static func downloadAgain(
-        _ menuBar: MenuBarController?, isDownloaded: (TranscriptionModel) -> Bool = { $0.isDownloaded }
+        _ menuBar: MenuBarController?, isDownloaded: (TranscriptionModel) -> Bool = { $0.isWhole }
     ) {
         guard let menuBar, menuBar.model.active == nil, menuBar.model.loading == nil,
             let failed = menuBar.model.failed, let model = ModelRegistry.find(failed), !isDownloaded(model)
