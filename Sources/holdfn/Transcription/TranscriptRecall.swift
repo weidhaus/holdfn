@@ -75,7 +75,9 @@ enum TranscriptRecall {
         guard !text.isEmpty else { return false }
         board.prepareForNewContents(with: .currentHostOnly)
         guard board.writeObjects([item(text, kind)]) else { return false }
-        ledger.wrote(board.changeCount)
+        // An ordinary copy is the person's to keep: a later paste puts it
+        // back as theirs, everywhere, and never clears it.
+        ledger.wrote(kind == .ordinary ? nil : board.changeCount)
         if kind == .recovery { clearLater(board.changeCount) }
         return true
     }
@@ -213,7 +215,9 @@ enum TranscriptRecall {
         /// first paste's transcript.
         func owed(now: Int) -> Restore? { pending?.written == now ? pending : nil }
 
-        mutating func wrote(_ count: Int) { ownWrite = count }
+        /// nil: the clipboard now holds a copy the person asked for, which
+        /// is theirs however HoldFn wrote it.
+        mutating func wrote(_ count: Int?) { ownWrite = count }
 
         mutating func pasted(_ restore: Restore) {
             pending = restore

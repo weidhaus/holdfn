@@ -167,6 +167,16 @@ struct SelfTest: ParsableCommand {
         c.expect(
             TranscriptionModel.clearCandidates(all, active: nil) { _ in false }.map(\.id),
             [], "nothing downloaded, nothing to clear")
+        c.expect(
+            TranscriptionModel.clearCandidates(all, active: "parakeet-tdt-0.6b", keeping: ["whisper-base.en"]) {
+                onDisk.contains($0.id)
+            }.map(\.id),
+            [], "the model downloading or loading now is kept too — its folder exists from the first byte")
+        c.expect(
+            TranscriptionModel.clearCandidates(all, active: nil, keeping: [nil, "parakeet-tdt-0.6b"]) {
+                onDisk.contains($0.id)
+            }.map(\.id),
+            ["whisper-base.en"], "with nothing loaded, the model the settings name is kept")
         c.expect(ModelStatus.sizeLabel(483), "483 MB", "megabytes")
         c.expect(ModelStatus.sizeLabel(1620), "1.6 GB", "gigabytes, one decimal")
         c.expect(ModelStatus.sizeLabel(1000), "1.0 GB", "and the boundary between them")

@@ -640,7 +640,9 @@ struct ModelPane: View {
     /// disk the same way, and `disk` says when to.
     private var downloadCandidates: [TranscriptionModel] {
         _ = disk
-        return TranscriptionModel.clearCandidates(ModelRegistry.shared, active: menuBar?.model.active)
+        return TranscriptionModel.clearCandidates(
+            ModelRegistry.shared, active: menuBar?.model.active,
+            keeping: [menuBar?.model.loading, Config.string("model")], downloaded: \.isClearable)
     }
 
     /// The downloads in one line, and the way to reclaim them all: the per-row

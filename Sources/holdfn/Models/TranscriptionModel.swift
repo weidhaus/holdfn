@@ -125,12 +125,25 @@ extension TranscriptionModel {
     /// of them the model dictation is running on — deleting the in-use one
     /// would leave the next take waiting for a download. A served model has
     /// no weights of its own: the server's disk is not HoldFn's to clean.
+    /// `keeping` adds the ones a clear must not touch either: the model
+    /// downloading or loading now — its folder exists from the first byte,
+    /// so it reads as downloaded — and the one the settings name, which is
+    /// all there is to load after a failed first load.
     /// `downloaded` is a parameter so the rule is checkable without a disk.
     static func clearCandidates(
-        _ models: [TranscriptionModel], active: String?,
+        _ models: [TranscriptionModel], active: String?, keeping: [String?] = [],
         downloaded: (TranscriptionModel) -> Bool = { $0.isDownloaded }
     ) -> [TranscriptionModel] {
-        models.filter { $0.engine != .omlx && $0.id != active && downloaded($0) }
+        let kept = Set(([active] + keeping).compactMap { $0 })
+        return models.filter { $0.engine != .omlx && !kept.contains($0.id) && downloaded($0) }
+    }
+
+    /// Downloaded, and HoldFn's to delete. Parakeet's folder is FluidAudio's
+    /// shared one, which another app may have filled: only a download
+    /// HoldFn recorded as its own counts, as in Uninstall.
+    var isClearable: Bool {
+        guard isDownloaded else { return false }
+        return engine != .parakeet || DownloadedModels.read().contains(id)
     }
 }
 

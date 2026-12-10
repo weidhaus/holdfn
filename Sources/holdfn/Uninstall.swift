@@ -279,6 +279,9 @@ enum Uninstall {
         ) { _ in removing.wait() }
         DispatchQueue.global(qos: .userInitiated).async {
             let left = removeFiles(plan, fileManager: .default)
+            // The oMLX key typed into HoldFn is in the keychain, not a file:
+            // a reinstall must not send it to whatever server is set next.
+            do { try OMLXKey.store(nil) } catch { logStamped("uninstall: the oMLX key stayed: \(error)") }
             if !left.isEmpty { logStamped("uninstall: left \(left.joined(separator: ", "))") }
             // What cfprefsd holds would otherwise be written back.
             UserDefaults.standard.removePersistentDomain(forName: LoginItem.label)
