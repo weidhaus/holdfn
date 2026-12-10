@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.30 — 2026-12-10
+
+### Fixed
+
+- A model whose download stopped part way shows as "download incomplete", with Download & Use and Remove, instead of as downloaded.
+- After HoldFn repairs its login item, the new definition takes effect right away instead of at the next login.
+- Reinstalling HoldFn, or downloading it again after Uninstall, no longer offers or switches on Open at login.
+- On quit, HoldFn waits for its own update installer, not Meetfacts'.
+
 ## 1.2.29 — 2026-12-10
 
 ### Fixed
