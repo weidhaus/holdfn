@@ -26,7 +26,7 @@ extension SelfTest {
         print("\nModelPane.onDisk")
         guard let model = ModelRegistry.find("whisper-small.en") else { return c.expect(false, true, "whisper-small.en is listed") }
         let seen: [ModelPane.OnDisk] = MainActor.assumeIsolated {
-            func on(_ state: ModelPane.RowState, folder: Bool, whole: Bool) -> ModelPane.OnDisk {
+            @MainActor func on(_ state: ModelPane.RowState, folder: Bool, whole: Bool) -> ModelPane.OnDisk {
                 ModelPane.onDisk(model, state, downloaded: { _ in folder }, whole: { _ in whole })
             }
             return [on(.idle, folder: false, whole: false), on(.idle, folder: true, whole: true),
