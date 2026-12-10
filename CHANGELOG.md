@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.29 — 2026-12-10
+
+### Fixed
+
+- "Clear…" in Settings › Model no longer offers the model that is downloading or loading right now, the model your settings name after a failed first load, or Parakeet weights that another app downloaded.
+- Copy Last Transcript is your own copy: pasting a take over it no longer puts it back as this-Mac-only and clears it two minutes later.
+- When you pick models quickly, the latest pick wins: a slower, earlier load no longer replaces it, and a failure names the model that failed.
+- Closing Settings or the welcome window keeps HoldFn in the Dock while the other one is still open.
+- Uninstall also removes the oMLX API key you typed in.
+
 ## 1.2.28 — 2026-12-10
 
 ### Fixed
