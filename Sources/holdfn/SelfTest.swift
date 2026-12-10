@@ -2440,7 +2440,7 @@ struct SelfTest: ParsableCommand {
         c.expect(WhisperKitTranscriber.sanitize("   "), "", "whitespace alone becomes empty text")
     }
 
-    /// HoldFn's oMLX address: its own `omlx_host`, else Meetfacts'.
+    /// HoldFn's oMLX address: its own `omlx_host`, else Meetfacts' loopback one.
     private func siblingHost(_ c: Checks) throws {
         print("\nConfig.siblingHost — HoldFn's own, else Meetfacts'")
         let dir = FileManager.default.temporaryDirectory
@@ -2478,6 +2478,23 @@ struct SelfTest: ParsableCommand {
         c.expect(
             Config.omlxHost()?.absoluteString, "http://127.0.0.1:8123",
             "and its own host wins when it has one")
+        write(own, [:])
+        write(sibling, ["omlx_host": "studio.example:8000"])
+        c.expect(
+            Config.omlxHost(), nil,
+            "a sibling host on another machine is not followed: recordings go there only on HoldFn's own say")
+        write(sibling, ["omlx_host": "http://192.168.1.5:8000"])
+        c.expect(Config.omlxHost(), nil, "nor a plain-HTTP one on the network")
+        write(sibling, ["omlx_host": "localhost:9124"])
+        c.expect(
+            Config.omlxHost()?.absoluteString, "http://localhost:9124",
+            "a typed loopback address without a scheme is still followed")
+        write(sibling, ["omlx_host": "studio.example:8000"])
+        write(own, ["omlx_host": "studio.example:8000"])
+        try Config.remove("omlx_host")
+        c.expect(
+            Config.omlxHost(), nil,
+            "Use This Mac clears HoldFn's own host and lands on this Mac, not on Meetfacts' remote one")
         try? FileManager.default.removeItem(at: own)
         try? FileManager.default.removeItem(at: sibling)
         c.expect(Config.omlxHost(), nil, "neither file has a host: nil, and the default port takes over")
