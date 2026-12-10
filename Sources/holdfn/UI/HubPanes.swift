@@ -718,12 +718,13 @@ struct ModelPane: View {
     }
 
     private func row(_ model: TranscriptionModel) -> some View {
-        let downloaded = model.isDownloaded
         let state = state(of: model.id)
+        let found = Self.onDisk(model, state)
+        let downloaded = found == .whole
         return HStack(alignment: .firstTextBaseline, spacing: Studio.Space.m) {
             VStack(alignment: .leading, spacing: 3) {
                 label(model.displayName, state)
-                Text(([model.technicalName, ModelStatus.size(model), downloaded ? "on this Mac" : "not downloaded"])
+                Text(([model.technicalName, ModelStatus.size(model), found.note])
                     .compactMap { $0 }.joined(separator: " · "))
                     .font(.system(size: 12))
                     .foregroundStyle(Studio.textSecondary)
@@ -748,7 +749,7 @@ struct ModelPane: View {
                 // should never start behind a button labelled "Use".
                 Button(downloaded ? "Use" : "Download & Use") { choose(model) }
                     .modelAction(downloaded ? "Use" : "Download & Use", model.displayName)
-                if downloaded {
+                if found != .none {
                     Button("Remove") { remove(model) }
                         .help("Deletes the weights from this Mac. Choosing it again downloads it again.")
                         .modelAction("Remove", model.displayName)
@@ -761,6 +762,38 @@ struct ModelPane: View {
     /// Where a model stands, from what the daemon reported — not from what was
     /// last clicked. "In use" only once it has loaded, and never after it failed.
     enum RowState: Equatable { case inUse, loading(downloading: Bool), failed, idle }
+
+    /// What a row says of the weights on disk.
+    enum OnDisk: Equatable {
+        case none, whole
+        /// The folder, but not all of it: a download that stopped part way,
+        /// as one out of disk space does (holdfn#80). Download & Use fetches
+        /// the rest; Remove clears it.
+        case partial
+
+        var note: String {
+            switch self {
+            case .none: return "not downloaded"
+            case .whole: return "on this Mac"
+            case .partial: return "download incomplete"
+            }
+        }
+    }
+
+    /// Whole only once all of it is there (`isWhole`). A model in use or
+    /// loading is taken as found: its folder fills while it loads, and the
+    /// row says so itself. `downloaded` and `whole` are parameters so the
+    /// rule is checkable without a disk.
+    static func onDisk(
+        _ model: TranscriptionModel, _ state: RowState,
+        downloaded: (TranscriptionModel) -> Bool = { $0.isDownloaded }, whole: (TranscriptionModel) -> Bool = { $0.isWhole }
+    ) -> OnDisk {
+        guard downloaded(model) else { return .none }
+        switch state {
+        case .inUse, .loading: return .whole
+        case .failed, .idle: return whole(model) ? .whole : .partial
+        }
+    }
 
     private func state(of id: String) -> RowState {
         guard let status = menuBar?.model else { return .idle }

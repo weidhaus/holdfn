@@ -16,6 +16,7 @@ extension SelfTest {
         try modelRecordedOnce(c)
         try loginItemRepair(c)
         onboardedAtLaunch(c)
+        reinstallLogin(c)
         trialClockBack(c)
         try parrotVocabulary(c)
         previewBackoff(c)
@@ -309,6 +310,38 @@ extension SelfTest {
             return [repaired.map { $0.contains(old) ? "names the old place" : $0 }, LoginItem.startupNote]
         }
         c.expect(notes, ["names the old place", nil], "Settings can say so; nothing when it was right")
+
+        // holdfn#81: the loaded job reloaded from the repaired plist.
+        func reload(agent: String?, statuses: [Int32]) -> (ran: [[String]], paused: Int) {
+            var left = statuses
+            var paused = 0
+            let ran = LoginItem.reload(at: url, agent: agent, uid: 501, pause: { paused += 1 }) { _ in
+                left.isEmpty ? 0 : left.removeFirst()
+            }
+            return (ran, paused)
+        }
+        let idle = "gui/501/com.holdfn.HoldFn = {\n\tstate = not running\n\tprogram = \(old)\n}"
+        let boot = [["bootout", "gui/501/com.holdfn.HoldFn"], ["bootstrap", "gui/501", url.path]]
+        let fine = reload(agent: idle, statuses: [0, 0])
+        c.expect(fine.ran, boot, "loaded and idle: booted out, then bootstrapped from the repaired plist")
+        c.expect(fine.paused, 0, "no pause when the bootstrap took")
+        let retried = reload(agent: idle, statuses: [0, 5, 0])
+        c.expect(retried.ran, boot + [boot[1]], "a bootstrap that failed (bootout still under way): once more")
+        c.expect(retried.paused, 1, "after a pause")
+        c.expect(reload(agent: nil, statuses: []).ran, [], "not loaded: nothing to reload, the next login loads the plist")
+        c.expect(reload(agent: idle.replacingOccurrences(of: "state = not running", with: "pid = 777"), statuses: []).ran, [],
+                 "the job runs a process: never booted out from here")
+    }
+
+    /// holdfn#83: only a first install offers Open at login.
+    private func reinstallLogin(_ c: Checks) {
+        print("\nOnboardingWindowController.offersLogin")
+        let offers = [(false, false), (true, false), (true, true)].map {
+            OnboardingWindowController.offersLogin(installedBefore: $0.0, begun: $0.1)
+        }
+        c.expect(offers, [true, false, true],
+                 "a first install offers it; a reinstall or a download after Uninstall never does; "
+                    + "a first install's welcome left and reopened still does")
     }
 
     /// #7: an install that works is onboarded, whether or not it saw the window.

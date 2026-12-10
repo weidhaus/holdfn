@@ -15,9 +15,28 @@ extension SelfTest {
         refusalsLogged(c)
         deadCopiesSwept(c)
         lowSpaceCopy(c)
+        partialDownload(c)
         print("\nAboutPane.installNote")
         c.expect([AboutPane.installNote.contains("idle"), AboutPane.installNote.contains("restarts")], [true, false],
                  "About › Updates says an update installs while the Mac is idle, as it has since 1.2.24")
+    }
+
+    /// holdfn#80: a folder left by a download that stopped is not a model on this Mac.
+    private func partialDownload(_ c: Checks) {
+        print("\nModelPane.onDisk")
+        guard let model = ModelRegistry.find("whisper-small.en") else { return c.expect(false, true, "whisper-small.en is listed") }
+        let seen: [ModelPane.OnDisk] = MainActor.assumeIsolated {
+            func on(_ state: ModelPane.RowState, folder: Bool, whole: Bool) -> ModelPane.OnDisk {
+                ModelPane.onDisk(model, state, downloaded: { _ in folder }, whole: { _ in whole })
+            }
+            return [on(.idle, folder: false, whole: false), on(.idle, folder: true, whole: true),
+                    on(.idle, folder: true, whole: false), on(.failed, folder: true, whole: false),
+                    on(.loading(downloading: true), folder: true, whole: false), on(.inUse, folder: true, whole: false)]
+        }
+        c.expect(seen, [.none, .whole, .partial, .partial, .whole, .whole],
+                 "no folder: not downloaded; all of it: on this Mac; part of it, idle or failed: download incomplete; "
+                    + "loading or in use: its own state says")
+        c.expect(ModelPane.OnDisk.partial.note, "download incomplete", "and the row says so")
     }
 
     /// A Meetfacts receipt naming `revision` and recording `files` by size,
