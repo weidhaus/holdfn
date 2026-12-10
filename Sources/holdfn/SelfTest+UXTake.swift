@@ -529,6 +529,9 @@ extension SelfTest {
             Ledger.restorable(ours: ledger.isOwn(20), concealed: true), true,
             "so its own concealed recovery copy is put back after a paste")
         c.expect(Ledger.restorable(ours: false, concealed: true), false, "while someone else's concealed item is not")
+        ledger.wrote(nil)
+        c.expect(ledger.isOwn(20), false,
+                 "Copy Last Transcript is the person's copy: a paste over it puts it back as theirs, never cleared")
 
         // A person's concealed item, and a copy made during the wait.
         ledger = Ledger()
