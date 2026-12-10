@@ -260,19 +260,29 @@ struct Run: ParsableCommand {
             // A download that cannot fit is not started: it would fail, minutes
             // in, with the disk full for everything else as well.
             let short = ModelSpace.shortfall(for: chosenModel)
-            await MainActor.run {
+            let load = await MainActor.run { () -> Int? in
                 menuBar?.setModelLoading(chosenModel)
                 if let short { menuBar?.setModel(warmingID, failure: short) }
+                return menuBar?.modelLoad
             }
             guard short == nil else { return }
             do {
                 try await transcriber.warmUp()
-                await MainActor.run { menuBar?.setModel(warmingID) }
+                await MainActor.run {
+                    // A model picked during the warm-up owns the model line:
+                    // clearing `loading` here would make its own finish look
+                    // replaced (`onModelChange`).
+                    guard menuBar?.modelLoad == load else { return }
+                    menuBar?.setModel(warmingID)
+                }
             } catch {
                 FileHandle.standardError.write(Data(
                     "model \(warmingID) failed to load: \(error.localizedDescription)\n".utf8))
                 let why = ModelFailure.text(error)
-                await MainActor.run { menuBar?.setModel(warmingID, failure: why) }
+                await MainActor.run {
+                    guard menuBar?.modelLoad == load else { return }
+                    menuBar?.setModel(warmingID, failure: why)
+                }
             }
         }
 
@@ -298,16 +308,27 @@ struct Run: ParsableCommand {
             // a stand-in's row goes then too (`clearUnknownModel`).
             if let short = ModelSpace.shortfall(for: model) {
                 return MainActor.assumeIsolated {
-                    menuBar?.setModel(transcribers.modelID, failure: short)
+                    menuBar?.setModel(transcribers.modelID, failure: short, attempted: model.id)
                     Self.clearUnknownModel(from: health)
                 }
             }
+            // Which load this is (`setModelLoading` ran just before): a pick
+            // made while it runs starts another and replaces it.
+            let load = MainActor.assumeIsolated { menuBar?.modelLoad }
             Task.detached {
                 let replacement = TranscriberFactory.make(for: model)
                 do {
                     try await replacement.warmUp()
-                    transcribers.swap(to: replacement, modelID: model.id)
                     await MainActor.run {
+                        // Another model was picked while this one loaded:
+                        // the latest pick is the one the settings name, so a
+                        // slower, earlier load finishing now is not used.
+                        guard menuBar?.modelLoad == load else {
+                            FileHandle.standardError.write(Data(
+                                "model \(model.id) loaded after another was chosen — not used\n".utf8))
+                            return
+                        }
+                        transcribers.swap(to: replacement, modelID: model.id)
                         menuBar?.setModel(model.id)
                         Self.clearUnknownModel(from: health)
                     }
@@ -316,7 +337,10 @@ struct Run: ParsableCommand {
                         "model \(model.id) failed to load: \(error.localizedDescription)\n".utf8))
                     let why = ModelFailure.text(error)
                     await MainActor.run {
-                        menuBar?.setModel(transcribers.modelID, failure: why)
+                        // A load another pick already replaced fails quietly:
+                        // its error is not the one now loading's.
+                        guard menuBar?.modelLoad == load else { return }
+                        menuBar?.setModel(transcribers.modelID, failure: why, attempted: model.id)
                         Self.clearUnknownModel(from: health)
                     }
                 }
@@ -1374,6 +1398,7 @@ final class ModelRetry {
         let id = model.id
         let engine = transcribers.current
         menuBar.setModelLoading(model)
+        let load = menuBar.modelLoad
         Task.detached { [weak menuBar, weak self] in
             let failure: String?
             do {
@@ -1384,7 +1409,7 @@ final class ModelRetry {
             }
             await MainActor.run {
                 // A swap the person started since owns the model line now.
-                guard let menuBar, menuBar.model.loading == id else { return }
+                guard let menuBar, menuBar.modelLoad == load else { return }
                 menuBar.setModel(id, failure: failure)
                 if failure == nil { self?.backoff = RetryBackoff() }
             }
