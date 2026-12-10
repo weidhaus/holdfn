@@ -58,9 +58,14 @@ final class HubWindowController: NSObject, NSWindowDelegate {
         menuBar?.cancelRecordHotkey()
         navigation.recordingKey = false
         // Back to a menu-bar agent: a Dock tile for a dictation key that has
-        // no window open is clutter, and it is not what holdfn is.
-        NSApp.setActivationPolicy(.accessory)
+        // no window open is clutter, and it is not what holdfn is. Not while
+        // the welcome window is still up: it would lose its menu and its place
+        // in ⌘-Tab.
+        if !OnboardingWindowController.shared.isShowing { NSApp.setActivationPolicy(.accessory) }
     }
+
+    /// On screen now: the welcome window keeps HoldFn a regular app while it is.
+    var isShowing: Bool { window?.isVisible == true }
 
     /// Moved to another display: the panes' height cap is that screen's.
     func windowDidChangeScreen(_ notification: Notification) {

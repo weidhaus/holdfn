@@ -55,9 +55,20 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         menuBar: MenuBarController, startHotkey: @escaping () -> Bool,
         preview: OnboardingView.Step? = nil, onClose: @escaping () -> Void
     ) {
+        // Asked for again while it is up (Finish Setting Up HoldFn…): the
+        // one on screen comes forward, where it was, with its own onClose.
+        if preview == nil, let window, window.isVisible, window.delegate === self {
+            bringForward()
+            return
+        }
+        // One being replaced goes without its close running: that would end
+        // the new window's onClose, not its own, and mark nothing finished.
+        if let old = self.window {
+            old.delegate = nil
+            old.close()
+        }
         self.onClose = onClose
         self.menuBar = menuBar
-        self.window?.close()
         finished = false
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 560, height: 520),
@@ -115,7 +126,8 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
             try? Config.set("onboarded", to: true)
             try? Config.remove("onboarding_step")
         }
-        NSApp.setActivationPolicy(.accessory)
+        // Settings, open beside it, keeps HoldFn a regular app (`HubWindowController`).
+        if !HubWindowController.shared.isShowing { NSApp.setActivationPolicy(.accessory) }
         window = nil
         onClose?()
         onClose = nil

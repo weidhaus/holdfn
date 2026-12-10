@@ -251,30 +251,7 @@ struct Run: ParsableCommand {
         }
         Self.noteLastInstall(menuBar)
 
-        let warmingID = chosenModel.id
-        Task.detached { [weak menuBar] in
-            // Whether the model is here is asked once it has left
-            // ~/Documents: one on its way is neither a download nor short
-            // of room.
-            await ModelMove.atLaunch.value
-            // A download that cannot fit is not started: it would fail, minutes
-            // in, with the disk full for everything else as well.
-            let short = ModelSpace.shortfall(for: chosenModel)
-            await MainActor.run {
-                menuBar?.setModelLoading(chosenModel)
-                if let short { menuBar?.setModel(warmingID, failure: short) }
-            }
-            guard short == nil else { return }
-            do {
-                try await transcriber.warmUp()
-                await MainActor.run { menuBar?.setModel(warmingID) }
-            } catch {
-                FileHandle.standardError.write(Data(
-                    "model \(warmingID) failed to load: \(error.localizedDescription)\n".utf8))
-                let why = ModelFailure.text(error)
-                await MainActor.run { menuBar?.setModel(warmingID, failure: why) }
-            }
-        }
+        Self.warmAtLaunch(chosenModel, transcriber, menuBar: menuBar)
 
         // Loading a model can take minutes on first use, so warm the new one on
         // a background task and only swap once it is ready — the current model
@@ -294,33 +271,7 @@ struct Run: ParsableCommand {
             menuBar.onNotice = { [weak overlay] text in overlay?.showNotice(text) }
         }
         menuBar.onModelChange = { [weak menuBar] model in
-            // A failed swap sets the settings back to the model in use, so
-            // a stand-in's row goes then too (`clearUnknownModel`).
-            if let short = ModelSpace.shortfall(for: model) {
-                return MainActor.assumeIsolated {
-                    menuBar?.setModel(transcribers.modelID, failure: short)
-                    Self.clearUnknownModel(from: health)
-                }
-            }
-            Task.detached {
-                let replacement = TranscriberFactory.make(for: model)
-                do {
-                    try await replacement.warmUp()
-                    transcribers.swap(to: replacement, modelID: model.id)
-                    await MainActor.run {
-                        menuBar?.setModel(model.id)
-                        Self.clearUnknownModel(from: health)
-                    }
-                } catch {
-                    FileHandle.standardError.write(Data(
-                        "model \(model.id) failed to load: \(error.localizedDescription)\n".utf8))
-                    let why = ModelFailure.text(error)
-                    await MainActor.run {
-                        menuBar?.setModel(transcribers.modelID, failure: why)
-                        Self.clearUnknownModel(from: health)
-                    }
-                }
-            }
+            Self.swapModel(to: model, transcribers: transcribers, menuBar: menuBar, health: health)
         }
         menuBar.onModelKept = { Self.clearUnknownModel(from: health) }
         DownloadRetry().start { [weak menuBar] in Self.downloadAgain(menuBar) }
@@ -773,6 +724,97 @@ struct Run: ParsableCommand {
         health.report(
             Health.modelUnknownID, "HoldFn doesn't know the model in its settings",
             detail: "“\(id)” isn't a model this version of HoldFn has, so it's using \(model.displayName). Choose a model in Settings › Model, or update HoldFn.")
+    }
+
+    /// The model chosen at launch, loaded off the main thread. Its result
+    /// stands only while no other load has begun (`modelLoad`).
+    @MainActor
+    static func warmAtLaunch(
+        _ chosenModel: TranscriptionModel, _ transcriber: any Transcriber, menuBar: MenuBarController
+    ) {
+        let warmingID = chosenModel.id
+        Task.detached { [weak menuBar] in
+            // Whether the model is here is asked once it has left
+            // ~/Documents: one on its way is neither a download nor short
+            // of room.
+            await ModelMove.atLaunch.value
+            // A download that cannot fit is not started: it would fail, minutes
+            // in, with the disk full for everything else as well.
+            let short = ModelSpace.shortfall(for: chosenModel)
+            let load = await MainActor.run { () -> Int? in
+                menuBar?.setModelLoading(chosenModel)
+                if let short { menuBar?.setModel(warmingID, failure: short) }
+                return menuBar?.modelLoad
+            }
+            guard short == nil else { return }
+            do {
+                try await transcriber.warmUp()
+                await MainActor.run {
+                    // A model picked during the warm-up owns the model line:
+                    // clearing `loading` here would make its own finish look
+                    // replaced (`onModelChange`).
+                    guard menuBar?.modelLoad == load else { return }
+                    menuBar?.setModel(warmingID)
+                }
+            } catch {
+                FileHandle.standardError.write(Data(
+                    "model \(warmingID) failed to load: \(error.localizedDescription)\n".utf8))
+                let why = ModelFailure.text(error)
+                await MainActor.run {
+                    guard menuBar?.modelLoad == load else { return }
+                    menuBar?.setModel(warmingID, failure: why)
+                }
+            }
+        }
+    }
+
+    /// A model picked in the menu, warmed on a background task and swapped
+    /// in only once ready: the current model keeps serving takes until then.
+    /// A load another pick has replaced since reports nothing (`modelLoad`).
+    @MainActor
+    static func swapModel(
+        to model: TranscriptionModel, transcribers: TranscriberHolder, menuBar: MenuBarController?, health: Health
+    ) {
+        // A failed swap sets the settings back to the model in use, so
+        // a stand-in's row goes then too (`clearUnknownModel`).
+        if let short = ModelSpace.shortfall(for: model) {
+            menuBar?.setModel(transcribers.modelID, failure: short, attempted: model.id)
+            Self.clearUnknownModel(from: health)
+            return
+        }
+        // Which load this is (`setModelLoading` ran just before): a pick
+        // made while it runs starts another and replaces it.
+        let load = menuBar?.modelLoad
+        Task.detached { [weak menuBar] in
+            let replacement = TranscriberFactory.make(for: model)
+            do {
+                try await replacement.warmUp()
+                await MainActor.run {
+                    // Another model was picked while this one loaded:
+                    // the latest pick is the one the settings name, so a
+                    // slower, earlier load finishing now is not used.
+                    guard menuBar?.modelLoad == load else {
+                        FileHandle.standardError.write(Data(
+                            "model \(model.id) loaded after another was chosen — not used\n".utf8))
+                        return
+                    }
+                    transcribers.swap(to: replacement, modelID: model.id)
+                    menuBar?.setModel(model.id)
+                    Self.clearUnknownModel(from: health)
+                }
+            } catch {
+                FileHandle.standardError.write(Data(
+                    "model \(model.id) failed to load: \(error.localizedDescription)\n".utf8))
+                let why = ModelFailure.text(error)
+                await MainActor.run {
+                    // A load another pick already replaced fails quietly:
+                    // its error is not the one now loading's.
+                    guard menuBar?.modelLoad == load else { return }
+                    menuBar?.setModel(transcribers.modelID, failure: why, attempted: model.id)
+                    Self.clearUnknownModel(from: health)
+                }
+            }
+        }
     }
 
     /// A model chosen: the row goes once the settings name one this build
@@ -1374,6 +1416,7 @@ final class ModelRetry {
         let id = model.id
         let engine = transcribers.current
         menuBar.setModelLoading(model)
+        let load = menuBar.modelLoad
         Task.detached { [weak menuBar, weak self] in
             let failure: String?
             do {
@@ -1384,7 +1427,7 @@ final class ModelRetry {
             }
             await MainActor.run {
                 // A swap the person started since owns the model line now.
-                guard let menuBar, menuBar.model.loading == id else { return }
+                guard let menuBar, menuBar.modelLoad == load else { return }
                 menuBar.setModel(id, failure: failure)
                 if failure == nil { self?.backoff = RetryBackoff() }
             }

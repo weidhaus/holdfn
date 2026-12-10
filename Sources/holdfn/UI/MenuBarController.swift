@@ -638,7 +638,14 @@ final class MenuBarController: NSObject {
     /// only place a user can see it is happening at all. "Downloading" only
     /// when the weights are not on disk: no percentage, because the loaders
     /// report none and an invented one is worse than an honest ellipsis.
+    /// Counts model loads begun. A load keeps the count it started with
+    /// and reports its result only while that is still the count: one
+    /// begun since — the latest pick — owns the model line, even when it
+    /// is the same model picked again.
+    private(set) var modelLoad = 0
+
     func setModelLoading(_ loading: TranscriptionModel) {
+        modelLoad += 1
         model.loading = loading.id
         model.downloading = loading.weightsURL != nil && !loading.isDownloaded
         watchDownload(loading)
@@ -678,8 +685,10 @@ final class MenuBarController: NSObject {
     /// Called by the daemon once a model load finished. `modelID` is the model
     /// serving takes afterwards — on a failed swap, the one that was already
     /// in use — and `failure` says why the attempt did not work.
-    func setModel(_ modelID: String, failure: String? = nil) {
-        let attempted = model.loading ?? modelID
+    /// `attempted` names the model the failure is about, when the caller
+    /// knows it: `model.loading` may already be another pick's.
+    func setModel(_ modelID: String, failure: String? = nil, attempted: String? = nil) {
+        let attempted = attempted ?? model.loading ?? modelID
         settings.modelID = modelID
         model.loading = nil
         model.downloading = false

@@ -8,6 +8,7 @@ extension SelfTest {
         standInRetry(c)
         offlineChoiceKept(c)
         failedSwapClears(c)
+        latestPickWins(c)
         standInKept(c)
         try standInNotRecorded(c)
         meetfactsPinned(c)
@@ -102,6 +103,33 @@ extension SelfTest {
             }
             c.expect(loads, ["whisper-small.en", "whisper-small.en"], "back online, the model chosen offline downloads")
             c.expect(stored, ["parakeet-tdt-0.6b", "whisper-small.en"], "and the settings, set back when it failed, name it again")
+        }
+    }
+
+    /// Two picks while the first still loads: the first load's count is no
+    /// longer the menu's, so it reports nothing (`onModelChange`), and the
+    /// failure that does report names the model it is about.
+    private func latestPickWins(_ c: Checks) {
+        print("\nMenuBarController.modelLoad — the latest pick wins")
+        r10Config("latest") { _ in
+            let (stale, failed): ([Bool], String?) = MainActor.assumeIsolated {
+                let menu = MenuBarController(
+                    settings: .init(hotkey: .default, deviceUID: nil, idleSeconds: 30, alwaysOn: false, modelID: "parakeet-tdt-0.6b"),
+                    statusBar: nil, storedLicence: { (nil, nil) })
+                var loads: [Int] = []
+                menu.onModelChange = { _ in loads.append(menu.modelLoad) }
+                menu.setModel("parakeet-tdt-0.6b")
+                menu.choose(modelID: "whisper-small.en")
+                menu.choose(modelID: "whisper-large-v3-turbo")
+                // The same model again, after another: a new load, not the first one's.
+                menu.choose(modelID: "whisper-small.en")
+                let stale = loads.map { $0 != menu.modelLoad }
+                // The large one's failure, reported once the menu already shows the small one loading.
+                menu.setModel("parakeet-tdt-0.6b", failure: "this Mac is offline", attempted: "whisper-large-v3-turbo")
+                return (stale, menu.model.failed)
+            }
+            c.expect(stale, [true, true, false], "only the latest pick's load is current, the same model picked again included")
+            c.expect(failed, "whisper-large-v3-turbo", "a failure is put on the model that failed, not the one loading")
         }
     }
 
