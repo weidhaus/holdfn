@@ -82,16 +82,21 @@ enum Config {
     /// anything that is not loopback because of it.
     ///
     /// With no `omlx_host` of its own, HoldFn follows the address Meetfacts
-    /// is set to (`siblingHost()`): the two apps are siblings and point at
-    /// the same oMLX, and typing the address twice — keeping the two files
-    /// in step when the server moves — is friction for nothing.
+    /// is set to (`siblingHost()`), but only a loopback one: a port moved on
+    /// this Mac is the friction worth saving. A server on another machine is
+    /// where recordings would go, and that is HoldFn's own setting to make —
+    /// never something an update or the other app's file decides for it.
     static func omlxHost() -> URL? {
         if let typed = string("omlx_host") { return OMLX.address(typed) }
         if let typed = siblingHost() { return OMLX.address(typed) }
         return nil
     }
 
-    /// Meetfacts' `omlx_host`, when it has one.
+    /// Meetfacts' `omlx_host`, when it has one and it is on this Mac.
+    ///
+    /// Loopback only. Following a remote one would send dictation to another
+    /// machine with nobody asking HoldFn, and would leave "Use This Mac" —
+    /// which clears HoldFn's own address — snapping back to it.
     ///
     /// Read-only: Meetfacts' file is another application's, and HoldFn has no
     /// business editing it — the same rule `OMLXKey` applies to oMLX's own
@@ -112,7 +117,8 @@ enum Config {
         }
         guard let data = try? Data(contentsOf: url),
             let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-            let host = object["omlx_host"] as? String, !host.isEmpty
+            let host = object["omlx_host"] as? String, !host.isEmpty,
+            let name = OMLX.address(host)?.host(), OMLX.isLoopback(name)
         else { return nil }
         return host
     }
