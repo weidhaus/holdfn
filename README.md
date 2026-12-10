@@ -53,7 +53,7 @@ Pro tidies the text and frees your hands. All six features run free for 30 days
 when you first open the app, with no account, email or card. After that, Pro is
 one payment, not a subscription.
 
-| | |
+| Feature | What it does |
 |---|---|
 | **Rephrase** | End a take with "rephrase", "as email" or "shorter" and a language model tidies it before it's typed: Apple's on-device model by default, so the text stays on your Mac. If the rewrite drops or adds a number, time, date or name, HoldFn types what you said instead. |
 | **Vocabulary** | Your names, jargon and spellings, corrected in every take. |
@@ -83,7 +83,7 @@ Speech recognition runs on your Mac, and there is no HoldFn server that could
 receive your audio. The app goes online in four cases, and three of them carry
 nothing from your recordings:
 
-| | When | What is sent |
+| Connection | When | What is sent |
 |---|---|---|
 | Speech model download | Once per model | A request to Hugging Face |
 | Update check | Once a day; can be switched off | A request to updates.holdfn.com |
