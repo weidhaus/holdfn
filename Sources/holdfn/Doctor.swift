@@ -191,8 +191,12 @@ enum DoctorReport {
     /// Source, 2 Show Emoji & Symbols, 3 Start Dictation; nil when it was
     /// never set. Read through CFPreferences, so the minute check spawns
     /// nothing; synchronised first, because System Settings writes it from
-    /// another process.
+    /// another process. HOLDFN_FN_USAGE stands in for it, so a check does
+    /// not depend on how the Mac running it has its 🌐 key set.
     static func fnUsage() -> Int? {
+        if let override = ProcessInfo.processInfo.environment["HOLDFN_FN_USAGE"], !override.isEmpty {
+            return Int(override)
+        }
         let domain = "com.apple.HIToolbox" as CFString
         CFPreferencesAppSynchronize(domain)
         return (CFPreferencesCopyAppValue("AppleFnUsageType" as CFString, domain) as? NSNumber)?.intValue
