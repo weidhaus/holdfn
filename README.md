@@ -17,7 +17,7 @@ Sibling of [Meetfacts](https://github.com/weidhaus/meetfacts).
 ## Install
 
 ```sh
-git clone git@github.com:weidhaus/holdfn.git parrot
+git clone https://github.com/weidhaus/holdfn.git parrot
 cd parrot                          # the checkout directory is still named parrot
 swift build -c release --arch arm64
 sudo cp .build/release/holdfn /usr/local/bin/holdfn
