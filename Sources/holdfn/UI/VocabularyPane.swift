@@ -46,7 +46,7 @@ struct VocabularyPane: View {
         // not saved yet is saved, as Rephrase's words are.
         .onDisappear(perform: keep)
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { closing in
-            if (closing.object as? NSWindow)?.contentViewController is SettingsTabs { keep() }
+            if (closing.object as? NSWindow)?.identifier == HubWindowController.windowID { keep() }
         }
         // Added from the menu while the pane is open: shown, unless there
         // are edits here the reload would throw away.

@@ -30,6 +30,8 @@ final class HubWindowController: NSObject, NSWindowDelegate {
     var onQuit: (() -> Void)?
 
     nonisolated static let lastPaneKey = "holdfn.settings.pane"
+    /// The window's identifier, which a page closing with it looks for.
+    nonisolated static let windowID = NSUserInterfaceItemIdentifier("holdfn.window")
     /// The window's size on first opening: wide, and short enough for a
     /// 13-inch MacBook Air's screen with the Dock showing.
     static let defaultSize = NSSize(width: 1080, height: 700)
@@ -138,6 +140,7 @@ final class HubWindowController: NSObject, NSWindowDelegate {
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
         window.contentViewController = split
+        window.identifier = Self.windowID
         // The sidebar runs up under the traffic lights, and each page draws
         // its own title, as System Settings does.
         window.titlebarAppearsTransparent = true

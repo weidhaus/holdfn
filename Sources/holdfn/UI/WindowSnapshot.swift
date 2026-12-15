@@ -40,6 +40,7 @@ struct WindowSnapshot: ParsableCommand {
         let commands = scratch.appendingPathComponent("commands.json")
 
         for dark in [false, true] {
+            app.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             let nav = HubNavigation()
             nav.appearance = dark ? .dark : .light
             let controller = HubWindowController(
@@ -66,11 +67,23 @@ struct WindowSnapshot: ParsableCommand {
                 window.setFrameOrigin(NSPoint(x: -30000, y: -30000))
                 window.orderFront(nil)
                 RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+                let name = pane.rawValue.lowercased().replacingOccurrences(of: " & ", with: "-")
+                // The window as the window server composites it: its own
+                // windows need no Screen Recording permission.
+                typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+                if let symbol = dlsym(dlopen(nil, RTLD_NOW), "CGWindowListCreateImage"),
+                    let image = unsafeBitCast(symbol, to: Capture.self)(.null, 8, UInt32(window.windowNumber), 1 | 8)?
+                        .takeRetainedValue()
+                {
+                    let rep = NSBitmapImageRep(cgImage: image)
+                    let path = dir.appendingPathComponent("\(name)-\(dark ? "dark" : "light")-wm.png")
+                    try? rep.representation(using: .png, properties: [:])?.write(to: path)
+                    print(path.path)
+                }
                 guard let frame = window.contentView?.superview,
                     let rep = frame.bitmapImageRepForCachingDisplay(in: frame.bounds)
                 else { continue }
                 frame.cacheDisplay(in: frame.bounds, to: rep)
-                let name = pane.rawValue.lowercased().replacingOccurrences(of: " & ", with: "-")
                 let path = dir.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png")
                 try? rep.representation(using: .png, properties: [:])?.write(to: path)
                 print(path.path)
