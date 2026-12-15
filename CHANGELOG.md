@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.2.33 — 2026-12-15
+
+### Added
+
+- Command Mode (Pro): select text in any app, hold ⌃ with your push-to-talk key and say the change ("make this shorter", "bullet points", "translate to German"). The result replaces the selection; with nothing selected it writes new text at the cursor. If the result drops or adds a "not", a number or a date you didn't ask to change, your text stays and the result goes to the clipboard. Save your own commands in Settings › Dictation; hold ⌃ and say nothing to run the last one again.
+- Tones (Pro, Settings › Tones): per app, kind of app or window title (Gmail in a browser). Lowercase start and no full stop at the end apply instantly; casual or formal, du or Sie and your own rules shape the rewrite.
+
+### Changed
+
+- Rephrase types a take as spoken when the rewrite loses every "not".
+- Vocabulary and Rephrase are free (from 1.2.32).
+
+### Also new since 1.2.30
+
+- Snippets (Pro, from 1.2.31): say "my email" or "my phone number" and HoldFn types your own text.
+
+### Fixed
+
+- Settings panes fit the screen their window is on, refit when displays change, and show that they scroll.
+
 ## 1.2.32 — 2026-12-15
 
 ### Changed
