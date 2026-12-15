@@ -55,12 +55,12 @@ struct HubView: View {
         var summary: String {
             switch self {
             case .home: return "HoldFn at a glance."
-            case .dictation: return "Your key, hands-free, the microphone, and what happens to each take."
-            case .rephrase: return "Rewrite a take as you speak it, or tell HoldFn what to do with selected text."
+            case .dictation: return "Your key, hands-free, the microphone, each take."
+            case .rephrase: return "Rewrite a take, or edit selected text by voice."
             case .tones: return "How you sound in each app: casual in chat, formal in mail."
             case .vocabulary: return "Names and terms HoldFn should always spell your way."
             case .snippets: return "Say a trigger phrase, get your saved text."
-            case .model: return "The speech model that turns your voice into text, on this Mac."
+            case .model: return "The speech model, on this Mac or your oMLX."
             case .general: return "Login, theme, appearance, and the settings file."
             case .licence: return "Your plan, your licence key, and what Pro adds."
             case .about: return "Version, updates, and acknowledgements."

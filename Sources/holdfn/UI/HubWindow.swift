@@ -305,26 +305,37 @@ final class SettingsTabs: NSTabViewController {
     }
 }
 
-/// The window's sidebar: the lockup, Home, then the pages in their groups.
-/// Meetfacts' library sidebar: its colour, its 16 pt edge, the list's own
-/// selection.
+/// The window's sidebar: the lockup, Home, then the pages in their groups,
+/// on Meetfacts' library sidebar colour and its 16 pt edge. Drawn by hand
+/// rather than as a List, so the selection wears HoldFn's own accent, as
+/// every other control in the window does, and not the system's blue beside
+/// it.
 struct Sidebar: View {
     @Bindable var navigation: HubNavigation
 
     static let width: CGFloat = 230
 
     var body: some View {
-        List(selection: Binding(get: { navigation.pane }, set: { if let pane = $0 { navigation.choose(pane) } })) {
-            row(.home)
-            ForEach(HubView.Pane.Group.allCases, id: \.self) { group in
-                Section(group.rawValue) {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 2) {
+                lockup
+                row(.home)
+                ForEach(HubView.Pane.Group.allCases, id: \.self) { group in
+                    Text(group.rawValue)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Studio.textSecondary)
+                        .padding(.horizontal, Studio.Space.s)
+                        .padding(.top, Studio.Space.l)
+                        .padding(.bottom, Studio.Space.xs)
+                        .accessibilityAddTraits(.isHeader)
                     ForEach(HubView.Pane.allCases.filter { $0.group == group }) { row($0) }
                 }
             }
+            .padding(.horizontal, Studio.Space.s)
+            .padding(.bottom, Studio.Space.l)
         }
-        .listStyle(.sidebar)
-        .scrollContentBackground(.hidden)
-        .safeAreaInset(edge: .top, spacing: 0) { lockup }
+        .scrollIndicators(.never)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Studio.sidebar)
         .tint(Studio.accentInk)
         .preferredColorScheme(navigation.appearance.colorScheme)
@@ -332,17 +343,9 @@ struct Sidebar: View {
     }
 
     private func row(_ pane: HubView.Pane) -> some View {
-        HStack(spacing: Studio.Space.xs) {
-            Label(pane.rawValue, systemImage: pane.symbol)
-            Spacer(minLength: 0)
-            if pane.proOnly && !navigation.pro {
-                Image(systemName: "lock")
-                    .font(.system(size: 10))
-                    .foregroundStyle(Studio.textSecondary)
-                    .accessibilityLabel("Pro")
-            }
+        SidebarRow(pane: pane, selected: navigation.pane == pane, locked: pane.proOnly && !navigation.pro) {
+            navigation.choose(pane)
         }
-        .tag(pane)
     }
 
     /// The small lockup, as Meetfacts' library has it above its list.
@@ -354,10 +357,53 @@ struct Sidebar: View {
                 .kerning(-0.3)
                 .foregroundStyle(Studio.textPrimary)
         }
-        .padding(.horizontal, Studio.Space.l)
+        .padding(.horizontal, Studio.Space.s)
         .padding(.top, Studio.Space.s)
-        .padding(.bottom, Studio.Space.s)
+        .padding(.bottom, Studio.Space.m)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Studio.sidebar)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// One page in the sidebar: its symbol and name, the accent's tint behind
+/// it when it is the page open, and a lock when Pro unlocks it.
+private struct SidebarRow: View {
+    let pane: HubView.Pane
+    let selected: Bool
+    let locked: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: Studio.Space.s) {
+                Image(systemName: pane.symbol)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(selected ? Studio.accentInk : Studio.textSecondary)
+                    .frame(width: 20)
+                Text(pane.rawValue)
+                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(Studio.textPrimary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                if locked {
+                    Image(systemName: "lock")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Studio.textSecondary)
+                        .accessibilityLabel("Pro")
+                }
+            }
+            .padding(.horizontal, Studio.Space.s)
+            .frame(height: 30)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                RoundedRectangle(cornerRadius: Studio.Radius.control, style: .continuous)
+                    .fill(selected ? Studio.accentInk.opacity(0.16) : hovering ? Studio.lineSubtle.opacity(0.5) : .clear)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 }
