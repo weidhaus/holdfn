@@ -50,8 +50,8 @@ struct CommandSection: View {
                 .font(.system(size: 12))
                 .foregroundStyle(Studio.errorInk)
         }
-        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Studio.Space.m, verticalSpacing: Studio.Space.s) {
-            GridRow {
+        VStack(alignment: .leading, spacing: Studio.Space.s) {
+            HStack(alignment: .firstTextBaseline, spacing: Studio.Space.m) {
                 Text("Hold with your key").font(.system(size: 13)).foregroundStyle(Studio.textPrimary)
                 Picker("Hold with your key", selection: modifierBinding) {
                     Text("Off").tag(RephraseModifier.off)
