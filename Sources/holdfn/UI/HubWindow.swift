@@ -69,6 +69,12 @@ final class HubWindowController: NSObject, NSWindowDelegate {
 
     /// Moved to another display: the panes' height cap is that screen's.
     func windowDidChangeScreen(_ notification: Notification) {
+        measureScreen()
+    }
+
+    /// The height cap from the window's own screen: on opening, on another
+    /// display, and when the display's resolution or the Dock changes.
+    private func measureScreen() {
         navigation.screen = (window?.screen ?? NSScreen.main)?.visibleFrame.height
     }
 
@@ -92,7 +98,7 @@ final class HubWindowController: NSObject, NSWindowDelegate {
     func prepare(_ requested: HubView.Pane?) -> NSWindow {
         let pane = requested ?? HubView.Pane(rawValue: defaults.string(forKey: Self.lastPaneKey) ?? "") ?? .general
         let window = self.window ?? makeWindow()
-        navigation.screen = (window.screen ?? NSScreen.main)?.visibleFrame.height
+        measureScreen()
         navigation.open(pane)
         tabs?.select(pane)
         // A new window opens on the first pane without a change of tab.
@@ -143,6 +149,11 @@ final class HubWindowController: NSObject, NSWindowDelegate {
         self.window = window
         self.tabs = tabs
         followAppearance()
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.measureScreen() }
+        }
         return window
     }
 
