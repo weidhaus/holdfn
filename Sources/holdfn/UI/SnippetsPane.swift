@@ -23,9 +23,7 @@ struct SnippetsPane: View {
                 editor
             } else {
                 HubSection(title: "Snippets") {
-                    ProLocked(
-                        feature: .snippets,
-                        note: "Takes are still transcribed and typed as you said them.")
+                    ProLocked(feature: .snippets)
                 }
             }
         }
@@ -36,9 +34,8 @@ struct SnippetsPane: View {
     private var editor: some View {
         HubSection(
             title: "Snippets",
-            note: "Say the phrase anywhere in a take and HoldFn types the text instead. Case and punctuation don't matter. Snippets stay on this Mac."
+            help: "Say the phrase anywhere in a take and HoldFn types the text instead. Pick a phrase you wouldn’t say for anything else. Case and punctuation don’t matter. Snippets stay on this Mac."
         ) {
-            if snippets.isEmpty { starter }
             ForEach($snippets) { $snippet in
                 HStack(spacing: Studio.Space.s) {
                     TextField("When I say", text: $snippet.trigger, prompt: Text("my email"))
@@ -77,25 +74,6 @@ struct SnippetsPane: View {
             }
         }
         .onChange(of: snippets) { _, now in save(now) }
-    }
-
-    /// An empty list says what a snippet is for, rather than being blank.
-    private var starter: some View {
-        HStack(alignment: .firstTextBaseline, spacing: Studio.Space.s) {
-            Image(systemName: "lightbulb")
-                .foregroundStyle(Studio.accentInk)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Stop spelling out what you type every day")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Studio.textPrimary)
-                Text("Your email, your phone number, your address, a link you share often. Pick a phrase you wouldn't say for anything else.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Studio.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(.bottom, Studio.Space.xs)
     }
 
     private func load() {

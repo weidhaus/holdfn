@@ -174,7 +174,48 @@ final class HubWindowController: NSObject, NSWindowDelegate {
         self.window = window
         self.tabs = tabs
         followAppearance()
+        tabMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak window] event in
+            guard let window, event.window === window, Self.tab(event, in: window) else { return event }
+            return nil
+        }
         return window
+    }
+
+    private var tabMonitor: Any?
+
+    /// Tab and ⇧Tab from a text field to the page's next one, in reading
+    /// order. Left to AppKit and SwiftUI, Tab in this window selected the
+    /// field it was pressed in again (a Snippet's phrase never reached its
+    /// text), whether or not the window recalculated its key-view loop.
+    /// True when it moved.
+    @discardableResult
+    static func tab(_ event: NSEvent, in window: NSWindow) -> Bool {
+        guard event.keyCode == 48, event.modifierFlags.isDisjoint(with: [.command, .option, .control]),
+            let editor = window.firstResponder as? NSTextView, editor.isFieldEditor,
+            let current = editor.delegate as? NSTextField, let root = window.contentView,
+            let next = field(after: current, in: root, backwards: event.modifierFlags.contains(.shift))
+        else { return false }
+        window.makeFirstResponder(next)
+        next.scrollToVisible(next.bounds)
+        return true
+    }
+
+    /// The editable field after `current` under `root`, top to bottom and
+    /// left to right, round to the first; nil when there is no other.
+    static func field(after current: NSTextField, in root: NSView, backwards: Bool) -> NSTextField? {
+        func fields(_ view: NSView) -> [NSTextField] {
+            guard !view.isHidden else { return [] }
+            let own = (view as? NSTextField).map { $0.isEditable && $0.isEnabled ? [$0] : [] } ?? []
+            return own + view.subviews.flatMap(fields)
+        }
+        // A row's fields share a top within a few points; a taller field
+        // beside a short one does not start a row of its own.
+        let placed = fields(root).map { ($0, $0.convert($0.bounds, to: nil)) }
+        let rows = placed.sorted { a, b in
+            abs(a.1.maxY - b.1.maxY) > 8 ? a.1.maxY > b.1.maxY : a.1.minX < b.1.minX
+        }.map(\.0)
+        guard rows.count > 1, let index = rows.firstIndex(of: current) else { return nil }
+        return rows[(index + (backwards ? rows.count - 1 : 1)) % rows.count]
     }
 
     /// The saved frames of the windows before this one: the sidebar window

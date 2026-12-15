@@ -56,11 +56,8 @@ struct VocabularyPane: View {
     }
 
     private var editor: some View {
-        HubSection(
-            title: "Terms",
-            note: "One per line, a word or a few. \"Kowalczyk\" fixes kowalczyk and Kovalczyk. \"Kowalczyk: Coval Check, Kovalchik\" adds spellings the model reaches for instead. Lines starting with # are notes to yourself."
-        ) {
-            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { starter }
+        HubSection(title: "Terms") {
+            example
             TextEditor(text: $text)
                 .font(.system(size: 12).monospaced())
                 .accessibilityLabel("Terms")
@@ -89,37 +86,28 @@ struct VocabularyPane: View {
                         .foregroundStyle(Studio.textSecondary)
                 }
             }
-            // The next take, not this one: the corrector is built when a take
-            // starts, so saying "applies immediately" would be a small lie.
-            hubNote("Takes started after saving use the new list.", indented: false)
         }
     }
 
-    /// An empty list says where to begin, rather than being a blank box.
-    private var starter: some View {
+    /// The format, by example, always above the list: shown only while it
+    /// was empty, it went as the first term was typed.
+    private var example: some View {
         HStack(alignment: .firstTextBaseline, spacing: Studio.Space.s) {
-            Image(systemName: "lightbulb")
-                .foregroundStyle(Studio.accentInk)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Start with the words HoldFn gets wrong")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Studio.textPrimary)
-                Text("Your own name and the names of people you write to, products and places, the jargon of your work. One per line, like this:")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Studio.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text("Kowalczyk\nMeetfacts: meet facts, meat facts")
-                    .font(.system(size: 12).monospaced())
-                    .foregroundStyle(Studio.textPrimary)
-                    .padding(.vertical, 2)
-                Text("Or select a word in any app and choose Add Selection to Vocabulary from the HoldFn menu.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Studio.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            Text("One per line, like")
+                .font(.system(size: 12))
+                .foregroundStyle(Studio.textSecondary)
+            Text("Kowalczyk")
+                .font(.system(size: 12).monospaced())
+                .foregroundStyle(Studio.textPrimary)
+            Text("·")
+                .font(.system(size: 12))
+                .foregroundStyle(Studio.textSecondary)
+            Text("Meetfacts: meet facts, meat facts")
+                .font(.system(size: 12).monospaced())
+                .foregroundStyle(Studio.textPrimary)
+            HubHelp(text: "A word or a few per line: the names you say, products, jargon. After a colon, spellings the model writes instead, comma-separated. Lines starting with # are notes. Add Selection to Vocabulary in the HoldFn menu adds a word from any app. Takes started after saving use the new list.")
         }
-        .padding(.bottom, Studio.Space.xs)
+        .lineLimit(1)
     }
 
     private var status: String {

@@ -31,11 +31,11 @@ struct CommandSection: View {
     }
 
     var body: some View {
-        HubSection(title: "Command Mode", note: pro ? "Changes apply from the next take." : nil) {
+        HubSection(title: "Command Mode") {
             if pro {
                 controls
             } else {
-                ProLocked(feature: .commandMode, note: "Without it, holding the modifier does nothing.", showsBuy: false)
+                ProLocked(feature: .commandMode, showsBuy: false)
             }
         }
         .onAppear(perform: load)
@@ -43,17 +43,17 @@ struct CommandSection: View {
 
     @ViewBuilder
     private var controls: some View {
-        Toggle("Edit selected text by saying what to change", isOn: saved($on, as: CommandSettings.onKey))
-        hubNote("Select text in any app, hold the key below with your push-to-talk key, and say the change: “make this shorter”, “bullet points”, “translate to German”, “reply that Thursday works”. The result replaces your selection; ⌘Z undoes it. With nothing selected, say what to write and it is typed at the cursor. It uses Rephrase’s model, so it stays on this Mac unless you chose a remote oMLX server.")
+        Toggle("Edit selected text by voice", isOn: saved($on, as: CommandSettings.onKey))
+            .hubHelp("Select text, hold the key below with your push-to-talk key, and say the change: “make this shorter”, “translate to German”. The result replaces the selection; ⌘Z undoes it. With nothing selected, what you ask for is typed at the cursor. Uses Rephrase’s model.")
         if !rephraseOn {
-            Label("Turn on Rephrase above: Command Mode uses its model.", systemImage: "exclamationmark.triangle.fill")
+            Label("Turn on Rephrase above first.", systemImage: "exclamationmark.triangle.fill")
                 .font(.system(size: 12))
                 .foregroundStyle(Studio.errorInk)
         }
         VStack(alignment: .leading, spacing: Studio.Space.s) {
             HStack(alignment: .firstTextBaseline, spacing: Studio.Space.m) {
-                Text("Hold with your key").font(.system(size: 13)).foregroundStyle(Studio.textPrimary)
-                Picker("Hold with your key", selection: modifierBinding) {
+                Text("Hold").font(.system(size: 13)).foregroundStyle(Studio.textPrimary)
+                Picker("Hold", selection: modifierBinding) {
                     Text("Off").tag(RephraseModifier.off)
                     ForEach(CommandSettings.options(hotkey: hotkey, latch: latch, rephrase: rephraseModifier), id: \.self) {
                         Text($0.label).tag($0.rawValue)
@@ -61,20 +61,20 @@ struct CommandSection: View {
                 }
                 .labelsHidden()
                 .fixedSize()
+                .hubHelp("Hold it with your key. Say nothing to run your last command again on a new selection.")
             }
-            hubNote("Not your push-to-talk key, the hands-free key or Rephrase’s. Hold it and say nothing to run your last command again on a new selection.", indented: false)
         }
         .padding(.leading, 20)
         .disabled(!on)
-        Toggle("Check the result before it replaces anything", isOn: saved($check, as: CommandSettings.checkKey))
+        Toggle("Check the result first", isOn: saved($check, as: CommandSettings.checkKey))
             .disabled(!on)
-        hubNote("If the result drops a “not”, a number or a date, or adds one, that you didn’t ask to change, your selection stays as it was and the result goes to the clipboard instead, for ⌘V if you want it anyway.")
+            .hubHelp("If the result drops or adds a “not”, a number or a date you didn’t ask to change, your selection stays and the result goes to the clipboard instead.")
 
         Text("Saved commands")
             .font(.system(size: 13, weight: .medium))
             .foregroundStyle(Studio.textPrimary)
+            .hubHelp("Say the phrase as the whole command, or first: “bullets, dates first” adds “dates first” to it.")
             .padding(.top, Studio.Space.s)
-        hubNote("Say the phrase as the whole command, or first: “bullets, dates first” adds “dates first” to it.", indented: false)
         ForEach($commands) { $command in
             HStack(alignment: .firstTextBaseline, spacing: Studio.Space.s) {
                 TextField("When I say", text: $command.phrase, prompt: Text("bullets"))

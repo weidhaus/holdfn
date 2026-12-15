@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.36 — 2026-12-15
+
+### Changed
+
+- Much less text in HoldFn's window. Every page shows its controls with short labels; the longer explanations sit behind an ⓘ beside them.
+- Vocabulary keeps a one-line example above your list, so the format is still there once you have added terms.
+- When Rephrase can only offer Apple Intelligence, the reason is shown as a warning, with Look Again beside it.
+
+### Fixed
+
+- Tab moves between fields on every page (Snippets, Commands, Licence) instead of re-selecting the field you were in.
+
 ## 1.2.35 — 2026-12-15
 
 ### Changed

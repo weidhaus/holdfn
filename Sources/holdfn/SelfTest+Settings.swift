@@ -28,9 +28,14 @@ extension SelfTest {
         let fixed = HubNavigation.Inputs(settings: nil, vocabulary: nil, loginItem: false, pro: false, voiceOver: false)
         let panes = HubView.Pane.allCases
         /// Stand-ins, or with `words` the real Vocabulary pane on that file.
-        func controller(words: URL? = nil) -> HubWindowController {
+        func controller(words: URL? = nil, snippets: URL? = nil) -> HubWindowController {
             HubWindowController(defaults: scratch, frameName: nil, navigation: HubNavigation(inputs: { fixed })) { pane in
                 if pane == .vocabulary, let words { return NSHostingController(rootView: VocabularyPane(url: words)) }
+                if pane == .snippets, let snippets {
+                    return NSHostingController(rootView: HubView(
+                        pane: .snippets, menuBar: nil, navigation: HubNavigation(inputs: { fixed }),
+                        page: AnyView(SnippetsPane(url: snippets, pro: true))))
+                }
                 let stand = NSViewController()
                 stand.view = NSView(frame: NSRect(x: 0, y: 0, width: HubView.width, height: 400))
                 return stand
@@ -143,6 +148,49 @@ extension SelfTest {
         editor.close()
         pump()
         expect(file(), "Weidhaus\nMeetfacts\nPolar\n", "and as the window closes")
+
+        // Tab from a snippet's phrase goes on to its text, not back into the
+        // phrase: the window's key-view loop was worked out once, for Home.
+        let saved = folder.appendingPathComponent("snippets.json")
+        try? Snippets.write([Snippet(trigger: "my email", text: "you@example.com")], to: saved)
+        let tabbing = controller(snippets: saved)
+        let tabbed = tabbing.prepare(.home)
+        tabbed.alphaValue = 0
+        tabbed.setFrameOrigin(NSPoint(x: -30000, y: -30000))
+        pump()
+        tabbing.prepare(.snippets)
+        pump()
+        func fields(_ view: NSView) -> [NSTextField] {
+            ((view as? NSTextField).map { $0.isEditable ? [$0] : [] } ?? []) + view.subviews.flatMap(fields)
+        }
+        func focused() -> NSTextField? {
+            ((tabbed.firstResponder as? NSTextView)?.delegate as? NSTextField) ?? tabbed.firstResponder as? NSTextField
+        }
+        let row = tabbed.contentView.map(fields)?.sorted { $0.convert(NSPoint.zero, to: nil).x < $1.convert(NSPoint.zero, to: nil).x } ?? []
+        if row.count >= 2 {
+            tabbed.makeFirstResponder(row[0])
+            pump()
+            let before = focused() === row[0]
+            func press(_ flags: NSEvent.ModifierFlags) -> Bool {
+                guard let tab = NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                    windowNumber: tabbed.windowNumber, context: nil, characters: "\t",
+                    charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48)
+                else { return false }
+                let moved = HubWindowController.tab(tab, in: tabbed)
+                pump()
+                return moved
+            }
+            let forward = press([])
+            let there = focused() === row[1]
+            let back = press(.shift)
+            expect([before, forward, there, back, focused() === row[0]], [true, true, true, true, true],
+                   "Tab in a snippet's phrase moves to its text, and ⇧Tab back")
+        } else {
+            expect(row.count, 2, "a snippet's two fields, to Tab between")
+        }
+        tabbed.delegate = nil
+        tabbed.close()
 
         // Meetfacts' page and cards (its Studio.Tokens), which have no
         // Increase Contrast values of their own.

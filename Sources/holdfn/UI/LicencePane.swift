@@ -125,7 +125,7 @@ struct LicencePane: View {
                 // has no key yet, and this is where one comes from.
                 BuyPro(offerBundle: true)
                     .padding(.leading, 20)
-                hubNote("Polar's checkout opens in your browser. The key arrives by email; paste it below.")
+                hubNote("The key arrives by email; paste it below.")
             }
             RestartForPro(allowsPro: entitlement.allowsPro)
             ForEach(diagnostics, id: \.self) { line in
@@ -166,7 +166,7 @@ struct LicencePane: View {
             guard let record else { return "" }
             return "Licensed to \(record.customerEmail.isEmpty ? "this Mac" : record.customerEmail)."
         case .trial:
-            return "Every Pro feature, with nothing to sign up for. When it ends, dictation keeps working and the features below switch off."
+            return "Every Pro feature. When it ends, dictation keeps working."
         case .free:
             if let record {
                 if record.refusalIsConfirmed(now: Date()) {
@@ -187,7 +187,7 @@ struct LicencePane: View {
     private var entry: some View {
         HubSection(
             title: record == nil ? "Licence" : "Another key",
-            note: record == nil
+            help: record == nil
                 ? "Your key is in the confirmation email and in your Polar customer portal. "
                     + "Activating it tells Polar that this Mac is one of yours."
                 : "Activating another key replaces the licence above on this Mac."
@@ -224,9 +224,7 @@ struct LicencePane: View {
                     .disabled(busy)
                     .accessibilityLabel("This Mac")
             }
-            hubNote(
-                "Sent to Polar so you can recognise this Mac in your customer portal, and "
-                    + "deactivate it there. Change it to anything you like.", indented: false)
+            hubNote("Sent to Polar, so you can find this Mac in your portal. Any name works.", indented: false)
 
             // A button rather than a DisclosureGroup, whose triangle Full
             // Keyboard Access could not reach.

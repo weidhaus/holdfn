@@ -32,17 +32,14 @@ struct GeneralPane: View {
                     title: "Startup",
                     note: LoginItem.startupNote ?? (AppLocation.isTemporary
                         ? "HoldFn is running from its disk image. Move it to Applications first, then turn this on."
-                        : "HoldFn lives in the menu bar. Without this it only runs when you open it.")
+                        : nil)
                 ) {
                     Toggle("Open HoldFn at login", isOn: $launchAtLogin)
                         .onChange(of: launchAtLogin) { setLoginItem() }
                         .disabled(AppLocation.isTemporary && !launchAtLogin)
                 }
 
-                HubSection(
-                    title: "Theme",
-                    note: "The colour of buttons, switches and checkboxes in HoldFn's windows. The menu bar icon and the recording overlay stay as they are."
-                ) {
+                HubSection(title: "Theme") {
                     Picker("Theme", selection: $theme) {
                         ForEach(Studio.Theme.all) { option in
                             Label {
@@ -76,7 +73,7 @@ struct GeneralPane: View {
                     }
                 }
             } trailing: {
-                HubSection(title: "Closing") {
+                HubSection(title: "Closing", help: "Quitting takes the push-to-talk key down with it. ⌘W always just closes the window.") {
                     Picker("⌘Q", selection: $commandQQuits) {
                         Text("Closes this window, HoldFn keeps listening").tag(false)
                         Text("Quits HoldFn").tag(true)
@@ -86,12 +83,11 @@ struct GeneralPane: View {
                     .onChange(of: commandQQuits) {
                         saveSetting { try Config.set("cmd_q_quits", to: commandQQuits) }
                     }
-                    hubNote("Quitting takes the push-to-talk key down with it. ⌘W always just closes the window.")
                 }
 
                 HubSection(
                     title: "Settings file",
-                    note: "Everything here, plus a few options that have no control yet. A hand edit to one of the switches under Dictation applies from the next take; anything else from the next restart."
+                    help: "Everything here, plus a few options with no control yet. Hand edits to Dictation switches apply from the next take; anything else from the next restart."
                 ) {
                     HStack(spacing: Studio.Space.s) {
                         Text(Config.path.path)
@@ -109,7 +105,7 @@ struct GeneralPane: View {
 
                 HubSection(
                     title: "Uninstall",
-                    note: "Removes HoldFn, its speech models, settings, caches and logs from this Mac. Your licence and trial stay."
+                    help: "Removes HoldFn, its speech models, settings, caches and logs from this Mac. Your licence and trial stay."
                 ) {
                     Button("Uninstall HoldFn…") {
                         let plan = Uninstall.live()
@@ -202,7 +198,7 @@ struct DictationPane: View {
                 HubColumns {
                     HubSection(
                         title: "Push-to-talk key",
-                        note: "Held down to dictate, ideally a modifier you do not otherwise use. HoldFn listens only while it is down."
+                        help: "Hold it to dictate; HoldFn listens only while it is down. A modifier you don’t otherwise use works best. macOS sends Fn only from Apple keyboards, so record another key on a third-party one."
                     ) {
                         HStack(spacing: Studio.Space.m) {
                             Text(recording ? "Press a key, then let go…" : key.label.prefix(1).uppercased() + key.label.dropFirst())
@@ -228,14 +224,11 @@ struct DictationPane: View {
                         } else if case .warning(let why) = key.fit(voiceOver: NSWorkspace.shared.isVoiceOverEnabled), !recording {
                             keyProblem(why)
                         }
-                        hubNote(recording
-                            ? "On the keyboard you type on, press one modifier key on its own and let go. HoldFn will listen for whatever key it hears, even one it has no name for."
-                            : "Record whichever key suits your keyboard. macOS creates Fn only for Apple keyboards, so pressing Fn on a third-party keyboard sends nothing at all.",
-                            indented: false)
+                        if recording { hubNote("Press one modifier key on its own, then let go.", indented: false) }
                         if stickyKeys, !recording { hubNote(StickyKeys.note(key: key), indented: false) }
                     }
 
-                    HubSection(title: "Hands-free") {
+                    HubSection(title: "Hands-free", help: LicenceStore.allowsPro ? "Hold the push-to-talk key and tap the second key: the microphone stays open after you let go. Tap the push-to-talk key again to finish, or say the stop phrase." : nil) {
                         if LicenceStore.allowsPro {
                             Toggle("Go hands-free with a second key", isOn: $sticky)
                                 .onChange(of: sticky) { applyLatch(menuBar) }
@@ -250,16 +243,13 @@ struct DictationPane: View {
                             .padding(.leading, 20)
                             .disabled(!sticky)
                             .onChange(of: latch) { applyLatch(menuBar) }
-                            hubNote("Hold the push-to-talk key and tap this one: the microphone stays open after you let go. Tap the push-to-talk key again to finish, or say the stop phrase.")
                             stopPhrase
                         } else {
-                            ProLocked(
-                                feature: .stickyHold,
-                                note: "Without it, dictation works exactly as it does now — the key is held for the length of a take.")
+                            ProLocked(feature: .stickyHold)
                         }
                     }
 
-                    HubSection(title: "Keep the microphone open") {
+                    HubSection(title: "Keep the microphone open", help: "Opening a microphone takes a moment. Kept open, the first word of a take lands reliably; closed, the indicator light goes off between takes.") {
                         Picker("Idle", selection: $micPreset) {
                             ForEach(
                                 Array(MenuBarController.micPresetTitles.enumerated()), id: \.offset
@@ -275,7 +265,6 @@ struct DictationPane: View {
                         .onChange(of: micPreset) {
                             if micPreset >= 0 { menuBar.choose(micPreset: micPreset) }
                         }
-                        hubNote("Opening a microphone takes a moment. Holding it open makes the first word of a take land reliably; letting it close turns the indicator light off between takes.")
                     }
                 } trailing: {
                     whileSpeaking
@@ -306,17 +295,15 @@ struct DictationPane: View {
 
     /// The overlay and what it shows.
     private var whileSpeaking: some View {
-        HubSection(title: "While you speak", note: "Changes apply from the next take.") {
+        HubSection(title: "While you speak") {
             Toggle("Show the recording overlay", isOn: $overlay)
                 .onChange(of: overlay) { save("overlay", overlay) }
-            hubNote("The pill under your text cursor while you dictate, or at the bottom of the screen when the app does not say where its cursor is. It never takes the keyboard from the app you are typing in.")
+                .hubHelp("The pill under your text cursor while you dictate, or at the bottom of the screen when the app doesn’t say where its cursor is. It never takes the keyboard.")
             if LicenceStore.allowsPro {
                 Toggle("Live preview", isOn: $preview)
                     .onChange(of: preview) { save("preview", preview) }
                     .disabled(!overlay)
-                hubNote(overlay
-                    ? "The words appear in the overlay while you are still speaking. The text you get is transcribed again when you let go."
-                    : "Shown in the overlay, so it needs the overlay on.")
+                    .hubHelp("Words appear in the overlay as you speak. The text you get is transcribed again when you let go. Needs the overlay.")
             } else {
                 ProLocked(feature: .livePreview, showsBuy: false)
             }
@@ -325,19 +312,19 @@ struct DictationPane: View {
 
     /// What happens to the words once they are typed.
     private var afterTake: some View {
-        HubSection(title: "After a take", note: "Changes apply from the next take.") {
-            Toggle("Also copy each transcript to the clipboard", isOn: $clipboard)
+        HubSection(title: "After a take") {
+            Toggle("Also copy to the clipboard", isOn: $clipboard)
                 .onChange(of: clipboard) { save("clipboard", clipboard) }
-            hubNote("Off, HoldFn leaves your clipboard alone. A take it could not type (typing failed, another app blocked it, or the focus moved) is copied either way, so ⌘V puts it where you meant. That copy is cleared after two minutes if it is still there. HoldFn’s copies stay on this Mac: they are not offered to your iPhone or iPad.")
+                .hubHelp("Off, HoldFn leaves your clipboard alone. A take it couldn’t type is copied either way, so ⌘V puts it where you meant, and cleared after two minutes. Copies stay on this Mac, not offered to your iPhone or iPad.")
             PasteAccessRow(clipboard: clipboard)
             Divider().overlay(Studio.lineSubtle).padding(.vertical, Studio.Space.xs)
             Toggle("Keep the last transcript for 24 hours", isOn: $recall)
                 .onChange(of: recall) { keepRecall() }
-            hubNote("So Copy Last Transcript in the menu can bring back a take that went astray. Only the latest one, never a history, on this Mac only. Off, it is deleted now and none is kept.")
+                .hubHelp("For Copy Last Transcript in the menu. Only the latest take, never a history, on this Mac only. Off, it is deleted now.")
             if LicenceStore.allowsPro {
                 Toggle("Clean up fillers", isOn: $removeFillers)
                     .onChange(of: removeFillers) { save("keep_fillers", !removeFillers) }
-                hubNote("Removes um, uh, äh and ähm before the text is typed.")
+                    .hubHelp("Removes um, uh, äh and ähm before the text is typed.")
             } else {
                 ProLocked(feature: .fillerRemoval, showsBuy: false)
             }
@@ -349,8 +336,9 @@ struct DictationPane: View {
     @ViewBuilder
     private var stopPhrase: some View {
         Divider().overlay(Studio.lineSubtle).padding(.vertical, Studio.Space.xs)
-        Toggle("Finish a hands-free take by saying a phrase", isOn: $phraseOn)
+        Toggle("Finish by saying a phrase", isOn: $phraseOn)
             .onChange(of: phraseOn) { savePhrase() }
+            .hubHelp("Said at the end of a hands-free take, it finishes the take and is left out of the text.")
         HStack(spacing: Studio.Space.s) {
             TextField("over and out", text: $phrase)
                 .textFieldStyle(.roundedBorder)
@@ -364,7 +352,6 @@ struct DictationPane: View {
                 .disabled(!phraseOn || phrase.trimmingCharacters(in: .whitespaces) == (Config.stopPhrase() ?? ""))
         }
         .padding(.leading, 20)
-        hubNote("Said at the end of a hands-free take, it finishes the take and is left out of the text.")
     }
 
     private func keepRecall() {
@@ -482,10 +469,9 @@ private struct PasteAccessRow: View {
                     .accessibilityHidden(true)
                 Text(row.title)
                     .foregroundStyle(Studio.textPrimary)
+                    .hubHelp([row.detail, row.steps].compactMap { $0 }.joined(separator: "\n\n"))
             }
             .font(.system(size: 13, weight: .medium))
-            hubNote(row.detail)
-            if let steps = row.steps { hubNote(steps) }
             if !row.pastes {
                 HStack(spacing: Studio.Space.s) {
                     Button("Open Paste from Other Apps") { NSWorkspace.shared.open(PasteAccess.settingsURL) }
@@ -530,7 +516,7 @@ enum PasteAccess {
     }
 
     static let how = "To allow it: System Settings › Privacy & Security › Paste from Other Apps, turn on HoldFn, then restart HoldFn."
-    static let alternative = "Or turn on “Also copy each transcript to the clipboard” above: HoldFn then pastes there and leaves the transcript on the clipboard."
+    static let alternative = "Or turn on “Also copy to the clipboard” above: HoldFn then pastes there and leaves the transcript on the clipboard."
 
     /// Pure.
     static func row(_ behavior: NSPasteboard.AccessBehavior, clipboard: Bool) -> Row {
@@ -647,7 +633,7 @@ struct ModelPane: View {
     private var builtIn: some View {
         HubSection(
             title: "Transcription model",
-            note: "Parakeet is chosen for you and downloads the first time HoldFn starts. These models run on this Mac: your audio is transcribed here and not uploaded. The network is used to download the weights, once per model."
+            help: "Parakeet is chosen for you and downloads the first time HoldFn starts. These models run on this Mac: your audio is transcribed here, never uploaded. The network is used once per model, to download it."
         ) {
             family("Parakeet", "Fast, and the default. Built for Apple Silicon.", .parakeet)
             Divider().overlay(Studio.lineSubtle).padding(.vertical, Studio.Space.xs)
@@ -832,9 +818,8 @@ struct ModelPane: View {
     private var custom: some View {
         HubSection(
             title: "Custom models through oMLX",
-            note: onThisMac
-                ? "oMLX is a local inference server for Apple Silicon. HoldFn lists whatever speech models it is serving — a Whisper build for your language, or anything else you installed there. Models are added in oMLX's own dashboard, not here."
-                : "Dictation is transcribed by \(OMLX.host.host() ?? "that server"), not on this Mac. Your recording is sent there, so it leaves this machine — where that server is, and who else can reach it, is down to you."
+            note: onThisMac ? nil : "Your recordings are sent to \(OMLX.host.host() ?? "that server").",
+            help: "oMLX is a local inference server for Apple Silicon. HoldFn lists the speech models it serves; add them in oMLX’s dashboard. On another machine, your recordings leave this Mac, and who can reach that server is up to you."
         ) {
             if omlxLoaded && !served.isEmpty {
                 ForEach(served, id: \.self) { name in
@@ -1118,11 +1103,11 @@ struct AboutPane: View {
                         Updater.shared.automaticallyChecks = checks
                         installs = Updater.shared.automaticallyInstalls
                     }
-                hubNote("Once a day, from updates.holdfn.com.")
+                    .hubHelp("Once a day, from updates.holdfn.com.")
                 Toggle("Download and install updates automatically", isOn: $installs)
                     .onChange(of: installs) { Updater.shared.automaticallyInstalls = installs }
                     .disabled(!checks)
-                hubNote(Self.installNote)
+                    .hubHelp(Self.installNote)
                 Button {
                     Updater.shared.checkForUpdates()
                 } label: {
@@ -1131,10 +1116,7 @@ struct AboutPane: View {
             }
             .disabled(!Updater.shared.canCheck)
 
-            HubSection(
-                title: "Acknowledgements",
-                note: "What HoldFn is built from, and the obligations that come with it."
-            ) {
+            HubSection(title: "Acknowledgements") {
                 Button {
                     let dir = FileManager.default.temporaryDirectory
                     if let url = try? Notices.write(to: dir) { NSWorkspace.shared.open(url) }
@@ -1143,10 +1125,11 @@ struct AboutPane: View {
                 }
             }
 
-            Text(PrivacyLine.text(omlxHost: Config.omlxHost()) + " Transcribing there sends it your recording; rephrasing there sends it the take's text. HoldFn uses the network for: activating a licence and checking it with Polar about once a week; checking for updates; and downloading speech models. It keeps the last transcript for 24 hours so a lost take can be recovered — no history, and you can turn it off under Dictation.")
+            Text(PrivacyLine.text(omlxHost: Config.omlxHost()))
                 .font(.system(size: 12))
                 .foregroundStyle(Studio.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
+                .hubHelp("Transcribing on an oMLX server sends it your recording; rephrasing there sends it the take’s text. HoldFn uses the network to activate a licence and check it with Polar about once a week, to check for updates, and to download speech models. It keeps the last transcript for 24 hours so a lost take can be recovered: no history, and you can turn it off under Dictation.")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
