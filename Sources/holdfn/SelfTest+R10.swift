@@ -16,9 +16,48 @@ extension SelfTest {
         deadCopiesSwept(c)
         lowSpaceCopy(c)
         partialDownload(c)
+        keychainScope(c)
         print("\nAboutPane.installNote")
         c.expect([AboutPane.installNote.contains("idle"), AboutPane.installNote.contains("restarts")], [true, false],
                  "About › Updates says an update installs while the Mac is idle, as it has since 1.2.24")
+    }
+
+    /// holdfn#82: a profiled build keeps its items in the data-protection keychain.
+    private func keychainScope(_ c: Checks) {
+        print("\nKeychain, Install.entitlements, Install.profileProblem")
+        let item: [String: Any] = [kSecAttrService as String: "x"]
+        c.expect([Keychain.scoped(item, modern: false)[kSecUseDataProtectionKeychain as String] == nil,
+                  Keychain.scoped(item, modern: true)[kSecUseDataProtectionKeychain as String] as? Bool == true],
+                 [true, true], "a build without the profile keeps to the login keychain; one with it, the data-protection one")
+        c.expect([Keychain.combined(errSecItemNotFound, errSecSuccess), Keychain.combined(errSecItemNotFound, errSecItemNotFound),
+                  Keychain.combined(errSecInteractionNotAllowed, errSecItemNotFound)],
+                 [errSecSuccess, errSecItemNotFound, errSecInteractionNotAllowed],
+                 "a delete takes it from either keychain; nothing in both is not found; a refusal is said")
+        let plain = Install.entitlements(profiled: false), profiled = Install.entitlements(profiled: true)
+        c.expect([plain["com.apple.security.device.audio-input"] as? Bool, profiled["com.apple.security.device.audio-input"] as? Bool],
+                 [true, true], "the mic entitlement, with or without a profile")
+        c.expect([plain.count == 1, profiled["com.apple.application-identifier"] as? String == "5SB3S8ESR3.com.holdfn.HoldFn",
+                  profiled["keychain-access-groups"] as? [String] == ["5SB3S8ESR3.com.holdfn.HoldFn"]],
+                 [true, true, true], "with a profile: the app id and its keychain access group, nothing more")
+        let now = Date()
+        let good: [String: Any] = [
+            "TeamIdentifier": ["5SB3S8ESR3"], "ProvisionsAllDevices": true, "ExpirationDate": now.addingTimeInterval(86_400),
+            "Entitlements": ["com.apple.application-identifier": "5SB3S8ESR3.com.holdfn.HoldFn",
+                             "keychain-access-groups": ["5SB3S8ESR3.*"]],
+        ]
+        func with(_ key: String, _ value: Any) -> [String: Any] { good.merging([key: value]) { $1 } }
+        let problems = [
+            Install.profileProblem(good, now: now),
+            Install.profileProblem(with("TeamIdentifier", ["XXXXXXXXXX"]), now: now),
+            Install.profileProblem(with("Entitlements", ["com.apple.application-identifier": "5SB3S8ESR3.com.meetfacts.Meetfacts",
+                                                         "keychain-access-groups": ["5SB3S8ESR3.*"]]), now: now),
+            Install.profileProblem(with("ProvisionsAllDevices", false), now: now),
+            Install.profileProblem(with("ExpirationDate", now.addingTimeInterval(-1)), now: now),
+            Install.profileProblem(with("Entitlements", ["com.apple.application-identifier": "5SB3S8ESR3.com.holdfn.HoldFn"]), now: now),
+        ].map { $0 == nil ? "ok" : "refused" }
+        c.expect(problems, ["ok", "refused", "refused", "refused", "refused", "refused"],
+                 "a Developer ID profile for HoldFn, in date, granting the group; another team's, Meetfacts', "
+                    + "a development one, an expired one or one without the group stops the build")
     }
 
     /// holdfn#80: a folder left by a download that stopped is not a model on this Mac.

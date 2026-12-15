@@ -1759,20 +1759,23 @@ extension SelfTest {
             try task.run()
             return task
         }
+        // Made-up ids: a real installer waiting for its app to quit, as
+        // Sparkle's does with an update pending, must not count here.
+        let mine = "com.example.Mine"
         func found() -> Bool {
             let check = Process()
             check.executableURL = URL(fileURLWithPath: "/bin/sh")
-            check.arguments = ["-c", "\(Updater.installerRunning) >/dev/null"]
+            check.arguments = ["-c", "\(Updater.installerRunning(for: mine)) >/dev/null"]
             guard (try? check.run()) != nil else { return false }
             check.waitUntilExit()
             return check.terminationStatus == 0
         }
         var seen = [found()]
-        let meetfacts = try installer(for: "com.meetfacts.Meetfacts")
+        let meetfacts = try installer(for: "com.example.Other")
         defer { meetfacts.terminate() }
         Thread.sleep(forTimeInterval: 0.3)
         seen.append(found())
-        let holdfn = try installer(for: "com.holdfn.HoldFn")
+        let holdfn = try installer(for: mine)
         defer { holdfn.terminate() }
         Thread.sleep(forTimeInterval: 0.3)
         seen.append(found())

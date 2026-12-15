@@ -351,7 +351,9 @@ enum OMLXKey {
 
     // MARK: - Keychain
 
-    private static func query() -> [String: Any] {
+    private static func query() -> [String: Any] { Keychain.scoped(item()) }
+
+    private static func item() -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -379,7 +381,7 @@ enum OMLXKey {
     /// is no error.
     static func store(_ key: String?) throws {
         guard let key, !key.isEmpty else {
-            let status = SecItemDelete(query() as CFDictionary)
+            let status = Keychain.delete(item())
             guard status == errSecSuccess || status == errSecItemNotFound else { throw Refused(status: status) }
             return
         }
