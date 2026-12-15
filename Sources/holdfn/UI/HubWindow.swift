@@ -126,7 +126,9 @@ final class HubWindowController: NSObject, NSWindowDelegate {
         let sidebar = NSHostingController(rootView: Sidebar(navigation: navigation))
         sidebar.sizingOptions = []
         let split = NSSplitViewController()
-        let side = NSSplitViewItem(sidebarWithViewController: sidebar)
+        // A plain item, not a sidebar one: that puts the system's material
+        // (Liquid Glass on macOS 26) under Meetfacts' sidebar colour.
+        let side = NSSplitViewItem(viewController: sidebar)
         side.minimumThickness = Sidebar.width
         side.maximumThickness = Sidebar.width
         side.canCollapse = false

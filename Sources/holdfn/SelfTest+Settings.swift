@@ -61,7 +61,7 @@ extension SelfTest {
         ], "Home above three groups")
         expect(tabs.tabViewItems.map { $0.image != nil }, Array(repeating: true, count: panes.count),
                "each with its SF Symbol")
-        expect([tabs.tabStyle == .unspecified, split.splitViewItems[0].behavior == .sidebar], [true, true],
+        expect([tabs.tabStyle == .unspecified, split.splitViewItems[0].minimumThickness == Sidebar.width], [true, true],
                "no tabs: a sidebar picks the page")
         expect(window.styleMask.isSuperset(of: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]), true,
                "an app window: resizable, minimisable, the sidebar under the title bar")
