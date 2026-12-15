@@ -16,6 +16,11 @@ jobs:
       - run: command -v swiftlint || brew install swiftlint
       - run: command -v gtimeout || brew install coreutils
       - run: make lint
+      - run: swift run -c release holdfn writing-snapshot --out "$RUNNER_TEMP/snap"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: writing-snapshots
+          path: ${{ runner.temp }}/snap
       # gtimeout is the regression guard from WEI-79: SecItemAdd with no
       # login keychain blocks on a modal forever instead of failing, so a
       # plain `swift run` here would hang the runner instead of failing it.
