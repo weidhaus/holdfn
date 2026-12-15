@@ -169,7 +169,9 @@ enum Trial {
 
     // MARK: - Keychain
 
-    private static func query() -> [String: Any] {
+    private static func query() -> [String: Any] { Keychain.scoped(item()) }
+
+    private static func item() -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: keychainService,
@@ -208,6 +210,6 @@ enum Trial {
     /// Only for tests and for `holdfn licence --reset-trial-for-testing`.
     static func erase() {
         try? FileManager.default.removeItem(at: supportURL)
-        SecItemDelete(query() as CFDictionary)
+        Keychain.delete(item())
     }
 }

@@ -177,17 +177,20 @@ struct KeychainVault: LicenceVault {
         // honours it for data-protection keychain items — without
         // `kSecUseDataProtectionKeychain` (which needs the keychain-access-group
         // entitlement and hides existing items) this lands in the legacy
-        // keychain and the attribute is inert. Not worth the entitlement work
-        // for a licence key, so this promises nothing about lock state.
+        // keychain and the attribute is inert. A release signed with the
+        // provisioning profile does use the data-protection keychain
+        // (`Keychain`, holdfn#82), and there it holds.
         item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
         return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
     }
 
     func clear() {
-        SecItemDelete(query as CFDictionary)
+        Keychain.delete(item)
     }
 
-    private var query: [String: Any] {
+    private var query: [String: Any] { Keychain.scoped(item) }
+
+    private var item: [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

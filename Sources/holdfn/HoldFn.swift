@@ -83,6 +83,10 @@ struct Run: ParsableCommand {
         // without ever entering a Task.
         // First, before this run writes anything.
         let ranBefore = Self.ranBefore()
+        // A build signed with the profile keeps its items in the
+        // data-protection keychain (holdfn#82): copied over before anything
+        // reads them. Nothing without the profile.
+        Keychain.migrate(services: [Trial.keychainService, KeychainVault().service, OMLXKey.service])
         // A trial on record before this run starts one: HoldFn was on this
         // Mac before, and Uninstall keeps the trial (holdfn#83).
         let installedBefore = Trial.started() != nil

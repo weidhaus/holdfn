@@ -22,6 +22,11 @@ struct BundleCommand: ParsableCommand {
         help: "Signing identity. Defaults to the local development certificate.")
     var identity: String?
 
+    @Option(
+        name: .customLong("provisioning-profile"),
+        help: "Developer ID provisioning profile for com.holdfn.HoldFn: the keychain items move to the data-protection keychain.")
+    var provisioningProfile: String?
+
     /// Why this build must not be bundled for release, or `nil` if it may be.
     ///
     /// Both refusals used to sit inline in `run()`'s `#if !DEBUG` block, where
@@ -94,7 +99,8 @@ struct BundleCommand: ParsableCommand {
         let destination = directory.appendingPathComponent("holdfn.app", isDirectory: true)
 
         _ = try installer.makeAppBundle(
-            binary: binary, destination: destination, identity: identity)
+            binary: binary, destination: destination, identity: identity,
+            profile: provisioningProfile.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) })
         let info = NSDictionary(contentsOf: destination.appendingPathComponent("Contents/Info.plist"))
 
         // Without Assets.car macOS 26 shows holdfn.icns in its grey legacy
@@ -114,6 +120,9 @@ struct BundleCommand: ParsableCommand {
         } else {
             print("  ! icon: holdfn.icns only — Assets.car needs Xcode's actool and a build inside the checkout")
         }
+        print(provisioningProfile == nil
+            ? "  keychain: login keychain (no --provisioning-profile)"
+            : "  keychain: data-protection keychain, profile embedded")
         if !Install.usesTimestamp(identity: identity) {
             print("  ! not timestamped — notarization needs a Developer ID identity")
         }
