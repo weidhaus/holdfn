@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.35 — 2026-12-15
+
+### Changed
+
+- HoldFn has a proper window: a sidebar of pages beside the page, wide and resizable for a laptop's screen, instead of eight tabs over one long column. Home shows how to dictate, your microphone, speech model and plan, the last transcript with Copy, and a tile for every page.
+- Dictation and General lay out in two columns when the window is wide. Rephrase and Command Mode have their own page.
+
+### Added
+
+- Rephrase and Command Mode can use models from Ollama or LM Studio running on this Mac, beside Apple Intelligence and oMLX. When only Apple's model shows, the page says why and offers Look Again.
+
 ## 1.2.34 — 2026-12-15
 
 ### Fixed
