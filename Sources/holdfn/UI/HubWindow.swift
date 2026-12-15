@@ -147,6 +147,8 @@ final class HubWindowController: NSObject, NSWindowDelegate {
         // its own title, as System Settings does.
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
+        // The page's own colour under the title bar, not the system's white.
+        window.backgroundColor = NSColor(Studio.surface)
         window.minSize = Self.minimumSize
         window.isReleasedWhenClosed = false
         window.delegate = self

@@ -197,9 +197,9 @@ extension SelfTest {
         let looks: [NSAppearance.Name] = [
             .aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua,
         ]
-        expect(looks.map { String(format: "%06X", Self.hex(Studio.surface, $0)) }, ["F7F8F7", "1D2326", "F7F8F7", "1D2326"],
-               "the page is Meetfacts' surface, light, dark and both with Increase Contrast")
-        expect(looks.map { String(format: "%06X", Self.hex(Studio.raised, $0)) }, ["FFFFFF", "293237", "FFFFFF", "293237"],
+        expect(looks.map { String(format: "%06X", Self.hex(Studio.surface, $0)) }, ["F1F3F4", "1D2326", "F1F3F4", "1D2326"],
+               "the page is the surface, light, dark and both with Increase Contrast")
+        expect(looks.map { String(format: "%06X", Self.hex(Studio.raised, $0)) }, ["FBFCFC", "293237", "FBFCFC", "293237"],
                "and a card is its raised")
         var faint: [String] = []
         for look in looks {
