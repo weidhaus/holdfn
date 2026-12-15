@@ -260,6 +260,10 @@ struct RephraseRequest: Sendable {
     let settings: RephraseSettings
     let modifierHeld: Bool
     var warm: AppleRephrase.Warm?
+    /// The app's tone, which shapes the rewrite and formats what is typed.
+    var tone: Tone?
+    /// Set when the command modifier was held: the take is a command.
+    var command: CommandRequest?
 }
 
 extension TakeSession {
@@ -282,6 +286,8 @@ extension TakeSession {
             let text = polish(found.text)
             if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return (text, found.style, spoken) }
         }
-        return (spoken, rephrase.modifierHeld ? .rephrase : nil, spoken)
+        // A tone set to shape every take here asks for the rewrite itself.
+        let always = rephrase.modifierHeld || rephrase.tone.map { $0.everyTake && $0.shapesRewrite } == true
+        return (spoken, always ? .rephrase : nil, spoken)
     }
 }

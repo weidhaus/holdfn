@@ -43,6 +43,9 @@ final class TakeSession {
     private var previewRunning = false
     private var vocabulary = VocabularyFile()
     private var snippets = SnippetFile()
+    private var tones = ToneFile()
+    /// The app's tone for this take (`Tones`), found as its key went down.
+    private var tone: Tone?
     private let options: Options
     /// Rephrase's part of each take (`Rephrase/`).
     private let rephraser = Rephraser()
@@ -224,7 +227,11 @@ final class TakeSession {
             focus = FocusTarget.current()
             key = Self.keyName(monitor.hotkey)
             posted = false
-            rephraser.begin(hotkey: monitor.hotkey, latch: monitor.latch)
+            if pro { tones.refresh() }
+            tone = pro ? Tones.current(focus, in: tones.tones) : nil
+            rephraser.begin(
+                pro: pro, hotkey: monitor.hotkey, latch: monitor.latch, tone: tone,
+                app: focus.flatMap { NSRunningApplication(processIdentifier: $0.pid) })
             FileHandle.standardError.write(Data("● recording\n".utf8))
             showListening(take: generation.current)
             watchLiveness(take: generation.current)
@@ -795,6 +802,7 @@ final class TakeSession {
         let focus = self.focus
         let live = self.live
         let rephrase = rephraser.request()
+        let tone = self.tone
         let transcriber = transcribers.current
         landing += 1
         lastLanding = Self.inTurn(after: lastLanding) { () -> Heard in
@@ -807,9 +815,14 @@ final class TakeSession {
         } land: { [weak self] heard in
             guard let self else { return }
             defer { landing -= 1 }
+            // A command take: what was said is an instruction, not text.
+            if let rephrase, let command = rephrase.command, case .success(let said) = heard.text {
+                await landCommand(said, take: take, focus: focus, live: live, request: rephrase, command: command)
+                return
+            }
             await land(
                 heard, take: take, reportable: reportable, seconds: seconds, device: device, focus: focus, live: live,
-                rephrase: rephrase)
+                rephrase: rephrase, tone: tone)
         }
     }
 
@@ -838,7 +851,7 @@ final class TakeSession {
 
     private func land(
         _ heard: Heard, take: Int, reportable: Bool, seconds: Double, device: String, focus: FocusTarget?, live: Live,
-        rephrase: RephraseRequest?
+        rephrase: RephraseRequest?, tone: Tone? = nil
     ) async {
         let raw: String
         switch heard.text {
@@ -887,6 +900,8 @@ final class TakeSession {
         // typed as dictation always was.
         let rewritten = rewrite.text != text ? prepared.style : nil
         text = rewrite.text
+        // The tone's capitals and full stop, with no model, on any take.
+        if let tone { text = tone.format(text) }
         if !text.isEmpty {
             if take > interruptedThrough { await keyReleased() }
             // Asked again after the wait: the Mac may have locked during it.
@@ -1164,7 +1179,11 @@ final class TakeSession {
     /// alternative is losing it. The clipboard is otherwise left alone unless
     /// the person asked for a copy of each transcript.
     /// `rewrite`: the style that rewrote `text`, nil for a take as spoken.
-    private func deliver(_ text: String, focus: FocusTarget?, keepCopy: Bool, rewrite: RephraseStyle? = nil) -> Delivery {
+    /// `replacing`: the text replaces a selection (Command Mode), so no
+    /// space goes in front of it.
+    private func deliver(
+        _ text: String, focus: FocusTarget?, keepCopy: Bool, rewrite: RephraseStyle? = nil, replacing: Bool = false
+    ) -> Delivery {
         let holder = SecureInput.holderName()
         if holder == nil { health.clear("take.secureInput") }
         let now = FocusTarget.current()
@@ -1199,7 +1218,7 @@ final class TakeSession {
         let inputs = Self.othersInputs()
         let before = code ? nil : FocusTarget.textBeforeCaret() ?? Self.typedBefore(
             lastTyped, now: now, at: ProcessInfo.processInfo.systemUptime, inputs: inputs)
-        let typing = code ? text : Self.spaced(text, after: before)
+        let typing = code || replacing ? text : Self.spaced(text, after: before)
         if pastes {
             // The space is typed and only the words pasted: no copy of the
             // transcript, kept or put back, ever starts with it.
@@ -1381,5 +1400,86 @@ final class TakeSession {
         guard let fallback, delivery == .typed || delivery.copied else { return }
         let note = fallback.line(copied: delivery.copied)
         overlay?.showWhenFree { .tip(note) }
+    }
+}
+
+// MARK: - Command Mode
+
+extension TakeSession {
+    /// A command take, landed: what was said is the instruction — the stop
+    /// phrase off, fillers out, the vocabulary and snippets in — run on the
+    /// selection read as the modifier was held (`Rephraser.run`). The result
+    /// replaces the selection, or is typed at the cursor when there was
+    /// none; a result the check holds back, or one for an app whose
+    /// selection could not be read, goes to the clipboard instead, so text
+    /// HoldFn did not see is never overwritten.
+    fileprivate func landCommand(
+        _ raw: String, take: Int, focus: FocusTarget?, live: Live, request: RephraseRequest, command: CommandRequest
+    ) async {
+        var said = raw
+        if let phrase = live.stopPhrase.flatMap(StopPhrase.init) { said = phrase.strip(from: said) }
+        said = polish(said, keepFillers: live.keepFillers)
+        let again = said.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)).isEmpty
+        if generation.isCurrent(take), !again || rephraser.lastInstruction != nil {
+            let escape = overlay != nil && live.overlay && EscapeKey.watch { [rephraser] in rephraser.cancel() }
+            present(.rephrasing(Self.commandWorking(again ? rephraser.lastInstruction ?? "" : said, again: again), escape: escape))
+        }
+        let outcome = await rephraser.run(said, request: request, command: command)
+        EscapeKey.stop()
+        var delivery = Delivery.typed
+        var note: RecordingOverlay.State?
+        switch outcome {
+        case .nothingSaid:
+            if generation.isCurrent(take) {
+                present(.failed("Say what to change while you hold the key"))
+                menuBar.setRecording(false)
+            }
+            return
+        case .failed(let why):
+            note = .failed("Command: \(why) · nothing changed")
+        case .fellBack(let fallback):
+            note = .failed("Command: \(fallback.reason) · nothing changed")
+        case .held(let result, let why):
+            let copied = TranscriptRecall.copy(result, recovery: true)
+            note = copied ? .ready("Not replaced: \(why) · result copied, ⌘V") : .failed("Not replaced: \(why)")
+        case .done(let result, _):
+            if command.source == .unreadable {
+                let copied = TranscriptRecall.copy(result, recovery: true)
+                note = copied
+                    ? .ready("Can’t see the selection in \(command.app) · result copied, ⌘V")
+                    : .failed("Can’t see the selection in \(command.app)")
+                break
+            }
+            if take > interruptedThrough { await keyReleased() }
+            if take <= interruptedThrough {
+                delivery = .interrupted(copied: TranscriptRecall.copy(result, recovery: true))
+            } else {
+                delivery = deliver(
+                    result, focus: baseline(focus, take: take), keepCopy: live.clipboard, rewrite: .rephrase,
+                    replacing: command.source.text != nil)
+            }
+            LastTake.outcome = delivery.outcome
+        }
+        guard generation.isCurrent(take) else {
+            if let note { overlay?.showWhenFree { note } }
+            return
+        }
+        menuBar.setRecording(false)
+        if let note {
+            present(note)
+        } else if let pill = delivery.pill {
+            present(pill)
+        } else {
+            RecordingOverlay.announce(command.source.text != nil ? "Replaced" : "Typed")
+            overlay?.hide()
+            post(.typed)
+        }
+    }
+
+    /// The pill while a command runs: what was asked, cut to fit. Pure.
+    nonisolated static func commandWorking(_ said: String, again: Bool) -> String {
+        let trimmed = said.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        let shown = trimmed.count > 40 ? String(trimmed.prefix(39)) + "…" : trimmed
+        return (again ? "Again: " : "") + "“\(shown)”…"
     }
 }

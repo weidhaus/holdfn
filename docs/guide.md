@@ -45,6 +45,25 @@ A trigger matches anywhere in a take, ignoring case and punctuation, so pick
 a phrase you wouldn't say for anything else. They are kept in
 `~/Library/Application Support/HoldFn/snippets.json`, readable by you alone.
 
+Command Mode (Pro, Settings › Dictation) edits text you select. Select it,
+hold ⌃ together with your push-to-talk key, say the change ("make this
+shorter", "bullet points", "translate to German") and let go. The result
+replaces the selection; ⌘Z in the app undoes it. With nothing selected, say
+what to write and it is typed at the cursor. The result is checked first: if
+it drops or adds a "not", a number or a date the instruction did not
+mention, the selection stays and the result goes to the clipboard. Saved
+commands turn a short phrase into a full instruction; hold ⌃ and say nothing
+to run the last command again. It uses Rephrase's model, so Rephrase must be
+on. Saved commands live in `~/Library/Application Support/HoldFn/commands.json`.
+
+Tones (Pro, Settings › Tones) set how takes read per app, per kind of app
+(personal chats, work chats, email, AI chats, code) or per window title
+(a website such as Gmail). A title rule beats an app, an app beats its kind.
+"Start with a lowercase letter" and "No full stop at the end" apply to every
+take there with no model. Tone, du/Sie and your own rules go into Rephrase:
+on a take you ask to rephrase, or on every take where you tick it. Kept in
+`~/Library/Application Support/HoldFn/tones.json`.
+
 ## Choosing a different key
 
 `fn` is the default, but macOS claims it for input-source switching and the

@@ -55,12 +55,14 @@ and there's no account to make.
 
 ## HoldFn Pro
 
-Pro tidies the text and frees your hands. All five features run free for 30 days
+Pro tidies the text and frees your hands. All Pro features run free for 30 days
 when you first open the app, with no account, email or card. After that, Pro is
 one payment, not a subscription.
 
 | Feature | What it does |
 |---|---|
+| **Command Mode** | Select text in any app, hold ⌃ with your key and say the change: "make this shorter", "bullet points", "translate to German", "reply that Thursday works". The result replaces the selection (⌘Z undoes it); with nothing selected it writes new text at the cursor. Before it replaces anything it checks that no "not", number or date was dropped or made up that you didn't ask to change; if one was, your text stays and the result goes to the clipboard. Save your own commands ("bullets" → your full instruction); hold ⌃ and say nothing to run the last one again. |
+| **Tones per app** | Casual in WhatsApp, formal with Sie in Mail, "sign off with – C" in Slack: set a tone, du or Sie and your own rules per app, per kind of app or per website (window title, so Gmail in Chrome counts). Lowercase starts and no full stop at the end of chat messages apply instantly, with no model. |
 | **Snippets** | Say "my email" or "my phone number" (or any phrase you set) and HoldFn types your own text in its place. Set them in Settings › Snippets; they stay on your Mac. |
 | **Clean up fillers** | Um, uh, äh and ähm, dropped before the text lands. |
 | **Hands-free** | Press a second key while you hold, let go, and keep talking with the mic open. |
@@ -93,7 +95,7 @@ nothing from your recordings:
 | Speech model download | Once per model | A request to Hugging Face |
 | Update check | Once a day; can be switched off | A request to updates.holdfn.com |
 | Licence check | Only if you bought a licence | The key, this Mac's name and the app version, to Polar |
-| Your own oMLX server | Only if you set one up | The recording, or the text of a take you rephrase |
+| Your own oMLX server | Only if you set one up | The recording, or the text of a take you rephrase or a command and its selection |
 
 Nothing is set up for the fourth out of the box: an [oMLX](https://github.com/jundot/omlx)
 server is your choice, and the app says so whenever one is set.

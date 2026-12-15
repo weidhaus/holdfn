@@ -422,7 +422,7 @@ extension SelfTest {
                 board.releaseGlobally()
             }
             let rephraser = Rephraser()
-            rephraser.engine = { _, _, _, _, _ in
+            rephraser.engine = { _, _, _, _ in
                 try await Task.sleep(for: .seconds(600))
                 return "never"
             }

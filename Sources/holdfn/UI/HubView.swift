@@ -9,6 +9,7 @@ struct HubView: View {
         case dictation = "Dictation"
         case vocabulary = "Vocabulary"
         case snippets = "Snippets"
+        case tones = "Tones"
         case model = "Model"
         case licence = "Licence"
         case about = "About"
@@ -21,6 +22,7 @@ struct HubView: View {
             case .dictation: return "mic"
             case .vocabulary: return "character.book.closed"
             case .snippets: return "text.insert"
+            case .tones: return "theatermasks"
             case .model: return "waveform"
             case .licence: return "key"
             case .about: return "info.circle"
@@ -50,6 +52,7 @@ struct HubView: View {
                 case .dictation: DictationPane(menuBar: menuBar, recording: $navigation.recordingKey)
                 case .vocabulary: VocabularyPane()
                 case .snippets: SnippetsPane()
+                case .tones: TonesPane()
                 case .model: ModelPane(menuBar: menuBar)
                 case .licence: LicencePane()
                 case .about: AboutPane()
