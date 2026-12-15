@@ -1,10 +1,10 @@
 import AppKit
 import SwiftUI
 
-/// The settings window as Meetfacts has it: six panes in a toolbar, the
-/// window titled after the one open, closable only, and on the last pane
-/// again. Built on stand-in panes, a dictionary for the defaults and no saved
-/// frame, and never put on screen: nothing here reads the keychain, Polar or
+/// HoldFn's window: a sidebar of pages beside the page, resizable, titled
+/// after the page open, and on the last page again. Built on stand-in
+/// panes, a dictionary for the defaults and no saved frame, and never put
+/// on screen: nothing here reads the keychain, Polar or
 /// oMLX, or writes a preferences file.
 extension SelfTest {
     func settings(_ c: Checks) {
@@ -27,64 +27,68 @@ extension SelfTest {
         let theirs = UserDefaults.standard.string(forKey: key)
         let fixed = HubNavigation.Inputs(settings: nil, vocabulary: nil, loginItem: false, pro: false, voiceOver: false)
         let panes = HubView.Pane.allCases
-        /// Each stand-in a different height, to see the window fit it.
-        func height(_ pane: HubView.Pane) -> CGFloat { 300 + 40 * CGFloat(panes.firstIndex(of: pane) ?? 0) }
         /// Stand-ins, or with `words` the real Vocabulary pane on that file.
         func controller(words: URL? = nil) -> HubWindowController {
             HubWindowController(defaults: scratch, frameName: nil, navigation: HubNavigation(inputs: { fixed })) { pane in
                 if pane == .vocabulary, let words { return NSHostingController(rootView: VocabularyPane(url: words)) }
                 let stand = NSViewController()
-                stand.view = NSView(frame: NSRect(x: 0, y: 0, width: HubView.width, height: height(pane)))
-                stand.preferredContentSize = stand.view.frame.size
+                stand.view = NSView(frame: NSRect(x: 0, y: 0, width: HubView.width, height: 400))
                 return stand
             }
         }
-        /// The tab selected, the window's title and its content's height.
-        func open(_ window: NSWindow) -> String {
-            guard let tabs = window.contentViewController as? SettingsTabs,
-                tabs.tabViewItems.indices.contains(tabs.selectedTabViewItemIndex)
-            else { return "none" }
-            let item = tabs.tabViewItems[tabs.selectedTabViewItemIndex]
-            return "\(item.identifier as? String ?? "?") · \(window.title) · \(Int(tabs.view.frame.height))"
+        /// The page shown, the window's title and the sidebar's selection.
+        func open(_ controller: HubWindowController, _ window: NSWindow) -> String {
+            guard let shown = controller.content?.pane else { return "none" }
+            return "\(shown.rawValue) · \(window.title) · \(controller.navigation.pane.rawValue)"
         }
-        func seen(_ pane: HubView.Pane) -> String { "\(pane.rawValue) · \(pane.rawValue) · \(Int(height(pane)))" }
+        func seen(_ pane: HubView.Pane) -> String { "\(pane.rawValue) · \(pane.rawValue) · \(pane.rawValue)" }
 
         let first = controller()
         let window = first.prepare(nil)
         window.alphaValue = 0
         window.setFrameOrigin(NSPoint(x: -30000, y: -30000))
-        guard let tabs = window.contentViewController as? SettingsTabs else {
-            return [("not tabs", "SettingsTabs", "the window's content is its toolbar of panes")]
+        guard let split = window.contentViewController as? NSSplitViewController,
+            split.splitViewItems.count == 2, let tabs = first.content
+        else {
+            return [("not a split", "sidebar and page", "the window's content is a sidebar beside the page")]
         }
 
-        expect(tabs.tabViewItems.map(\.label), ["General", "Dictation", "Vocabulary", "Snippets", "Tones", "Model", "Licence", "About"],
-               "eight panes, in this order")
+        expect(tabs.tabViewItems.map(\.label), [
+            "Home", "Dictation", "Rephrase & Commands", "Tones", "Vocabulary", "Snippets", "Model", "General", "Licence", "About",
+        ], "ten pages, in the sidebar's order")
+        expect(HubView.Pane.allCases.map { $0.group?.rawValue ?? "-" }, [
+            "-", "Speaking", "Speaking", "Speaking", "Your Words", "Your Words", "HoldFn", "HoldFn", "HoldFn", "HoldFn",
+        ], "Home above three groups")
         expect(tabs.tabViewItems.map { $0.image != nil }, Array(repeating: true, count: panes.count),
                "each with its SF Symbol")
-        expect([tabs.tabStyle == .toolbar, window.toolbarStyle == .preference], [true, true],
-               "in a settings window's toolbar")
-        expect(window.styleMask, [.titled, .closable], "titled and closable only: no minimise, zoom or resizing")
-        expect(open(window), seen(.general), "nothing kept yet: General, the window titled after it and fitted to it")
+        expect([tabs.tabStyle == .unspecified, split.splitViewItems[0].behavior == .sidebar], [true, true],
+               "no tabs: a sidebar picks the page")
+        expect(window.styleMask.isSuperset(of: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]), true,
+               "an app window: resizable, minimisable, the sidebar under the title bar")
+        expect(window.frame.width >= HubWindowController.defaultSize.width, true, "wide, for a laptop's screen")
+        expect(open(first, window), seen(.home), "nothing kept yet: Home, the window titled after it")
 
-        // Every link names one of the six; reversed, so each one moves.
+        // Every link names one of the pages; reversed, so each one moves.
         for pane in panes.reversed() {
             first.prepare(pane)
-            expect(open(window), seen(pane), "a link to \(pane.rawValue) selects its tab, titles the window and fits it")
+            expect(open(first, window), seen(pane), "a link to \(pane.rawValue) shows it, titles the window and selects it in the sidebar")
         }
         let unknown = Health.Problem(id: Health.modelUnknownID, text: "", detail: nil, title: "", since: Date())
         if case .hub(let pane) = MenuProblem(health: unknown).action { first.prepare(pane) }
-        expect(open(window), seen(.model), "the unknown model's menu row lands on the Model tab")
+        expect(open(first, window), seen(.model), "the unknown model's menu row lands on the Model page")
 
-        tabs.selectedTabViewItemIndex = panes.firstIndex(of: .licence) ?? 0
-        expect([open(window), scratch.string(forKey: key) ?? "nothing"], [seen(.licence), "Licence"],
-               "a pane chosen in the toolbar titles the window, fits it, and is kept")
+        first.navigation.choose(.licence)
+        expect([open(first, window), scratch.string(forKey: key) ?? "nothing"], [seen(.licence), "Licence"],
+               "a page chosen in the sidebar or on Home titles the window, is selected, and is kept")
         first.prepare(.general)
-        tabs.selectedTabViewItemIndex = panes.firstIndex(of: .vocabulary) ?? 0
-        expect([first.prepare(nil) === window, open(window) == seen(.vocabulary)], [true, true],
-               "Settings… and ⌘, reopen the same window on the pane open last")
-        expect(open(controller().prepare(nil)), seen(.vocabulary), "and so does the next launch")
+        first.navigation.choose(.vocabulary)
+        expect([first.prepare(nil) === window, open(first, window) == seen(.vocabulary)], [true, true],
+               "Settings… and ⌘, reopen the same window on the page open last")
+        let next = controller()
+        expect(open(next, next.prepare(nil)), seen(.vocabulary), "and so does the next launch")
         scratch.set("Sidebar", forKey: key)
-        expect(open(controller().prepare(nil)), seen(.general), "a kept pane that no longer exists: General")
+        let gone = controller()
+        expect(open(gone, gone.prepare(nil)), seen(.home), "a kept page that no longer exists: Home")
         expect(UserDefaults.standard.string(forKey: key), theirs, "the person's own defaults are not written")
 
         first.prepare(.general)
@@ -97,24 +101,12 @@ extension SelfTest {
 
         let old = MemoryStore()
         old.set("100 100 680 592 0 0 1440 900 ", forKey: "NSWindow Frame holdfn.hub")
+        old.set("100 100 600 700 0 0 1440 900 ", forKey: "NSWindow Frame holdfn.settings")
         old.set("Model", forKey: key)
         HubWindowController.forgetHubFrame(in: old)
-        expect([old.string(forKey: "NSWindow Frame holdfn.hub") ?? "gone", old.string(forKey: key) ?? "gone"],
-               ["gone", "Model"], "the sidebar window's saved frame is removed at launch, and nothing else")
-
-        // A Dock 80 pt tall, the menu bar above 900.
-        let visible = NSRect(x: 0, y: 80, width: 1440, height: 820)
-        let content = NSSize(width: HubView.width, height: 412)
-        let tall = NSSize(width: HubView.width, height: HubView.height(for: 2400, screen: visible.height))
-        let low = SettingsTabs.fitted(NSRect(x: 100, y: 100, width: 600, height: 500), content: content, to: tall,
-                                      within: visible)
-        expect(visible.contains(low), true, "a tall pane opened low on a short screen stays above the Dock")
-        let high = SettingsTabs.fitted(NSRect(x: 100, y: 300, width: 600, height: 500), content: content,
-                                       to: NSSize(width: HubView.width, height: 312), within: visible)
-        expect([high.maxY, high.height], [800, 400], "otherwise its top edge stays where it was")
-        let huge = SettingsTabs.fitted(NSRect(x: 100, y: 100, width: 600, height: 500), content: content,
-                                       to: NSSize(width: HubView.width, height: 2000), within: visible)
-        expect(huge.maxY, visible.maxY, "and one taller than the screen keeps its title bar on it")
+        expect([old.string(forKey: "NSWindow Frame holdfn.hub") ?? "gone",
+                old.string(forKey: "NSWindow Frame holdfn.settings") ?? "gone", old.string(forKey: key) ?? "gone"],
+               ["gone", "gone", "Model"], "the older windows' saved frames are removed at launch, and nothing else")
 
         // Words typed and not saved: kept as another pane is chosen, and as
         // the window closes. On a file in a scratch folder.
@@ -140,7 +132,7 @@ extension SelfTest {
         func file() -> String { (try? String(contentsOf: words, encoding: .utf8)) ?? "unreadable" }
         type("Meetfacts\n")
         let unsaved = file()
-        (editor.contentViewController as? SettingsTabs)?.selectedTabViewItemIndex = panes.firstIndex(of: .model) ?? 0
+        editing.navigation.choose(.model)
         pump()
         expect([unsaved, file()], ["Weidhaus\n", "Weidhaus\nMeetfacts\n"],
                "words typed in Vocabulary and not saved are saved as Model is chosen")
@@ -151,10 +143,6 @@ extension SelfTest {
         editor.close()
         pump()
         expect(file(), "Weidhaus\nMeetfacts\nPolar\n", "and as the window closes")
-
-        expect([0, 300.2, 2400].map { HubView.height(for: $0, screen: 1000) } + [HubView.height(for: 2400, screen: 480)],
-               [560, 301, 860, 400],
-               "a pane is as tall as it is, a long one scrolls under the screen's height, and none opens as a sliver")
 
         // Meetfacts' page and cards (its Studio.Tokens), which have no
         // Increase Contrast values of their own.

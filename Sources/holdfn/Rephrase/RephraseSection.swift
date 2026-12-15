@@ -18,6 +18,12 @@ struct RephraseSection: View {
     @State private var model = RephraseModel.apple.stored
     @State private var timeout = RephraseSettings.defaultTimeout
     @State private var served: [String]
+    /// What Ollama and LM Studio serve on this Mac; none when not running.
+    @State private var local: [LocalModelServer: [String]] = [:]
+    /// oMLX answered at all, so "serves no text models" can be told apart
+    /// from "not running".
+    @State private var omlxAnswered = false
+    @State private var looking = false
     /// oMLX has been asked what it serves, so a choice it lacks is news.
     @State private var asked: Bool
     @State private var appleProblem: AppleRephrase.Problem?
@@ -58,8 +64,7 @@ struct RephraseSection: View {
         .task {
             guard preset == nil else { return }
             appleProblem = AppleRephrase.problem
-            served = (try? await OMLX.languageModels()) ?? []
-            asked = true
+            await look()
         }
     }
 
@@ -111,6 +116,7 @@ struct RephraseSection: View {
                 }
             }
             modelNote
+            onlyApple
 
             GridRow {
                 label("Type it as spoken after")
@@ -138,11 +144,58 @@ struct RephraseSection: View {
     private var modelPicker: some View {
         Picker("Model", selection: saved($model, as: RephraseSettings.modelKey)) {
             Text("Apple Intelligence, on this Mac").tag(RephraseModel.apple.stored)
-            ForEach(omlxChoices, id: \.self) { name in
-                Text("\(name) · oMLX").tag(OMLX.id(for: name))
+            if !omlxChoices.isEmpty {
+                Section("oMLX") {
+                    ForEach(omlxChoices, id: \.self) { name in
+                        Text("\(name) · oMLX").tag(OMLX.id(for: name))
+                    }
+                }
+            }
+            ForEach(LocalModelServer.allCases) { server in
+                let names = localChoices(server)
+                if !names.isEmpty {
+                    Section(server.name) {
+                        ForEach(names, id: \.self) { name in
+                            Text("\(name) · \(server.name)").tag(server.id(for: name))
+                        }
+                    }
+                }
             }
         }
         .labelsHidden()
+    }
+
+    /// Ask every server what it serves now: on appear, and from Look Again
+    /// after one was started.
+    private func look() async {
+        looking = true
+        async let omlx: [String]? = try? OMLX.languageModels()
+        async let ollama = LocalModelServer.ollama.models()
+        async let lmStudio = LocalModelServer.lmStudio.models()
+        let (o, ol, lm) = await (omlx, ollama, lmStudio)
+        served = o ?? []
+        omlxAnswered = o != nil
+        local = [.ollama: ol, .lmStudio: lm]
+        asked = true
+        looking = false
+    }
+
+    /// Only Apple's model to choose: why, and a way to look again once a
+    /// server is running.
+    @ViewBuilder
+    private var onlyApple: some View {
+        if asked, preset == nil, served.isEmpty, local.values.allSatisfy(\.isEmpty) {
+            let omlxHost = OMLX.host.host() ?? OMLX.host.absoluteString
+            HStack(alignment: .firstTextBaseline, spacing: Studio.Space.s) {
+                hubNote(omlxAnswered
+                    ? "oMLX at \(omlxHost) answered but serves no text models, and neither Ollama nor LM Studio is running on this Mac. Load a text model in any of them to choose it here."
+                    : "Other models appear here when a model server is running: oMLX (\(omlxHost)), Ollama or LM Studio on this Mac. Start one with a text model loaded, then look again.",
+                    indented: false)
+                Spacer(minLength: Studio.Space.s)
+                Button(looking ? "Looking…" : "Look Again") { Task { await look() } }
+                    .disabled(looking)
+            }
+        }
     }
 
     /// Under the model: where the text goes, and why Apple's model cannot
@@ -161,6 +214,11 @@ struct RephraseSection: View {
             if OMLX.insecureWarning(for: OMLX.host) != nil {
                 problem("\(host) is plain HTTP, so the text travels to it unencrypted.")
             }
+        } else if case .local(let server, let chosen) = RephraseModel(stored: model) {
+            if asked, !(local[server] ?? []).contains(chosen) {
+                problem("\(server.name) isn’t serving this model now, so a take you rephrase is typed as spoken. Start \(server.name) and load it.")
+            }
+            hubNote("The text of each take you rephrase goes to \(server.name) on this Mac, and stays on it.", indented: false)
         } else if let appleProblem {
             problem(appleProblem.detail)
         } else {
@@ -187,6 +245,14 @@ struct RephraseSection: View {
     private var omlxChoices: [String] {
         guard case .omlx(let chosen) = RephraseModel(stored: model), !served.contains(chosen) else { return served }
         return served + [chosen]
+    }
+
+    /// A local server's models, and the chosen one even while it is not
+    /// running, so the picker never shows a blank.
+    private func localChoices(_ server: LocalModelServer) -> [String] {
+        let names = local[server] ?? []
+        guard case .local(server, let chosen) = RephraseModel(stored: model), !names.contains(chosen) else { return names }
+        return names + [chosen]
     }
 
     /// The timeout picker's choices: the presets, with a value set by hand

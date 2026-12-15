@@ -1,16 +1,20 @@
 import AppKit
 import SwiftUI
 
-/// One pane of the settings window (`HubWindowController`), which puts the
-/// panes in its toolbar and the pane's name in its title, as Meetfacts does.
+/// One page of HoldFn's window (`HubWindowController`): the sidebar picks
+/// it, and it fills the rest of the window, a wide one on a MacBook. Its
+/// title is drawn at its top, as System Settings and Meetfacts' library do,
+/// since the window's own title bar is hidden.
 struct HubView: View {
     enum Pane: String, CaseIterable, Identifiable {
-        case general = "General"
+        case home = "Home"
         case dictation = "Dictation"
+        case rephrase = "Rephrase & Commands"
+        case tones = "Tones"
         case vocabulary = "Vocabulary"
         case snippets = "Snippets"
-        case tones = "Tones"
         case model = "Model"
+        case general = "General"
         case licence = "Licence"
         case about = "About"
 
@@ -18,14 +22,60 @@ struct HubView: View {
 
         var symbol: String {
             switch self {
+            case .home: return "house"
             case .general: return "gearshape"
             case .dictation: return "mic"
+            case .rephrase: return "wand.and.stars"
             case .vocabulary: return "character.book.closed"
             case .snippets: return "text.insert"
             case .tones: return "theatermasks"
             case .model: return "waveform"
             case .licence: return "key"
             case .about: return "info.circle"
+            }
+        }
+
+        /// The sidebar's groups, in order; Home stands above them.
+        enum Group: String, CaseIterable {
+            case speaking = "Speaking"
+            case words = "Your Words"
+            case app = "HoldFn"
+        }
+
+        var group: Group? {
+            switch self {
+            case .home: return nil
+            case .dictation, .rephrase, .tones: return .speaking
+            case .vocabulary, .snippets: return .words
+            case .model, .general, .licence, .about: return .app
+            }
+        }
+
+        /// One line under the page's title and on its Home tile.
+        var summary: String {
+            switch self {
+            case .home: return "HoldFn at a glance."
+            case .dictation: return "Your key, hands-free, the microphone, and what happens to each take."
+            case .rephrase: return "Rewrite a take as you speak it, or tell HoldFn what to do with selected text."
+            case .tones: return "How you sound in each app: casual in chat, formal in mail."
+            case .vocabulary: return "Names and terms HoldFn should always spell your way."
+            case .snippets: return "Say a trigger phrase, get your saved text."
+            case .model: return "The speech model that turns your voice into text, on this Mac."
+            case .general: return "Login, theme, appearance, and the settings file."
+            case .licence: return "Your plan, your licence key, and what Pro adds."
+            case .about: return "Version, updates, and acknowledgements."
+            }
+        }
+
+        /// A whole page that Pro unlocks: a lock beside it without Pro.
+        var proOnly: Bool { self == .snippets || self == .tones }
+
+        /// How wide the page's column may grow. Two-column pages and Home
+        /// use a wide window's width; a list or a form reads best narrower.
+        var measure: CGFloat {
+            switch self {
+            case .home, .dictation, .general: return 1040
+            default: return HubView.width
             }
         }
     }
@@ -36,39 +86,31 @@ struct HubView: View {
     /// that would write a setting nothing is listening to.
     let menuBar: MenuBarController?
     @Bindable var navigation: HubNavigation
-    /// The pane's own height, measured: the window is as tall as the pane
-    /// in front (`SettingsTabs.fit`), rather than every pane being as tall
-    /// as the longest one.
-    @State private var contentHeight: CGFloat = 0
+    /// The page's content in place of the real one, for a snapshot that must
+    /// not show the person's own words.
+    var page: AnyView?
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Studio.Space.xl) {
+                if pane != .home { title }
                 // The licence pane says it beside the licence.
                 if pane != .licence { RestartForPro() }
-                switch pane {
-                case .general:
-                    GeneralPane(appearance: $navigation.appearance) { navigation.themeGeneration += 1 }
-                case .dictation: DictationPane(menuBar: menuBar, recording: $navigation.recordingKey)
-                case .vocabulary: VocabularyPane()
-                case .snippets: SnippetsPane()
-                case .tones: TonesPane()
-                case .model: ModelPane(menuBar: menuBar)
-                case .licence: LicencePane()
-                case .about: AboutPane()
-                }
+                if let page { page } else { content }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(Studio.Space.xl)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+            .frame(maxWidth: pane.measure, alignment: .leading)
+            .padding(.horizontal, Studio.Space.xxl)
+            .padding(.top, Studio.Space.s)
+            .padding(.bottom, Studio.Space.xxl)
+            // The column centred in a wide window, rather than a strip down
+            // its left with the rest empty.
+            .frame(maxWidth: .infinity)
         }
-        // A pane cut off by the screen shows its scroller as it opens, so
-        // what is below the edge is seen to be there.
         .scrollIndicatorsFlash(onAppear: true)
         // Made again, at the top, when an open finds what the pane reads as
         // it is made has changed (`HubNavigation.open`).
         .id(navigation.opened)
-        .frame(width: Self.width, height: Self.height(for: contentHeight, screen: navigation.screen))
+        .frame(minWidth: Self.minWidth, maxWidth: .infinity, minHeight: 360, maxHeight: .infinity)
         // Meetfacts' page: the surface, with the cards raised on it.
         .background(Studio.surface)
         .tint(Studio.accentInk)
@@ -76,19 +118,78 @@ struct HubView: View {
         .id(navigation.themeGeneration)
     }
 
-    /// Meetfacts' width, so the two settings windows are the same.
-    static let width: CGFloat = 600
+    /// The page itself.
+    @ViewBuilder
+    private var content: some View {
+        switch pane {
+        case .home: HomePane(status: .current(menuBar: menuBar), choose: navigation.choose)
+        case .general:
+            GeneralPane(appearance: $navigation.appearance) { navigation.themeGeneration += 1 }
+        case .dictation: DictationPane(menuBar: menuBar, recording: $navigation.recordingKey)
+        case .rephrase: RephrasePane(menuBar: menuBar)
+        case .vocabulary: VocabularyPane()
+        case .snippets: SnippetsPane()
+        case .tones: TonesPane()
+        case .model: ModelPane(menuBar: menuBar)
+        case .licence: LicencePane()
+        case .about: AboutPane()
+        }
+    }
 
-    /// The pane's height, up to what fits on the window's screen (`screen`,
-    /// its visible height) under the title and toolbar; a taller pane
-    /// scrolls. Not measured yet, 560, so the window never opens as a sliver.
-    static func height(for content: CGFloat, screen: CGFloat?) -> CGFloat {
-        guard content > 0 else { return 560 }
-        return min(content, max(400, (screen ?? 900) - 140)).rounded(.up)
+    /// The page's name and what it is for.
+    private var title: some View {
+        VStack(alignment: .leading, spacing: Studio.Space.xs) {
+            Text(pane.rawValue)
+                .font(.system(size: 26, weight: .bold))
+                .kerning(-0.4)
+                .foregroundStyle(Studio.textPrimary)
+                .accessibilityAddTraits(.isHeader)
+            Text(pane.summary)
+                .font(.system(size: 13))
+                .foregroundStyle(Studio.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// The column of a one-column page, Meetfacts' Settings width and a bit.
+    static let width: CGFloat = 680
+    /// The narrowest the page gets as the window shrinks.
+    static let minWidth: CGFloat = 560
+}
+
+/// Two columns of sections side by side in a wide window, one under the
+/// other in a narrow one. Each column keeps its own order, so what belongs
+/// together stays together whichever way it is laid out.
+struct HubColumns<Leading: View, Trailing: View>: View {
+    @ViewBuilder var leading: Leading
+    @ViewBuilder var trailing: Trailing
+    @State private var wide = true
+
+    /// Two cards of at least this width, and the gap between them.
+    static var twoColumns: CGFloat { 2 * 360 + Studio.Space.xl }
+
+    var body: some View {
+        Group {
+            if wide {
+                HStack(alignment: .top, spacing: Studio.Space.xl) {
+                    VStack(alignment: .leading, spacing: Studio.Space.xl) { leading }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: Studio.Space.xl) { trailing }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: Studio.Space.xl) {
+                    leading
+                    trailing
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: Bool.self) { $0.size.width >= Self.twoColumns } action: { wide = $0 }
     }
 }
 
-/// What the panes are made from, shared by all six. The window keeps its
+/// What the panes are made from, shared by all of them. The window keeps its
 /// panes for its life, and opening it again builds them again only when what
 /// they read as they are made has changed: rebuilt, every open after the
 /// first cost 64 ms, most of it General's.
@@ -102,8 +203,13 @@ final class HubNavigation {
     /// Light, dark or the system's, as General sets it. The window and every
     /// pane follow it.
     var appearance = AppearanceMode.named(Config.string("appearance"))
-    /// The visible height of the screen the window is on, which caps a pane's.
-    var screen: CGFloat?
+    /// The page open now, which the sidebar shows as selected.
+    var pane: HubView.Pane = .home
+    /// Pro as the panes were last built: the sidebar's locks.
+    private(set) var pro = false
+    /// Opens a page, as a click in the sidebar does: Home's tiles. Set by the
+    /// window.
+    @ObservationIgnored var choose: (HubView.Pane) -> Void = { _ in }
     /// Bumped when the theme changes. Studio's colours are static lookups
     /// rather than observable state, so nothing else would tell SwiftUI that
     /// every accent in the window is now a different colour.
@@ -152,6 +258,8 @@ final class HubNavigation {
         // Hand-edited in the file since the window last opened.
         if inputs.settings != builtFrom?.settings { appearance = AppearanceMode.named(Config.string("appearance")) }
         builtFrom = inputs
+        pro = inputs.pro
+        self.pane = pane
     }
 }
 

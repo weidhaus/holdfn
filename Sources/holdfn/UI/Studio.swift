@@ -18,6 +18,9 @@ enum Studio {
 
     static let surface = dynamic(light: 0xF7F8F7, dark: 0x1D2326)
     static let raised = dynamic(light: 0xFFFFFF, dark: 0x293237)
+    /// The window's sidebar, Meetfacts' library sidebar: a step darker than
+    /// the page in both appearances.
+    static let sidebar = dynamic(light: 0xE9EDEF, dark: 0x151A1D)
 
     // MARK: Text
 

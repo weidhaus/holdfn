@@ -184,6 +184,7 @@ enum Rephrase {
         switch model {
         case .apple: return try await AppleRephrase.rewrite(task, warm: warm)
         case .omlx(let name): return try await OMLX.rephrase(task, model: name, timeout: timeout)
+        case .local(let server, let name): return try await server.rephrase(task, model: name, timeout: timeout)
         }
     }
 }
@@ -232,8 +233,8 @@ enum AppleRephrase {
         /// For Settings: what to do about it.
         var detail: String {
             switch self {
-            case .off: return "Apple Intelligence is off. Turn it on in System Settings › Apple Intelligence & Siri, or choose an oMLX model."
-            case .unsupported: return "This Mac doesn’t support Apple Intelligence. Choose an oMLX model instead."
+            case .off: return "Apple Intelligence is off. Turn it on in System Settings › Apple Intelligence & Siri, or choose another model."
+            case .unsupported: return "This Mac doesn’t support Apple Intelligence. Choose another model instead."
             case .downloading: return "Apple’s model is still downloading. Rephrase works once it has arrived."
             case .other(let why): return "Apple’s model isn’t available right now (\(why))."
             }
@@ -404,6 +405,16 @@ extension OMLX {
         _ task: RewriteTask, model: String, timeout: Double, session: URLSession = .noRedirects,
         key: String? = OMLXKey.current
     ) async throws -> String {
+        try await chat(task, model: model, host: host, key: key, server: "oMLX", timeout: timeout, session: session)
+    }
+
+    /// One rewrite from an OpenAI-style server: oMLX's, or Ollama or LM
+    /// Studio on this Mac (`LocalModelServer`). `server` is its name for
+    /// the pill.
+    static func chat(
+        _ task: RewriteTask, model: String, host: URL, key: String?, server: String, timeout: Double,
+        session: URLSession = .noRedirects
+    ) async throws -> String {
         let request = try rephraseRequest(task, model: model, host: host, key: key, timeout: timeout + 5)
         let data: Data
         let response: URLResponse
@@ -414,19 +425,19 @@ extension OMLX {
             // `.untrusted`'s own description is a paragraph.
             switch trouble {
             case .timedOut: throw RephraseFallback.timedOut
-            case .untrusted: throw RephraseFallback.unavailable("oMLX’s HTTPS couldn’t be verified")
-            default: throw RephraseFallback.unavailable("oMLX isn’t answering")
+            case .untrusted: throw RephraseFallback.unavailable("\(server)’s HTTPS couldn’t be verified")
+            default: throw RephraseFallback.unavailable("\(server) isn’t answering")
             }
         }
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         switch code {
         case 200: break
-        case 401, 403: throw RephraseFallback.unavailable("oMLX wants an API key")
-        case 300...399: throw RephraseFallback.failed("oMLX answered with a redirect, which HoldFn doesn’t follow")
+        case 401, 403: throw RephraseFallback.unavailable("\(server) wants an API key")
+        case 300...399: throw RephraseFallback.failed("\(server) answered with a redirect, which HoldFn doesn’t follow")
         default:
             let detail = (object?["error"] as? [String: Any])?["message"] as? String
-            throw RephraseFallback.failed(detail ?? "oMLX returned \(code)")
+            throw RephraseFallback.failed(detail ?? "\(server) returned \(code)")
         }
         guard let choice = (object?["choices"] as? [[String: Any]])?.first else { throw RephraseFallback.empty }
         if choice["finish_reason"] as? String == "length" { throw RephraseFallback.truncated }

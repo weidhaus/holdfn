@@ -1,16 +1,15 @@
 import AppKit
 import SwiftUI
 
-/// holdfn's one window, its settings, built as Meetfacts' Settings window is
-/// (HIG, Settings): a toolbar of panes that always shows which one is open,
-/// the window titled after it, no minimise or zoom, and the last pane again
-/// when it reopens.
+/// HoldFn's window: a sidebar of pages on the left and the page on the
+/// right, as System Settings and Meetfacts' library are, sized for a laptop's
+/// wide screen rather than a tall column. Opened from the menu bar.
 ///
-/// meetfacts's hub is a library with settings attached. holdfn has no library to
-/// show — it keeps the last transcript and nothing else, deliberately, because
-/// a log of everything ever dictated is not something it should create behind
-/// your back. So the window here is the settings: the whole of the app that is
-/// not a hotkey.
+/// meetfacts's window is a library with settings attached. holdfn has no
+/// library to show — it keeps the last transcript and nothing else,
+/// deliberately, because a log of everything ever dictated is not something
+/// it should create behind your back. So the window is Home, the settings,
+/// and the way between them: the whole of the app that is not a hotkey.
 ///
 /// The menu bar keeps what you reach for mid-sentence: the microphone, the
 /// last transcript, and a way out.
@@ -19,7 +18,7 @@ final class HubWindowController: NSObject, NSWindowDelegate {
     static let shared = HubWindowController()
     private var window: NSWindow?
     private var tabs: SettingsTabs?
-    /// What the panes are made from, shared by the six of them.
+    /// What the panes are made from, shared by all of them.
     let navigation: HubNavigation
 
     /// The live settings. Set by the daemon at startup; nil when holdfn is
@@ -31,8 +30,12 @@ final class HubWindowController: NSObject, NSWindowDelegate {
     var onQuit: (() -> Void)?
 
     nonisolated static let lastPaneKey = "holdfn.settings.pane"
-    /// Where the last pane is kept, and the name the frame is saved under:
-    /// the person's own defaults, except in `selftest`.
+    /// The window's size on first opening: wide, and short enough for a
+    /// 13-inch MacBook Air's screen with the Dock showing.
+    static let defaultSize = NSSize(width: 1080, height: 700)
+    static let minimumSize = NSSize(width: Sidebar.width + HubView.minWidth, height: 480)
+    /// Where the last pane is kept: the person's own defaults, except in
+    /// `selftest`.
     private let defaults: PaneStore
     private let frameName: String?
     /// The panes; stand-ins in `selftest`, which must not reach the keychain,
@@ -40,13 +43,15 @@ final class HubWindowController: NSObject, NSWindowDelegate {
     private let panes: ((HubView.Pane) -> NSViewController)?
 
     init(
-        defaults: PaneStore = UserDefaults.standard, frameName: String? = "holdfn.settings",
+        defaults: PaneStore = UserDefaults.standard, frameName: String? = "holdfn.window",
         navigation: HubNavigation = HubNavigation(), panes: ((HubView.Pane) -> NSViewController)? = nil
     ) {
         self.defaults = defaults
         self.frameName = frameName
         self.navigation = navigation
         self.panes = panes
+        super.init()
+        navigation.choose = { [weak self] pane in self?.choose(pane) }
     }
 
     /// Titled when the menu opens, because what it does is a setting.
@@ -67,16 +72,8 @@ final class HubWindowController: NSObject, NSWindowDelegate {
     /// On screen now: the welcome window keeps HoldFn a regular app while it is.
     var isShowing: Bool { window?.isVisible == true }
 
-    /// Moved to another display: the panes' height cap is that screen's.
-    func windowDidChangeScreen(_ notification: Notification) {
-        measureScreen()
-    }
-
-    /// The height cap from the window's own screen: on opening, on another
-    /// display, and when the display's resolution or the Dock changes.
-    private func measureScreen() {
-        navigation.screen = (window?.screen ?? NSScreen.main)?.visibleFrame.height
-    }
+    /// The pages, for `selftest`.
+    var content: SettingsTabs? { tabs }
 
     /// Open on `pane`; with none — Settings…, ⌘, or HoldFn opened again —
     /// on the one open last.
@@ -96,21 +93,25 @@ final class HubWindowController: NSObject, NSWindowDelegate {
     /// everything `show` does short of putting it on screen.
     @discardableResult
     func prepare(_ requested: HubView.Pane?) -> NSWindow {
-        let pane = requested ?? HubView.Pane(rawValue: defaults.string(forKey: Self.lastPaneKey) ?? "") ?? .general
+        let pane = requested ?? HubView.Pane(rawValue: defaults.string(forKey: Self.lastPaneKey) ?? "") ?? .home
         let window = self.window ?? makeWindow()
-        measureScreen()
         navigation.open(pane)
         tabs?.select(pane)
-        // A new window opens on the first pane without a change of tab.
-        tabs?.fit()
         window.title = pane.rawValue
         applyAppearance()
         return window
     }
 
+    /// A page chosen in the sidebar or on Home.
+    func choose(_ pane: HubView.Pane) {
+        tabs?.select(pane)
+    }
+
     private func makeWindow() -> NSWindow {
         let tabs = SettingsTabs()
-        tabs.tabStyle = .toolbar
+        // The sidebar is the way between pages: no tabs of its own.
+        tabs.tabStyle = .unspecified
+        tabs.transitionOptions = []
         for pane in HubView.Pane.allCases {
             let host = panes?(pane) ?? hosting(pane)
             host.title = pane.rawValue
@@ -120,24 +121,43 @@ final class HubWindowController: NSObject, NSWindowDelegate {
             item.identifier = pane.rawValue
             tabs.addTabViewItem(item)
         }
-        let window = NSWindow(contentViewController: tabs)
-        // Closable only: a settings window is quick to reopen with ⌘, and
-        // sizes itself to its pane, so minimise and zoom are dimmed.
-        window.styleMask = [.titled, .closable]
-        window.toolbarStyle = .preference
+        let sidebar = NSHostingController(rootView: Sidebar(navigation: navigation))
+        sidebar.sizingOptions = []
+        let split = NSSplitViewController()
+        let side = NSSplitViewItem(sidebarWithViewController: sidebar)
+        side.minimumThickness = Sidebar.width
+        side.maximumThickness = Sidebar.width
+        side.canCollapse = false
+        let page = NSSplitViewItem(viewController: tabs)
+        page.minimumThickness = HubView.minWidth
+        split.addSplitViewItem(side)
+        split.addSplitViewItem(page)
+
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: Self.defaultSize),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered, defer: false)
+        window.contentViewController = split
+        // The sidebar runs up under the traffic lights, and each page draws
+        // its own title, as System Settings does.
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.minSize = Self.minimumSize
         window.isReleasedWhenClosed = false
         window.delegate = self
+        window.setContentSize(Self.defaultSize)
         if let frameName {
             window.setFrameAutosaveName(frameName)
             if !window.setFrameUsingName(frameName) { window.center() }
         } else {
             window.center()
         }
-        // A pane chosen in the toolbar is the one ⌘, opens next, and is made
+        // A pane chosen in the sidebar is the one ⌘, opens next, and is made
         // again if what it is made from changed, as one opened by a link is.
         tabs.onSelect = { [weak self] pane in
             guard let self else { return }
             defaults.set(pane.rawValue, forKey: Self.lastPaneKey)
+            window.title = pane.rawValue
             // A key being recorded is let go as its pane is left, without
             // waiting on the Dictation pane's own `onDisappear`.
             if pane != .dictation {
@@ -149,31 +169,28 @@ final class HubWindowController: NSObject, NSWindowDelegate {
         self.window = window
         self.tabs = tabs
         followAppearance()
-        NotificationCenter.default.addObserver(
-            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.measureScreen() }
-        }
         return window
     }
 
-    /// The sidebar window's saved frame, which 1.2.25 and before kept under
-    /// this name: removed at launch, when it is there.
+    /// The saved frames of the windows before this one: the sidebar window
+    /// of 1.2.25 and before, and the toolbar window of 1.2.26 to 1.2.34.
+    /// Removed at launch, when they are there.
     static func forgetHubFrame(in defaults: PaneStore = UserDefaults.standard) {
-        let key = "NSWindow Frame holdfn.hub"
-        if defaults.string(forKey: key) != nil { defaults.removeObject(forKey: key) }
+        for key in ["NSWindow Frame holdfn.hub", "NSWindow Frame holdfn.settings"]
+        where defaults.string(forKey: key) != nil {
+            defaults.removeObject(forKey: key)
+        }
     }
 
     private func hosting(_ pane: HubView.Pane) -> NSViewController {
         let host = NSHostingController(rootView: HubView(pane: pane, menuBar: menuBar, navigation: navigation))
-        // The pane's own size, so the window fits it rather than clipping it
-        // to whatever size the window last had.
-        host.sizingOptions = .preferredContentSize
+        // The window's size is the person's; the page fills it and scrolls.
+        host.sizingOptions = []
         return host
     }
 
     /// Light or dark as chosen in General, applied to the window itself so
-    /// the toolbar follows along with the pane.
+    /// the sidebar follows along with the pane.
     private func applyAppearance() {
         window?.appearance = navigation.appearance.colorScheme.flatMap {
             NSAppearance(named: $0 == .dark ? .darkAqua : .aqua)
@@ -261,8 +278,8 @@ protocol PaneStore {
 
 extension UserDefaults: PaneStore {}
 
-/// The panes, as a toolbar, as Meetfacts' are. Titles the window after the
-/// pane chosen, and fits the window to it.
+/// The pages, one at a time, with no tabs of their own: the sidebar picks
+/// them. Says which one was chosen.
 final class SettingsTabs: NSTabViewController {
     var onSelect: (HubView.Pane) -> Void = { _ in }
 
@@ -272,48 +289,72 @@ final class SettingsTabs: NSTabViewController {
         selectedTabViewItemIndex = index
     }
 
+    /// The page open now.
+    var pane: HubView.Pane? {
+        guard tabViewItems.indices.contains(selectedTabViewItemIndex) else { return nil }
+        return (tabViewItems[selectedTabViewItemIndex].identifier as? String).flatMap(HubView.Pane.init(rawValue:))
+    }
+
     override func tabView(_ tabView: NSTabView, didSelect item: NSTabViewItem?) {
         super.tabView(tabView, didSelect: item)
         guard let raw = item?.identifier as? String, let pane = HubView.Pane(rawValue: raw) else { return }
-        view.window?.title = pane.rawValue
         onSelect(pane)
-        fit()
     }
+}
 
-    /// A pane that grew or shrank — a section appeared, Pro came on.
-    override func preferredContentSizeDidChange(for viewController: NSViewController) {
-        super.preferredContentSizeDidChange(for: viewController)
-        if tabViewItems.indices.contains(selectedTabViewItemIndex),
-            tabViewItems[selectedTabViewItemIndex].viewController === viewController
-        {
-            fit()
+/// The window's sidebar: the lockup, Home, then the pages in their groups.
+/// Meetfacts' library sidebar: its colour, its 16 pt edge, the list's own
+/// selection.
+struct Sidebar: View {
+    @Bindable var navigation: HubNavigation
+
+    static let width: CGFloat = 230
+
+    var body: some View {
+        List(selection: Binding(get: { navigation.pane }, set: { if let pane = $0 { navigation.choose(pane) } })) {
+            row(.home)
+            ForEach(HubView.Pane.Group.allCases, id: \.self) { group in
+                Section(group.rawValue) {
+                    ForEach(HubView.Pane.allCases.filter { $0.group == group }) { row($0) }
+                }
+            }
         }
+        .listStyle(.sidebar)
+        .scrollContentBackground(.hidden)
+        .safeAreaInset(edge: .top, spacing: 0) { lockup }
+        .background(Studio.sidebar)
+        .tint(Studio.accentInk)
+        .preferredColorScheme(navigation.appearance.colorScheme)
+        .id(navigation.themeGeneration)
     }
 
-    /// The window to the pane in front, its top edge kept where it is, as a
-    /// Mac settings window changes size between panes. Animated only on
-    /// screen and without Reduce Motion; otherwise it is simply that size.
-    func fit() {
-        guard let window = view.window, tabViewItems.indices.contains(selectedTabViewItemIndex),
-            let pane = tabViewItems[selectedTabViewItemIndex].viewController
-        else { return }
-        let wanted = pane.preferredContentSize
-        let current = view.frame.size
-        guard wanted.width > 0, wanted.height > 0, wanted != current else { return }
-        let frame = Self.fitted(window.frame, content: current, to: wanted, within: window.screen?.visibleFrame)
-        let animate = window.isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        window.setFrame(frame, display: true, animate: animate)
+    private func row(_ pane: HubView.Pane) -> some View {
+        HStack(spacing: Studio.Space.xs) {
+            Label(pane.rawValue, systemImage: pane.symbol)
+            Spacer(minLength: 0)
+            if pane.proOnly && !navigation.pro {
+                Image(systemName: "lock")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Studio.textSecondary)
+                    .accessibilityLabel("Pro")
+            }
+        }
+        .tag(pane)
     }
 
-    /// `frame` grown or shrunk by its content going from `content` to
-    /// `wanted`, its top edge kept, then moved up as far as it must to stay
-    /// above the Dock: a tall pane low on a short screen ran under it. Pure.
-    static func fitted(_ frame: NSRect, content: NSSize, to wanted: NSSize, within visible: NSRect?) -> NSRect {
-        var frame = frame
-        frame.size.width += wanted.width - content.width
-        frame.size.height += wanted.height - content.height
-        frame.origin.y -= wanted.height - content.height
-        if let visible, frame.minY < visible.minY { frame.origin.y = min(visible.minY, visible.maxY - frame.height) }
-        return frame
+    /// The small lockup, as Meetfacts' library has it above its list.
+    private var lockup: some View {
+        HStack(spacing: 6) {
+            BrandTile(points: 22)
+            Text("HoldFn")
+                .font(.system(size: 17, weight: .semibold))
+                .kerning(-0.3)
+                .foregroundStyle(Studio.textPrimary)
+        }
+        .padding(.horizontal, Studio.Space.l)
+        .padding(.top, Studio.Space.s)
+        .padding(.bottom, Studio.Space.s)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Studio.sidebar)
     }
 }

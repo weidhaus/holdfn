@@ -17,7 +17,7 @@ extension SelfTest {
 
         // A served oMLX name this long made the Model popup, fixed to its
         // title, widen the card and the window to 997 pt.
-        let column = HubView.width - 2 * Studio.Space.xl
+        let column = HubView.width
         let narrowest = MainActor.assumeIsolated { () -> CGFloat in
             let long = "mlx-community/Qwen3.8-27B-Instruct-abliterated-DWQ-MLX-4bit-v2-long-context"
             let section = RephraseSection(hotkey: .default, latch: nil, preset: (apple: nil, served: [long]))

@@ -100,21 +100,31 @@ enum RephraseModifier: String, CaseIterable, Sendable {
     static let off = "off"
 }
 
-/// What does the rewriting: Apple's on-device model, or a text model the
-/// user's oMLX server serves. Stored as "apple", or with oMLX's prefix as
-/// its speech models are ("omlx:qwen3-8b").
+/// What does the rewriting: Apple's on-device model, a text model the
+/// user's oMLX server serves, or one Ollama or LM Studio serves on this Mac.
+/// Stored as "apple", or with its server's prefix as oMLX's speech models
+/// are ("omlx:qwen3-8b", "ollama:llama3.2").
 enum RephraseModel: Equatable, Sendable {
     case apple
     case omlx(String)
+    case local(LocalModelServer, String)
 
     init(stored: String?) {
-        self = OMLX.name(in: stored ?? "").map(RephraseModel.omlx) ?? .apple
+        let stored = stored ?? ""
+        if let name = OMLX.name(in: stored) {
+            self = .omlx(name)
+        } else if let found = LocalModelServer.parse(stored) {
+            self = .local(found.server, found.model)
+        } else {
+            self = .apple
+        }
     }
 
     var stored: String {
         switch self {
         case .apple: return "apple"
         case .omlx(let name): return OMLX.id(for: name)
+        case .local(let server, let name): return server.id(for: name)
         }
     }
 }

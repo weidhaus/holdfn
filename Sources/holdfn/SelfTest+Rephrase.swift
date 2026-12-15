@@ -496,6 +496,20 @@ extension SelfTest {
         let keyless = try? OMLX.rephraseRequest("x", style: .rephrase, model: "m", host: host, key: nil)
         c.expect(keyless?.value(forHTTPHeaderField: "Authorization"), nil, "and none when there is not")
 
+        print("\nLocalModelServer")
+        c.expect(["apple", "omlx:qwen3-8b", "ollama:llama3.2:latest", "lmstudio:qwen/qwen3-4b", "ollama:", "gpt"]
+            .map { RephraseModel(stored: $0).stored },
+                 ["apple", "omlx:qwen3-8b", "ollama:llama3.2:latest", "lmstudio:qwen/qwen3-4b", "apple", "apple"],
+                 "Ollama and LM Studio models kept by their server's prefix; an empty or unknown one is Apple's")
+        c.expect(RephraseModel(stored: "ollama:llama3.2:latest"), .local(.ollama, "llama3.2:latest"),
+                 "the model name keeps its own colons")
+        let listed = Data(#"{"object":"list","data":[{"id":"llama3.2:latest"},{"id":"nomic-embed-text"},{"id":"qwen3:8b"}]}"#.utf8)
+        c.expect(LocalModelServer.chatModels(in: listed), ["llama3.2:latest", "qwen3:8b"], "/v1/models without embedding models")
+        c.expect(LocalModelServer.chatModels(in: Data("nope".utf8)), [], "nothing from a reply that is not a list")
+        c.expect(LocalModelServer.allCases.map { $0.host.host() ?? "" }.allSatisfy(OMLX.isLoopback), true,
+                 "both only ever on this Mac")
+        c.expect(CommandPrompt.limit(.local(.ollama, "m")), 4_000, "a local server's short default context: Apple's limit")
+
         print("\nOMLX.rephrase — through a stub, never a server")
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [ChatStub.self]
