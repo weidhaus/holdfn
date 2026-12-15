@@ -22,9 +22,9 @@ Push-to-talk dictation for macOS. Transcribed on your Mac, typed where your curs
 </p>
 
 <p align="center">
-  <a href="docs/media/holdfn.mp4"><img src="docs/media/holdfn.gif" width="720" alt="HoldFn demo: hold fn, speak, and the words are typed at the cursor in a chat window"></a>
+  <a href="docs/media/holdfn.mp4"><img src="docs/media/holdfn.gif" width="720" alt="HoldFn demo: hold fn and speak to type anywhere, Rephrase a ramble into an email, Command Mode, and the rest of the features"></a>
   <br>
-  <sub><a href="docs/media/holdfn.mp4">Watch with sound (MP4, 20 s)</a></sub>
+  <sub><a href="docs/media/holdfn.mp4">Watch with sound (MP4, 32 s)</a></sub>
 </p>
 
 HoldFn transcribes what you say on your Mac and types it at the cursor, in
