@@ -10,6 +10,15 @@
 ### Changed
 
 - Rephrase types a take as spoken when the rewrite loses every "not".
+- Vocabulary and Rephrase are free (from 1.2.32).
+
+### Also new since 1.2.30
+
+- Snippets (Pro, from 1.2.31): say "my email" or "my phone number" and HoldFn types your own text.
+
+### Fixed
+
+- Settings panes fit the screen their window is on, refit when displays change, and show that they scroll.
 
 ## 1.2.32 — 2026-12-15
 
