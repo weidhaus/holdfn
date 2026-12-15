@@ -49,7 +49,7 @@ and there's no account to make.
 
 ## HoldFn Pro
 
-Pro tidies the text and frees your hands. All six features run free for 30 days
+Pro tidies the text and frees your hands. All seven features run free for 30 days
 when you first open the app, with no account, email or card. After that, Pro is
 one payment, not a subscription.
 
@@ -57,6 +57,7 @@ one payment, not a subscription.
 |---|---|
 | **Rephrase** | End a take with "rephrase", "as email" or "shorter" and a language model tidies it before it's typed: Apple's on-device model by default, so the text stays on your Mac. If the rewrite drops or adds a number, time, date or name, HoldFn types what you said instead. |
 | **Vocabulary** | Your names, jargon and spellings, corrected in every take. |
+| **Snippets** | Say "my email" or "my phone number" (or any phrase you set) and HoldFn types your own text in its place. Set them in Settings › Snippets; they stay on your Mac. |
 | **Clean up fillers** | Um, uh, äh and ähm, dropped before the text lands. |
 | **Hands-free** | Press a second key while you hold, let go, and keep talking with the mic open. |
 | **Spoken stop phrase** | Say "over and out" (or your own phrase) to finish a take. |

@@ -80,6 +80,7 @@ enum Uninstall {
             ]),
             Item(title: "Settings and vocabulary", paths: [
                 at(".config/holdfn"), at("Library/Application Support/HoldFn/vocabulary.txt"),
+                at("Library/Application Support/HoldFn/snippets.json"),
                 at("Library/Application Support/holdfn/heartbeat.json"),
                 at("Library/Application Support/HoldFn/downloaded-models.json"),
                 at("Library/Application Support/HoldFn/alerts.json"),

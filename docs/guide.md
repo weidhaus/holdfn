@@ -31,6 +31,12 @@ one term per line, optionally `Term: alias1, alias2`. Longer terms also
 match a one-letter misspelling. Short or unrelated-looking misses need an
 alias.
 
+Snippets (Pro, Settings › Snippets) type your own text when you say a
+phrase: "my email" becomes your address, "my phone number" your number.
+A trigger matches anywhere in a take, ignoring case and punctuation, so pick
+a phrase you wouldn't say for anything else. They are kept in
+`~/Library/Application Support/HoldFn/snippets.json`, readable by you alone.
+
 ## Choosing a different key
 
 `fn` is the default, but macOS claims it for input-source switching and the

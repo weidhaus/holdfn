@@ -57,8 +57,8 @@ extension SelfTest {
             return [("not tabs", "SettingsTabs", "the window's content is its toolbar of panes")]
         }
 
-        expect(tabs.tabViewItems.map(\.label), ["General", "Dictation", "Vocabulary", "Model", "Licence", "About"],
-               "six panes, in this order")
+        expect(tabs.tabViewItems.map(\.label), ["General", "Dictation", "Vocabulary", "Snippets", "Model", "Licence", "About"],
+               "seven panes, in this order")
         expect(tabs.tabViewItems.map { $0.image != nil }, Array(repeating: true, count: panes.count),
                "each with its SF Symbol")
         expect([tabs.tabStyle == .toolbar, window.toolbarStyle == .preference], [true, true],
