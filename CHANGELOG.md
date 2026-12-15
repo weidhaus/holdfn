@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.31 — 2026-12-15
+
+### Added
+
+- Snippets (Pro): say a phrase like "my email" or "my phone number" and HoldFn types your own text in its place. Set them in Settings › Snippets; they stay on your Mac.
+
 ## 1.2.30 — 2026-12-10
 
 ### Fixed
