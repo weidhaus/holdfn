@@ -815,6 +815,11 @@ final class TakeSession {
         } land: { [weak self] heard in
             guard let self else { return }
             defer { landing -= 1 }
+            // A command take: what was said is an instruction, not text.
+            if let rephrase, let command = rephrase.command, case .success(let said) = heard.text {
+                await landCommand(said, take: take, focus: focus, live: live, request: rephrase, command: command)
+                return
+            }
             await land(
                 heard, take: take, reportable: reportable, seconds: seconds, device: device, focus: focus, live: live,
                 rephrase: rephrase, tone: tone)
@@ -851,10 +856,6 @@ final class TakeSession {
         let raw: String
         switch heard.text {
         case .success(let text):
-            if let rephrase, let command = rephrase.command {
-                await landCommand(text, take: take, focus: focus, live: live, request: rephrase, command: command)
-                return
-            }
             raw = text
         case .failure(let error):
             FileHandle.standardError.write(Data("transcription failed: \(error)\n".utf8))
