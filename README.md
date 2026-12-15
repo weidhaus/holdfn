@@ -42,6 +42,12 @@ and there's no account to make.
   the Wi-Fi off.
 - **No account, no subscription.** Dictation is free, forever, with any model
   and no limits.
+- **Your words, spelled your way.** Vocabulary corrects your names, jargon and
+  spellings in every take. Free.
+- **Rephrase when you ask for it.** End a take with "rephrase", "as email" or
+  "shorter" and a language model tidies it before it's typed: Apple's on-device
+  model by default, so the text stays on your Mac. If the rewrite drops or adds
+  a number, time, date or name, HoldFn types what you said instead. Free.
 - **A misfire isn't a lost thought.** Your last take is kept for 24 hours, so
   **Copy Last Transcript** puts it back where it belonged.
 - **`fn`, or the key you choose.** If macOS already uses `fn`, move HoldFn to
@@ -55,10 +61,8 @@ one payment, not a subscription.
 
 | Feature | What it does |
 |---|---|
-| **Rephrase** | End a take with "rephrase", "as email" or "shorter" and a language model tidies it before it's typed: Apple's on-device model by default, so the text stays on your Mac. If the rewrite drops or adds a number, time, date or name, HoldFn types what you said instead. |
 | **Command Mode** | Select text in any app, hold ⌃ with your key and say the change: "make this shorter", "bullet points", "translate to German", "reply that Thursday works". The result replaces the selection (⌘Z undoes it); with nothing selected it writes new text at the cursor. Before it replaces anything it checks that no "not", number or date was dropped or made up that you didn't ask to change; if one was, your text stays and the result goes to the clipboard. Save your own commands ("bullets" → your full instruction); hold ⌃ and say nothing to run the last one again. |
 | **Tones per app** | Casual in WhatsApp, formal with Sie in Mail, "sign off with – C" in Slack: set a tone, du or Sie and your own rules per app, per kind of app or per website (window title, so Gmail in Chrome counts). Lowercase starts and no full stop at the end of chat messages apply instantly, with no model. |
-| **Vocabulary** | Your names, jargon and spellings, corrected in every take. |
 | **Snippets** | Say "my email" or "my phone number" (or any phrase you set) and HoldFn types your own text in its place. Set them in Settings › Snippets; they stay on your Mac. |
 | **Clean up fillers** | Um, uh, äh and ähm, dropped before the text lands. |
 | **Hands-free** | Press a second key while you hold, let go, and keep talking with the mic open. |

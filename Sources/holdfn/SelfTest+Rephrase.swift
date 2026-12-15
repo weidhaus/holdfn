@@ -164,7 +164,7 @@ extension SelfTest {
             var open = fromMenu
             if fromMenu {
                 state.mode = .locked
-                rephraser.begin(pro: true, hotkey: hotkey, latch: latch)
+                rephraser.begin(hotkey: hotkey, latch: latch)
             }
             var held: Bool?
             let start = Date()
@@ -177,7 +177,7 @@ extension SelfTest {
                 if counts, was == .locked, open { rephraser.flagsChanged(event.flags) }
                 if edge == .pressed {
                     open = true
-                    rephraser.begin(pro: true, hotkey: hotkey, latch: latch)
+                    rephraser.begin(hotkey: hotkey, latch: latch)
                 }
                 if edge == .released {
                     open = false
@@ -291,27 +291,25 @@ extension SelfTest {
     }
 
     private func rephraseProGate(_ c: Checks) {
-        print("\nRephrase, the Pro gate")
+        print("\nRephrase, free since 1.2.32: only its switch gates it")
         let fn = Hotkey.default
-        let (free, pro, off): (Bool, Bool, Bool) = MainActor.assumeIsolated {
+        let (on, off): (Bool, Bool) = MainActor.assumeIsolated {
             let rephraser = Rephraser()
-            rephraser.begin(pro: false, hotkey: fn, latch: nil)
-            rephraser.flagsChanged([.maskSecondaryFn, .maskShift])
-            let free = rephraser.request() == nil
-            rephraser.begin(pro: true, hotkey: fn, latch: nil)
-            let pro = rephraser.request() != nil
+            rephraser.begin(hotkey: fn, latch: nil)
+            let on = rephraser.request() != nil
             try? Config.set(RephraseSettings.onKey, to: false)
             defer { try? Config.remove(RephraseSettings.onKey) }
-            rephraser.begin(pro: true, hotkey: fn, latch: nil)
-            return (free, pro, rephraser.request() == nil)
+            rephraser.begin(hotkey: fn, latch: nil)
+            rephraser.flagsChanged([.maskSecondaryFn, .maskShift])
+            return (on, rephraser.request() == nil)
         }
-        c.expect(free, true, "without Pro a take asks for nothing, modifier or not")
-        c.expect(pro, true, "with Pro it may")
-        c.expect(off, true, "with Pro and the switch off, it may not")
+        c.expect(on, true, "with no licence at all a take may be rephrased")
+        c.expect(off, true, "with the switch off it may not, modifier or not")
         let typed = TakeSession.prepare("Thanks for the slides, as email.", stopPhrase: nil, rephrase: nil) { $0 }
-        c.expect(typed.text, "Thanks for the slides, as email.", "without Pro the trigger word is typed as it was said")
+        c.expect(typed.text, "Thanks for the slides, as email.", "switched off, the trigger word is typed as it was said")
         c.expect(typed.style == nil, true, "and nothing is rewritten")
-        c.expect(ProFeature.rephrase.label, "Rephrase", "the licence pane lists it")
+        c.expect(ProFeature.allCases.map(\.rawValue).contains("rephrase"), false, "the licence pane no longer sells it")
+        c.expect(ProFeature.allCases.map(\.rawValue).contains("vocabulary"), false, "nor Vocabulary")
     }
 
     private func rephraseFallbacks(_ c: Checks) {

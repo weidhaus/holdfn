@@ -8,7 +8,7 @@ import Foundation
 /// session warmed when a rewrite became likely, and the rewrite itself.
 @MainActor
 final class Rephraser {
-    /// This take's settings; nil when it may not be rephrased — off, or not Pro.
+    /// This take's settings; nil when it may not be rephrased: switched off.
     private var settings: RephraseSettings?
     private var modifier: RephraseModifier?
     private var held = false
@@ -33,19 +33,20 @@ final class Rephraser {
     /// `selftest`.
     var engine: @Sendable (RewriteTask, RephraseModel, AppleRephrase.Warm?, Double) async throws -> String = Rephrase.attempt
 
-    /// The key went down. Pro and the switch decide whether this take can
-    /// be rephrased at all; without Pro a trigger word is typed as said.
-    /// `tone`: the app's, as `Tones.current` found it. Command Mode uses
-    /// Rephrase's model and wait, so it runs only with Rephrase on.
-    func begin(pro: Bool, hotkey: Hotkey, latch: LatchKey?, tone: Tone? = nil, app: NSRunningApplication? = nil) {
+    /// The key went down. The switch decides whether this take can be
+    /// rephrased at all; off, a trigger word is typed as said. Free since
+    /// 1.2.32, so no licence is asked — but tones and Command Mode are Pro
+    /// (`pro`). `tone`: the app's, as `Tones.current` found it. Command Mode
+    /// uses Rephrase's model and wait, so it runs only with Rephrase on.
+    func begin(pro: Bool = false, hotkey: Hotkey, latch: LatchKey?, tone: Tone? = nil, app: NSRunningApplication? = nil) {
         let file = RephraseSettings.fromFile()
-        settings = pro && file.on ? file : nil
+        settings = file.on ? file : nil
         modifier = settings.flatMap { RephraseModifier.resolve($0.modifier, hotkey: hotkey, latch: latch) }
         held = false
         warm = nil
-        self.tone = settings == nil ? nil : tone
+        self.tone = pro && settings != nil ? tone : nil
         let commands = CommandSettings.fromFile()
-        command = settings != nil && commands.on ? commands : nil
+        command = pro && settings != nil && commands.on ? commands : nil
         commandModifier = command.flatMap {
             CommandSettings.resolve($0.modifier, hotkey: hotkey, latch: latch, rephrase: modifier)
         }

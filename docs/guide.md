@@ -26,10 +26,18 @@ Filler words (um, uh) are stripped from transcripts automatically
 (`--keep-fillers` to keep them).
 
 Parakeet often writes `adl` for `Edel` and `multcraft` for `Moltgraph`.
-A list at `~/.config/holdfn/vocabulary.txt` rewrites those to your spelling:
+A list at `~/.config/holdfn/vocabulary.txt` (Settings › Vocabulary, free)
+rewrites those to your spelling:
 one term per line, optionally `Term: alias1, alias2`. Longer terms also
 match a one-letter misspelling. Short or unrelated-looking misses need an
 alias.
+
+Rephrase (free, Settings › Dictation › Rephrase) tidies a take before it is
+typed: pause, then say "rephrase", "as email" or "shorter" to end it, or hold
+the modifier you pick there while you dictate. Apple's on-device model does it
+by default; an oMLX model is the other choice. If the rewrite drops or adds a
+number, time, date or name, or the model is slow, the take is typed as you
+said it.
 
 Snippets (Pro, Settings › Snippets) type your own text when you say a
 phrase: "my email" becomes your address, "my phone number" your number.
