@@ -16,11 +16,14 @@ import SwiftUI
 enum Studio {
     // MARK: Surfaces
 
-    static let surface = dynamic(light: 0xF7F8F7, dark: 0x1D2326)
-    static let raised = dynamic(light: 0xFFFFFF, dark: 0x293237)
+    // Light: a soft grey page with off-white cards and a hairline edge.
+    // Meetfacts' F7F8F7 page under FFFFFF cards was 1.06:1, so the cards
+    // vanished and the whole window read as glaring white.
+    static let surface = dynamic(light: 0xF1F3F4, dark: 0x1D2326)
+    static let raised = dynamic(light: 0xFBFCFC, dark: 0x293237)
     /// The window's sidebar, Meetfacts' library sidebar: a step darker than
     /// the page in both appearances.
-    static let sidebar = dynamic(light: 0xE9EDEF, dark: 0x151A1D)
+    static let sidebar = dynamic(light: 0xE6EAEC, dark: 0x151A1D)
 
     // MARK: Text
 
@@ -151,16 +154,24 @@ extension View {
     func studioCard() -> some View { modifier(StudioCard()) }
 }
 
-/// Meetfacts' Settings card: the raised fill on the page, no shadow, and the
-/// control ink round its edge only with Increase Contrast.
+/// A Settings card: the raised fill on the page, no shadow, a hairline edge
+/// in light (where fill and page are close), and the control ink round its
+/// edge with Increase Contrast.
 private struct StudioCard: ViewModifier {
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: Studio.Radius.card, style: .continuous)
         content
             .background(Studio.raised, in: shape)
-            .overlay { if contrast == .increased { shape.stroke(Studio.controlBorder, lineWidth: 1) } }
+            .overlay {
+                if contrast == .increased {
+                    shape.strokeBorder(Studio.controlBorder, lineWidth: 1)
+                } else if scheme == .light {
+                    shape.strokeBorder(Studio.lineSubtle, lineWidth: 1)
+                }
+            }
     }
 }
 
