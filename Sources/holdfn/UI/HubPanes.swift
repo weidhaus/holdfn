@@ -27,94 +27,96 @@ struct GeneralPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Studio.Space.xl) {
-            HubSection(
-                title: "Startup",
-                note: LoginItem.startupNote ?? (AppLocation.isTemporary
-                    ? "HoldFn is running from its disk image. Move it to Applications first, then turn this on."
-                    : "HoldFn lives in the menu bar. Without this it only runs when you open it.")
-            ) {
-                Toggle("Open HoldFn at login", isOn: $launchAtLogin)
-                    .onChange(of: launchAtLogin) { setLoginItem() }
-                    .disabled(AppLocation.isTemporary && !launchAtLogin)
-            }
+            HubColumns {
+                HubSection(
+                    title: "Startup",
+                    note: LoginItem.startupNote ?? (AppLocation.isTemporary
+                        ? "HoldFn is running from its disk image. Move it to Applications first, then turn this on."
+                        : "HoldFn lives in the menu bar. Without this it only runs when you open it.")
+                ) {
+                    Toggle("Open HoldFn at login", isOn: $launchAtLogin)
+                        .onChange(of: launchAtLogin) { setLoginItem() }
+                        .disabled(AppLocation.isTemporary && !launchAtLogin)
+                }
 
-            HubSection(
-                title: "Theme",
-                note: "The colour of buttons, switches and checkboxes in HoldFn's windows. The menu bar icon and the recording overlay stay as they are."
-            ) {
-                Picker("Theme", selection: $theme) {
-                    ForEach(Studio.Theme.all) { option in
-                        Label {
-                            Text(option.label)
-                        } icon: {
-                            Image(systemName: "circle.fill")
-                                .foregroundStyle(Color(hex: option.fill))
+                HubSection(
+                    title: "Theme",
+                    note: "The colour of buttons, switches and checkboxes in HoldFn's windows. The menu bar icon and the recording overlay stay as they are."
+                ) {
+                    Picker("Theme", selection: $theme) {
+                        ForEach(Studio.Theme.all) { option in
+                            Label {
+                                Text(option.label)
+                            } icon: {
+                                Image(systemName: "circle.fill")
+                                    .foregroundStyle(Color(hex: option.fill))
+                            }
+                            .tag(option.id)
                         }
-                        .tag(option.id)
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                    .onChange(of: theme) {
+                        Studio.current = Studio.Theme.named(theme)
+                        saveSetting { try Config.set("theme", to: theme) }
+                        onThemeChange()
                     }
                 }
-                .pickerStyle(.inline)
-                .labelsHidden()
-                .onChange(of: theme) {
-                    Studio.current = Studio.Theme.named(theme)
-                    saveSetting { try Config.set("theme", to: theme) }
-                    onThemeChange()
-                }
-            }
 
-            HubSection(title: "Appearance") {
-                Picker("Appearance", selection: $appearance) {
-                    ForEach(AppearanceMode.allCases) { mode in
-                        Label(mode.label, systemImage: mode.symbol).tag(mode)
+                HubSection(title: "Appearance") {
+                    Picker("Appearance", selection: $appearance) {
+                        ForEach(AppearanceMode.allCases) { mode in
+                            Label(mode.label, systemImage: mode.symbol).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                    .onChange(of: appearance) {
+                        saveSetting { try Config.set("appearance", to: appearance.rawValue) }
                     }
                 }
-                .pickerStyle(.inline)
-                .labelsHidden()
-                .onChange(of: appearance) {
-                    saveSetting { try Config.set("appearance", to: appearance.rawValue) }
+            } trailing: {
+                HubSection(title: "Closing") {
+                    Picker("⌘Q", selection: $commandQQuits) {
+                        Text("Closes this window, HoldFn keeps listening").tag(false)
+                        Text("Quits HoldFn").tag(true)
+                    }
+                    .pickerStyle(.radioGroup)
+                    .labelsHidden()
+                    .onChange(of: commandQQuits) {
+                        saveSetting { try Config.set("cmd_q_quits", to: commandQQuits) }
+                    }
+                    hubNote("Quitting takes the push-to-talk key down with it. ⌘W always just closes the window.")
                 }
-            }
 
-            HubSection(title: "Closing") {
-                Picker("⌘Q", selection: $commandQQuits) {
-                    Text("Closes this window, HoldFn keeps listening").tag(false)
-                    Text("Quits HoldFn").tag(true)
-                }
-                .pickerStyle(.radioGroup)
-                .labelsHidden()
-                .onChange(of: commandQQuits) {
-                    saveSetting { try Config.set("cmd_q_quits", to: commandQQuits) }
-                }
-                hubNote("Quitting takes the push-to-talk key down with it. ⌘W always just closes the window.")
-            }
-
-            HubSection(
-                title: "Settings file",
-                note: "Everything here, plus a few options that have no control yet. A hand edit to one of the switches under Dictation applies from the next take; anything else from the next restart."
-            ) {
-                HStack(spacing: Studio.Space.s) {
-                    Text(Config.path.path)
-                        .font(.system(size: 12).monospaced())
-                        .foregroundStyle(Studio.textSecondary)
-                        .lineLimit(1)
-                        .truncationMode(.head)
-                        .textSelection(.enabled)
-                    Spacer(minLength: Studio.Space.s)
-                    Button("Show in Finder") {
-                        NSWorkspace.shared.activateFileViewerSelecting([Config.path])
+                HubSection(
+                    title: "Settings file",
+                    note: "Everything here, plus a few options that have no control yet. A hand edit to one of the switches under Dictation applies from the next take; anything else from the next restart."
+                ) {
+                    HStack(spacing: Studio.Space.s) {
+                        Text(Config.path.path)
+                            .font(.system(size: 12).monospaced())
+                            .foregroundStyle(Studio.textSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.head)
+                            .textSelection(.enabled)
+                        Spacer(minLength: Studio.Space.s)
+                        Button("Show in Finder") {
+                            NSWorkspace.shared.activateFileViewerSelecting([Config.path])
+                        }
                     }
                 }
-            }
 
-            HubSection(
-                title: "Uninstall",
-                note: "Removes HoldFn, its speech models, settings, caches and logs from this Mac. Your licence and trial stay."
-            ) {
-                Button("Uninstall HoldFn…") {
-                    let plan = Uninstall.live()
-                    uninstallRows = Uninstall.present(plan, fileManager: .default)
-                    hasLicence = LicenceStore.record() != nil
-                    uninstall = plan
+                HubSection(
+                    title: "Uninstall",
+                    note: "Removes HoldFn, its speech models, settings, caches and logs from this Mac. Your licence and trial stay."
+                ) {
+                    Button("Uninstall HoldFn…") {
+                        let plan = Uninstall.live()
+                        uninstallRows = Uninstall.present(plan, fileManager: .default)
+                        hasLicence = LicenceStore.record() != nil
+                        uninstall = plan
+                    }
                 }
             }
 
@@ -197,88 +199,88 @@ struct DictationPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Studio.Space.xl) {
             if let menuBar {
-                HubSection(
-                    title: "Push-to-talk key",
-                    note: "Held down to dictate, ideally a modifier you do not otherwise use. HoldFn listens only while it is down."
-                ) {
-                    HStack(spacing: Studio.Space.m) {
-                        Text(recording ? "Press a key, then let go…" : key.label.prefix(1).uppercased() + key.label.dropFirst())
-                            .font(.system(size: 15, weight: .medium).monospaced())
-                            .foregroundStyle(recording ? Studio.accentInk : Studio.textPrimary)
-                            .frame(minWidth: 150, alignment: .leading)
-                            .padding(.horizontal, Studio.Space.m)
-                            .padding(.vertical, Studio.Space.s)
-                            .background(
-                                RoundedRectangle(cornerRadius: Studio.Radius.control).fill(Studio.surface))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: Studio.Radius.control).stroke(
-                                    recording ? Studio.accentInk : Studio.controlBorder,
-                                    lineWidth: recording ? 2 : 1))
-                        if menuBar.canRecordHotkey {
-                            Button(recording ? "Cancel" : "Record a Key") { toggleRecording(menuBar) }
-                                .keyboardShortcut(recording ? .cancelAction : nil)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    if let refusal {
-                        keyProblem(refusal)
-                    } else if case .warning(let why) = key.fit(voiceOver: NSWorkspace.shared.isVoiceOverEnabled), !recording {
-                        keyProblem(why)
-                    }
-                    hubNote(recording
-                        ? "On the keyboard you type on, press one modifier key on its own and let go. HoldFn will listen for whatever key it hears, even one it has no name for."
-                        : "Record whichever key suits your keyboard. macOS creates Fn only for Apple keyboards, so pressing Fn on a third-party keyboard sends nothing at all.",
-                        indented: false)
-                    if stickyKeys, !recording { hubNote(StickyKeys.note(key: key), indented: false) }
-                }
-
-                HubSection(title: "Hands-free") {
-                    if LicenceStore.allowsPro {
-                        Toggle("Go hands-free with a second key", isOn: $sticky)
-                            .onChange(of: sticky) { applyLatch(menuBar) }
-                        Picker("Second key", selection: $latch) {
-                            ForEach(latchOptions, id: \.name) { key in
-                                Text(key.label).tag(key.name)
+                HubColumns {
+                    HubSection(
+                        title: "Push-to-talk key",
+                        note: "Held down to dictate, ideally a modifier you do not otherwise use. HoldFn listens only while it is down."
+                    ) {
+                        HStack(spacing: Studio.Space.m) {
+                            Text(recording ? "Press a key, then let go…" : key.label.prefix(1).uppercased() + key.label.dropFirst())
+                                .font(.system(size: 15, weight: .medium).monospaced())
+                                .foregroundStyle(recording ? Studio.accentInk : Studio.textPrimary)
+                                .frame(minWidth: 150, alignment: .leading)
+                                .padding(.horizontal, Studio.Space.m)
+                                .padding(.vertical, Studio.Space.s)
+                                .background(
+                                    RoundedRectangle(cornerRadius: Studio.Radius.control).fill(Studio.surface))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: Studio.Radius.control).stroke(
+                                        recording ? Studio.accentInk : Studio.controlBorder,
+                                        lineWidth: recording ? 2 : 1))
+                            if menuBar.canRecordHotkey {
+                                Button(recording ? "Cancel" : "Record a Key") { toggleRecording(menuBar) }
+                                    .keyboardShortcut(recording ? .cancelAction : nil)
                             }
+                            Spacer(minLength: 0)
+                        }
+                        if let refusal {
+                            keyProblem(refusal)
+                        } else if case .warning(let why) = key.fit(voiceOver: NSWorkspace.shared.isVoiceOverEnabled), !recording {
+                            keyProblem(why)
+                        }
+                        hubNote(recording
+                            ? "On the keyboard you type on, press one modifier key on its own and let go. HoldFn will listen for whatever key it hears, even one it has no name for."
+                            : "Record whichever key suits your keyboard. macOS creates Fn only for Apple keyboards, so pressing Fn on a third-party keyboard sends nothing at all.",
+                            indented: false)
+                        if stickyKeys, !recording { hubNote(StickyKeys.note(key: key), indented: false) }
+                    }
+
+                    HubSection(title: "Hands-free") {
+                        if LicenceStore.allowsPro {
+                            Toggle("Go hands-free with a second key", isOn: $sticky)
+                                .onChange(of: sticky) { applyLatch(menuBar) }
+                            Picker("Second key", selection: $latch) {
+                                ForEach(latchOptions, id: \.name) { key in
+                                    Text(key.label).tag(key.name)
+                                }
+                            }
+                            .pickerStyle(.inline)
+                            .labelsHidden()
+                            // The choices of the switch above, under its label.
+                            .padding(.leading, 20)
+                            .disabled(!sticky)
+                            .onChange(of: latch) { applyLatch(menuBar) }
+                            hubNote("Hold the push-to-talk key and tap this one: the microphone stays open after you let go. Tap the push-to-talk key again to finish, or say the stop phrase.")
+                            stopPhrase
+                        } else {
+                            ProLocked(
+                                feature: .stickyHold,
+                                note: "Without it, dictation works exactly as it does now — the key is held for the length of a take.")
+                        }
+                    }
+
+                    HubSection(title: "Keep the microphone open") {
+                        Picker("Idle", selection: $micPreset) {
+                            ForEach(
+                                Array(MenuBarController.micPresetTitles.enumerated()), id: \.offset
+                            ) { index, title in
+                                Text(title).tag(index)
+                            }
+                            // Only reachable by editing the config file by hand,
+                            // and shown rather than silently snapped to a preset.
+                            if micPreset == -1 { Text("Custom (from the settings file)").tag(-1) }
                         }
                         .pickerStyle(.inline)
                         .labelsHidden()
-                        // The choices of the switch above, under its label.
-                        .padding(.leading, 20)
-                        .disabled(!sticky)
-                        .onChange(of: latch) { applyLatch(menuBar) }
-                        hubNote("Hold the push-to-talk key and tap this one: the microphone stays open after you let go. Tap the push-to-talk key again to finish, or say the stop phrase.")
-                        stopPhrase
-                    } else {
-                        ProLocked(
-                            feature: .stickyHold,
-                            note: "Without it, dictation works exactly as it does now — the key is held for the length of a take.")
-                    }
-                }
-
-                HubSection(title: "Keep the microphone open") {
-                    Picker("Idle", selection: $micPreset) {
-                        ForEach(
-                            Array(MenuBarController.micPresetTitles.enumerated()), id: \.offset
-                        ) { index, title in
-                            Text(title).tag(index)
+                        .onChange(of: micPreset) {
+                            if micPreset >= 0 { menuBar.choose(micPreset: micPreset) }
                         }
-                        // Only reachable by editing the config file by hand,
-                        // and shown rather than silently snapped to a preset.
-                        if micPreset == -1 { Text("Custom (from the settings file)").tag(-1) }
+                        hubNote("Opening a microphone takes a moment. Holding it open makes the first word of a take land reliably; letting it close turns the indicator light off between takes.")
                     }
-                    .pickerStyle(.inline)
-                    .labelsHidden()
-                    .onChange(of: micPreset) {
-                        if micPreset >= 0 { menuBar.choose(micPreset: micPreset) }
-                    }
-                    hubNote("Opening a microphone takes a moment. Holding it open makes the first word of a take land reliably; letting it close turns the indicator light off between takes.")
+                } trailing: {
+                    whileSpeaking
+                    afterTake
                 }
-
-                whileSpeaking
-                afterTake
-                RephraseSection(hotkey: key, latch: sticky ? LatchKey.resolve(latch, for: key) : nil)
-                CommandSection(hotkey: key, latch: sticky ? LatchKey.resolve(latch, for: key) : nil, pro: LicenceStore.allowsPro)
             } else {
                 notRunning
             }
@@ -436,6 +438,27 @@ struct DictationPane: View {
                 .foregroundStyle(Studio.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+}
+
+// MARK: - Rephrase & Commands
+
+/// Rephrase and Command Mode, which share a model, on a page of their own:
+/// under Dictation they made it the longest page by far.
+struct RephrasePane: View {
+    let menuBar: MenuBarController?
+
+    var body: some View {
+        // Read as the page is made, which it is again each time it opens:
+        // Dictation's key and hands-free key, which the modifiers avoid.
+        let key = menuBar?.current.hotkey ?? Config.hotkey() ?? .default
+        let sticky = Config.bool("sticky_hold") ?? true
+        let latch = sticky ? LatchKey.resolve(Config.string("latch_key"), for: key) : nil
+        VStack(alignment: .leading, spacing: Studio.Space.xl) {
+            RephraseSection(hotkey: key, latch: latch)
+            CommandSection(hotkey: key, latch: latch, pro: LicenceStore.allowsPro)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

@@ -46,7 +46,7 @@ struct VocabularyPane: View {
         // not saved yet is saved, as Rephrase's words are.
         .onDisappear(perform: keep)
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { closing in
-            if (closing.object as? NSWindow)?.contentViewController is SettingsTabs { keep() }
+            if (closing.object as? NSWindow)?.identifier == HubWindowController.windowID { keep() }
         }
         // Added from the menu while the pane is open: shown, unless there
         // are edits here the reload would throw away.
@@ -58,7 +58,7 @@ struct VocabularyPane: View {
     private var editor: some View {
         HubSection(
             title: "Terms",
-            note: "One per line, a word or a few. \"Weidhaus\" fixes weidhaus and Weithaus. \"Weidhaus: Wide House, Vidhaus\" adds spellings the model reaches for instead. Lines starting with # are notes to yourself."
+            note: "One per line, a word or a few. \"Kowalczyk\" fixes kowalczyk and Kovalczyk. \"Kowalczyk: Coval Check, Kovalchik\" adds spellings the model reaches for instead. Lines starting with # are notes to yourself."
         ) {
             if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { starter }
             TextEditor(text: $text)
@@ -109,7 +109,7 @@ struct VocabularyPane: View {
                     .font(.system(size: 12))
                     .foregroundStyle(Studio.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("Weidhaus\nMeetfacts: meet facts, meat facts")
+                Text("Kowalczyk\nMeetfacts: meet facts, meat facts")
                     .font(.system(size: 12).monospaced())
                     .foregroundStyle(Studio.textPrimary)
                     .padding(.vertical, 2)

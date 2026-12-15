@@ -111,10 +111,12 @@ enum SavedCommands {
 /// Every word the model is told for a command, in one place.
 enum CommandPrompt {
     /// The longest selection sent: Apple's model reads about 4,000 tokens,
-    /// instructions and reply included; oMLX models read far more.
+    /// instructions and reply included; oMLX models read far more. Ollama
+    /// and LM Studio load a model with a few thousand tokens of context
+    /// unless told otherwise, so they get Apple's limit.
     static func limit(_ model: RephraseModel) -> Int {
         switch model {
-        case .apple: return 4_000
+        case .apple, .local: return 4_000
         case .omlx: return 40_000
         }
     }
