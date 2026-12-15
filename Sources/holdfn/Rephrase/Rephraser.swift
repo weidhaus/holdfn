@@ -1,3 +1,4 @@
+import AppKit
 import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
@@ -12,27 +13,59 @@ final class Rephraser {
     private var modifier: RephraseModifier?
     private var held = false
     private var warm: AppleRephrase.Warm?
+    /// The app's tone for this take (`Tones`), Pro only.
+    private var tone: Tone?
+    /// Command Mode's settings for this take; nil when it may not run.
+    private var command: CommandSettings?
+    private var commandModifier: RephraseModifier?
+    /// What the command works on, read once its modifier is first held.
+    private var source = CommandSource.none
+    /// The app in front as the key went down, whose selection is read.
+    private var app: NSRunningApplication?
+    /// The last command said, run again by a command take with nothing said.
+    private(set) var lastInstruction: String?
+    /// Where saved commands come from: the file, or none in `selftest`.
+    var savedCommands: () -> [SavedCommand] = { SavedCommands.read() }
     /// The rewrite running now, and the take it is rewriting (`cancel`,
     /// `quitting`).
     private var running: (race: RephraseRace, text: String)?
     /// What does the rewriting: the model the settings name. A stand-in in
     /// `selftest`.
-    var engine: @Sendable (String, RephraseStyle, RephraseModel, AppleRephrase.Warm?, Double) async throws -> String = Rephrase.attempt
+    var engine: @Sendable (RewriteTask, RephraseModel, AppleRephrase.Warm?, Double) async throws -> String = Rephrase.attempt
 
     /// The key went down. Pro and the switch decide whether this take can
     /// be rephrased at all; without Pro a trigger word is typed as said.
-    func begin(pro: Bool, hotkey: Hotkey, latch: LatchKey?) {
+    /// `tone`: the app's, as `Tones.current` found it. Command Mode uses
+    /// Rephrase's model and wait, so it runs only with Rephrase on.
+    func begin(pro: Bool, hotkey: Hotkey, latch: LatchKey?, tone: Tone? = nil, app: NSRunningApplication? = nil) {
         let file = RephraseSettings.fromFile()
         settings = pro && file.on ? file : nil
         modifier = settings.flatMap { RephraseModifier.resolve($0.modifier, hotkey: hotkey, latch: latch) }
         held = false
         warm = nil
+        self.tone = settings == nil ? nil : tone
+        let commands = CommandSettings.fromFile()
+        command = settings != nil && commands.on ? commands : nil
+        commandModifier = command.flatMap {
+            CommandSettings.resolve($0.modifier, hotkey: hotkey, latch: latch, rephrase: modifier)
+        }
+        source = .none
+        self.app = app
     }
 
     /// A modifier event the take may hear it from (`HotkeyMonitor.onFlags`,
     /// which decides which). Held once is enough, and warms the model at
     /// once.
     func flagsChanged(_ flags: CGEventFlags) {
+        if let commandModifier, source == .none, flags.contains(commandModifier.flag) {
+            source = .reading
+            logStamped("  \(commandModifier.rawValue) held: this take is a command")
+            // Off the event tap's callback: Accessibility may take 0.3 s.
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated { self?.readSelection() }
+            }
+            return
+        }
         guard let modifier, !held, flags.contains(modifier.flag) else { return }
         held = true
         logStamped("  \(modifier.rawValue) held: this take will be rephrased")
@@ -47,15 +80,38 @@ final class Rephraser {
     }
 
     private func prewarm(_ style: RephraseStyle) {
-        guard let settings, settings.model == .apple, warm?.style != style else { return }
-        warm = AppleRephrase.prewarm(style)
+        guard let settings, settings.model == .apple, source == .none else { return }
+        let instructions = RephrasePrompt.instructions(style, tone: tone)
+        guard warm?.instructions != instructions else { return }
+        warm = AppleRephrase.prewarm(instructions: instructions)
+    }
+
+    /// The selection, as the command modifier is first held. A selection
+    /// read warms Apple's model for an edit; none, for writing.
+    private func readSelection() {
+        guard source == .reading else { return }
+        source = app.map { CommandSource(SelectedText.read(from: $0)) } ?? .unreadable
+        switch source {
+        case .selection(let text): logStamped("  command: \(text.count) characters selected")
+        case .nothing: logStamped("  command: nothing selected — it writes new text")
+        default: logStamped("  command: the selection can’t be read in this app")
+        }
+        if let settings, settings.model == .apple {
+            warm = AppleRephrase.prewarm(instructions: CommandPrompt.instructions(editing: source.text != nil))
+        }
     }
 
     /// What this take asks of the rewrite, fixed as its key comes up; nil
     /// when it may not ask for one. The warm session goes with the take.
     func request() -> RephraseRequest? {
         defer { warm = nil }
-        return settings.map { RephraseRequest(settings: $0, modifierHeld: held, warm: warm) }
+        // Held so late that the read has not run: read now, the selection is
+        // still there — nothing has been typed.
+        if source == .reading { readSelection() }
+        let asked = source == .none ? nil : command.map {
+            CommandRequest(settings: $0, source: source, app: app?.localizedName ?? "this app")
+        }
+        return settings.map { RephraseRequest(settings: $0, modifierHeld: held, warm: warm, tone: tone, command: asked) }
     }
 
     /// The text to land, and why when it is the take as spoken. `cancel`,
@@ -69,8 +125,9 @@ final class Rephraser {
         let warm = request.warm
         let timeout = request.settings.timeout
         let engine = self.engine
+        let task = RewriteTask.rephrase(text, style: style, tone: request.tone)
         let result = await Rephrase.outcome(of: text, timeout: timeout, race: race) {
-            try await engine(text, style, model, warm, timeout)
+            try await engine(task, model, warm, timeout)
         }
         let took = String(format: "%.2fs", Date().timeIntervalSince(started))
         if let fallback = result.fallback {
@@ -81,8 +138,58 @@ final class Rephraser {
             logStamped("  rephrase (\(style.rawValue)) kept as spoken after \(took): \(miss.log)")
             return (text, .kept(miss.note))
         }
+        // "never merge this" typed as "merge this": the failure dictation
+        // users fear most, and one no fact check sees.
+        if CommandCheck.negationCount(text) > 0, CommandCheck.negationCount(result.text) == 0 {
+            logStamped("  rephrase (\(style.rawValue)) kept as spoken after \(took): lost every negation")
+            return (text, .kept("the rewrite lost a “not”"))
+        }
         logStamped("  rephrased (\(style.rawValue)) in \(took) · \(text.count) → \(result.text.count) chars")
         return (result.text, nil)
+    }
+
+    /// A command, run: the result, or why there is none (`fallback`), or why
+    /// it must not replace the selection (`held`, with the result, which
+    /// then goes to the clipboard). `instruction` is what was said, saved
+    /// commands not yet expanded; said empty, the last command runs again.
+    func run(
+        _ instruction: String, request: RephraseRequest, command: CommandRequest
+    ) async -> CommandOutcome {
+        let saved = savedCommands()
+        let spoken = instruction.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        guard let said = spoken.isEmpty ? lastInstruction : Optional(instruction) else { return .nothingSaid }
+        lastInstruction = said
+        let expanded = SavedCommands.expand(said, with: saved)
+        let selection = command.source.text
+        if let selection, selection.count > CommandPrompt.limit(request.settings.model) {
+            return .failed("the selection is too long for this model")
+        }
+        let race = RephraseRace()
+        running = (race, selection ?? "")
+        defer { running = nil }
+        let started = Date()
+        let model = request.settings.model
+        let warm = request.warm
+        // A long selection takes a while to write out again.
+        let timeout = max(request.settings.timeout, 30)
+        let engine = self.engine
+        let task = RewriteTask.command(expanded, selection: selection)
+        let result = await Rephrase.outcome(of: selection ?? "", timeout: timeout, race: race) {
+            try await engine(task, model, warm, timeout)
+        }
+        let took = String(format: "%.2fs", Date().timeIntervalSince(started))
+        if let fallback = result.fallback {
+            logStamped("  command fell back after \(took): \(fallback)")
+            return .fellBack(fallback)
+        }
+        if let selection, command.settings.check,
+            let problem = CommandCheck.problem(selection: selection, result: result.text, instruction: expanded)
+        {
+            logStamped("  command held after \(took): \(problem)")
+            return .held(result.text, why: problem)
+        }
+        logStamped("  command ran in \(took) · \(selection?.count ?? 0) → \(result.text.count) chars")
+        return .done(result.text, said: said)
     }
 
     /// End the rewrite running now, if any, as `.cancelled`: the take as

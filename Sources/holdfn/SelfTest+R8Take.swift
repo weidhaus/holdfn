@@ -238,7 +238,7 @@ extension SelfTest {
         let box = Box()
         MainActor.assumeIsolated {
             let rephraser = Rephraser()
-            rephraser.engine = { _, _, _, _, timeout in
+            rephraser.engine = { _, _, _, timeout in
                 box.seen = timeout
                 return "Fine."
             }

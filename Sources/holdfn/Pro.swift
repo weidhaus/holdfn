@@ -19,6 +19,8 @@ enum ProFeature: String, CaseIterable, Identifiable {
     case livePreview
     case stickyHold
     case rephrase
+    case commandMode
+    case tones
 
     var id: String { rawValue }
 
@@ -31,6 +33,8 @@ enum ProFeature: String, CaseIterable, Identifiable {
         case .livePreview: return "Live preview"
         case .stickyHold: return "Hands-free"
         case .rephrase: return "Rephrase"
+        case .commandMode: return "Command Mode"
+        case .tones: return "Tones per app"
         }
     }
 
@@ -50,6 +54,10 @@ enum ProFeature: String, CaseIterable, Identifiable {
             return "Tap a second key while you hold, let go, and keep talking with your hands free."
         case .rephrase:
             return "Pause, then say “rephrase”, “as email” or “shorter” to end a take, and it is cleaned up before it is typed."
+        case .commandMode:
+            return "Select text, hold ⌃ with your key and say the change. Checked before it replaces anything."
+        case .tones:
+            return "Casual in WhatsApp, formal in Mail, du or Sie, your own rules: set per app, kind of app or website."
         }
     }
 }

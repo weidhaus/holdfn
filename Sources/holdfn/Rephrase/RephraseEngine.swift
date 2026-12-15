@@ -32,7 +32,8 @@ enum RephraseFallback: Error, Equatable, Sendable {
         (copied ? "Copied as spoken · " : "Typed as spoken · ") + reason
     }
 
-    private var reason: String {
+    /// Why, in a few words.
+    var reason: String {
         switch self {
         case .timedOut: return "rephrasing took too long"
         case .unavailable(let why): return why
@@ -178,12 +179,33 @@ enum Rephrase {
     /// One attempt with the chosen model, given as long as the settings'
     /// timeout gives the whole rewrite.
     static func attempt(
-        _ text: String, style: RephraseStyle, model: RephraseModel, warm: AppleRephrase.Warm?, timeout: Double
+        _ task: RewriteTask, model: RephraseModel, warm: AppleRephrase.Warm?, timeout: Double
     ) async throws -> String {
         switch model {
-        case .apple: return try await AppleRephrase.rewrite(text, style: style, warm: warm)
-        case .omlx(let name): return try await OMLX.rephrase(text, style: style, model: name, timeout: timeout)
+        case .apple: return try await AppleRephrase.rewrite(task, warm: warm)
+        case .omlx(let name): return try await OMLX.rephrase(task, model: name, timeout: timeout)
         }
+    }
+}
+
+/// One job for the model: what it is told, and the message it works on. A
+/// take to rephrase, in a style and an app's tone, or a command.
+struct RewriteTask: Equatable, Sendable {
+    let instructions: String
+    let message: String
+    /// What oMLX may write back: a command on a long selection needs more
+    /// room than a take.
+    var tokens = OMLX.rephraseTokens
+
+    static func rephrase(_ text: String, style: RephraseStyle, tone: Tone? = nil) -> RewriteTask {
+        RewriteTask(instructions: RephrasePrompt.instructions(style, tone: tone), message: RephrasePrompt.message(text))
+    }
+
+    static func command(_ instruction: String, selection: String?) -> RewriteTask {
+        RewriteTask(
+            instructions: CommandPrompt.instructions(editing: selection != nil),
+            message: CommandPrompt.message(instruction: instruction, selection: selection),
+            tokens: OMLX.commandTokens)
     }
 }
 
@@ -219,9 +241,9 @@ enum AppleRephrase {
     }
 
     /// A session started — and its model loaded — before the take's text is
-    /// known, for the style it is likely to ask for.
+    /// known, for the instructions it is likely to need.
     struct Warm: Sendable {
-        let style: RephraseStyle
+        let instructions: String
         #if canImport(FoundationModels)
             let session: LanguageModelSession
         #endif
@@ -249,8 +271,8 @@ enum AppleRephrase {
         /// default guardrail refused them often enough to matter.
         static var model: SystemLanguageModel { SystemLanguageModel(guardrails: .permissiveContentTransformations) }
 
-        static func session(_ style: RephraseStyle) -> LanguageModelSession {
-            LanguageModelSession(model: model, instructions: RephrasePrompt.instructions(style))
+        static func session(_ instructions: String) -> LanguageModelSession {
+            LanguageModelSession(model: model, instructions: instructions)
         }
     #endif
 
@@ -258,23 +280,31 @@ enum AppleRephrase {
     /// for it; nil when it cannot run. Kept only by the take it was warmed
     /// for, and dropped with it.
     static func prewarm(_ style: RephraseStyle) -> Warm? {
+        prewarm(instructions: RephrasePrompt.instructions(style))
+    }
+
+    static func prewarm(instructions: String) -> Warm? {
         #if canImport(FoundationModels)
             guard problem == nil else { return nil }
-            let session = session(style)
+            let session = session(instructions)
             session.prewarm()
-            return Warm(style: style, session: session)
+            return Warm(instructions: instructions, session: session)
         #else
             return nil
         #endif
     }
 
     static func rewrite(_ text: String, style: RephraseStyle, warm: Warm?) async throws -> String {
+        try await rewrite(.rephrase(text, style: style), warm: warm)
+    }
+
+    static func rewrite(_ task: RewriteTask, warm: Warm?) async throws -> String {
         #if canImport(FoundationModels)
             if let problem { throw RephraseFallback.unavailable(problem.short) }
-            let session = warm.flatMap { $0.style == style ? $0.session : nil } ?? session(style)
+            let session = warm.flatMap { $0.instructions == task.instructions ? $0.session : nil } ?? session(task.instructions)
             do {
                 return try await session.respond(
-                    to: RephrasePrompt.message(text), options: GenerationOptions(temperature: 0.2)
+                    to: task.message, options: GenerationOptions(temperature: 0.2)
                 ).content
             } catch let error as LanguageModelSession.GenerationError {
                 throw fallback(for: error)
@@ -313,6 +343,8 @@ extension OMLX {
     /// What oMLX may write in a reply: room for a long take as an email,
     /// and a ceiling on a model that will not stop.
     static let rephraseTokens = 2_048
+    /// A command may rewrite a long selection whole.
+    static let commandTokens = 8_192
 
     /// The text models oMLX is serving — the pattern `speechModels` uses for
     /// speech, by the type `/v1/models/status` reports.
@@ -328,6 +360,12 @@ extension OMLX {
     static func rephraseRequest(
         _ text: String, style: RephraseStyle, model: String, host: URL, key: String?, timeout: Double = 60
     ) throws -> URLRequest {
+        try rephraseRequest(.rephrase(text, style: style), model: model, host: host, key: key, timeout: timeout)
+    }
+
+    static func rephraseRequest(
+        _ task: RewriteTask, model: String, host: URL, key: String?, timeout: Double = 60
+    ) throws -> URLRequest {
         var request = URLRequest(url: host.appending(path: "/v1/chat/completions"))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -336,10 +374,10 @@ extension OMLX {
         request.httpBody = try JSONSerialization.data(withJSONObject: [
             "model": model,
             "messages": [
-                ["role": "system", "content": RephrasePrompt.instructions(style)],
-                ["role": "user", "content": RephrasePrompt.message(text)],
+                ["role": "system", "content": task.instructions],
+                ["role": "user", "content": task.message],
             ],
-            "max_tokens": rephraseTokens,
+            "max_tokens": task.tokens,
             "temperature": 0.2,
             "stream": false,
             // A thinking model would spend the timeout reasoning about a
@@ -359,7 +397,14 @@ extension OMLX {
         _ text: String, style: RephraseStyle, model: String, timeout: Double, session: URLSession = .noRedirects,
         key: String? = OMLXKey.current
     ) async throws -> String {
-        let request = try rephraseRequest(text, style: style, model: model, host: host, key: key, timeout: timeout + 5)
+        try await rephrase(.rephrase(text, style: style), model: model, timeout: timeout, session: session, key: key)
+    }
+
+    static func rephrase(
+        _ task: RewriteTask, model: String, timeout: Double, session: URLSession = .noRedirects,
+        key: String? = OMLXKey.current
+    ) async throws -> String {
+        let request = try rephraseRequest(task, model: model, host: host, key: key, timeout: timeout + 5)
         let data: Data
         let response: URLResponse
         do {

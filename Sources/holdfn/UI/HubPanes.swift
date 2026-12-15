@@ -278,6 +278,7 @@ struct DictationPane: View {
                 whileSpeaking
                 afterTake
                 RephraseSection(hotkey: key, latch: sticky ? LatchKey.resolve(latch, for: key) : nil, pro: LicenceStore.allowsPro)
+                CommandSection(hotkey: key, latch: sticky ? LatchKey.resolve(latch, for: key) : nil, pro: LicenceStore.allowsPro)
             } else {
                 notRunning
             }
