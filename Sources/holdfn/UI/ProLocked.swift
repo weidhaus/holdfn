@@ -5,14 +5,10 @@ import SwiftUI
 ///
 /// Shown in the control's place rather than as a greyed-out copy of it: a
 /// disabled switch invites clicking and says nothing about why it will not
-/// move. This says what the feature does, and what happens without it — the
-/// second half matters, because the free tier is meant to be worth using
-/// rather than a demo with the lights off. And it says where to get it: a
+/// move. This says what the feature does, and where to get it: a
 /// lock with no way through it is a dead end.
 struct ProLocked: View {
     let feature: ProFeature
-    /// What still works without it.
-    var note: String?
     /// Off for the second and later lock in one pane: one way to buy is enough.
     var showsBuy = true
 
@@ -29,12 +25,6 @@ struct ProLocked: View {
                     .font(.system(size: 12))
                     .foregroundStyle(Studio.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
-                if let note {
-                    Text(note)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Studio.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
                 if showsBuy {
                     BuyPro()
                         .padding(.top, Studio.Space.xs)

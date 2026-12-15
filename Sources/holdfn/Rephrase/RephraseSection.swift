@@ -56,7 +56,7 @@ struct RephraseSection: View {
     }
 
     var body: some View {
-        HubSection(title: "Rephrase", note: "Changes apply from the next take.") {
+        HubSection(title: "Rephrase") {
             controls
         }
         .onAppear(perform: load)
@@ -70,8 +70,8 @@ struct RephraseSection: View {
 
     @ViewBuilder
     private var controls: some View {
-        Toggle("Rephrase a take when you ask for it", isOn: saved($on, as: RephraseSettings.onKey))
-        hubNote("Pause, then say one of these words to end a take, or hold the key below while you dictate. A language model then tidies what you said before it is typed. Said without a pause, as in “send it as an email”, these words are typed like any other. Text you already typed is never touched, and Copy Last Transcript keeps what you said.")
+        Toggle("Rephrase when you ask", isOn: saved($on, as: RephraseSettings.onKey))
+            .hubHelp("End a take with a pause and one of these words, or hold the key below while you dictate. A language model tidies the take before it is typed. Said mid-sentence, as in “send it as an email”, the words are typed as usual. Separate words with commas; English and German both work. Copy Last Transcript keeps what you said. Changes apply from the next take.")
         // One grid, at the switch's label: the words, then the modifier, the
         // model and the wait, every control in one column. A note outside a
         // row runs the grid's whole width, under the labels. Only controls in
@@ -86,14 +86,14 @@ struct RephraseSection: View {
                         .textFieldStyle(.roundedBorder)
                         .frame(maxWidth: 260)
                         .accessibilityLabel("Words for \(style.title)")
+                        .hubHelp(style.blurb)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                hubNote(style.blurb, indented: false)
             }
-            hubNote("Separate words with commas. English and German words both work in a take of either language.", indented: false)
 
             GridRow {
-                label("Or hold while you dictate")
-                Picker("Or hold while you dictate", selection: modifierBinding) {
+                label("Or hold")
+                Picker("Or hold", selection: modifierBinding) {
                     Text("Off").tag(RephraseModifier.off)
                     ForEach(RephraseModifier.options(hotkey: hotkey, latch: latch), id: \.self) { modifier in
                         Text(modifier.label).tag(modifier.rawValue)
@@ -101,8 +101,9 @@ struct RephraseSection: View {
                 }
                 .labelsHidden()
                 .fixedSize()
+                .hubHelp("Hold it with your key at any moment of a take to rephrase it without a word. Hands-free, hold it as you tap the key to finish.")
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            hubNote("Hold it with your key at any moment of a take to rephrase that take without a trigger word. In a hands-free take, hold it as you tap the key to finish. Your push-to-talk key and the hands-free key are left out.", indented: false)
 
             GridRow {
                 label("Model")
@@ -114,21 +115,23 @@ struct RephraseSection: View {
                     modelPicker.fixedSize()
                     modelPicker.frame(maxWidth: 320, alignment: .leading)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             modelNote
             onlyApple
 
             GridRow {
-                label("Type it as spoken after")
-                Picker("Type it as spoken after", selection: saved($timeout, as: RephraseSettings.timeoutKey)) {
+                label("Give up after")
+                Picker("Give up after", selection: saved($timeout, as: RephraseSettings.timeoutKey)) {
                     ForEach(Self.timeouts(with: timeout), id: \.self) { seconds in
                         Text("\(seconds.formatted()) seconds").tag(seconds)
                     }
                 }
                 .labelsHidden()
                 .fixedSize()
+                .hubHelp("If the model is slow, can’t run or declines, the take is typed as you said it. Press Esc while it works to do that at once.")
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            hubNote("If the model is slow, can’t run or declines, the take is typed as you said it, and the overlay says why. Press Esc while it is rephrasing to do that at once.", indented: false)
         }
         .padding(.leading, 20)
         .onChange(of: editing) { left, _ in if let left { saveWords(left) } }
@@ -187,10 +190,12 @@ struct RephraseSection: View {
         if asked, preset == nil, served.isEmpty, local.values.allSatisfy(\.isEmpty) {
             let omlxHost = OMLX.host.host() ?? OMLX.host.absoluteString
             HStack(alignment: .firstTextBaseline, spacing: Studio.Space.s) {
-                hubNote(omlxAnswered
-                    ? "oMLX at \(omlxHost) answered but serves no text models, and neither Ollama nor LM Studio is running on this Mac. Load a text model in any of them to choose it here."
-                    : "Other models appear here when a model server is running: oMLX (\(omlxHost)), Ollama or LM Studio on this Mac. Start one with a text model loaded, then look again.",
-                    indented: false)
+                // A warning, not a grey note: it is why the picker holds
+                // one model, and it was read past.
+                problem(omlxAnswered ? "oMLX is running but serves no text models." : "No oMLX, Ollama or LM Studio found.")
+                    .hubHelp(omlxAnswered
+                        ? "oMLX at \(omlxHost) answered but serves no text (LLM) models, and Ollama and LM Studio aren’t running on this Mac. Load a text model in any of them, then look again."
+                        : "Models from oMLX (\(omlxHost)), or Ollama or LM Studio on this Mac, appear here while one runs with a text model loaded.")
                 Spacer(minLength: Studio.Space.s)
                 Button(looking ? "Looking…" : "Look Again") { Task { await look() } }
                     .disabled(looking)
@@ -205,24 +210,21 @@ struct RephraseSection: View {
         if case .omlx(let chosen) = RephraseModel(stored: model) {
             let host = OMLX.host.host() ?? OMLX.host.absoluteString
             if asked, !served.contains(chosen) {
-                problem("oMLX at \(host) isn’t serving this model now, so a take you rephrase is typed as spoken.")
+                problem("oMLX isn’t serving this model now.")
             }
-            hubNote(OMLX.isLoopback(host)
-                ? "The text of each take you rephrase goes to oMLX on this Mac, and stays on it."
-                : "The text of each take you rephrase is sent to \(host), so it leaves this Mac. Without Rephrase only audio goes there, and only when an oMLX speech model transcribes.",
-                indented: false)
+            hubNote(OMLX.isLoopback(host) ? "Stays on this Mac." : "Text is sent to \(host).", indented: false)
             if OMLX.insecureWarning(for: OMLX.host) != nil {
-                problem("\(host) is plain HTTP, so the text travels to it unencrypted.")
+                problem("Plain HTTP: the text travels unencrypted.")
             }
         } else if case .local(let server, let chosen) = RephraseModel(stored: model) {
             if asked, !(local[server] ?? []).contains(chosen) {
-                problem("\(server.name) isn’t serving this model now, so a take you rephrase is typed as spoken. Start \(server.name) and load it.")
+                problem("\(server.name) isn’t serving this model now.")
             }
-            hubNote("The text of each take you rephrase goes to \(server.name) on this Mac, and stays on it.", indented: false)
+            hubNote("Stays on this Mac.", indented: false)
         } else if let appleProblem {
             problem(appleProblem.detail)
         } else {
-            hubNote("Apple’s on-device model: nothing you say leaves this Mac.", indented: false)
+            hubNote("Stays on this Mac.", indented: false)
         }
     }
 

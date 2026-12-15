@@ -83,7 +83,7 @@ struct HomePane: View {
                 .kerning(-0.4)
                 .foregroundStyle(Studio.textPrimary)
                 .accessibilityElement(children: .combine)
-                Text("HoldFn types what you say wherever your text cursor is. Let go to finish.")
+                Text("It types wherever your cursor is.")
                     .font(.system(size: 13))
                     .foregroundStyle(Studio.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -147,7 +147,7 @@ struct HomePane: View {
                 .lineLimit(3)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("Kept on this Mac for 24 hours, only the latest one.")
+            Text("Kept 24 hours, on this Mac only.")
                 .font(.system(size: 11))
                 .foregroundStyle(Studio.textSecondary)
         }

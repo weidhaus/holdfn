@@ -850,7 +850,7 @@ extension SelfTest {
                      "\(named(behavior)): findable from the pill's \u{201C}to paste instead, see Settings › Dictation\u{201D}")
             c.expect(row.steps?.contains("Privacy & Security › Paste from Other Apps, turn on HoldFn"), true,
                      "\(named(behavior)): the way to allow it, by the System Settings path")
-            c.expect(row.steps?.contains("Also copy each transcript to the clipboard"), true,
+            c.expect(row.steps?.contains("Also copy to the clipboard"), true,
                      "\(named(behavior)): and the clipboard alternative")
         }
         c.expect(PasteAccess.row(.default, clipboard: false).notListed, true,

@@ -22,7 +22,7 @@ struct TonesPane: View {
                 editor
             } else {
                 HubSection(title: "Tones") {
-                    ProLocked(feature: .tones, note: "Takes are typed the same way in every app.")
+                    ProLocked(feature: .tones)
                 }
             }
         }
@@ -34,7 +34,7 @@ struct TonesPane: View {
         VStack(alignment: .leading, spacing: Studio.Space.l) {
             HubSection(
                 title: "Tones",
-                note: "A window title wins over an app, and an app over its kind. Capitals and the full stop change with no model, on every take. Tone, du or Sie and your rules go to Rephrase’s model: on a take you ask to rephrase, or on every take where you tick it. Names, numbers and every “not” are kept either way. Tones stay on this Mac."
+                help: "A window title wins over an app, and an app over its kind. Capitals and the full stop change on every take, with no model. Tone, du or Sie and your rules go to Rephrase’s model: on a take you rephrase, or on every take where you tick it. Names, numbers and every “not” are kept. Tones stay on this Mac."
             ) {
                 if tones.isEmpty { starter }
                 HStack(spacing: Studio.Space.s) {
@@ -63,7 +63,7 @@ struct TonesPane: View {
                 Text("Sound like yourself in every app")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Studio.textPrimary)
-                Text("Lowercase and no full stop in WhatsApp, Sie and formal in Mail, “sign off with – C” in Slack. Start with a kind of app, then add the apps and sites that differ.")
+                Text("Casual in chat, formal in mail. Start with a kind of app.")
                     .font(.system(size: 12))
                     .foregroundStyle(Studio.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)

@@ -288,18 +288,59 @@ func hubNote(_ text: String, indented: Bool = true) -> some View {
         .padding(.bottom, Studio.Space.xs)
 }
 
+/// An ⓘ that shows the longer story in a popover, so a page shows only its
+/// controls. Hovering shows the same text as a tooltip.
+struct HubHelp: View {
+    let text: String
+    @State private var shown = false
+
+    var body: some View {
+        Button { shown.toggle() } label: {
+            Image(systemName: "info.circle")
+                .font(.system(size: 12))
+                .foregroundStyle(Studio.textSecondary)
+        }
+        .buttonStyle(.borderless)
+        .help(text)
+        .accessibilityLabel("More information")
+        .accessibilityHint(text)
+        .popover(isPresented: $shown, arrowEdge: .bottom) {
+            Text(text)
+                .font(.system(size: 12))
+                .frame(width: 300, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(Studio.Space.m)
+        }
+    }
+}
+
+extension View {
+    /// This view with an ⓘ after it that explains it.
+    func hubHelp(_ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            self
+            HubHelp(text: text)
+        }
+    }
+}
+
 /// A labelled block, so every pane has the same rhythm.
 struct HubSection<Content: View>: View {
     let title: String
     var note: String?
+    /// The longer story, behind an ⓘ by the title.
+    var help: String?
     @ViewBuilder var content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: Studio.Space.s) {
-            Text(title)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Studio.textSecondary)
-                .accessibilityAddTraits(.isHeader)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Studio.textSecondary)
+                    .accessibilityAddTraits(.isHeader)
+                if let help { HubHelp(text: help) }
+            }
             VStack(alignment: .leading, spacing: Studio.Space.s) {
                 content
                 if let note {
