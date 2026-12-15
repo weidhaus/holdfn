@@ -8,6 +8,7 @@ struct HubView: View {
         case general = "General"
         case dictation = "Dictation"
         case vocabulary = "Vocabulary"
+        case snippets = "Snippets"
         case model = "Model"
         case licence = "Licence"
         case about = "About"
@@ -19,6 +20,7 @@ struct HubView: View {
             case .general: return "gearshape"
             case .dictation: return "mic"
             case .vocabulary: return "character.book.closed"
+            case .snippets: return "text.insert"
             case .model: return "waveform"
             case .licence: return "key"
             case .about: return "info.circle"
@@ -47,6 +49,7 @@ struct HubView: View {
                     GeneralPane(appearance: $navigation.appearance) { navigation.themeGeneration += 1 }
                 case .dictation: DictationPane(menuBar: menuBar, recording: $navigation.recordingKey)
                 case .vocabulary: VocabularyPane()
+                case .snippets: SnippetsPane()
                 case .model: ModelPane(menuBar: menuBar)
                 case .licence: LicencePane()
                 case .about: AboutPane()

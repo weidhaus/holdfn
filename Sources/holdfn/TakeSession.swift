@@ -42,6 +42,7 @@ final class TakeSession {
     private let preview = StreamingPreview()
     private var previewRunning = false
     private var vocabulary = VocabularyFile()
+    private var snippets = SnippetFile()
     private let options: Options
     /// Rephrase's part of each take (`Rephrase/`).
     private let rephraser = Rephraser()
@@ -332,6 +333,9 @@ final class TakeSession {
     }
 
     private func refreshVocabulary() {
+        if snippets.refresh() {
+            FileHandle.standardError.write(Data("snippets: \(snippets.snippets.count)\n".utf8))
+        }
         guard vocabulary.refresh() else { return }
         let count = vocabulary.corrector?.count ?? 0
         FileHandle.standardError.write(Data(
@@ -1338,10 +1342,12 @@ final class TakeSession {
     }
 
     /// Free keeps the fillers, because removing them is the Pro half; the
-    /// vocabulary pass only exists on Pro at all.
+    /// vocabulary and snippet passes only exist on Pro at all. Snippets
+    /// last, so the vocabulary never respells what a snippet typed.
     private func polish(_ raw: String, keepFillers: Bool? = nil) -> String {
         var text = keepFillers ?? live.keepFillers ? raw : TextCleaner.removeFillers(raw)
         if pro, let vocabulary = vocabulary.corrector { text = vocabulary.correct(text) }
+        if pro { text = Snippets.expand(text, with: snippets.snippets) }
         return text
     }
 

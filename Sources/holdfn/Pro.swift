@@ -13,6 +13,7 @@ import Foundation
 /// a price attached.
 enum ProFeature: String, CaseIterable, Identifiable {
     case vocabulary
+    case snippets
     case fillerRemoval
     case stopPhrase
     case livePreview
@@ -24,6 +25,7 @@ enum ProFeature: String, CaseIterable, Identifiable {
     var label: String {
         switch self {
         case .vocabulary: return "Vocabulary"
+        case .snippets: return "Snippets"
         case .fillerRemoval: return "Clean up fillers"
         case .stopPhrase: return "Spoken stop phrase"
         case .livePreview: return "Live preview"
@@ -36,6 +38,8 @@ enum ProFeature: String, CaseIterable, Identifiable {
         switch self {
         case .vocabulary:
             return "Your names, jargon and spellings, corrected in every take."
+        case .snippets:
+            return "Say “my email” or “my phone number” and HoldFn types yours."
         case .fillerRemoval:
             return "Um, uh, äh and ähm, dropped before the text lands."
         case .stopPhrase:

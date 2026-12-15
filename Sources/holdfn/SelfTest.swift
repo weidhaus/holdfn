@@ -260,6 +260,7 @@ struct SelfTest: ParsableCommand {
             ("uxShell", uxShell),
             ("uxTake", uxTake),
             ("vocabulary", vocabulary),
+            ("snippets", snippets),
             ("parakeetInput", parakeetInput),
             ("installerOutput", installerOutput),
             ("signing", signing),
