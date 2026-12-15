@@ -59,6 +59,9 @@ struct HubView: View {
             .padding(Studio.Space.xl)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
         }
+        // A pane cut off by the screen shows its scroller as it opens, so
+        // what is below the edge is seen to be there.
+        .scrollIndicatorsFlash(onAppear: true)
         // Made again, at the top, when an open finds what the pane reads as
         // it is made has changed (`HubNavigation.open`).
         .id(navigation.opened)
