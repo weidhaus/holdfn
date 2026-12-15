@@ -364,7 +364,7 @@ enum TrialReminder {
         else { return nil }
         if runsPro { return ("Your trial has ended", "Pro stays on until HoldFn restarts.") }
         return ("Pro trial ended on \(LicenceMessage.day(ended))",
-                "Dictation still works. Buy Pro to turn hands-free, vocabulary and the rest back on.")
+                "Dictation, vocabulary and Rephrase still work. Buy Pro to turn hands-free, snippets and the rest back on.")
     }
 }
 
@@ -408,8 +408,8 @@ enum ProEnded {
         else { return nil }
         return Notice(
             title: "Your HoldFn Pro trial has ended",
-            body: "It ended on \(LicenceMessage.day(ended)). Dictation keeps working; hands-free, "
-                + "vocabulary and the other Pro features are off. To turn them back on, open Licence "
+            body: "It ended on \(LicenceMessage.day(ended)). Dictation, vocabulary and Rephrase keep "
+                + "working; hands-free, snippets and the other Pro features are off. To turn them back on, open Licence "
                 + "from the HoldFn menu: buy Pro, or activate a key.")
     }
 }

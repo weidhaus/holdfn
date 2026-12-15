@@ -7,7 +7,7 @@ import Foundation
 /// session warmed when a rewrite became likely, and the rewrite itself.
 @MainActor
 final class Rephraser {
-    /// This take's settings; nil when it may not be rephrased — off, or not Pro.
+    /// This take's settings; nil when it may not be rephrased: switched off.
     private var settings: RephraseSettings?
     private var modifier: RephraseModifier?
     private var held = false
@@ -19,11 +19,12 @@ final class Rephraser {
     /// `selftest`.
     var engine: @Sendable (String, RephraseStyle, RephraseModel, AppleRephrase.Warm?, Double) async throws -> String = Rephrase.attempt
 
-    /// The key went down. Pro and the switch decide whether this take can
-    /// be rephrased at all; without Pro a trigger word is typed as said.
-    func begin(pro: Bool, hotkey: Hotkey, latch: LatchKey?) {
+    /// The key went down. The switch decides whether this take can be
+    /// rephrased at all; off, a trigger word is typed as said. Free since
+    /// 1.2.32, so no licence is asked.
+    func begin(hotkey: Hotkey, latch: LatchKey?) {
         let file = RephraseSettings.fromFile()
-        settings = pro && file.on ? file : nil
+        settings = file.on ? file : nil
         modifier = settings.flatMap { RephraseModifier.resolve($0.modifier, hotkey: hotkey, latch: latch) }
         held = false
         warm = nil

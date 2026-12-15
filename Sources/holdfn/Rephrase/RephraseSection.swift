@@ -6,7 +6,6 @@ struct RephraseSection: View {
     let hotkey: Hotkey
     /// The hands-free latch, which the modifier must not share.
     let latch: LatchKey?
-    let pro: Bool
     /// Stand-ins for what is otherwise read on appear — whether Apple's model
     /// can run, oMLX's text models — so the section can be rendered without
     /// asking the system or a server.
@@ -26,10 +25,9 @@ struct RephraseSection: View {
     /// The words field being edited, saved as it is left (`saveWords`).
     @FocusState private var editing: RephraseStyle?
 
-    init(hotkey: Hotkey, latch: LatchKey?, pro: Bool, preset: (apple: AppleRephrase.Problem?, served: [String])? = nil) {
+    init(hotkey: Hotkey, latch: LatchKey?, preset: (apple: AppleRephrase.Problem?, served: [String])? = nil) {
         self.hotkey = hotkey
         self.latch = latch
-        self.pro = pro
         self.preset = preset
         _served = State(initialValue: preset?.served ?? [])
         _asked = State(initialValue: preset != nil)
@@ -52,18 +50,13 @@ struct RephraseSection: View {
     }
 
     var body: some View {
-        HubSection(title: "Rephrase", note: pro ? "Changes apply from the next take." : nil) {
-            if pro {
-                controls
-            } else {
-                ProLocked(
-                    feature: .rephrase, note: "Without it, a trigger word is typed as you said it.", showsBuy: false)
-            }
+        HubSection(title: "Rephrase", note: "Changes apply from the next take.") {
+            controls
         }
         .onAppear(perform: load)
         .onDisappear { if let editing { saveWords(editing) } }
         .task {
-            guard pro, preset == nil else { return }
+            guard preset == nil else { return }
             appleProblem = AppleRephrase.problem
             served = (try? await OMLX.languageModels()) ?? []
             asked = true

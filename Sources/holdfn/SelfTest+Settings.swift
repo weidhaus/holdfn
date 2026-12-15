@@ -32,7 +32,7 @@ extension SelfTest {
         /// Stand-ins, or with `words` the real Vocabulary pane on that file.
         func controller(words: URL? = nil) -> HubWindowController {
             HubWindowController(defaults: scratch, frameName: nil, navigation: HubNavigation(inputs: { fixed })) { pane in
-                if pane == .vocabulary, let words { return NSHostingController(rootView: VocabularyPane(url: words, pro: true)) }
+                if pane == .vocabulary, let words { return NSHostingController(rootView: VocabularyPane(url: words)) }
                 let stand = NSViewController()
                 stand.view = NSView(frame: NSRect(x: 0, y: 0, width: HubView.width, height: height(pane)))
                 stand.preferredContentSize = stand.view.frame.size

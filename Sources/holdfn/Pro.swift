@@ -3,41 +3,40 @@ import Foundation
 /// What Pro adds to HoldFn.
 ///
 /// One list, used by the licence pane to say what is being offered and by
-/// each feature to ask whether it may run. Free dictates; Pro does it without
-/// you tidying up afterwards — every entry here is work HoldFn does *to* a
-/// take, or a way of starting one that does not need a finger held down.
+/// each feature to ask whether it may run. Free dictates, corrects to your
+/// vocabulary and rephrases on request; Pro does it without you tidying up
+/// afterwards — every entry here is work HoldFn does *to* a take, or a way of
+/// starting one that does not need a finger held down.
+///
+/// Vocabulary and Rephrase were Pro until 1.2.32. They moved to Free because
+/// rivals' free tiers have both, and a dictation app that misspells your own
+/// name is not worth trying.
 ///
 /// Deliberately not on the list: the transcription models. They are other
 /// people's work, downloaded from Hugging Face at runtime, and making the
 /// free tier worse at the one job it has is not a gate — it is a defect with
 /// a price attached.
 enum ProFeature: String, CaseIterable, Identifiable {
-    case vocabulary
     case snippets
     case fillerRemoval
     case stopPhrase
     case livePreview
     case stickyHold
-    case rephrase
 
     var id: String { rawValue }
 
     var label: String {
         switch self {
-        case .vocabulary: return "Vocabulary"
         case .snippets: return "Snippets"
         case .fillerRemoval: return "Clean up fillers"
         case .stopPhrase: return "Spoken stop phrase"
         case .livePreview: return "Live preview"
         case .stickyHold: return "Hands-free"
-        case .rephrase: return "Rephrase"
         }
     }
 
     var blurb: String {
         switch self {
-        case .vocabulary:
-            return "Your names, jargon and spellings, corrected in every take."
         case .snippets:
             return "Say “my email” or “my phone number” and HoldFn types yours."
         case .fillerRemoval:
@@ -48,8 +47,6 @@ enum ProFeature: String, CaseIterable, Identifiable {
             return "See the words appear while you are still speaking."
         case .stickyHold:
             return "Tap a second key while you hold, let go, and keep talking with your hands free."
-        case .rephrase:
-            return "Pause, then say “rephrase”, “as email” or “shorter” to end a take, and it is cleaned up before it is typed."
         }
     }
 }

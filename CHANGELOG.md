@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Vocabulary and Rephrase are free. Your names and jargon are corrected, and "rephrase", "as email" and "shorter" tidy a take, without Pro. Pro keeps Snippets, hands-free, the spoken stop phrase, clean up fillers and live preview.
+
 ## 1.2.31 — 2026-12-15
 
 ### Added

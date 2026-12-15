@@ -141,7 +141,7 @@ final class TakeSession {
             stopPhrase: options.wantStopPhrase ? options.phraseText : nil,
             clipboard: options.useClipboard, overlay: fileAtLaunch.overlay, recall: options.useRecall)
         live = launchLive
-        if options.pro { refreshVocabulary() }
+        refreshVocabulary()
         overlay?.micOpen = { [capture] in capture.isRecording }
         // Off means no transcript on disk — including the one an earlier run
         // left, which Copy Last Transcript would otherwise still hand out.
@@ -224,12 +224,12 @@ final class TakeSession {
             focus = FocusTarget.current()
             key = Self.keyName(monitor.hotkey)
             posted = false
-            rephraser.begin(pro: pro, hotkey: monitor.hotkey, latch: monitor.latch)
+            rephraser.begin(hotkey: monitor.hotkey, latch: monitor.latch)
             FileHandle.standardError.write(Data("● recording\n".utf8))
             showListening(take: generation.current)
             watchLiveness(take: generation.current)
             teachHandsFree(take: generation.current)
-            if pro { refreshVocabulary() }
+            refreshVocabulary()
             if live.preview { startPreview() }
         } catch {
             FileHandle.standardError.write(Data("capture failed: \(error)\n".utf8))
@@ -1341,12 +1341,12 @@ final class TakeSession {
         shown ? nil : .tip(pasteTip(app: app))
     }
 
-    /// Free keeps the fillers, because removing them is the Pro half; the
-    /// vocabulary and snippet passes only exist on Pro at all. Snippets
-    /// last, so the vocabulary never respells what a snippet typed.
+    /// Free keeps the fillers, because removing them is the Pro half, and
+    /// expands no snippets; the vocabulary runs on both. Snippets last, so
+    /// the vocabulary never respells what a snippet typed.
     private func polish(_ raw: String, keepFillers: Bool? = nil) -> String {
         var text = keepFillers ?? live.keepFillers ? raw : TextCleaner.removeFillers(raw)
-        if pro, let vocabulary = vocabulary.corrector { text = vocabulary.correct(text) }
+        if let vocabulary = vocabulary.corrector { text = vocabulary.correct(text) }
         if pro { text = Snippets.expand(text, with: snippets.snippets) }
         return text
     }
