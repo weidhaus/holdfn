@@ -177,7 +177,7 @@ struct LicencePane: View {
                     : "Dictation keeps working. Use the key for this app, or buy Pro."
             }
             return trialEnded == nil
-                ? "Dictation works without Pro. Pro adds the features below."
+                ? "Dictation, vocabulary and Rephrase work without Pro. Pro adds the features below."
                 : "Dictation keeps working. Buy Pro to turn the features below back on."
         }
     }

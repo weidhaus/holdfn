@@ -20,7 +20,7 @@ extension SelfTest {
         let column = HubView.width - 2 * Studio.Space.xl
         let narrowest = MainActor.assumeIsolated { () -> CGFloat in
             let long = "mlx-community/Qwen3.8-27B-Instruct-abliterated-DWQ-MLX-4bit-v2-long-context"
-            let section = RephraseSection(hotkey: .default, latch: nil, pro: true, preset: (apple: nil, served: [long]))
+            let section = RephraseSection(hotkey: .default, latch: nil, preset: (apple: nil, served: [long]))
             return NSHostingController(rootView: section)
                 .sizeThatFits(in: CGSize(width: 10, height: CGFloat.greatestFiniteMagnitude)).width
         }

@@ -9,13 +9,11 @@ import SwiftUI
 /// clicks to express the same thing and would fight anyone editing the file
 /// in their own editor.
 struct VocabularyPane: View {
-    /// The file and Pro as HoldFn has them; a scratch file in `selftest`.
+    /// The file HoldFn reads; a scratch file in `selftest`. Free since 1.2.32.
     let url: URL
-    let pro: Bool
 
-    init(url: URL = VocabularyCorrector.resolvedURL, pro: Bool = LicenceStore.allowsPro) {
+    init(url: URL = VocabularyCorrector.resolvedURL) {
         self.url = url
-        self.pro = pro
     }
 
     @State private var text = ""
@@ -40,16 +38,7 @@ struct VocabularyPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Studio.Space.xl) {
-            if pro {
-                editor
-            } else {
-                // Named as the Pro pane's section is: the pane's title says Vocabulary.
-                HubSection(title: "Terms") {
-                    ProLocked(
-                        feature: .vocabulary,
-                        note: "Takes are still transcribed and still typed — names and jargon just come out as the model heard them.")
-                }
-            }
+            editor
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onAppear(perform: load)

@@ -42,6 +42,12 @@ and there's no account to make.
   the Wi-Fi off.
 - **No account, no subscription.** Dictation is free, forever, with any model
   and no limits.
+- **Your words, spelled your way.** Vocabulary corrects your names, jargon and
+  spellings in every take. Free.
+- **Rephrase when you ask for it.** End a take with "rephrase", "as email" or
+  "shorter" and a language model tidies it before it's typed: Apple's on-device
+  model by default, so the text stays on your Mac. If the rewrite drops or adds
+  a number, time, date or name, HoldFn types what you said instead. Free.
 - **A misfire isn't a lost thought.** Your last take is kept for 24 hours, so
   **Copy Last Transcript** puts it back where it belonged.
 - **`fn`, or the key you choose.** If macOS already uses `fn`, move HoldFn to
@@ -49,14 +55,12 @@ and there's no account to make.
 
 ## HoldFn Pro
 
-Pro tidies the text and frees your hands. All seven features run free for 30 days
+Pro tidies the text and frees your hands. All five features run free for 30 days
 when you first open the app, with no account, email or card. After that, Pro is
 one payment, not a subscription.
 
 | Feature | What it does |
 |---|---|
-| **Rephrase** | End a take with "rephrase", "as email" or "shorter" and a language model tidies it before it's typed: Apple's on-device model by default, so the text stays on your Mac. If the rewrite drops or adds a number, time, date or name, HoldFn types what you said instead. |
-| **Vocabulary** | Your names, jargon and spellings, corrected in every take. |
 | **Snippets** | Say "my email" or "my phone number" (or any phrase you set) and HoldFn types your own text in its place. Set them in Settings › Snippets; they stay on your Mac. |
 | **Clean up fillers** | Um, uh, äh and ähm, dropped before the text lands. |
 | **Hands-free** | Press a second key while you hold, let go, and keep talking with the mic open. |

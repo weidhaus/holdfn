@@ -690,7 +690,7 @@ extension SelfTest {
 
     /// Pro as the run started, everywhere a take is concerned.
     private func licenceGate(_ c: Checks) {
-        print("\nRelaunch.runsPro gates the latch, the hint, Add Selection and the menu switches")
+        print("\nRelaunch.runsPro gates the latch, the hint and the menu switches")
         let was: Bool? = MainActor.assumeIsolated { Relaunch.launchedWithPro }
         defer { MainActor.assumeIsolated { Relaunch.launchedWithPro = was } }
         let gates: [Bool] = MainActor.assumeIsolated {
