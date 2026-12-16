@@ -16,9 +16,12 @@ jobs:
       - run: command -v gtimeout || brew install coreutils
       - run: make lint
       - name: mac build
-        run: swift build -c release 2>&1 | grep -E 'error|warning: .*Link|Compiling|Build complete' | grep -v '^\[' | tail -40; exit ${PIPESTATUS[0]}
+        run: |
+          set -o pipefail
+          swift build -c release 2>&1 | grep -E 'error|Link.*warning|Build complete' | tail -60
       - name: selftest link
-        run: gtimeout 120 .build/release/holdfn selftest --only link 2>&1 | tail -40 || gtimeout 300 .build/release/holdfn selftest 2>&1 | grep -A30 'MacLink' | tail -50
+        run: |
+          gtimeout 120 .build/release/holdfn selftest --only link 2>&1 | tail -40
       - name: ios build
         run: |
           set -o pipefail
