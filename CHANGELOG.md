@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.37 — 2026-12-16
+
+### Added
+
+- HoldFn on your iPhone can use this Mac to transcribe (Settings › iPhone). Pair by scanning the code shown there; the iPhone sends its recording straight to this Mac and gets the text back, nothing in between.
+- The pairing code carries this Mac's Tailscale name too, so the iPhone reaches it away from home when both are on your tailnet.
+
 ## 1.2.36 — 2026-12-15
 
 ### Changed
