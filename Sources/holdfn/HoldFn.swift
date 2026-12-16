@@ -339,7 +339,7 @@ struct Run: ParsableCommand {
             MainActor.assumeIsolated { session?.intent(intent) }
         }
         // Their keys, from the file, now and whenever Settings changes them.
-        let loadFunctionKeys = { [weak monitor] in
+        let loadFunctionKeys: @MainActor () -> Void = { [weak monitor] in
             let keys = FunctionKeys.read(pro: Relaunch.runsPro)
             monitor?.rephraseKey = keys.rephrase
             monitor?.commandKey = keys.command
