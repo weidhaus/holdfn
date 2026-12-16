@@ -46,10 +46,15 @@ and there's no account to make.
   spellings in every take. Free.
 - **Rephrase when you ask for it.** End a take with "rephrase", "as email" or
   "shorter" and a language model tidies it before it's typed: Apple's on-device
-  model by default, so the text stays on your Mac. If the rewrite drops or adds
-  a number, time, date or name, HoldFn types what you said instead. Free.
+  model by default, so the text stays on your Mac, or a model you run in
+  Ollama, LM Studio or oMLX. Give Rephrase a key of its own if you like. If the
+  rewrite drops or adds a number, time, date or name, HoldFn types what you said
+  instead. Free.
 - **A misfire isn't a lost thought.** Your last take is kept for 24 hours, so
   **Copy Last Transcript** puts it back where it belonged.
+- **Learn it by trying it.** After your first sentence, short lessons let you
+  try Rephrase, Command Mode, Snippets, Vocabulary and Tones right in the
+  window. Skip them in one click, or replay them from **Learn HoldFn…**.
 - **`fn`, or the key you choose.** If macOS already uses `fn`, move HoldFn to
   right option, right command, right control, right shift or left option.
 
@@ -61,7 +66,7 @@ one payment, not a subscription.
 
 | Feature | What it does |
 |---|---|
-| **Command Mode** | Select text in any app, hold ⌃ with your key and say the change: "make this shorter", "bullet points", "translate to German", "reply that Thursday works". The result replaces the selection (⌘Z undoes it); with nothing selected it writes new text at the cursor. Before it replaces anything it checks that no "not", number or date was dropped or made up that you didn't ask to change; if one was, your text stays and the result goes to the clipboard. Save your own commands ("bullets" → your full instruction); hold ⌃ and say nothing to run the last one again. |
+| **Command Mode** | Select text in any app, hold ⌃ with your key (or a Command key of its own) and say the change: "make this shorter", "bullet points", "translate to German", "reply that Thursday works". The result replaces the selection (⌘Z undoes it); with nothing selected it writes new text at the cursor. Before it replaces anything it checks that no "not", number or date was dropped or made up that you didn't ask to change; if one was, your text stays and the result goes to the clipboard. Save your own commands ("bullets" → your full instruction); hold ⌃ and say nothing to run the last one again. |
 | **Tones per app** | Casual in WhatsApp, formal with Sie in Mail, "sign off with – C" in Slack: set a tone, du or Sie and your own rules per app, per kind of app or per website (window title, so Gmail in Chrome counts). Lowercase starts and no full stop at the end of chat messages apply instantly, with no model. |
 | **Snippets** | Say "my email" or "my phone number" (or any phrase you set) and HoldFn types your own text in its place. Set them in Settings › Snippets; they stay on your Mac. |
 | **Clean up fillers** | Um, uh, äh and ähm, dropped before the text lands. |
