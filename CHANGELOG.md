@@ -1,11 +1,21 @@
 # Changelog
 
-## Unreleased
+## 1.2.38 — 2026-12-16
 
 ### Added
 
 - Short lessons after your first sentence: Rephrase, Command Mode, Snippets, Vocabulary and Tones, each tried right in the window. Skip them in one click, or replay them any time from Learn HoldFn… in the menu or on Home.
 - Keys of their own for Rephrase and Command Mode (Settings › Rephrase & Commands › Keys): hold one key alone to rephrase or to give a command. Holding your push-to-talk key with a modifier still works.
+- A Tailscale row in Settings › iPhone: Get Tailscale or Open Tailscale, and Check Again once it is set up.
+- One pairing code connects HoldFn and Meetfacts on this Mac together, so the iPhone shows this Mac once.
+
+### Changed
+
+- HoldFn on your iPhone: choose Your Mac for summaries, all its settings on one Your Mac page, the on-device models listed in Storage with Delete, and a connection status that stays steady.
+
+### Fixed
+
+- Turning on iPhone mode no longer freezes the Mac for several seconds before the pairing code appears.
 
 ## 1.2.37 — 2026-12-16
 
