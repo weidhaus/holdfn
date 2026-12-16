@@ -107,7 +107,7 @@ struct MacPage: View {
         case .ready(let welcome)?:
             HStack(spacing: 6) {
                 Circle().fill(.green).frame(width: 7, height: 7).accessibilityHidden(true)
-                Text(Self.abilities(welcome)).foregroundStyle(Studio.textSecondary).lineLimit(1)
+                Text(Self.abilities(welcome)).foregroundStyle(Studio.textSecondary).fixedSize(horizontal: false, vertical: true)
             }
         case .unreachable?:
             Text("Can't be reached").foregroundStyle(Studio.textSecondary)
