@@ -15,6 +15,8 @@ struct SettingsView: View {
     /// `-HoldFnScreen mac` opens Your Mac; `pair` its pairing sheet too.
     @State private var showsMac = Launch.screen == .mac || Launch.screen == .pair
     @State private var mac = MacLinkStore.shared
+    @State private var showsSummaries = Launch.screen == .summaries
+    @State private var showsStorage = Launch.screen == .storage
 
     var body: some View {
         NavigationStack {
@@ -45,6 +47,8 @@ struct SettingsView: View {
             }
             .navigationDestination(isPresented: $showsDeleted) { RecentlyDeletedView() }
             .navigationDestination(isPresented: $showsMac) { MacPage() }
+            .navigationDestination(isPresented: $showsSummaries) { SummariesPage() }
+            .navigationDestination(isPresented: $showsStorage) { StoragePage() }
             .navigationDestination(isPresented: $showsAcknowledgements) { AcknowledgementsView() }
             #if CALL_LAB
             .navigationDestination(isPresented: $showsLab) { CallLabView() }
@@ -160,6 +164,22 @@ struct SummariesPage: View {
                         StudioValue("Apple Intelligence", "Available")
                     }
                     if SummaryModel.isSupported { summaryModelRow }
+                case .mac:
+                    if let pairing = mac.summariser {
+                        StudioValue("Your Mac", "Meetfacts on \(pairing.name)")
+                    } else {
+                        NavigationLink {
+                            MacPage()
+                        } label: {
+                            HStack {
+                                Text("Pair Meetfacts on your Mac to summarise there.")
+                                    .font(.subheadline).foregroundStyle(Studio.textPrimary)
+                                Spacer(minLength: Studio.Space.s)
+                                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Studio.textSecondary)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
                 case .onDevice:
                     summaryModelRow
                 case .claude, .chatGPT:
@@ -230,6 +250,8 @@ struct SummariesPage: View {
             SummaryModel.isSupported
                 ? "By Apple Intelligence on this iPhone, or by the summary model once it's downloaded. Transcripts stay on this iPhone."
                 : "By Apple Intelligence on this iPhone. Transcripts stay on this iPhone."
+        case .mac:
+            "By Meetfacts on your Mac, with the summary model chosen there. The transcript goes only to your Mac, over your own encrypted connection. When the Mac can't be reached, the recording waits for it."
         case .onDevice:
             "\(SummaryModel.name) runs on this iPhone while HoldFn is open. It downloads once from Hugging Face when you tap Download, about \(SummaryModel.size), and isn't in backups. Transcripts stay on this iPhone."
         case .claude:
@@ -245,12 +267,27 @@ struct StoragePage: View {
     @Environment(Engine.self) private var engine
     /// The last Open in HoldFn and what came of it (§6.5); nothing until one arrives.
     @AppStorage(Prefs.lastOpen) private var lastOpen: String?
+    @State private var deletingModel = false
 
     var body: some View {
         StudioScroll {
             StudioSection("Recordings", help: "Recordings are in Files › On My iPhone › HoldFn and in this iPhone's backups. A deleted one is kept 30 days.") {
                 StudioValue("On This iPhone", engine.storageBytes.formatted(.byteCount(style: .file)))
                 StudioLink(title: "Recently Deleted", symbol: "trash", value: "\(engine.deleted.count)") { RecentlyDeletedView() }
+            }
+            StudioSection("Models", help: "Downloaded once, not in backups. The speech model is needed to transcribe on this iPhone. The summary model can be deleted and downloaded again in Settings › Summaries.") {
+                StudioValue("Speech Model", engine.speechModelBytes > 0 ? engine.speechModelBytes.formatted(.byteCount(style: .file)) : "Not downloaded")
+                LabeledContent("Summary Model") {
+                    if engine.summaryModelBytes > 0 {
+                        HStack(spacing: Studio.Space.m) {
+                            Text(engine.summaryModelBytes.formatted(.byteCount(style: .file))).foregroundStyle(Studio.textSecondary)
+                            Button("Delete", role: .destructive) { deletingModel = true }
+                                .disabled(engine.summaryModel != .downloaded)
+                        }
+                    } else {
+                        Text("Not downloaded").foregroundStyle(Studio.textSecondary)
+                    }
+                }
             }
             if let lastOpen, !lastOpen.isEmpty {
                 StudioSection("Last Shared File", help: "The last file opened in HoldFn from a share sheet or from Files, and what came of it. Nothing here after a share means the open never reached HoldFn.") {
@@ -260,6 +297,14 @@ struct StoragePage: View {
         }
         .navigationTitle("Storage")
         .navigationBarTitleDisplayMode(.inline)
+        .task { await engine.measureModels() }
+        .confirmationDialog("Delete the summary model?", isPresented: $deletingModel, titleVisibility: .visible) {
+            Button("Delete \(engine.summaryModelBytes.formatted(.byteCount(style: .file)))", role: .destructive) {
+                Task { await engine.deleteSummaryModel() }
+            }
+        } message: {
+            Text("Summaries on this iPhone then use Apple Intelligence, or your Mac. You can download it again in Settings › Summaries.")
+        }
     }
 }
 

@@ -156,6 +156,8 @@ extension Engine {
         // Settings › Your Mac with a Meetfacts paired (`-HoldFnScreen settings` / `mac`).
         case .macPaired:
             MacLinkStore.shared.showFixture()
+            // Settings › Storage with the summary model downloaded.
+            summaryModel = .downloaded
         // A recording transcribed by the Mac, a conversation with Meetfacts' speakers.
         case .macTranscribing:
             MacLinkStore.shared.showFixture()

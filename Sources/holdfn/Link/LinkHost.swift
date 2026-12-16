@@ -216,17 +216,27 @@ struct HoldFnLinkWork: LinkWork {
     let transcribers: TranscriberHolder
 
     func abilities() async -> ([MacLink.Ability], String) {
-        let id = transcribers.modelID
-        return ([.transcribe], ModelRegistry.find(id)?.displayName ?? OMLX.name(in: id) ?? id)
+        ([.transcribe], Self.name(transcribers.modelID))
+    }
+
+    /// The chosen model; a stored `parakeet-tdt-0.6b-v3` (the folder's name) is
+    /// the registry's `parakeet-tdt-0.6b`.
+    static func model(_ id: String) -> TranscriptionModel? {
+        ModelRegistry.find(id) ?? (id == "parakeet-tdt-0.6b-v3" ? ModelRegistry.find("parakeet-tdt-0.6b") : nil)
+    }
+
+    /// "Parakeet Multilingual", as the phone shows it, never the raw id.
+    static func name(_ id: String) -> String {
+        model(id)?.displayName ?? OMLX.name(in: id) ?? id
     }
 
     func transcribe(_ file: URL, speakers: Bool, language: String?,
                     progress: @escaping @Sendable (Double) -> Void) async throws -> MacLink.Transcript {
         let id = transcribers.modelID
-        let name = ModelRegistry.find(id)?.displayName ?? OMLX.name(in: id) ?? id
+        let name = Self.name(id)
         let vocabulary = VocabularyCorrector()
         var segments: [MacLink.Transcript.Segment]
-        if let model = ModelRegistry.find(id), model.engine == .parakeet {
+        if let model = Self.model(id), model.engine == .parakeet {
             // Its own copy of the model, so dictation on the Mac never waits
             // behind a phone's hour-long recording.
             let parakeet = ParakeetTranscriber(model: model)

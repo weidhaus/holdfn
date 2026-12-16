@@ -30,12 +30,18 @@ struct MacPage: View {
                         Label("Pair Another Mac", systemImage: "qrcode.viewfinder")
                     }
                 }
-                StudioSection("For", help: "Transcription: HoldFn or Meetfacts on your Mac. Summaries: Meetfacts only, when Summaries is Automatic.") {
-                    Toggle("Transcription", isOn: $store.transcribes).tint(.green)
-                    Toggle("Summaries", isOn: $store.summarises).tint(.green)
-                        .disabled(!store.pairings.contains { $0.app == .meetfacts })
+                StudioSection("What It Does", help: Self.doesHelp) {
+                    StudioValue("Transcription", transcriptionValue)
+                    NavigationLink {
+                        SummariesPage()
+                    } label: {
+                        HStack {
+                            StudioValue("Summaries", summaryValue)
+                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Studio.textSecondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
                 }
-                .disabled(store.mode == .off)
                 if sync.hasMeetfacts {
                     StudioSection("Sync", help: Self.syncHelp) {
                         Toggle("Sync with Meetfacts", isOn: $sync.isOn).tint(.green)
@@ -145,6 +151,26 @@ struct MacPage: View {
         if welcome.can.contains(.summarise) { parts.append("summaries") }
         return parts.joined(separator: ", ")
     }
+
+    /// Where a recording is transcribed, from Use My Mac.
+    private var transcriptionValue: String {
+        guard store.mode != .off, let mac = store.transcribers.first else { return "On this iPhone" }
+        return store.mode == .only ? "On \(mac.name)" : "On \(mac.name) when reachable"
+    }
+
+    /// Where a summary is written, from Settings › Summaries.
+    private var summaryValue: String {
+        let choice = engine.summaryChoice
+        guard choice == .automatic || choice == .mac else { return choice.name }
+        if let mac = store.summariser { return "On \(mac.name)" }
+        return choice == .mac ? "Pair Meetfacts" : "On this iPhone"
+    }
+
+    static let doesHelp = """
+        Transcription follows Use My Mac. Summaries follow Settings › Summaries: Automatic and Your Mac use \
+        Meetfacts on your Mac; HoldFn on the Mac transcribes only. Each recording says where it was transcribed \
+        and summarised, under its transcript and summary.
+        """
 
     private var syncStatus: String {
         if let problem = sync.problem { return problem }

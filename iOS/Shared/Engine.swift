@@ -154,6 +154,9 @@ final class Engine {
     private(set) var requested: Set<Recording.ID> = []
     /// Settings › Storage: the sum of the folders.
     private(set) var storageBytes: Int64 = 0
+    /// Settings › Storage: the downloaded models, measured when the page opens.
+    private(set) var speechModelBytes: Int64 = 0
+    private(set) var summaryModelBytes: Int64 = 0
     /// Opened files HoldFn couldn't copy (§6.5): their names and why, for the alert.
     private(set) var couldNotOpen: [Store.Rejected] = []
 
@@ -869,8 +872,8 @@ final class Engine {
 
     /// Which engine a summary of `recording` gets now, or why none (§8.2).
     private func summaryRoute(for recording: Recording) -> Result<SummaryRoute, SummaryError> {
-        // Automatic: Meetfacts on the Mac first, when it is paired and Summaries is on there.
-        if summaryChoice == .automatic, MacLinkStore.shared.summariser != nil { return .success(.mac) }
+        // Your Mac, and Automatic: Meetfacts on the Mac first, when it is paired.
+        if summaryChoice == .automatic || summaryChoice == .mac, MacLinkStore.shared.summariser != nil { return .success(.mac) }
         return localSummaryRoute(for: recording)
     }
 
@@ -1279,6 +1282,28 @@ final class Engine {
         }
     }
 
+    /// Settings › Storage: what the models take now.
+    func measureModels() async {
+        guard !isFixture else { return }
+        let (speech, summary) = await Task.detached {
+            (Store.size(of: Parakeet.folder), Store.size(of: SummaryModel.folder))
+        }.value
+        speechModelBytes = speech
+        summaryModelBytes = summary
+    }
+
+    /// Settings › Storage › Delete: the summary model's 2.3 GB, not while it
+    /// downloads or summarises. Download in Settings › Summaries brings it back.
+    func deleteSummaryModel() async {
+        guard !isFixture, !onDeviceRunning else { return }
+        if case .downloading = summaryModel { return }
+        let folder = SummaryModel.folder
+        await Task.detached { try? FileManager.default.removeItem(at: folder) }.value
+        summaryModel = Self.summaryModelStatus
+        summaryModelStopped = false
+        await measureModels()
+    }
+
     /// Share › Audio (§5.4): an `.m4a` named after the recording, exported when shared.
     func audioToShare(_ recording: Recording) async throws -> URL {
         let name = recording.title.replacingOccurrences(of: "/", with: "-")
@@ -1304,6 +1329,8 @@ final class Engine {
         recordings = Store.list(root)
         deleted = Store.list(Store.deleted(in: base))
         storageBytes = Store.size(of: root) + Store.size(of: Store.deleted(in: base))
+        speechModelBytes = parakeet == .downloaded ? 506_000_000 : 0
+        summaryModelBytes = summaryModel == .downloaded ? 2_270_000_000 : 0
         self.capture = capture
         self.phases = phases
         self.models = models
