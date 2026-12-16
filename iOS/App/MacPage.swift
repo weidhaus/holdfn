@@ -8,7 +8,7 @@ struct MacPage: View {
     @State private var store = MacLinkStore.shared
     /// `-HoldFnScreen pair`: the pairing sheet over the page.
     @State private var pairing = Launch.screen == .pair
-    @State private var forgetting: MacLink.Pairing?
+    @State private var forgetting: [MacLink.Pairing]?
     @State private var sync = LibrarySync.shared
     @Environment(Engine.self) private var engine
 
@@ -25,7 +25,7 @@ struct MacPage: View {
                     .labelsHidden()
                 }
                 StudioSection("Macs") {
-                    ForEach(store.pairings) { pairing in row(pairing) }
+                    ForEach(macs, id: \.first?.id) { mac in row(mac) }
                     Button { self.pairing = true } label: {
                         Label("Pair Another Mac", systemImage: "qrcode.viewfinder")
                     }
@@ -66,9 +66,9 @@ struct MacPage: View {
         .task { await store.checkAll() }
         .refreshable { await store.checkAll() }
         .sheet(isPresented: $pairing) { PairSheet() }
-        .alert("Forget \(forgetting?.name ?? "this Mac")?", isPresented: Binding { forgetting != nil } set: { if !$0 { forgetting = nil } },
-               presenting: forgetting) { pairing in
-            Button("Forget", role: .destructive) { store.remove(pairing) }
+        .alert("Forget \(forgetting?.first?.name ?? "this Mac")?", isPresented: Binding { forgetting != nil } set: { if !$0 { forgetting = nil } },
+               presenting: forgetting) { mac in
+            Button("Forget", role: .destructive) { mac.forEach(store.remove) }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
             Text("To use it again, scan its code again.")
@@ -105,38 +105,45 @@ struct MacPage: View {
         .studioCard()
     }
 
-    private func row(_ pairing: MacLink.Pairing) -> some View {
+    /// One row per Mac, with HoldFn and Meetfacts on it together.
+    private func row(_ mac: [MacLink.Pairing]) -> some View {
         HStack(spacing: Studio.Space.m) {
             Image(systemName: "laptopcomputer")
                 .foregroundStyle(Studio.accentInk)
                 .frame(width: 26)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(pairing.name) · \(pairing.app.name)").foregroundStyle(Studio.textPrimary)
-                status(pairing).font(.subheadline)
+                Text("\(mac[0].name) · \(mac.map(\.app.name).joined(separator: ", "))").foregroundStyle(Studio.textPrimary)
+                status(mac).font(.subheadline)
             }
             Spacer(minLength: Studio.Space.s)
             Menu {
-                Button("Check Again", systemImage: "arrow.clockwise") { Task { await store.check(pairing) } }
-                Button("Forget", systemImage: "trash", role: .destructive) { forgetting = pairing }
+                Button("Check Again", systemImage: "arrow.clockwise") {
+                    Task { for pairing in mac { await store.check(pairing) } }
+                }
+                Button("Forget", systemImage: "trash", role: .destructive) { forgetting = mac }
             } label: {
                 Image(systemName: "ellipsis.circle").foregroundStyle(Studio.textSecondary).frame(minWidth: 32, minHeight: 32)
             }
-            .accessibilityLabel("More for \(pairing.name)")
+            .accessibilityLabel("More for \(mac[0].name)")
         }
         .accessibilityElement(children: .combine)
     }
 
-    @ViewBuilder private func status(_ pairing: MacLink.Pairing) -> some View {
-        switch store.states[pairing.id] {
-        case .ready(let welcome)?:
+    /// Ready when one of its apps answered: what they can do together.
+    @ViewBuilder private func status(_ mac: [MacLink.Pairing]) -> some View {
+        let welcomes = mac.compactMap { pairing -> MacLink.Welcome? in
+            if case .ready(let welcome)? = store.states[pairing.id] { return welcome }
+            return nil
+        }
+        if !welcomes.isEmpty {
             HStack(spacing: 6) {
                 Circle().fill(.green).frame(width: 7, height: 7).accessibilityHidden(true)
-                Text(Self.abilities(welcome)).foregroundStyle(Studio.textSecondary).fixedSize(horizontal: false, vertical: true)
+                Text(Self.abilities(welcomes)).foregroundStyle(Studio.textSecondary).fixedSize(horizontal: false, vertical: true)
             }
-        case .unreachable?:
+        } else if mac.allSatisfy({ if case .unreachable? = store.states[$0.id] { true } else { false } }) {
             Text("Can't be reached").foregroundStyle(Studio.textSecondary)
-        case .checking?, nil:
+        } else {
             HStack(spacing: 6) {
                 ProgressView().controlSize(.mini)
                 Text("Checking…").foregroundStyle(Studio.textSecondary)
@@ -145,11 +152,27 @@ struct MacPage: View {
     }
 
     /// "Parakeet v3, speakers, summaries".
-    static func abilities(_ welcome: MacLink.Welcome) -> String {
-        var parts = [welcome.model.isEmpty ? "Ready" : welcome.model]
-        if welcome.can.contains(.speakers) { parts.append("speakers") }
-        if welcome.can.contains(.summarise) { parts.append("summaries") }
+    static func abilities(_ welcomes: [MacLink.Welcome]) -> String {
+        // Meetfacts' model first: it is the one that also tells speakers apart.
+        let sorted = welcomes.sorted { $0.app == .meetfacts && $1.app != .meetfacts }
+        let model = sorted.first { !$0.model.isEmpty }?.model
+        let can = Set(welcomes.flatMap(\.can))
+        var parts = [model ?? "Ready"]
+        if can.contains(.speakers) { parts.append("speakers") }
+        if can.contains(.summarise) { parts.append("summaries") }
+        if can.contains(.sync) { parts.append("sync") }
         return parts.joined(separator: ", ")
+    }
+
+    /// The pairings by Mac, in the order they were paired.
+    private var macs: [[MacLink.Pairing]] {
+        var order: [String] = []
+        var byName: [String: [MacLink.Pairing]] = [:]
+        for pairing in store.pairings {
+            if byName[pairing.name] == nil { order.append(pairing.name) }
+            byName[pairing.name, default: []].append(pairing)
+        }
+        return order.map { byName[$0] ?? [] }
     }
 
     /// Where a recording is transcribed, from Use My Mac.
@@ -264,12 +287,13 @@ struct PairSheet: View {
 
     private func take(_ text: String) {
         guard paired == nil else { return }
-        guard let pairing = MacLink.Pairing(text: text) else {
+        let all = MacLink.Pairing.all(text: text)
+        guard let first = all.first else {
             problem = "That isn't a HoldFn pairing code."
             return
         }
-        MacLinkStore.shared.pair(pairing)
-        paired = pairing
+        all.forEach { MacLinkStore.shared.pair($0) }
+        paired = all.first { $0.app == .meetfacts } ?? first
         problem = nil
     }
 }

@@ -121,7 +121,8 @@ final class MacLinkStore {
 
     func check(_ pairing: MacLink.Pairing) async {
         guard !isFixture else { return }
-        states[pairing.id] = .checking
+        // A Mac that answered keeps its green dot while it is asked again: no flicker.
+        if case .ready? = states[pairing.id] {} else { states[pairing.id] = .checking }
         do {
             let welcome = try await LinkClient.check(pairing, device: Self.device)
             states[pairing.id] = .ready(welcome)
@@ -146,7 +147,12 @@ final class MacLinkStore {
         isFixture = true
         let pairing = MacLink.Pairing(id: "0123456789abcdef", key: Data(count: 32), app: .meetfacts, name: "Studio",
                                       hosts: ["192.168.1.20"], port: MacLink.App.meetfacts.defaultPort)
-        pairings = [pairing]
+        // HoldFn on the same Mac, paired by the same code: one row.
+        let holdfn = MacLink.Pairing(id: "fedcba9876543210", key: Data(count: 32), app: .holdfn, name: "Studio",
+                                     hosts: ["192.168.1.20"], port: MacLink.App.holdfn.defaultPort)
+        pairings = [holdfn, pairing]
+        states[holdfn.id] = .ready(MacLink.Welcome(app: .holdfn, name: "Studio", version: "1.2.38", can: [.transcribe],
+                                                   model: "Parakeet Multilingual", hosts: holdfn.hosts))
         states[pairing.id] = .ready(MacLink.Welcome(app: .meetfacts, name: "Studio", version: "1.4.0",
                                                     can: [.transcribe, .speakers, .summarise, .sync], model: "Parakeet v3",
                                                     hosts: pairing.hosts))

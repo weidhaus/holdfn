@@ -112,9 +112,10 @@ struct RootView: View {
         // Open in HoldFn (§6.5), also the URL a cold launch brings; a Mac's
         // pairing code scanned with the Camera app (HoldFn Link).
         .onOpenURL { url in
-            if let pairing = MacLink.Pairing(url: url) {
-                MacLinkStore.shared.pair(pairing)
-                paired = pairing
+            let all = MacLink.Pairing.all(text: url.absoluteString)
+            if let first = all.first {
+                all.forEach { MacLinkStore.shared.pair($0) }
+                paired = all.first { $0.app == .meetfacts } ?? first
             } else {
                 Task { await engine.open(url) }
             }
