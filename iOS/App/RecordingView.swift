@@ -246,7 +246,9 @@ private struct StateSection: View {
             case .transcribing(let fraction):
                 // Measured: the audio covered (§5.8).
                 ProgressView(value: fraction) {
-                    Text("Transcribing… \(Format.percent(fraction))").monospacedDigit().foregroundStyle(Studio.textPrimary)
+                    Text(engine.onMac[recording.id].map { "Transcribing on \($0)… \(Format.percent(fraction))" }
+                         ?? "Transcribing… \(Format.percent(fraction))")
+                        .monospacedDigit().foregroundStyle(Studio.textPrimary)
                 }
             case .separatingSpeakers:
                 // Not measured: no percentage (§5.8).

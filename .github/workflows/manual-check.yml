@@ -9,14 +9,20 @@ permissions:
 jobs:
   check:
     runs-on: [self-hosted, xcode-27]
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - run: make lint
+      - name: mac build and link selftest
+        run: |
+          set -o pipefail
+          swift build -c release 2>&1 | grep -E 'error|Build complete' | tail -60
+          HOLDFN_PREVIEW_DIR="$RUNNER_TEMP/shots" gtimeout 180 .build/release/holdfn selftest --only link 2>&1 | tail -60
       - name: TEMP iPhone screenshots
         run: scripts/tmp-ios-shots.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ios-shots
+          name: shots
           path: ${{ runner.temp }}/shots
           if-no-files-found: ignore

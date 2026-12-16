@@ -132,6 +132,8 @@ final class Engine {
     private(set) var separating: Set<Recording.ID> = []
     /// Mac Only, and the Mac couldn't be reached: tried again at the next foreground.
     private(set) var waitingForMac: Set<Recording.ID> = []
+    /// The Mac transcribing a recording now, by name: "Transcribing on Studio…".
+    private(set) var onMac: [Recording.ID: String] = [:]
     /// An automatic download waits for Wi-Fi (§8.2, D17): Settings and the
     /// Recording screen say so, with Download Now.
     private(set) var waitsForWiFi = false
@@ -933,8 +935,10 @@ final class Engine {
     private func macTranscript(_ recording: Recording, progress: @escaping @Sendable (Double) -> Void) async throws -> Transcript {
         let store = MacLinkStore.shared
         var lastError: Error = MacLink.Unreachable(name: "Your Mac")
+        defer { onMac[recording.id] = nil }
         for pairing in store.transcribers {
             let result: MacLink.Transcript
+            onMac[recording.id] = pairing.name
             do {
                 result = try await LinkClient.transcribe(recording.audio, speakers: recording.kind == .conversation,
                                                          language: nil, pairing: pairing, device: MacLinkStore.device, progress: progress)
@@ -1285,8 +1289,10 @@ final class Engine {
     func showFixture(capture: Capture?, phases: [Recording.ID: Phase] = [:], models: [Language: SpeechModel.Status],
                      parakeet: SpeechModel.Status, waitsForWiFi: Bool = false, summaryUnavailable: [Language: String] = [:],
                      summaryChoice: SummaryChoice = .automatic, cloudKeys: Set<CloudProvider> = [],
-                     summaryModel: SpeechModel.Status = Engine.summaryModelStatus, isOnline: Bool = true) {
+                     summaryModel: SpeechModel.Status = Engine.summaryModelStatus, isOnline: Bool = true,
+                     onMac: [Recording.ID: String] = [:]) {
         guard isFixture else { return }
+        self.onMac = onMac
         recordings = Store.list(root)
         deleted = Store.list(Store.deleted(in: base))
         storageBytes = Store.size(of: root) + Store.size(of: Store.deleted(in: base))

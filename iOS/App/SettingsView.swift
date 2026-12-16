@@ -25,8 +25,6 @@ struct SettingsView: View {
                     }
                     .info("HoldFn recognises each recording's language by itself. The live preview while you record is in this language.")
                     StudioLink(title: "Speech Model", symbol: "waveform", value: speechValue) { SpeechModelPage() }
-                }
-                StudioSection("Your Mac") {
                     StudioLink(title: "Your Mac", symbol: "laptopcomputer", value: macValue) { MacPage() }
                 }
                 StudioSection("After Recording") {

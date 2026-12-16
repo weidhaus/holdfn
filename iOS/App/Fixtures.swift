@@ -33,6 +33,7 @@ extension Engine {
         writer.library()
         var capture: Capture?
         var phases: [Recording.ID: Phase] = [:]
+        var onMac: [Recording.ID: String] = [:]
         var unavailable: [Language: String] = [:]
         let now = Date()
 
@@ -158,11 +159,13 @@ extension Engine {
         // A recording transcribed by the Mac, a conversation with Meetfacts' speakers.
         case .macTranscribing:
             MacLinkStore.shared.showFixture()
-            phases[writer.write(minutesAgo: 1, seconds: 1480, kind: .conversation)] = .transcribing(0.55)
+            let id = writer.write(minutesAgo: 1, seconds: 1480, kind: .conversation)
+            phases[id] = .transcribing(0.55)
+            onMac[id] = "Studio"
         }
         engine.showFixture(capture: capture, phases: phases, models: models, parakeet: parakeet, waitsForWiFi: waitsForWiFi,
                            summaryUnavailable: unavailable, summaryChoice: choice, cloudKeys: keys, summaryModel: summaryModel,
-                           isOnline: online)
+                           isOnline: online, onMac: onMac)
         return engine
     }
 }

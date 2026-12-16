@@ -107,7 +107,7 @@ struct MacPage: View {
         case .ready(let welcome)?:
             HStack(spacing: 6) {
                 Circle().fill(.green).frame(width: 7, height: 7).accessibilityHidden(true)
-                Text(Self.abilities(welcome)).foregroundStyle(Studio.textSecondary)
+                Text(Self.abilities(welcome)).foregroundStyle(Studio.textSecondary).lineLimit(1)
             }
         case .unreachable?:
             Text("Can't be reached").foregroundStyle(Studio.textSecondary)
@@ -119,12 +119,12 @@ struct MacPage: View {
         }
     }
 
-    /// "Parakeet v3 · speakers · summaries".
+    /// "Parakeet v3, speakers, summaries".
     static func abilities(_ welcome: MacLink.Welcome) -> String {
         var parts = [welcome.model.isEmpty ? "Ready" : welcome.model]
         if welcome.can.contains(.speakers) { parts.append("speakers") }
         if welcome.can.contains(.summarise) { parts.append("summaries") }
-        return parts.joined(separator: " · ")
+        return parts.joined(separator: ", ")
     }
 
     static let modeHelp = """
