@@ -252,15 +252,24 @@ them; Meetfacts carries a third copy).
 - **Kept:** pairings in the Keychain (service `com.holdfn.HoldFn.maclink`,
   this device only); the Mac keeps its pairing in `iphone-link.json` (0600)
   beside its settings. The Mac deletes each upload once transcribed; nothing
-  joins its library.
+  joins its library unless Sync is on.
 - **Routing (`MacLinkStore`, `Engine`):** Off, When Available (default once
   paired) or Mac Only, and separate switches for transcription and summaries.
   When Available falls back to this iPhone's own route when no Mac answers;
   Mac Only leaves the recording "Waiting for your Mac" and tries again at the
   next foreground. Summaries go to a Meetfacts Mac that has a summary model
   when the engine is Automatic. Transcribe Again always runs on the iPhone.
+- **Sync (`LibrarySync`, Meetfacts only):** with "Sync my meetings with my
+  iPhone" on in Meetfacts and Sync on here (default), the iPhone runs
+  `index`/`get`/`put` after each queue drain (at most every 30 s), on pull to
+  refresh and on Sync Now. The Mac's meetings come down as text once
+  transcribed (no audio); this iPhone's recordings go up with their audio once
+  transcribed, meta.json last. Transcript, summary and name follow the newer
+  change; meta.json is never overwritten across. Deletes don't travel: a set
+  of meetings already seen on both sides (UserDefaults `macSyncKnown`) stops
+  one deleted on one side from coming back; Recently Deleted is skipped.
 - **Fixtures:** `macPaired` (Settings › Your Mac with a Meetfacts Mac named
-  Studio) and `macTranscribing`; `-HoldFnScreen mac` and `pair` open those
+  Studio), `macTranscribing` and `macSynced` (a meeting from the Mac); `-HoldFnScreen mac` and `pair` open those
   pages.
 
 ## TestFlight
