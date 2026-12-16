@@ -198,7 +198,7 @@ struct HoldFnLinkWork: LinkWork {
         return MacLink.Transcript(engine: "holdfn-mac", model: name, segments: segments)
     }
 
-    func summarise(_ text: String, language: String?, stage: @escaping @Sendable (String) -> Void) async throws -> (Data, String) {
+    func summarise(_ transcript: Data, language: String?, stage: @escaping @Sendable (String) -> Void) async throws -> (Data, String) {
         throw MacLink.Failure("HoldFn on your Mac doesn't write summaries. Meetfacts does.")
     }
 }

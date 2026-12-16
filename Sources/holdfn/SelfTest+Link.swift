@@ -54,7 +54,7 @@ extension SelfTest {
                 .init(speaker: "", start_ms: 1000, end_ms: 2000, text: "\(bytes) bytes"),
             ])
         }
-        func summarise(_ text: String, language: String?, stage: @escaping @Sendable (String) -> Void) async throws -> (Data, String) {
+        func summarise(_ transcript: Data, language: String?, stage: @escaping @Sendable (String) -> Void) async throws -> (Data, String) {
             throw MacLink.Failure("HoldFn on your Mac doesn't write summaries.")
         }
     }
@@ -92,7 +92,7 @@ extension SelfTest {
         outcome.transcript = outcome.transcript.replacingOccurrences(of: " bytes", with: " bytes in")
         outcome.progressed = progressed.isSet
         do {
-            _ = try await LinkClient.summarise("text", language: nil, pairing: phone, device: "Test iPhone") { _ in }
+            _ = try await LinkClient.summarise(Data("{}".utf8), language: nil, pairing: phone, device: "Test iPhone") { _ in }
         } catch {
             outcome.summary = error.localizedDescription
         }

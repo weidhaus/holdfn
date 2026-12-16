@@ -128,8 +128,10 @@ enum MacLink {
     /// - transcribe (phone): id, ext, speakers, language; body: the audio
     /// - progress (Mac): id, fraction (0…1) or stage
     /// - transcript (Mac): id; body: `MacLink.Transcript` JSON
-    /// - summarise (phone): id, language; body: the transcript's text, UTF-8
-    /// - summary (Mac): id, model; body: a Meetfacts `MeetingSummary` JSON
+    /// - summarise (phone): id, language; body: the transcript, Meetfacts'
+    ///   `transcript.json` (`MacLink.Transcript`'s keys and `created_at`)
+    /// - summary (Mac): id, model; body: a Meetfacts `MeetingSummary` JSON,
+    ///   dates in ISO 8601
     /// - error (Mac): id, message (one sentence for the owner)
     struct Header: Codable, Sendable, Equatable {
         var type: String
@@ -488,8 +490,8 @@ enum LinkClient {
         }
     }
 
-    /// A transcript's text in, a Meetfacts summary's JSON out, and the model that wrote it.
-    static func summarise(_ text: String, language: String?, pairing: MacLink.Pairing, device: String,
+    /// A transcript's JSON in, a Meetfacts summary's JSON out, and the model that wrote it.
+    static func summarise(_ transcript: Data, language: String?, pairing: MacLink.Pairing, device: String,
                           stage: @escaping @Sendable (String) -> Void) async throws -> (Data, String) {
         let (channel, welcome) = try await start(pairing, device: device)
         defer { channel.close() }
@@ -497,7 +499,7 @@ enum LinkClient {
         var request = MacLink.Header("summarise")
         request.id = UUID().uuidString
         request.language = language
-        try await channel.send(request, body: Data(text.utf8))
+        try await channel.send(request, body: transcript)
         while true {
             let (header, body) = try await channel.receive()
             switch header.type {
@@ -518,8 +520,8 @@ protocol LinkWork: Sendable {
     func abilities() async -> ([MacLink.Ability], String)
     func transcribe(_ file: URL, speakers: Bool, language: String?,
                     progress: @escaping @Sendable (Double) -> Void) async throws -> MacLink.Transcript
-    /// The summary's JSON and the model that wrote it.
-    func summarise(_ text: String, language: String?, stage: @escaping @Sendable (String) -> Void) async throws -> (Data, String)
+    /// A transcript.json in; the summary's JSON and the model that wrote it out.
+    func summarise(_ transcript: Data, language: String?, stage: @escaping @Sendable (String) -> Void) async throws -> (Data, String)
 }
 
 /// The listener: only while the owner has it on. One job at a time across
@@ -654,7 +656,7 @@ final class LinkServer: @unchecked Sendable {
                 note(device, job: "Transcribed a recording")
             case "summarise":
                 note(device, job: "Summarising")
-                let (json, model) = try await work.summarise(String(decoding: body, as: UTF8.self), language: request.language) { stage in
+                let (json, model) = try await work.summarise(body, language: request.language) { stage in
                     var p = MacLink.Header("progress")
                     p.id = id
                     p.stage = stage

@@ -770,8 +770,8 @@ final class Engine {
         phases[id] = .summarising(.starting)
         if route == .mac, let pairing = MacLinkStore.shared.summariser {
             do {
-                let text = try Transcript.read(from: recording.dir).plainText
-                let summary = try await macSummary(text, recording: recording, pairing: pairing)
+                let transcript = try Data(contentsOf: recording.dir.appendingPathComponent("transcript.json"))
+                let summary = try await macSummary(transcript, recording: recording, pairing: pairing)
                 try summary.write(to: recording.dir, title: recording.name ?? summary.title ?? recording.title)
                 requested.remove(id)
                 phases[id] = nil
@@ -961,9 +961,9 @@ final class Engine {
     }
 
     /// A summary written by Meetfacts on the Mac, in its own engine's name.
-    private func macSummary(_ text: String, recording: Recording, pairing: MacLink.Pairing) async throws -> MeetingSummary {
+    private func macSummary(_ transcript: Data, recording: Recording, pairing: MacLink.Pairing) async throws -> MeetingSummary {
         let id = recording.id
-        let (json, model) = try await LinkClient.summarise(text, language: recording.language.rawValue, pairing: pairing,
+        let (json, model) = try await LinkClient.summarise(transcript, language: recording.language.rawValue, pairing: pairing,
                                                           device: MacLinkStore.device) { [weak self] stage in
             Task { @MainActor in self?.progress(id, .summarising(stage == "writing" ? .writing : .starting)) }
         }
