@@ -292,6 +292,8 @@ struct OnboardingView: View {
         // on a pale button.
         .tint(Studio.accentInk)
         .onAppear(perform: plan)
+        // A key chosen on Try It is the key the lessons teach.
+        .onChange(of: key) { lessonKeys = LessonKeys.read(hotkey: key, pro: pro) }
         .onReceive(tick) { _ in refresh() }
         .onReceive(meterTick) { _ in
             guard preview == nil, step == .micCheck, micName != nil else { return }
