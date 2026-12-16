@@ -263,6 +263,8 @@ struct SelfTest: ParsableCommand {
             ("snippets", snippets),
             ("link", link),
             ("linkPreviews", linkPreviews),
+            ("feedback", feedback),
+            ("feedbackPreviews", feedbackPreviews),
             ("parakeetInput", parakeetInput),
             ("installerOutput", installerOutput),
             ("signing", signing),

@@ -1066,11 +1066,14 @@ private extension View {
 
 struct AboutPane: View {
     /// When a downloaded update goes in (`Updater.installIfIdle`).
+    nonisolated static let feedbackHelp = "HoldFn is source-available on GitHub. Report an Issue opens a new issue with the app version, macOS version and Mac model filled in, and nothing else. You see it all before you send it; GitHub needs an account. Contribute shows how to send a fix."
     nonisolated static let installNote = "An update installs once the Mac is idle and no HoldFn window is open, or when HoldFn quits. Off, HoldFn asks first."
 
     /// Sparkle's switches, as it keeps them (`Updater.automaticallyChecks`).
     @State private var checks = Updater.shared.automaticallyChecks
     @State private var installs = Updater.shared.automaticallyInstalls
+    /// The iPhone beta link; nil hides the row (`Feedback.testFlight`).
+    var beta: URL? = Feedback.testFlight
 
     private var version: String {
         let info = Bundle.main.infoDictionary
@@ -1115,6 +1118,29 @@ struct AboutPane: View {
                 }
             }
             .disabled(!Updater.shared.canCheck)
+
+            HubSection(title: "Feedback", help: Self.feedbackHelp) {
+                HStack(spacing: Studio.Space.s) {
+                    Button {
+                        NSWorkspace.shared.open(Feedback.currentIssue)
+                    } label: {
+                        Label("Report an Issue…", systemImage: "exclamationmark.bubble")
+                    }
+                    Button {
+                        NSWorkspace.shared.open(Feedback.contributing)
+                    } label: {
+                        Label("Contribute", systemImage: "chevron.left.forwardslash.chevron.right")
+                    }
+                }
+                if let beta {
+                    Button {
+                        NSWorkspace.shared.open(beta)
+                    } label: {
+                        Label("Try HoldFn for iPhone", systemImage: "iphone")
+                    }
+                    .hubHelp("Join the beta on TestFlight.")
+                }
+            }
 
             HubSection(title: "Acknowledgements") {
                 Button {
