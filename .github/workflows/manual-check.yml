@@ -21,6 +21,8 @@ jobs:
           set -o pipefail
           swift build -c release 2>&1 | grep -E 'error|Build complete' | tail -60
           HOLDFN_PREVIEW_DIR="$RUNNER_TEMP/shots" gtimeout 180 .build/release/holdfn selftest --only link 2>&1 | tail -60
+      - name: TEMP iPhone screenshots
+        run: scripts/tmp-ios-shots.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
