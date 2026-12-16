@@ -183,6 +183,8 @@ struct Run: ParsableCommand {
         _ = ModelMove.atLaunch
         let transcriber = TranscriberFactory.make(for: chosenModel)
         let transcribers = TranscriberHolder(transcriber, modelID: chosenModel.id)
+        // The iPhone's server, if the owner turned it on (HoldFn Link).
+        LinkHost.shared.attach(transcribers)
 
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)

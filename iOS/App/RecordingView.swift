@@ -37,8 +37,14 @@ struct RecordingView: View {
                 header(r)
                 if engine.capture?.isLive == true {
                     Text("Playback is off while recording.").font(.subheadline).foregroundStyle(Studio.textSecondary)
+                } else if !r.hasAudio && r.meta.ended != nil {
+                    Label("The audio stays on your Mac.", systemImage: "laptopcomputer")
+                        .font(.subheadline).foregroundStyle(Studio.textSecondary)
                 } else {
                     PlayerView(player: player, duration: r.duration)
+                        .padding(.horizontal, Studio.Space.m)
+                        .padding(.vertical, Studio.Space.s)
+                        .studioCard()
                 }
                 if hasContent {
                     Picker("Show", selection: Binding { shown } set: { tab = $0 }) {
@@ -49,11 +55,18 @@ struct RecordingView: View {
                     .labelsHidden()
                     if shown == .summary {
                         SummarySection(recording: r, status: summary)
+                            .padding(Studio.Space.l)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .studioCard()
                     } else {
+                        // On the page itself, lazily: an hour's transcript is thousands of lines.
                         TranscriptSection(recording: r, transcript: transcript, player: player)
                     }
                 } else {
                     StateSection(recording: r, status: status)
+                        .padding(Studio.Space.l)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .studioCard()
                 }
             }
             .padding(.horizontal, Studio.Space.l)
@@ -61,6 +74,7 @@ struct RecordingView: View {
             .frame(maxWidth: Studio.readingMeasure, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
+        .studioPage()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbar(r, shown: shown, summary: summary) }
         // Separate Speakers rewrites the transcript without changing the folder's meta.json.
@@ -84,6 +98,7 @@ struct RecordingView: View {
         if r.meta.ended != nil { parts.append(Format.duration(r.duration)) }
         if r.hasTranscript { parts.append(r.language.name) }
         switch r.kind {
+        case _ where r.fromMac: parts.append("Recorded on Mac")
         case .note: parts.append("Recorded on iPhone")
         case .conversation: parts.append("Conversation recorded on iPhone")
         case .imported: parts.append(r.meta.sourceName.map { "Imported from \($0)" } ?? "Imported")
@@ -131,8 +146,10 @@ struct RecordingView: View {
                 if let transcriptText {
                     ShareLink(item: transcriptText, subject: Text(r.title)) { Label("Transcript", systemImage: "text.quote") }
                 }
-                ShareLink(item: AudioToShare(recording: r), preview: SharePreview(r.title)) {
-                    Label("Audio", systemImage: "waveform")
+                if r.hasAudio {
+                    ShareLink(item: AudioToShare(recording: r), preview: SharePreview(r.title)) {
+                        Label("Audio", systemImage: "waveform")
+                    }
                 }
                 if !r.markdownFiles.isEmpty {
                     ShareLink(items: r.markdownFiles) { Label("Markdown", systemImage: "doc.text") }
@@ -145,7 +162,7 @@ struct RecordingView: View {
             Menu {
                 Button("Rename…", systemImage: "pencil") { renaming = r }
                 Menu("Transcribe Again…", systemImage: "waveform") { TranscribeAgainChoices(recording: r) }
-                    .disabled(r.meta.ended == nil || !TranscribeAgainChoices.any(engine))
+                    .disabled(r.meta.ended == nil || !r.hasAudio || !TranscribeAgainChoices.any(engine))
                 Button("Summarise Again", systemImage: "arrow.clockwise") { Task { await engine.summarise(r) } }
                     .disabled(!Self.canSummariseAgain(summary))
                 Divider()
@@ -229,10 +246,15 @@ private struct StateSection: View {
             case .waitingToTranscribe:
                 Text("Waiting to transcribe").foregroundStyle(Studio.textPrimary)
                 footer("Transcription continues when HoldFn is open.")
+            case .waitingForMac:
+                Text("Waiting for your Mac").foregroundStyle(Studio.textPrimary)
+                footer("Your Mac transcribes it when it can be reached. Settings › Your Mac.")
             case .transcribing(let fraction):
                 // Measured: the audio covered (§5.8).
                 ProgressView(value: fraction) {
-                    Text("Transcribing… \(Format.percent(fraction))").monospacedDigit().foregroundStyle(Studio.textPrimary)
+                    Text(engine.onMac[recording.id].map { "Transcribing on \($0)… \(Format.percent(fraction))" }
+                         ?? "Transcribing… \(Format.percent(fraction))")
+                        .monospacedDigit().foregroundStyle(Studio.textPrimary)
                 }
             case .separatingSpeakers:
                 // Not measured: no percentage (§5.8).
@@ -429,7 +451,11 @@ private struct TranscriptSection: View {
     /// Deutsch · 2 speakers".
     static func provenance(_ transcript: Transcript?, _ recording: Recording) -> String {
         let engine = transcript?.engine == Parakeet.engineName ? "Parakeet" : "Apple"
-        var parts = ["Transcribed by \(engine) on this iPhone", recording.language.name]
+        // Your Mac's (HoldFn Link): "Parakeet v3 on Studio".
+        let mac = transcript.flatMap { $0.engine.hasSuffix("-mac") ? $0.model : nil }
+        let by = recording.fromMac ? "Transcribed by Meetfacts on your Mac"
+            : mac.map { "Transcribed by \($0)" } ?? "Transcribed by \(engine) on this iPhone"
+        var parts = [by, recording.language.name]
         let speakers = Set((transcript?.segments ?? []).map(\.speaker).filter { !$0.isEmpty }).count
         if speakers > 1 { parts.append("\(speakers) speakers") }
         return parts.joined(separator: " · ")

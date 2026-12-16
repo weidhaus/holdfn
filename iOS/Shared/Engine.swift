@@ -72,11 +72,16 @@ final class Engine {
     enum Route: Equatable {
         case parakeet
         case apple(Language)
+        /// HoldFn or Meetfacts on the owner's Mac (`MacLinkStore`), then this
+        /// iPhone's own route if the Mac can't be reached, unless Mac Only.
+        case mac
     }
 
     /// A recording's state line and Recording screen (§5.7).
     enum Status: Equatable {
         case recording, saving, waitingForModel, waitingToTranscribe
+        /// Mac Only, and no paired Mac can be reached.
+        case waitingForMac
         case transcribing(Double)
         case separatingSpeakers
         case summarising(Summarizer.Stage)
@@ -125,6 +130,10 @@ final class Engine {
     /// Separate Speakers was tapped, or the speaker model arrived for a
     /// conversation that missed it (§5.4): queued, shown as Separating speakers.
     private(set) var separating: Set<Recording.ID> = []
+    /// Mac Only, and the Mac couldn't be reached: tried again at the next foreground.
+    private(set) var waitingForMac: Set<Recording.ID> = []
+    /// The Mac transcribing a recording now, by name: "Transcribing on Studio…".
+    private(set) var onMac: [Recording.ID: String] = [:]
     /// An automatic download waits for Wi-Fi (§8.2, D17): Settings and the
     /// Recording screen say so, with Download Now.
     private(set) var waitsForWiFi = false
@@ -569,6 +578,8 @@ final class Engine {
             // finish() drains again once it is, so the finishing task stays for it.
             guard !phases.values.contains(.saving) else { return }
             releaseIfIdle()
+            // New transcripts and summaries to the Mac, the Mac's meetings here.
+            if !appIsInBackground { Task { await syncWithMac() } }
             // In the background before the finishing task launched: it runs the queue when it does.
             if canWork || !finisher.isPending { finisher.end() }
         }
@@ -576,11 +587,22 @@ final class Engine {
 
     private var canWork: Bool { !appIsInBackground || finisher.isRunning }
 
+    /// Settings › Your Mac › Sync (`LibrarySync`): reloads when meetings came in.
+    func syncWithMac(force: Bool = false) async {
+        guard !isFixture else { return }
+        if await LibrarySync.shared.run(root: root, deleted: Store.deleted(in: base), force: force) { await reload() }
+    }
+
     private func nextJob() -> Job? {
         let automatically = Prefs.summarisesAutomatically
         for recording in recordings where phases[recording.id] == nil {
             if recording.needsTranscript {
                 guard !attempted.contains("t" + recording.id) else { continue }
+                // Transcribe Again in a language is this iPhone's (Apple's in it).
+                if MacLinkStore.shared.transcribesOnMac, again[recording.id] == nil {
+                    attempted.insert("t" + recording.id)
+                    return .transcribe(recording, .mac)
+                }
                 fetchParakeetIfMissing()
                 let language = again[recording.id] ?? recording.language
                 if let route = Self.route(again: again[recording.id] != nil, language: language,
@@ -614,8 +636,39 @@ final class Engine {
             Task { @MainActor in self?.progress(id, .transcribing(fraction)) }
         }
         do {
+            var route = route
+            if route == .mac {
+                do {
+                    let transcript = try await macTranscript(recording, progress: report)
+                    try transcript.write(to: recording.dir, title: recording.title)
+                    waitingForMac.remove(id)
+                    engineLog.info("transcribed \(id, privacy: .public) on the Mac: \(transcript.segments.count) segments")
+                    phases[id] = nil
+                    await reload(recording)
+                    return
+                } catch where MacLinkStore.shared.mode != .only && !Task.isCancelled {
+                    // When Available: this iPhone, as if there were no Mac.
+                    transcriberLog.info("Mac didn't transcribe \(id, privacy: .public), this iPhone instead: \(error.localizedDescription, privacy: .public)")
+                    let language = recording.language
+                    guard let local = Self.route(again: false, language: language, parakeet: parakeet == .downloaded,
+                                                 apple: models[language]) else {
+                        fetchParakeetIfMissing()
+                        phases[id] = nil
+                        await reload(recording)
+                        return
+                    }
+                    route = local
+                    phases[id] = .transcribing(0)
+                } catch is MacLink.Unreachable {
+                    // Mac Only: it waits for the Mac, with no error on the recording.
+                    waitingForMac.insert(id)
+                    throw CancellationError()
+                }
+            }
             let transcript: Transcript
             switch route {
+            case .mac:
+                throw MacLink.Failure("No Mac transcribed it.")
             case .parakeet:
                 do {
                     transcript = try await parakeetTranscript(recording, progress: report)
@@ -723,11 +776,44 @@ final class Engine {
 
     private func runSummary(_ recording: Recording, _ route: SummaryRoute) async {
         let id = recording.id
+        var route = route
         phases[id] = .summarising(.starting)
+        if route == .mac, let pairing = MacLinkStore.shared.summariser {
+            do {
+                let transcript = try Data(contentsOf: recording.dir.appendingPathComponent("transcript.json"))
+                let summary = try await macSummary(transcript, recording: recording, pairing: pairing)
+                try summary.write(to: recording.dir, title: recording.name ?? summary.title ?? recording.title)
+                requested.remove(id)
+                phases[id] = nil
+                await reload(recording)
+                return
+            } catch {
+                engineLog.info("Mac didn't summarise \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                // Mac Only, or no engine here: it waits for the Mac (unreachable) or says why.
+                if MacLinkStore.shared.mode == .only || Task.isCancelled {
+                    failed(recording, error is MacLink.Unreachable ? CancellationError() : error, transcript: false)
+                    phases[id] = nil
+                    await reload(recording)
+                    return
+                }
+                // The summary model only in the foreground (§8.2); Claude and ChatGPT only online.
+                guard case .success(let local) = localSummaryRoute(for: recording),
+                      !(local == .onDevice && appIsInBackground), local == .apple || local == .onDevice || isOnline else {
+                    failed(recording, error is MacLink.Unreachable ? CancellationError() : error, transcript: false)
+                    phases[id] = nil
+                    await reload(recording)
+                    return
+                }
+                route = local
+                phases[id] = .summarising(.starting)
+            }
+        }
         do {
             let text = try Transcript.read(from: recording.dir).plainText
             let engine: any SummaryEngine
             switch route {
+            case .mac:
+                throw SummaryError.unavailable("Pair a Mac with Meetfacts in Settings › Your Mac.")
             case .apple:
                 engine = AppleSummaryEngine()
             case .onDevice:
@@ -783,6 +869,13 @@ final class Engine {
 
     /// Which engine a summary of `recording` gets now, or why none (§8.2).
     private func summaryRoute(for recording: Recording) -> Result<SummaryRoute, SummaryError> {
+        // Automatic: Meetfacts on the Mac first, when it is paired and Summaries is on there.
+        if summaryChoice == .automatic, MacLinkStore.shared.summariser != nil { return .success(.mac) }
+        return localSummaryRoute(for: recording)
+    }
+
+    /// This iPhone's own engine for it, as if there were no Mac.
+    private func localSummaryRoute(for recording: Recording) -> Result<SummaryRoute, SummaryError> {
         Summarizer.route(summaryChoice, appleReason: summaryUnavailable[recording.language],
                          model: summaryModel, keys: cloudKeys)
     }
@@ -805,6 +898,7 @@ final class Engine {
         switch route {
         case .apple: "By Apple Intelligence on this iPhone."
         case .onDevice: "By \(SummaryModel.name) on this iPhone."
+        case .mac: "By Meetfacts on \(MacLinkStore.shared.summariser?.name ?? "your Mac")."
         case .cloud(let provider): "By \(Prefs.model(provider).name) at \(provider.company). The transcript goes to \(provider.company)."
         }
     }
@@ -838,6 +932,60 @@ final class Engine {
             meta.summaryError = error.localizedDescription
         }
         try? Store.writeMeta(meta, to: recording.dir)
+    }
+
+    // MARK: Your Mac
+
+    /// The recording transcribed by a paired Mac (`MacLinkStore`): each that
+    /// may transcribe, the last seen first. A conversation's speakers are
+    /// the Mac's when it labels them (Meetfacts), else this iPhone's, as
+    /// after Parakeet. Throws `MacLink.Unreachable` when none answered.
+    private func macTranscript(_ recording: Recording, progress: @escaping @Sendable (Double) -> Void) async throws -> Transcript {
+        let store = MacLinkStore.shared
+        var lastError: Error = MacLink.Unreachable(name: "Your Mac")
+        defer { onMac[recording.id] = nil }
+        for pairing in store.transcribers {
+            let result: MacLink.Transcript
+            onMac[recording.id] = pairing.name
+            do {
+                result = try await LinkClient.transcribe(recording.audio, speakers: recording.kind == .conversation,
+                                                         language: nil, pairing: pairing, device: MacLinkStore.device, progress: progress)
+            } catch let away as MacLink.Unreachable {
+                store.noteUnreachable(pairing, away)
+                lastError = away
+                continue
+            }
+            var segments = result.segments.map { Transcript.Segment(speaker: $0.speaker, start_ms: $0.start_ms, end_ms: $0.end_ms, text: $0.text) }
+            var speakersError: String?
+            if recording.kind == .conversation, !segments.isEmpty, result.speakers != true {
+                (segments, speakersError) = try await speakers(of: segments, recording)
+            }
+            let language = Language.recognised(in: segments.map(\.text).joined(separator: " "))
+            if var meta = Store.readMeta(recording.dir), meta.locale != (language?.rawValue ?? meta.locale) || meta.speakersError != speakersError {
+                meta.locale = language?.rawValue ?? meta.locale
+                meta.speakersError = speakersError
+                try Store.writeMeta(meta, to: recording.dir)
+            }
+            return Transcript(engine: result.engine, model: "\(result.model) on \(pairing.name)",
+                              created_at: Date.now.formatted(.iso8601), segments: segments)
+        }
+        throw lastError
+    }
+
+    /// A summary written by Meetfacts on the Mac, in its own engine's name.
+    private func macSummary(_ transcript: Data, recording: Recording, pairing: MacLink.Pairing) async throws -> MeetingSummary {
+        let id = recording.id
+        let (json, model) = try await LinkClient.summarise(transcript, language: recording.language.rawValue, pairing: pairing,
+                                                          device: MacLinkStore.device) { [weak self] stage in
+            Task { @MainActor in self?.progress(id, .summarising(stage == "writing" ? .writing : .starting)) }
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        var summary = try decoder.decode(MeetingSummary.self, from: json)
+        summary.engine = "\(model) on \(pairing.name)"
+        summary.generatedAt = .now
+        guard !summary.isEmpty else { throw SummaryError.unavailable("Your Mac's summary came back empty.") }
+        return summary
     }
 
     // MARK: Speech model
@@ -1013,6 +1161,8 @@ final class Engine {
         if let preview = recording.preview { return preview.isEmpty ? .noSpeech : .ready }
         if let error = recording.meta.transcribeError { return .transcribeFailed(error) }
         if recording.meta.ended == nil { return .saving }
+        if waitingForMac.contains(recording.id), MacLinkStore.shared.mode == .only { return .waitingForMac }
+        if MacLinkStore.shared.transcribesOnMac, again[recording.id] == nil { return .waitingToTranscribe }
         let language = again[recording.id] ?? recording.language
         let route = Self.route(again: again[recording.id] != nil, language: language,
                                parakeet: parakeet == .downloaded, apple: models[language])
@@ -1147,8 +1297,10 @@ final class Engine {
     func showFixture(capture: Capture?, phases: [Recording.ID: Phase] = [:], models: [Language: SpeechModel.Status],
                      parakeet: SpeechModel.Status, waitsForWiFi: Bool = false, summaryUnavailable: [Language: String] = [:],
                      summaryChoice: SummaryChoice = .automatic, cloudKeys: Set<CloudProvider> = [],
-                     summaryModel: SpeechModel.Status = Engine.summaryModelStatus, isOnline: Bool = true) {
+                     summaryModel: SpeechModel.Status = Engine.summaryModelStatus, isOnline: Bool = true,
+                     onMac: [Recording.ID: String] = [:]) {
         guard isFixture else { return }
+        self.onMac = onMac
         recordings = Store.list(root)
         deleted = Store.list(Store.deleted(in: base))
         storageBytes = Store.size(of: root) + Store.size(of: Store.deleted(in: base))

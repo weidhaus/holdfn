@@ -5,7 +5,9 @@
      Hugging Face (D14); the summary model from Hugging Face, only when Download is tapped (D18);
      and, only when the owner asks for a cloud summary, the transcript to the one provider chosen in
      Settings › Summaries, Anthropic or OpenAI, with the owner's own API key (D19,
-     CloudSummaryEngine). Recordings stay on the iPhone. FluidAudio ships no manifest of its own;
+     CloudSummaryEngine). Recordings stay on the iPhone, unless the owner pairs their own Mac
+     (Settings › Your Mac, HoldFn Link): then a recording goes, encrypted, to HoldFn or Meetfacts on that Mac
+     and nowhere else. The owner's own device is not data collection: nothing reaches us or a third party. FluidAudio ships no manifest of its own;
      its file-size reads are C617.1's.
      Disk space: the free-space check that stops a recording (E174.1) and the minutes left
      it shows (85F4.1). User defaults: the app's own settings (CA92.1). File timestamps:

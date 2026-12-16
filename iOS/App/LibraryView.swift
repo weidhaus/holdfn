@@ -19,20 +19,26 @@ struct LibraryView: View {
         let shown = matches.map { found in engine.recordings.filter { found[$0.id] != nil } } ?? engine.recordings
         List {
             ForEach(Self.days(shown), id: \.0) { day, recordings in
-                Section(Format.day(day)) {
+                Section {
                     ForEach(recordings) { recording in
                         NavigationLink(value: recording.id) {
                             LibraryRow(recording: recording, match: matches?[recording.id] ?? nil)
                         }
+                        .studioRow()
                         .swipeActions {
                             // No confirmation: Recently Deleted undoes it (§5.2, §7).
                             Button("Delete", systemImage: "trash", role: .destructive) { Task { await engine.delete(recording) } }
                         }
                         .contextMenu { menu(recording) }
                     }
+                } header: {
+                    Text(Format.day(day)).studioHeader()
                 }
             }
         }
+        // The Mac's page: each recording a card on the surface.
+        .listStyle(.plain)
+        .studioPage()
         .overlay {
             if engine.recordings.isEmpty {
                 ContentUnavailableView("No Recordings", systemImage: "mic",
@@ -45,6 +51,7 @@ struct LibraryView: View {
         // Under the title, revealed by pulling down: at the bottom, iOS 26 would put it
         // below the capture bar; always shown, it would collapse the large title.
         .searchable(text: $search, placement: .navigationBarDrawer, prompt: "Search recordings")
+        .refreshable { await engine.syncWithMac(force: true) }
         .task(id: SearchKey(query: search, recordings: engine.recordings)) {
             matches = await LibrarySearch.run(search, in: engine.recordings)
         }
@@ -110,7 +117,7 @@ struct LibraryRow: View {
     }
 
     /// "👥 11:05 · 24:40 · Deutsch": person.2 for conversations, a tray for
-    /// imports; the language once the transcript says which (§5.8).
+    /// imports, a laptop for meetings synced from the Mac; the language once the transcript says which (§5.8).
     private var metadata: some View {
         var parts = [Format.time(recording.meta.started)]
         if recording.meta.ended != nil { parts.append(Format.duration(recording.duration)) }
@@ -118,6 +125,7 @@ struct LibraryRow: View {
         if recording.meta.recovered == true { parts.append("Recovered") }
         return HStack(spacing: Studio.Space.xs) {
             switch recording.kind {
+            case _ where recording.fromMac: Image(systemName: "laptopcomputer").accessibilityLabel("Recorded on Mac")
             case .conversation: Image(systemName: "person.2").accessibilityLabel("Conversation")
             case .imported: Image(systemName: "square.and.arrow.down").accessibilityLabel("Imported")
             case .note: EmptyView()
@@ -146,6 +154,7 @@ struct LibraryRow: View {
             case .saving: Text("Saving…")
             case .waitingForModel: Text("Waiting for the speech model")
             case .waitingToTranscribe: Text("Waiting to transcribe")
+            case .waitingForMac: Text("Waiting for your Mac")
             case .transcribing(let fraction): Text("Transcribing… \(Format.percent(fraction))").monospacedDigit()
             case .separatingSpeakers: Text("Separating speakers…")
             case .summarising: Text("Summarising…")

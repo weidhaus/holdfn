@@ -76,6 +76,8 @@ enum SummaryChoice: String, CaseIterable, Identifiable, Sendable {
 /// The engine a summary job gets.
 enum SummaryRoute: Equatable, Sendable {
     case apple, onDevice, cloud(CloudProvider)
+    /// Meetfacts on the owner's Mac (`MacLinkStore`), before the others under Automatic.
+    case mac
 }
 
 /// Meetfacts' `Summarizer` (`Summary/Summarizer.swift`), copied with the one

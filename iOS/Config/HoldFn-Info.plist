@@ -6,12 +6,25 @@
      (BGContinuedProcessingTaskRequest wants a wildcard identifier); Files › On My iPhone › HoldFn; no encryption
      beyond the system's. NSSpeechRecognitionUsageDescription only if S-1 shows SpeechTranscriber needs it.
      The audio document types put HoldFn in the share sheet's app row and in "Open in…" for audio files (§6.5);
-     Alternate, so HoldFn is never the default app for them. -->
+     Alternate, so HoldFn is never the default app for them.
+     HoldFn Link (Settings › Your Mac): the holdfn:// scheme opens a Mac's pairing code scanned with the Camera
+     app; the camera scans it in the app; the local network and its Bonjour type find the paired Mac. -->
 <plist version="1.0">
 <dict>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>com.holdfn.HoldFn.finish.*</string>
+	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.holdfn.HoldFn.pair</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>holdfn</string>
+			</array>
+		</dict>
 	</array>
 	<key>CFBundleDocumentTypes</key>
 	<array>
@@ -37,6 +50,14 @@
 	<false/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_holdfn-link._tcp</string>
+	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>HoldFn scans the pairing code on your Mac. Nothing is recorded or kept.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>HoldFn finds your paired Mac on this network, so HoldFn or Meetfacts on it can transcribe your recordings.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>HoldFn records your voice and turns it into text on this iPhone.</string>
 	<key>NSSupportsLiveActivities</key>

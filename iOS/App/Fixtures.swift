@@ -33,6 +33,7 @@ extension Engine {
         writer.library()
         var capture: Capture?
         var phases: [Recording.ID: Phase] = [:]
+        var onMac: [Recording.ID: String] = [:]
         var unavailable: [Language: String] = [:]
         let now = Date()
 
@@ -152,10 +153,30 @@ extension Engine {
 
         case .empty, .library, .onboarding, .cloudConfirm:
             break
+        // Settings › Your Mac with a Meetfacts paired (`-HoldFnScreen settings` / `mac`).
+        case .macPaired:
+            MacLinkStore.shared.showFixture()
+        // A recording transcribed by the Mac, a conversation with Meetfacts' speakers.
+        case .macTranscribing:
+            MacLinkStore.shared.showFixture()
+            let id = writer.write(minutesAgo: 1, seconds: 1480, kind: .conversation)
+            phases[id] = .transcribing(0.55)
+            onMac[id] = "Studio"
+        // A meeting Meetfacts recorded on the Mac, synced here as text.
+        case .macSynced:
+            MacLinkStore.shared.showFixture()
+            LibrarySync.shared.showFixture()
+            writer.write(minutesAgo: 25, seconds: 1480, kind: nil, transcript: FixtureWriter.speakers,
+                         summary: {
+                             var s = FixtureWriter.conversationSummary
+                             s.engine = "Qwen3 8B on your Mac"
+                             s.parts = 1
+                             return s
+                         }(), audio: false) { $0.files = ["mic": "mic.caf", "system": "system.caf"] }
         }
         engine.showFixture(capture: capture, phases: phases, models: models, parakeet: parakeet, waitsForWiFi: waitsForWiFi,
                            summaryUnavailable: unavailable, summaryChoice: choice, cloudKeys: keys, summaryModel: summaryModel,
-                           isOnline: online)
+                           isOnline: online, onMac: onMac)
         return engine
     }
 }
@@ -180,9 +201,9 @@ private struct FixtureWriter {
     /// One folder. `seconds` nil: still recording (no `ended`). `transcript`
     /// nil: not transcribed. Returns its id.
     @discardableResult
-    func write(minutesAgo: Int, seconds: Int?, kind: Meta.Kind = .note, language: Language = .german,
+    func write(minutesAgo: Int, seconds: Int?, kind: Meta.Kind? = .note, language: Language = .german,
                transcript: [Transcript.Segment]? = nil, summary: MeetingSummary? = nil, live: Bool = false,
-               deleted: Bool = false, parakeet: Bool = false, edit: (inout Meta) -> Void = { _ in }) -> Recording.ID {
+               deleted: Bool = false, parakeet: Bool = false, audio: Bool = true, edit: (inout Meta) -> Void = { _ in }) -> Recording.ID {
         let started = Date(timeIntervalSinceNow: -Double(minutesAgo * 60))
         var meta = Meta(started: started, kind: kind, locale: language.rawValue)
         if let seconds {
@@ -196,7 +217,7 @@ private struct FixtureWriter {
         edit(&meta)
         guard let dir = try? Store.create(in: deleted ? Store.deleted(in: root.deletingLastPathComponent()) : root, meta: meta)
         else { return "" }
-        FileManager.default.createFile(atPath: dir.appending(path: "mic.caf").path, contents: Data(count: 4096))
+        if audio { FileManager.default.createFile(atPath: dir.appending(path: "mic.caf").path, contents: Data(count: 4096)) }
         // Parakeet's when it has speakers, as only Parakeet's can.
         if let transcript {
             let written = parakeet || transcript.contains { !$0.speaker.isEmpty }

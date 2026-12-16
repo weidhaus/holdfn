@@ -233,6 +233,45 @@ make icon
 sips -Z 264 Branding/AppIcon-iOS-1024.png --out iOS/App/Assets.xcassets/Brandmark.imageset/Brandmark.png
 ```
 
+## Your Mac (HoldFn Link)
+
+HoldFn or Meetfacts on the owner's Mac can do the heavy work: Settings ›
+iPhone on the Mac turns on a server and shows a QR code; Settings › Your Mac
+on the iPhone scans it (or the Camera app opens the `holdfn://pair` link, or
+the code is pasted). The protocol is `Shared/MacLink.swift`, a byte-for-byte
+copy of the Mac's `Sources/holdfn/Link/MacLink.swift` (`make lint` compares
+them; Meetfacts carries a third copy).
+
+- **Connection:** TCP with TLS 1.2 and a pre-shared key
+  (TLS_PSK_WITH_AES_128_GCM_SHA256): the QR code carries a random 256-bit key
+  and a pairing id, the Mac's addresses (Wi-Fi, Ethernet, Tailscale's
+  100.64/10) and its `.local` name. Bonjour (`_holdfn-link._tcp`) finds the
+  Mac when its address changed; the key is never in the TXT record. A phone
+  without the key never finishes a handshake. Reset Pairing on the Mac shuts
+  out every phone paired before.
+- **Kept:** pairings in the Keychain (service `com.holdfn.HoldFn.maclink`,
+  this device only); the Mac keeps its pairing in `iphone-link.json` (0600)
+  beside its settings. The Mac deletes each upload once transcribed; nothing
+  joins its library unless Sync is on.
+- **Routing (`MacLinkStore`, `Engine`):** Off, When Available (default once
+  paired) or Mac Only, and separate switches for transcription and summaries.
+  When Available falls back to this iPhone's own route when no Mac answers;
+  Mac Only leaves the recording "Waiting for your Mac" and tries again at the
+  next foreground. Summaries go to a Meetfacts Mac that has a summary model
+  when the engine is Automatic. Transcribe Again always runs on the iPhone.
+- **Sync (`LibrarySync`, Meetfacts only):** with "Sync my meetings with my
+  iPhone" on in Meetfacts and Sync on here (default), the iPhone runs
+  `index`/`get`/`put` after each queue drain (at most every 30 s), on pull to
+  refresh and on Sync Now. The Mac's meetings come down as text once
+  transcribed (no audio); this iPhone's recordings go up with their audio once
+  transcribed, meta.json last. Transcript, summary and name follow the newer
+  change; meta.json is never overwritten across. Deletes don't travel: a set
+  of meetings already seen on both sides (UserDefaults `macSyncKnown`) stops
+  one deleted on one side from coming back; Recently Deleted is skipped.
+- **Fixtures:** `macPaired` (Settings › Your Mac with a Meetfacts Mac named
+  Studio), `macTranscribing` and `macSynced` (a meeting from the Mac); `-HoldFnScreen mac` and `pair` open those
+  pages.
+
 ## TestFlight
 
 ```sh
@@ -264,8 +303,9 @@ script passes `CALL_LAB_CONDITION=` (an exported one would otherwise reach the
 build) and fails the archive if its binary has the Call Lab's strings. To
 see the Call Lab in the simulator, build with `CALL_LAB_CONDITION=CALL_LAB`.
 
-`ITSAppUsesNonExemptEncryption` is `NO`: HoldFn's code has no network code
-(§7); its one request, FluidAudio's model download from Hugging Face, is HTTPS
-through the system's own encryption, which is exempt. The script fails if
+`ITSAppUsesNonExemptEncryption` is `NO`: every encryption HoldFn uses is the
+operating system's own, which is exempt: HTTPS for FluidAudio's model download
+and the opt-in cloud summaries, and Network.framework's TLS for the link to
+the owner's Mac. The script fails if
 any file in `iOS/` names Foundation's URL-session class (which is why this README
 doesn't) and if the widget extension's binary carries FluidAudio.

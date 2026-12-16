@@ -15,41 +15,43 @@ struct OnboardingView: View {
     @AppStorage(Prefs.language) private var language = Language.preferred
     /// A download that ended without the model: most likely no connection.
     @State private var downloadEnded = false
+    @State private var pairing = false
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    VStack(spacing: Studio.Space.m) {
-                        AppIconImage(size: 88)
-                        VStack(spacing: Studio.Space.xs) {
-                            Text("HoldFn").font(.title2.weight(.semibold)).foregroundStyle(Studio.textPrimary)
-                            Text("Speak. Continue.").foregroundStyle(Studio.textSecondary)
-                        }
+            StudioScroll {
+                VStack(spacing: Studio.Space.m) {
+                    AppIconImage(size: 88)
+                    VStack(spacing: Studio.Space.xs) {
+                        Text("HoldFn").font(.title.weight(.bold)).foregroundStyle(Studio.textPrimary)
+                        Text("Speak. Continue.").foregroundStyle(Studio.textSecondary)
                     }
-                    .frame(maxWidth: .infinity)
-                    .accessibilityElement(children: .combine)
                 }
-                .listRowBackground(Color.clear)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, Studio.Space.l)
+                .accessibilityElement(children: .combine)
 
-                Section {
+                StudioSection {
                     step("mic", "Microphone", permission == .denied ? "Not allowed" : "To record you.") { microphone }
                     step("arrow.down.circle", "Speech model", modelDetail) { model }
+                    // Optional (HoldFn Link): the Mac can transcribe instead, and the download can wait.
+                    step("laptopcomputer", "Your Mac", MacLinkStore.shared.pairings.first.map { "Paired with \($0.name)." }
+                         ?? "Optional. It can transcribe for you.") { mac }
                     // Only with the consent step (§4).
                     if Ask.isEnabled {
                         step("person.2", "Other people", "Recording other people? Use Conversation and ask first.") { EmptyView() }
                     }
                 }
 
-                Section {
-                    Button("Continue", action: done)
-                        .fontWeight(.semibold)
-                        .disabled(permission == .undetermined)
-                } footer: {
-                    Text("HoldFn downloads its speech model once. Your recordings and transcripts stay on this iPhone, unless you choose Claude or ChatGPT for summaries, and recordings are included in its backups.")
-                        .foregroundStyle(Studio.textSecondary)
+                Button(action: done) {
+                    Text("Continue").fontWeight(.semibold).frame(maxWidth: .infinity)
                 }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .disabled(permission == .undetermined)
+                .info("Your recordings and transcripts stay on this iPhone, unless you pair your Mac or choose Claude or ChatGPT for summaries. Recordings are included in its backups.")
             }
+            .sheet(isPresented: $pairing) { PairSheet() }
             .navigationTitle("Welcome")
             .navigationBarTitleDisplayMode(.inline)
             .onChange(of: engine.parakeet) { old, new in
@@ -69,6 +71,14 @@ struct OnboardingView: View {
             Button("Open Settings") { openURL(URL(string: UIApplication.openSettingsURLString)!) }
         default:
             Image(systemName: "checkmark").foregroundStyle(.tint).accessibilityLabel("Allowed")
+        }
+    }
+
+    @ViewBuilder private var mac: some View {
+        if MacLinkStore.shared.pairings.isEmpty {
+            Button("Pair") { pairing = true }
+        } else {
+            Image(systemName: "checkmark").foregroundStyle(.tint).accessibilityLabel("Paired")
         }
     }
 
@@ -101,7 +111,7 @@ struct OnboardingView: View {
         let button = action().buttonStyle(.borderless)
         return HStack(alignment: .firstTextBaseline, spacing: Studio.Space.m) {
             Image(systemName: symbol)
-                .foregroundStyle(Studio.textSecondary)
+                .foregroundStyle(Studio.accentInk)
                 .frame(width: 24)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {

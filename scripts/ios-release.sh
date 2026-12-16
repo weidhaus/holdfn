@@ -71,6 +71,12 @@ check_archive() {
     expect "$(key "$app" CFBundleDocumentTypes:0:LSHandlerRank)" Alternate "document types' handler rank"
     expect "$(key "$app" BGTaskSchedulerPermittedIdentifiers:0)" "com.holdfn.HoldFn.finish.*" "BGTaskSchedulerPermittedIdentifiers"
     [[ -n "$(key "$app" NSMicrophoneUsageDescription)" ]] || { echo "✗ no NSMicrophoneUsageDescription" >&2; fail=1; }
+    # HoldFn Link (Settings › Your Mac): without these, iOS refuses the Bonjour browse, the camera and the
+    # pairing code's scheme, and App Review rejects a permission prompt with no purpose string.
+    [[ -n "$(key "$app" NSLocalNetworkUsageDescription)" ]] || { echo "✗ no NSLocalNetworkUsageDescription" >&2; fail=1; }
+    [[ -n "$(key "$app" NSCameraUsageDescription)" ]] || { echo "✗ no NSCameraUsageDescription" >&2; fail=1; }
+    expect "$(key "$app" NSBonjourServices:0)" "_holdfn-link._tcp" "NSBonjourServices"
+    expect "$(key "$app" CFBundleURLTypes:0:CFBundleURLSchemes:0)" holdfn "pairing code URL scheme"
     expect "$(key "$app" CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName)" HoldFn "app icon name"
     local car
     car="$(xcrun assetutil --info "$app/Assets.car" 2>/dev/null || echo '[]')"
