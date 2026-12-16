@@ -18,7 +18,10 @@ What App Store Connect asks for, and what the review sees. The account steps
 > on the Mac); the iPhone scans it with the camera. The connection is
 > encrypted with a key only that QR code carries; nothing goes to a server
 > of ours. Without a paired Mac the iPhone does everything itself, and
-> nothing changes. A screen recording of pairing is attached.
+> nothing changes. With Meetfacts, the user can also turn on Sync on both
+> devices: their meetings are copied between the iPhone and their own Mac
+> over the same direct, encrypted connection, never through a server.
+> A screen recording of pairing is attached.
 >
 > Summaries are optional: on-device (Apple Intelligence or a model the user
 > downloads), or Claude or ChatGPT with the user's own API key, which they
