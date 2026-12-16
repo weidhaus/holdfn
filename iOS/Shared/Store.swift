@@ -180,6 +180,11 @@ struct Recording: Identifiable, Hashable, Sendable {
     var language: Language { meta.locale.flatMap(Language.init) ?? Prefs.defaultLanguage }
     var duration: TimeInterval { TimeInterval(meta.durationSeconds ?? 0) }
     var hasTranscript: Bool { preview != nil }
+    /// A meeting synced from Meetfacts on the Mac comes without its audio.
+    var hasAudio: Bool { FileManager.default.fileExists(atPath: audio.path) }
+    /// Meetfacts on the Mac made it: its meta.json has no `kind`, which
+    /// HoldFn always writes.
+    var fromMac: Bool { meta.kind == nil && !hasAudio }
 
     /// The user's name, else the summary's title, else the time (§5.2).
     var title: String {
@@ -192,7 +197,8 @@ struct Recording: Identifiable, Hashable, Sendable {
     /// Automatically for 2 minutes or more (§1, §5.5), else when asked for.
     func wantsSummary(automatically: Bool, requested: Bool) -> Bool {
         guard let preview, !preview.isEmpty, summary == nil, meta.summaryError == nil else { return false }
-        return requested || (automatically && duration >= Summarizer.automaticFrom)
+        // A meeting from the Mac is summarised there, or when asked here.
+        return requested || (automatically && !fromMac && duration >= Summarizer.automaticFrom)
     }
 }
 

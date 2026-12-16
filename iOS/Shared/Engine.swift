@@ -578,12 +578,20 @@ final class Engine {
             // finish() drains again once it is, so the finishing task stays for it.
             guard !phases.values.contains(.saving) else { return }
             releaseIfIdle()
+            // New transcripts and summaries to the Mac, the Mac's meetings here.
+            if !appIsInBackground { Task { await syncWithMac() } }
             // In the background before the finishing task launched: it runs the queue when it does.
             if canWork || !finisher.isPending { finisher.end() }
         }
     }
 
     private var canWork: Bool { !appIsInBackground || finisher.isRunning }
+
+    /// Settings › Your Mac › Sync (`LibrarySync`): reloads when meetings came in.
+    func syncWithMac(force: Bool = false) async {
+        guard !isFixture else { return }
+        if await LibrarySync.shared.run(root: root, deleted: Store.deleted(in: base), force: force) { await reload() }
+    }
 
     private func nextJob() -> Job? {
         let automatically = Prefs.summarisesAutomatically

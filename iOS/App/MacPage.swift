@@ -9,6 +9,8 @@ struct MacPage: View {
     /// `-HoldFnScreen pair`: the pairing sheet over the page.
     @State private var pairing = Launch.screen == .pair
     @State private var forgetting: MacLink.Pairing?
+    @State private var sync = LibrarySync.shared
+    @Environment(Engine.self) private var engine
 
     var body: some View {
         StudioScroll {
@@ -34,6 +36,23 @@ struct MacPage: View {
                         .disabled(!store.pairings.contains { $0.app == .meetfacts })
                 }
                 .disabled(store.mode == .off)
+                if sync.hasMeetfacts {
+                    StudioSection("Sync", help: Self.syncHelp) {
+                        Toggle("Sync with Meetfacts", isOn: $sync.isOn).tint(.green)
+                        if sync.isOn {
+                            HStack {
+                                Text(syncStatus).font(.subheadline).foregroundStyle(Studio.textSecondary)
+                                Spacer(minLength: Studio.Space.s)
+                                if sync.running {
+                                    ProgressView().controlSize(.small)
+                                } else {
+                                    Button("Sync Now") { Task { await engine.syncWithMac(force: true) } }
+                                }
+                            }
+                        }
+                    }
+                    .disabled(store.mode == .off)
+                }
             }
         }
         .navigationTitle("Your Mac")
@@ -126,6 +145,19 @@ struct MacPage: View {
         if welcome.can.contains(.summarise) { parts.append("summaries") }
         return parts.joined(separator: ", ")
     }
+
+    private var syncStatus: String {
+        if let problem = sync.problem { return problem }
+        if sync.mac == nil, !sync.running { return "Turn on Sync in Meetfacts › Settings › iPhone." }
+        return sync.lastSynced.map { "Synced \($0.formatted(.relative(presentation: .named)))" } ?? "Not synced yet"
+    }
+
+    static let syncHelp = """
+        Your recordings and the meetings in Meetfacts on your Mac, the same on both, straight between the two: \
+        nothing goes through a server. Transcripts, summaries and names follow the newest change. Your recordings \
+        go to the Mac with their audio; meetings from the Mac come here without theirs. Deleting on one side \
+        doesn't delete on the other. It syncs when you open HoldFn and after each recording.
+        """
 
     static let modeHelp = """
         When Available: your Mac does the work whenever it can be reached, and this iPhone does it otherwise. \

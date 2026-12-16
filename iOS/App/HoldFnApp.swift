@@ -217,6 +217,7 @@ enum Fixture: String, CaseIterable {
     /// for its row); Claude offline; Couldn't summarise by Claude; the one-time alert (`-HoldFnScreen settings`).
     case noKey, summaryModelDownloading, waitingToSummarise, keyRejected, cloudRateLimited, cloudDeclined, cloudConfirm
     case empty, library, onboarding
-    /// Your Mac (HoldFn Link): a paired Meetfacts; a recording it is transcribing.
-    case macPaired, macTranscribing
+    /// Your Mac (HoldFn Link): a paired Meetfacts; a recording it is transcribing;
+    /// a meeting synced from it (text only, the audio stays on the Mac).
+    case macPaired, macTranscribing, macSynced
 }

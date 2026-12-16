@@ -37,6 +37,9 @@ struct RecordingView: View {
                 header(r)
                 if engine.capture?.isLive == true {
                     Text("Playback is off while recording.").font(.subheadline).foregroundStyle(Studio.textSecondary)
+                } else if !r.hasAudio && r.meta.ended != nil {
+                    Label("The audio stays on your Mac.", systemImage: "laptopcomputer")
+                        .font(.subheadline).foregroundStyle(Studio.textSecondary)
                 } else {
                     PlayerView(player: player, duration: r.duration)
                         .padding(.horizontal, Studio.Space.m)
@@ -95,6 +98,7 @@ struct RecordingView: View {
         if r.meta.ended != nil { parts.append(Format.duration(r.duration)) }
         if r.hasTranscript { parts.append(r.language.name) }
         switch r.kind {
+        case _ where r.fromMac: parts.append("Recorded on Mac")
         case .note: parts.append("Recorded on iPhone")
         case .conversation: parts.append("Conversation recorded on iPhone")
         case .imported: parts.append(r.meta.sourceName.map { "Imported from \($0)" } ?? "Imported")
@@ -142,8 +146,10 @@ struct RecordingView: View {
                 if let transcriptText {
                     ShareLink(item: transcriptText, subject: Text(r.title)) { Label("Transcript", systemImage: "text.quote") }
                 }
-                ShareLink(item: AudioToShare(recording: r), preview: SharePreview(r.title)) {
-                    Label("Audio", systemImage: "waveform")
+                if r.hasAudio {
+                    ShareLink(item: AudioToShare(recording: r), preview: SharePreview(r.title)) {
+                        Label("Audio", systemImage: "waveform")
+                    }
                 }
                 if !r.markdownFiles.isEmpty {
                     ShareLink(items: r.markdownFiles) { Label("Markdown", systemImage: "doc.text") }
@@ -156,7 +162,7 @@ struct RecordingView: View {
             Menu {
                 Button("Rename…", systemImage: "pencil") { renaming = r }
                 Menu("Transcribe Again…", systemImage: "waveform") { TranscribeAgainChoices(recording: r) }
-                    .disabled(r.meta.ended == nil || !TranscribeAgainChoices.any(engine))
+                    .disabled(r.meta.ended == nil || !r.hasAudio || !TranscribeAgainChoices.any(engine))
                 Button("Summarise Again", systemImage: "arrow.clockwise") { Task { await engine.summarise(r) } }
                     .disabled(!Self.canSummariseAgain(summary))
                 Divider()
@@ -447,7 +453,9 @@ private struct TranscriptSection: View {
         let engine = transcript?.engine == Parakeet.engineName ? "Parakeet" : "Apple"
         // Your Mac's (HoldFn Link): "Parakeet v3 on Studio".
         let mac = transcript.flatMap { $0.engine.hasSuffix("-mac") ? $0.model : nil }
-        var parts = [mac.map { "Transcribed by \($0)" } ?? "Transcribed by \(engine) on this iPhone", recording.language.name]
+        let by = recording.fromMac ? "Transcribed by Meetfacts on your Mac"
+            : mac.map { "Transcribed by \($0)" } ?? "Transcribed by \(engine) on this iPhone"
+        var parts = [by, recording.language.name]
         let speakers = Set((transcript?.segments ?? []).map(\.speaker).filter { !$0.isEmpty }).count
         if speakers > 1 { parts.append("\(speakers) speakers") }
         return parts.joined(separator: " · ")

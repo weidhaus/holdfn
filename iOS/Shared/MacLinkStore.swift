@@ -155,7 +155,7 @@ final class MacLinkStore {
                                       hosts: ["192.168.1.20"], port: MacLink.App.meetfacts.defaultPort)
         pairings = [pairing]
         states[pairing.id] = .ready(MacLink.Welcome(app: .meetfacts, name: "Studio", version: "1.4.0",
-                                                    can: [.transcribe, .speakers, .summarise], model: "Parakeet v3",
+                                                    can: [.transcribe, .speakers, .summarise, .sync], model: "Parakeet v3",
                                                     hosts: pairing.hosts))
         mode = .whenAvailable
     }

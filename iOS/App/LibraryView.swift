@@ -51,6 +51,7 @@ struct LibraryView: View {
         // Under the title, revealed by pulling down: at the bottom, iOS 26 would put it
         // below the capture bar; always shown, it would collapse the large title.
         .searchable(text: $search, placement: .navigationBarDrawer, prompt: "Search recordings")
+        .refreshable { await engine.syncWithMac(force: true) }
         .task(id: SearchKey(query: search, recordings: engine.recordings)) {
             matches = await LibrarySearch.run(search, in: engine.recordings)
         }
