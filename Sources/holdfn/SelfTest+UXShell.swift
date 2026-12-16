@@ -1909,6 +1909,23 @@ extension SelfTest {
         c.expect(OnboardingView.deniedText(.inputMonitoring)?.hasSuffix("System Settings › Privacy & Security › Input Monitoring."),
                  true, "Input Monitoring the same")
         c.expect(OnboardingView.deniedText(.accessibility), nil, "Accessibility is never refused, only not yet on")
+
+        print("\nOnboarding lessons")
+        let lessonsAt = all.filter(\.isLesson).compactMap { all.firstIndex(of: $0) }
+        c.expect(lessonsAt.first.map { all[$0 - 1] }, .tryIt, "the lessons come after the first sentence")
+        c.expect(lessonsAt.last.map { all[$0 + 1] }, .done, "and before the last screen")
+        c.expect(at(all.filter { !$0.isPermission }, .command), .command, "closed during a lesson: back to that lesson")
+        c.expect(LessonKeys.symbol(.shift) + LessonKeys.symbol(.control) + LessonKeys.symbol(.option), "⇧⌃⌥",
+                 "a modifier drawn on a key is its symbol")
+        c.expect(LessonKeys.styleWords([.email: ["als E-Mail"]]), ["als E-Mail", "shorter"],
+                 "the style words taught are the user's own, the defaults otherwise")
+        let mine = [Snippet(trigger: "My Email", text: "old@example.com")]
+        c.expect(LessonSnippet.saving(trigger: " my email ", text: "new@example.com", into: mine)?.map(\.text), ["new@example.com"],
+                 "a snippet saved in the lesson replaces the one with its trigger")
+        c.expect(LessonSnippet.saving(trigger: "my phone", text: "+49 30 1234567", into: mine)?.count, 2, "or is added")
+        c.expect(LessonSnippet.saving(trigger: "my email", text: "old@example.com", into: mine) == nil, true,
+                 "the same text again writes nothing")
+        c.expect(LessonSnippet.saving(trigger: "my email", text: "  ", into: mine) == nil, true, "nor does an empty one")
     }
 
     /// Uninstall's plan, made for a scratch home and carried out there.

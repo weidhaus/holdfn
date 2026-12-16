@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Short lessons after your first sentence: Rephrase, Command Mode, Snippets, Vocabulary and Tones, each tried right in the window. Skip them in one click, or replay them any time from Learn HoldFn… in the menu or on Home.
+- Keys of their own for Rephrase and Command Mode (Settings › Rephrase & Commands › Keys): hold one key alone to rephrase or to give a command. Holding your push-to-talk key with a modifier still works.
+
 ## 1.2.37 — 2026-12-16
 
 ### Added
