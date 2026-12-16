@@ -21,7 +21,14 @@ jobs:
           swift build -c release 2>&1 | grep -E 'error|Link.*warning|Build complete' | tail -60
       - name: selftest link
         run: |
-          gtimeout 120 .build/release/holdfn selftest --only link 2>&1 | tail -40
+          set -o pipefail
+          HOLDFN_PREVIEW_DIR="$RUNNER_TEMP/shots" gtimeout 180 .build/release/holdfn selftest --only link 2>&1 | tail -60
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore
       - name: ios build
         run: |
           set -o pipefail
