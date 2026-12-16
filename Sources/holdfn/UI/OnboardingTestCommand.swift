@@ -28,6 +28,17 @@ struct OnboardingTest: ParsableCommand {
             settings: .init(
                 hotkey: Config.hotkey() ?? .default, deviceUID: nil, idleSeconds: 0,
                 alwaysOn: false, modelID: ""))
+        // HOLDFN_APPEARANCE=dark|light draws every screen in that appearance;
+        // HOLDFN_ONBOARDING_FREE=1 draws the lessons as a run without Pro.
+        let env = ProcessInfo.processInfo.environment
+        let suffix = [env["HOLDFN_APPEARANCE"], env["HOLDFN_ONBOARDING_FREE"] == "1" ? "free" : nil]
+            .compactMap { $0 }.map { "-" + $0 }.joined()
+        let pro = env["HOLDFN_ONBOARDING_FREE"] != "1"
+        switch env["HOLDFN_APPEARANCE"] {
+        case "dark": app.appearance = NSAppearance(named: .darkAqua)
+        case "light": app.appearance = NSAppearance(named: .aqua)
+        default: break
+        }
         let screens = OnboardingView.Step.allCases
         let controller = OnboardingWindowController.shared
 
@@ -36,13 +47,13 @@ struct OnboardingTest: ParsableCommand {
         Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { _ in
             MainActor.assumeIsolated {
                 if next > 0 {
-                    let path = dir.appendingPathComponent("onboarding-\(next)-\(screens[next - 1].rawValue).png").path
+                    let path = dir.appendingPathComponent("onboarding-\(next)-\(screens[next - 1].rawValue)\(suffix).png").path
                     controller.snapshot(to: path)
                     print(path)
                 }
                 guard next < screens.count else { return NSApp.terminate(nil) }
                 controller.show(
-                    menuBar: menuBar, startHotkey: { false }, preview: screens[next], onClose: {})
+                    menuBar: menuBar, startHotkey: { false }, preview: screens[next], previewPro: pro, onClose: {})
                 next += 1
             }
         }

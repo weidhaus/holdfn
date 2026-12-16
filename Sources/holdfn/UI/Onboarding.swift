@@ -22,6 +22,9 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
     private weak var menuBar: MenuBarController?
     /// Done was clicked: the window closes finished, not just closed.
     private var finished = false
+    /// Showing the lessons alone (Learn HoldFn…), not the welcome: closing
+    /// it records nothing.
+    private var lessonsOnly = false
 
     /// Never finished, and something it walks through is still missing —
     /// or it was begun and left before its end (`reached`), which System
@@ -64,13 +67,17 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
     /// `onClose` runs however the window goes away — finished or closed
     /// early — and is where the daemon's ordinary startup checks pick up.
     /// `preview` opens on one screen and leaves the config file alone.
+    /// `lessons` opens the lessons alone, from Learn HoldFn…, for someone
+    /// past the welcome.
     func show(
         menuBar: MenuBarController, startHotkey: @escaping () -> Bool,
-        preview: OnboardingView.Step? = nil, onClose: @escaping () -> Void
+        preview: OnboardingView.Step? = nil, lessons: Bool = false, previewPro: Bool? = nil,
+        onClose: @escaping () -> Void
     ) {
         // Asked for again while it is up (Finish Setting Up HoldFn…): the
         // one on screen comes forward, where it was, with its own onClose.
-        if preview == nil, let window, window.isVisible, window.delegate === self {
+        // The welcome has the lessons in it, so asked for them, it stays.
+        if preview == nil, let window, window.isVisible, window.delegate === self, lessons || !lessonsOnly {
             bringForward()
             return
         }
@@ -83,6 +90,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         self.onClose = onClose
         self.menuBar = menuBar
         finished = false
+        lessonsOnly = lessons
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 560, height: 520),
             styleMask: [.titled, .closable, .fullSizeContentView],
@@ -91,7 +99,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.isMovableByWindowBackground = true
-        window.title = "Welcome to HoldFn"
+        window.title = lessons ? "Learn HoldFn" : "Welcome to HoldFn"
         window.isReleasedWhenClosed = false
         window.delegate = preview == nil ? self : nil
         window.contentView = NSHostingView(
@@ -101,8 +109,9 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
                     self?.finished = true
                     window?.performClose(nil)
                 },
-                reached: preview == nil ? Self.reached : nil,
-                offersLogin: preview == nil ? Self.offersLogin : true))
+                reached: preview == nil && !lessons ? Self.reached : nil,
+                offersLogin: preview == nil && !lessons ? Self.offersLogin : true,
+                lessonsOnly: lessons, pro: previewPro ?? Relaunch.runsPro))
         window.center()
         self.window = window
         bringForward()
@@ -135,7 +144,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         // SwiftUI's onDisappear is not a promise for a window managed by hand.
         menuBar?.cancelRecordHotkey()
         // Only Done finishes it. Closed, it opens again where it was left.
-        if finished {
+        if finished, !lessonsOnly {
             try? Config.set("onboarded", to: true)
             try? Config.remove("onboarding_step")
         }
@@ -158,15 +167,26 @@ struct OnboardingView: View {
     /// The last screen offers to open HoldFn at login
     /// (`OnboardingWindowController.offersLogin`).
     var offersLogin = false
+    /// The lessons alone, from Learn HoldFn…: no permissions, no Done screen.
+    var lessonsOnly = false
+    /// This run may use Pro: the Pro lessons are tried, not just shown.
+    var pro = false
     /// What macOS says about each permission. Read live; a window drawn for
     /// a check gives its own.
     var permissions = Permissions()
 
     enum Step: String, CaseIterable {
-        case welcome, microphone, accessibility, inputMonitoring, globeKey, micCheck, tryIt, done
+        case welcome, microphone, accessibility, inputMonitoring, globeKey, micCheck, tryIt
+        case rephrase, command, snippets, vocabulary, tones
+        case done
 
         /// The screens it cannot do without: the permissions.
         var isPermission: Bool { [.microphone, .accessibility, .inputMonitoring].contains(self) }
+
+        /// One feature each, tried in the window where the screen allows:
+        /// after the first sentence, and again from Learn HoldFn….
+        static let lessons: [Step] = [.rephrase, .command, .snippets, .vocabulary, .tones]
+        var isLesson: Bool { Self.lessons.contains(self) }
     }
 
     struct Permissions {
@@ -200,6 +220,17 @@ struct OnboardingView: View {
     /// The last screen's "Open HoldFn when you log in", applied by Done.
     @State private var openAtLogin = true
     @FocusState private var tryFocused: Bool
+    /// The lessons' own: what the keys did, in the box to practise in.
+    @State private var lessonKeys = LessonKeys(key: "Fn", rephraseOn: true, rephrase: "⇧", styleWords: [], command: "⌃", pro: false)
+    @State private var practised: [Step: String] = [:]
+    @State private var snippetTrigger = "my email"
+    @State private var snippetText = ""
+    @State private var snippetSaved = false
+    @State private var term = ""
+    /// What adding the term came to (`VocabularyAddition.add`).
+    @State private var termResult: String?
+    @FocusState private var practiceFocused: Bool
+    @FocusState private var formFocused: Bool
     /// VoiceOver's cursor, put on each screen's title as it arrives: the
     /// button it was on may be gone with the screen.
     @AccessibilityFocusState private var titleFocused: Bool
@@ -276,13 +307,19 @@ struct OnboardingView: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { titleFocused = true }
             if old == .micCheck { stopMicCheck() }
             if new == .micCheck { startMicCheck() }
+            // Typed and not yet saved, Continue saves it: Return, in the
+            // field, is Continue.
+            if old == .snippets { saveSnippet() }
+            if old == .vocabulary, termResult == nil { addTerm() }
             // Where to open again, should it be closed before Done.
-            if preview == nil { try? Config.set("onboarding_step", to: new.rawValue) }
-            if new == .tryIt {
-                tryFocused = true
+            if preview == nil, !lessonsOnly { try? Config.set("onboarding_step", to: new.rawValue) }
+            if new == .tryIt || new.isLesson {
                 // A take from an earlier step is not this step's to report.
                 stage = nil
             }
+            if new == .tryIt { tryFocused = true }
+            if [.rephrase, .command].contains(new) || (new == .snippets && snippetSaved) { practiceFocused = true }
+            if (new == .snippets && !snippetSaved) || new == .vocabulary { formFocused = true }
             if recordingKey { cancelKey() }
         }
         // Closing the window mid-check must close the mic with it, and a
@@ -351,6 +388,8 @@ struct OnboardingView: View {
                     keyChooser
                 }
             }
+        case .rephrase, .command, .snippets, .vocabulary, .tones:
+            lesson
         case .done:
             screen(
                 symbol: "menubar.arrow.up.rectangle", title: title(.done),
@@ -365,6 +404,221 @@ struct OnboardingView: View {
                 }
             }
         }
+    }
+
+    // MARK: - Lessons
+
+    /// One feature a screen: its keys drawn, a line on how, and a box to try
+    /// it in. A Pro feature this run cannot use says so, and shows what it
+    /// would do instead of a box that would do nothing.
+    @ViewBuilder
+    private var lesson: some View {
+        let k = lessonKeys
+        switch step {
+        case .rephrase:
+            if let modifier = k.rephrase {
+                screen(
+                    hero: keysHero([k.key, modifier]), title: title(.rephrase),
+                    text: "Hold \(k.key) and \(modifier), ramble, let go. Or end with “\(k.styleWords.first ?? "as email")” or “\(k.styleWords.last ?? "shorter")”.") {
+                    practice(.rephrase, label: "Practice rephrasing")
+                }
+            } else {
+                screen(
+                    symbol: "wand.and.stars", title: title(.rephrase),
+                    text: k.rephraseOn
+                        ? "End a take with “rephrase”, “\(k.styleWords.first ?? "as email")” or “\(k.styleWords.last ?? "shorter")”."
+                        : "Rephrase is off. Turn it on in Settings › Rephrase & Commands.") {
+                    if k.rephraseOn { practice(.rephrase, label: "Practice rephrasing") }
+                }
+            }
+        case .command:
+            let modifier = k.command ?? "⌃"
+            if !k.pro {
+                screen(
+                    hero: keysHero([k.key, modifier]), title: title(.command), pro: true,
+                    text: "Select text in any app, hold \(k.key) and \(modifier), and say the change.") {
+                    example(Self.commandSample, said: "“make it friendlier”", after: Self.commandResult)
+                }
+            } else if k.command == nil {
+                screen(
+                    symbol: "text.cursor", title: title(.command),
+                    text: "Command Mode is off. Turn it on in Settings › Rephrase & Commands.")
+            } else {
+                screen(
+                    hero: keysHero([k.key, modifier]), title: title(.command),
+                    text: "Select the text below. Hold \(k.key) and \(modifier), say “make it friendlier”, let go.") {
+                    practice(.command, label: "Practice a command")
+                }
+            }
+        case .snippets:
+            if k.pro {
+                screen(
+                    symbol: "text.insert", title: title(.snippets),
+                    text: snippetSaved ? "Hold \(k.key) and say “\(snippetTrigger)”." : "Save something you type often.") {
+                    if snippetSaved {
+                        practice(.snippets, label: "Practice a snippet")
+                    } else {
+                        snippetForm
+                    }
+                }
+            } else {
+                screen(
+                    symbol: "text.insert", title: title(.snippets), pro: true,
+                    text: "Say a short phrase, and HoldFn types the long text you saved for it.") {
+                    example(nil, said: "“my email”", after: "jane@example.com")
+                }
+            }
+        case .vocabulary:
+            screen(
+                symbol: "character.book.closed", title: title(.vocabulary),
+                text: "A name or term it spells wrong? Add it once.") {
+                termForm
+            }
+        default:
+            screen(
+                symbol: "theatermasks", title: title(.tones), pro: !k.pro,
+                text: "Casual in Messages, formal in Mail: a tone for each app.") {
+                Button("Set Up Tones…") { HubWindowController.shared.show(pane: .tones) }
+                    .controlSize(.large)
+            }
+        }
+    }
+
+    nonisolated static let commandSample = "hey can u send me the report by friday i need it for the meeting"
+    nonisolated static let commandResult = "Hi! Could you send me the report by Friday? I need it for the meeting. Thanks!"
+
+    /// The keys to hold, drawn as keys, in the hero's place.
+    private func keysHero(_ keys: [String]) -> AnyView {
+        AnyView(
+            HStack(spacing: Studio.Space.s) {
+                ForEach(Array(keys.enumerated()), id: \.offset) { i, key in
+                    if i > 0 {
+                        Image(systemName: "plus")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Studio.textSecondary)
+                    }
+                    KeyCap(label: key)
+                }
+            }
+            .fixedSize()
+            .accessibilityElement()
+            .accessibilityLabel(keys.joined(separator: " plus ")))
+    }
+
+    /// The box to try a lesson in, with the take's progress under it.
+    private func practice(_ lesson: Step, label: String) -> some View {
+        VStack(spacing: Studio.Space.s) {
+            TextEditor(text: Binding(
+                get: { practised[lesson] ?? (lesson == .command ? Self.commandSample : "") },
+                set: { practised[lesson] = $0 }))
+                .font(.system(size: 14))
+                .focused($practiceFocused)
+                .accessibilityLabel(label)
+                .scrollContentBackground(.hidden)
+                .padding(Studio.Space.s)
+                .frame(height: 64)
+                .background(Studio.raised, in: RoundedRectangle(cornerRadius: Studio.Radius.control))
+                .overlay(RoundedRectangle(cornerRadius: Studio.Radius.control).stroke(Studio.controlBorder))
+            stageLine
+        }
+    }
+
+    /// What a Pro feature would do, for a run without Pro: before, what is
+    /// said, after.
+    private func example(_ before: String?, said: String, after: String) -> some View {
+        HStack(alignment: .center, spacing: Studio.Space.s) {
+            if let before {
+                Text(before)
+                    .foregroundStyle(Studio.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(Studio.Space.s)
+                    .studioCard()
+            }
+            VStack(spacing: 2) {
+                Image(systemName: "mic.fill")
+                Text(said)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .foregroundStyle(Studio.accentInk)
+            .frame(width: 96)
+            Text(after)
+                .foregroundStyle(Studio.textPrimary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(Studio.Space.s)
+                .studioCard()
+        }
+        .font(.system(size: 12))
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: 420)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// A trigger and what it types: saved here, then tried.
+    private var snippetForm: some View {
+        VStack(spacing: Studio.Space.s) {
+            HStack(spacing: Studio.Space.s) {
+                TextField("my email", text: $snippetTrigger)
+                    .frame(width: 120)
+                    .accessibilityLabel("When I say")
+                Image(systemName: "arrow.right")
+                    .foregroundStyle(Studio.textSecondary)
+                    .accessibilityHidden(true)
+                TextField("you@example.com", text: $snippetText)
+                    .focused($formFocused)
+                    .accessibilityLabel("Type")
+                    .onSubmit(saveSnippet)
+                Button("Save", action: saveSnippet)
+                    .disabled(snippetText.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            .textFieldStyle(.roundedBorder)
+            .frame(maxWidth: 420)
+            Text("More in Settings › Snippets.")
+                .font(.system(size: 12))
+                .foregroundStyle(Studio.textSecondary)
+        }
+    }
+
+    /// One word for the vocabulary, added to the same file the pane edits.
+    private var termForm: some View {
+        VStack(spacing: Studio.Space.s) {
+            HStack(spacing: Studio.Space.s) {
+                TextField("Kowalczyk", text: $term)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($formFocused)
+                    .accessibilityLabel("Word")
+                    .onSubmit(addTerm)
+                    .onChange(of: term) { termResult = nil }
+                Button("Add", action: addTerm)
+                    .disabled(term.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            .frame(maxWidth: 300)
+            Text(termResult ?? " ")
+                .font(.system(size: 12))
+                .foregroundStyle(Studio.textSecondary)
+                .opacity(termResult == nil ? 0 : 1)
+        }
+    }
+
+    private func saveSnippet() {
+        guard preview == nil, lessonKeys.pro,
+            let all = LessonSnippet.saving(trigger: snippetTrigger, text: snippetText, into: Snippets.read())
+        else {
+            if !snippetText.trimmingCharacters(in: .whitespaces).isEmpty { snippetSaved = true }
+            return
+        }
+        do {
+            try Snippets.write(all)
+            snippetSaved = true
+            practiceFocused = true
+        } catch {
+            logStamped("snippet from the lesson not saved: \(error.localizedDescription)")
+        }
+    }
+
+    private func addTerm() {
+        guard !term.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        termResult = preview == nil ? VocabularyAddition.add(term) : "Added “\(term)” to Vocabulary"
     }
 
     /// A refused permission's screen: no prompt can ask again, so it says
@@ -389,6 +643,11 @@ struct OnboardingView: View {
         case .globeKey: return "Give Fn to HoldFn"
         case .micCheck: return "Say something"
         case .tryIt: return "Your first sentence"
+        case .rephrase: return "Tidy it up as you talk"
+        case .command: return "Edit by saying so"
+        case .snippets: return "Say a little, type a lot"
+        case .vocabulary: return "Teach it your words"
+        case .tones: return "Sound right in every app"
         case .done: return "HoldFn is in your menu bar"
         }
     }
@@ -513,7 +772,7 @@ struct OnboardingView: View {
     }
 
     private func screen(
-        hero: AnyView? = nil, symbol: String = "", title: String, text: String,
+        hero: AnyView? = nil, symbol: String = "", title: String, pro: Bool = false, text: String,
         @ViewBuilder extra: () -> some View = { EmptyView() }
     ) -> some View {
         VStack(spacing: Studio.Space.l) {
@@ -528,13 +787,26 @@ struct OnboardingView: View {
                     .background(Studio.accentFill.opacity(0.18), in: Circle())
                     .accessibilityHidden(true)
             }
-            Text(title)
-                .font(.system(size: 26, weight: .semibold))
-                .foregroundStyle(Studio.textPrimary)
-                .multilineTextAlignment(.center)
-                .padding(.top, Studio.Space.s)
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityFocused($titleFocused)
+            HStack(alignment: .firstTextBaseline, spacing: Studio.Space.s) {
+                Text(title)
+                    .font(.system(size: 26, weight: .semibold))
+                    .foregroundStyle(Studio.textPrimary)
+                    .multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityFocused($titleFocused)
+                // A Pro feature this run cannot use: shown, and said so.
+                if pro {
+                    Text("PRO")
+                        .font(.system(size: 11, weight: .bold))
+                        .kerning(0.4)
+                        .foregroundStyle(Studio.accentInk)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .overlay(Capsule().stroke(Studio.accentInk, lineWidth: 1))
+                        .accessibilityLabel("Part of HoldFn Pro")
+                }
+            }
+            .padding(.top, Studio.Space.s)
             Text(text)
                 .font(.system(size: 15))
                 .foregroundStyle(Studio.textSecondary)
@@ -578,7 +850,7 @@ struct OnboardingView: View {
 
             // Room kept even when empty, so the primary button never jumps.
             // Esc, unless a key is being recorded: then Esc is that Cancel.
-            Button(secondaryTitle ?? " ") { advance() }
+            Button(secondaryTitle ?? " ") { step.isLesson ? skipLessons() : advance() }
                 .keyboardShortcut(secondaryTitle != nil && !recordingKey ? .cancelAction : nil)
                 .buttonStyle(.plain)
                 .font(.system(size: 12))
@@ -614,6 +886,8 @@ struct OnboardingView: View {
             return asked.contains(step) || denied.contains(step) ? "Open System Settings" : "Continue"
         case .globeKey: return "Open Keyboard Settings"
         case .micCheck, .tryIt: return "Continue"
+        case .rephrase, .command, .snippets, .vocabulary, .tones:
+            return index + 1 >= steps.count ? "Done" : "Continue"
         case .done: return "Done"
         }
     }
@@ -624,6 +898,9 @@ struct OnboardingView: View {
         // Mic Check has none: its Continue did the same, and there is
         // nothing here to put off.
         case .tryIt: return tried.isEmpty ? "Not Now" : nil
+        // Every lesson can be passed with Continue; this passes them all.
+        case .rephrase, .command, .snippets, .vocabulary:
+            return lessonsOnly ? "Close" : "Skip the Lessons"
         default: return nil
         }
     }
@@ -634,11 +911,23 @@ struct OnboardingView: View {
         key = menuBar.current.hotkey
         sticky = menuBar.stickyKeys()
         denied = readDenied()
+        lessonKeys = LessonKeys.read(hotkey: key, pro: pro)
+        if let existing = Snippets.read().first(where: { $0.trigger.caseInsensitiveCompare(snippetTrigger) == .orderedSame }) {
+            snippetText = existing.text
+        }
         if let preview {
-            steps = Step.allCases
+            steps = lessonsOnly ? Step.lessons : Step.allCases
             index = steps.firstIndex(of: preview) ?? 0
             if preview == .micCheck { micName = "MacBook Pro Microphone"; level = 0.62 }
             if preview == .tryIt { tried = "Hello from HoldFn. This sentence was dictated." }
+            if preview == .rephrase { practised[.rephrase] = "I think we should move the launch to next week, because the videos aren't ready." }
+            if preview == .snippets { snippetText = "jane@example.com" }
+            if preview == .vocabulary { term = "Kowalczyk"; termResult = "Added “Kowalczyk” to Vocabulary" }
+            return
+        }
+        if lessonsOnly {
+            steps = Step.lessons
+            index = 0
             return
         }
         let planned = Step.allCases.filter { step in
@@ -674,6 +963,13 @@ struct OnboardingView: View {
         return found
     }
 
+    /// Past every lesson: to the last screen, or closed when the lessons
+    /// are all there is.
+    private func skipLessons() {
+        guard !lessonsOnly, let done = steps.firstIndex(of: .done) else { return finish() }
+        withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .easeInOut(duration: 0.35)) { index = done }
+    }
+
     /// `said`: the move happened on its own — a permission granted in
     /// System Settings, a key recorded — and VoiceOver hears where it went,
     /// wherever its cursor is.
@@ -694,7 +990,7 @@ struct OnboardingView: View {
 
     private func primary() {
         switch step {
-        case .welcome, .micCheck, .tryIt:
+        case .welcome, .micCheck, .tryIt, .rephrase, .command, .snippets, .vocabulary, .tones:
             advance()
         case .done:
             if offersLogin, openAtLogin, preview == nil {

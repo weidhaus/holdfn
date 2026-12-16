@@ -391,6 +391,10 @@ struct Run: ParsableCommand {
                 })
         }
         menuBar.onFinishSetup = showWelcome
+        menuBar.onLearn = {
+            OnboardingWindowController.shared.show(
+                menuBar: menuBar, startHotkey: bringUpHotkey, lessons: true, onClose: {})
+        }
         let start = { firstRun ? showWelcome() : checkPermissions() }
         // Opened from the disk image, it says so before anything else —
         // before any permission, which would be granted to a copy about to
