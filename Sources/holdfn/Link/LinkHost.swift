@@ -3,6 +3,7 @@ import CoreImage
 import Darwin
 import Foundation
 import Observation
+import SystemConfiguration
 
 /// HoldFn's side of HoldFn Link (`MacLink.swift`): the iPhone page's switch,
 /// the pairing it shows as a QR code, and the server while it is on.
@@ -25,9 +26,15 @@ final class LinkHost {
     private(set) var hosts: [String] = []
     /// Tailscale on this Mac: its tailnet name goes into the QR code too.
     private(set) var tailscale: Tailscale = .notInstalled
+    /// Looking up the addresses and Tailscale, off the main thread.
+    private(set) var starting = false
+    /// The other app's server on this Mac, while on: the QR code pairs it too.
+    private(set) var sibling: MacLink.Pairing?
 
     @ObservationIgnored private var server: LinkServer?
     @ObservationIgnored private var transcribers: TranscriberHolder?
+    /// Bumped by every start and stop, so a lookup that ends late is dropped.
+    @ObservationIgnored private var generation = 0
 
     static let configKey = "iphone_server"
 
@@ -43,6 +50,11 @@ final class LinkHost {
         if on { start() } else { stop() }
     }
 
+    /// Again, after Tailscale was turned on or the network changed.
+    func refresh() {
+        if isOn { start() }
+    }
+
     /// A new id and key: every phone paired before is shut out.
     func resetPairing() {
         stop()
@@ -54,12 +66,12 @@ final class LinkHost {
 
     /// Settings › iPhone as a screenshot shows it: on, with a made-up pairing,
     /// addresses and phone, never this Mac's. Nothing listens.
-    func showPreview() {
+    func showPreview(tailscale: Tailscale = .connected(name: "studio.example.ts.net")) {
         isOn = true
         problem = nil
         pairing = MacLink.Pairing.make(app: .holdfn, name: "Studio", hosts: [], port: MacLink.App.holdfn.defaultPort)
-        tailscale = .connected(name: "studio.example.ts.net")
-        hosts = ["192.168.1.20", "100.84.1.2", "studio.local", "studio.example.ts.net"]
+        self.tailscale = tailscale
+        hosts = ["192.168.1.20", "100.84.1.2", "studio.local"] + (tailscale.name.map { [$0] } ?? [])
         seen = LinkServer.Seen(device: "iPhone", at: Date().addingTimeInterval(-300), job: "Transcribed a recording")
     }
 
@@ -68,7 +80,9 @@ final class LinkHost {
         guard var pairing else { return nil }
         pairing.hosts = hosts
         pairing.port = server?.port ?? pairing.port
-        return pairing.url
+        var other = sibling
+        other?.hosts = hosts
+        return pairing.url(with: other)
     }
 
     private func start() {
@@ -77,11 +91,27 @@ final class LinkHost {
             problem = "HoldFn is starting."
             return
         }
-        // Asked each time the server starts: Tailscale can be turned on since.
-        tailscale = Tailscale.current()
-        hosts = Self.addresses() + (tailscale.name.map { [$0] } ?? [])
+        // Asked each time the server starts (Tailscale can be turned on since),
+        // off the main thread: the Tailscale command can take seconds.
+        let started = generation
+        starting = true
+        problem = nil
+        Task {
+            let (tailscale, addresses, name, sibling) = await Task.detached {
+                (Tailscale.current(), Self.addresses(), Self.computerName(), MacLink.sibling(of: .holdfn))
+            }.value
+            guard started == generation, isOn else { return }
+            starting = false
+            self.sibling = sibling
+            listen(transcribers, tailscale: tailscale, addresses: addresses, name: name)
+        }
+    }
+
+    private func listen(_ transcribers: TranscriberHolder, tailscale: Tailscale, addresses: [String], name: String) {
+        self.tailscale = tailscale
+        hosts = addresses + (tailscale.name.map { [$0] } ?? [])
         let pairing = Self.loadPairing() ?? Self.save(MacLink.Pairing.make(
-            app: .holdfn, name: Host.current().localizedName ?? "Mac", hosts: hosts, port: MacLink.App.holdfn.defaultPort))
+            app: .holdfn, name: name, hosts: hosts, port: MacLink.App.holdfn.defaultPort))
         self.pairing = pairing
         var current = pairing
         current.hosts = hosts
@@ -100,6 +130,8 @@ final class LinkHost {
     }
 
     private func stop() {
+        generation += 1
+        starting = false
         server?.stop()
         server = nil
     }
@@ -148,8 +180,15 @@ final class LinkHost {
             if name.hasPrefix("utun") && !isCGNAT(ip) { continue }
             if !found.contains(ip) { found.append(ip) }
         }
-        if let local = Host.current().names.first(where: { $0.hasSuffix(".local") }) { found.append(local) }
+        // SystemConfiguration, not Host.current().names: that one resolves
+        // every name over the network and can stall for many seconds.
+        if let local = SCDynamicStoreCopyLocalHostName(nil) as String?, !local.isEmpty { found.append("\(local).local") }
         return Array(found.prefix(5))
+    }
+
+    /// "Constantin's Mac Studio", as Sharing in System Settings names it.
+    nonisolated static func computerName() -> String {
+        (SCDynamicStoreCopyComputerName(nil, nil) as String?).flatMap { $0.isEmpty ? nil : $0 } ?? "Mac"
     }
 
     /// Tailscale's range, 100.64.0.0/10.
@@ -182,17 +221,27 @@ struct HoldFnLinkWork: LinkWork {
     let transcribers: TranscriberHolder
 
     func abilities() async -> ([MacLink.Ability], String) {
-        let id = transcribers.modelID
-        return ([.transcribe], ModelRegistry.find(id)?.displayName ?? OMLX.name(in: id) ?? id)
+        ([.transcribe], Self.name(transcribers.modelID))
+    }
+
+    /// The chosen model; a stored `parakeet-tdt-0.6b-v3` (the folder's name) is
+    /// the registry's `parakeet-tdt-0.6b`.
+    static func model(_ id: String) -> TranscriptionModel? {
+        ModelRegistry.find(id) ?? (id == "parakeet-tdt-0.6b-v3" ? ModelRegistry.find("parakeet-tdt-0.6b") : nil)
+    }
+
+    /// "Parakeet Multilingual", as the phone shows it, never the raw id.
+    static func name(_ id: String) -> String {
+        model(id)?.displayName ?? OMLX.name(in: id) ?? id
     }
 
     func transcribe(_ file: URL, speakers: Bool, language: String?,
                     progress: @escaping @Sendable (Double) -> Void) async throws -> MacLink.Transcript {
         let id = transcribers.modelID
-        let name = ModelRegistry.find(id)?.displayName ?? OMLX.name(in: id) ?? id
+        let name = Self.name(id)
         let vocabulary = VocabularyCorrector()
         var segments: [MacLink.Transcript.Segment]
-        if let model = ModelRegistry.find(id), model.engine == .parakeet {
+        if let model = Self.model(id), model.engine == .parakeet {
             // Its own copy of the model, so dictation on the Mac never waits
             // behind a phone's hour-long recording.
             let parakeet = ParakeetTranscriber(model: model)

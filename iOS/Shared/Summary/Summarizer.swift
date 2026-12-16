@@ -51,13 +51,14 @@ enum SummaryError: LocalizedError, Equatable {
 
 /// Settings › Summaries › Engine (§5.5, D18, D19).
 enum SummaryChoice: String, CaseIterable, Identifiable, Sendable {
-    case automatic, onDevice, claude, chatGPT
+    case automatic, mac, onDevice, claude, chatGPT
 
     var id: String { rawValue }
 
     var name: String {
         switch self {
         case .automatic: "Automatic"
+        case .mac: "Your Mac"
         case .onDevice: "On-device Model"
         case .claude: "Claude"
         case .chatGPT: "ChatGPT"
@@ -68,7 +69,7 @@ enum SummaryChoice: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .claude: .anthropic
         case .chatGPT: .openAI
-        case .automatic, .onDevice: nil
+        case .automatic, .mac, .onDevice: nil
         }
     }
 }
@@ -105,6 +106,9 @@ enum Summarizer {
             if model == .downloaded { return .success(.onDevice) }
             return .failure(.unavailable(model == .unavailable ? "This build of HoldFn doesn't include the summary model."
                                                                : "D" + download.dropFirst()))
+        case .mac:
+            // The engine routes to the Mac before asking here; reaching this means there is none.
+            return .failure(.unavailable("Pair Meetfacts on your Mac in Settings › Your Mac to summarise there."))
         case .claude, .chatGPT:
             let provider = choice.provider ?? .anthropic
             return keys.contains(provider) ? .success(.cloud(provider))

@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import NaturalLanguage
 import os
 
 /// UserDefaults keys of Settings (§5.5).
@@ -247,9 +248,23 @@ enum Store {
     }
 
     static func load(_ dir: URL) -> Recording? {
-        guard let meta = readMeta(dir) else { return nil }
-        return Recording(dir: dir, meta: meta, name: name(in: dir), summary: summary(in: dir),
-                         preview: (try? Transcript.read(from: dir)).map { preview(of: $0) })
+        guard var meta = readMeta(dir) else { return nil }
+        let preview = (try? Transcript.read(from: dir)).map { preview(of: $0) }
+        // Meetfacts on the Mac writes no language: the transcript tells (kept in memory only).
+        if meta.locale == nil, meta.kind == nil, let preview { meta.locale = guessLanguage(preview)?.rawValue }
+        return Recording(dir: dir, meta: meta, name: name(in: dir), summary: summary(in: dir), preview: preview)
+    }
+
+    /// German or English, from the words; nil for anything else or too little.
+    static func guessLanguage(_ text: String) -> Language? {
+        let recogniser = NLLanguageRecognizer()
+        recogniser.languageConstraints = [.german, .english]
+        recogniser.processString(text)
+        switch recogniser.dominantLanguage {
+        case .german?: return .german
+        case .english?: return .english
+        default: return nil
+        }
     }
 
     static func readMeta(_ dir: URL) -> Meta? {

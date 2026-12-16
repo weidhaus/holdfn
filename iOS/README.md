@@ -254,11 +254,12 @@ them; Meetfacts carries a third copy).
   beside its settings. The Mac deletes each upload once transcribed; nothing
   joins its library unless Sync is on.
 - **Routing (`MacLinkStore`, `Engine`):** Off, When Available (default once
-  paired) or Mac Only, and separate switches for transcription and summaries.
+  paired) or Mac Only decides transcription; Settings › Summaries decides
+  summaries (Automatic and Your Mac go to a paired Meetfacts first).
   When Available falls back to this iPhone's own route when no Mac answers;
   Mac Only leaves the recording "Waiting for your Mac" and tries again at the
   next foreground. Summaries go to a Meetfacts Mac that has a summary model
-  when the engine is Automatic. Transcribe Again always runs on the iPhone.
+  when the engine is Automatic or Your Mac. Transcribe Again always runs on the iPhone.
 - **Sync (`LibrarySync`, Meetfacts only):** with "Sync my meetings with my
   iPhone" on in Meetfacts and Sync on here (default), the iPhone runs
   `index`/`get`/`put` after each queue drain (at most every 30 s), on pull to

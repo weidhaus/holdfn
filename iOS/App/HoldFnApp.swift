@@ -112,9 +112,10 @@ struct RootView: View {
         // Open in HoldFn (§6.5), also the URL a cold launch brings; a Mac's
         // pairing code scanned with the Camera app (HoldFn Link).
         .onOpenURL { url in
-            if let pairing = MacLink.Pairing(url: url) {
-                MacLinkStore.shared.pair(pairing)
-                paired = pairing
+            let all = MacLink.Pairing.all(text: url.absoluteString)
+            if let first = all.first {
+                all.forEach { MacLinkStore.shared.pair($0) }
+                paired = all.first { $0.app == .meetfacts } ?? first
             } else {
                 Task { await engine.open(url) }
             }
@@ -187,6 +188,8 @@ enum Launch {
         case acknowledgements
         /// Settings › Your Mac; `pair`: its pairing sheet over it.
         case mac, pair
+        /// Settings › Summaries; Settings › Storage.
+        case summaries, storage
     }
 
     /// §5.3's states open the Capture sheet by themselves, from the engine's capture.
@@ -195,7 +198,7 @@ enum Launch {
         // With the consent step off (`Ask.isEnabled`), the conversation fixture
         // shows the Capture sheet, as the Conversation button does.
         case .consent: (Ask.isEnabled || fixture != .recording) ? .consent : nil
-        case .settings, .lab, .acknowledgements, .mac, .pair: .settings
+        case .settings, .lab, .acknowledgements, .mac, .pair, .summaries, .storage: .settings
         case .recording, .hold, nil: nil
         }
     }

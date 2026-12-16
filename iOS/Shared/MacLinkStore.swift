@@ -39,25 +39,17 @@ final class MacLinkStore {
     var mode: MacMode {
         didSet { if !isFixture { UserDefaults.standard.set(mode.rawValue, forKey: Self.modeKey) } }
     }
-    var transcribes: Bool {
-        didSet { if !isFixture { UserDefaults.standard.set(transcribes, forKey: Self.transcribeKey) } }
-    }
-    var summarises: Bool {
-        didSet { if !isFixture { UserDefaults.standard.set(summarises, forKey: Self.summariseKey) } }
-    }
 
     /// What the Mac's settings page shows as the last iPhone.
     nonisolated static let device = "iPhone"
 
-    private static let modeKey = "macMode", transcribeKey = "macTranscribes", summariseKey = "macSummarises"
+    private static let modeKey = "macMode"
     private static let account = "mac-link", service = "com.holdfn.HoldFn.maclink"
     @ObservationIgnored private var isFixture = false
 
     private init() {
         let defaults = UserDefaults.standard
         mode = defaults.string(forKey: Self.modeKey).flatMap(MacMode.init) ?? .off
-        transcribes = defaults.object(forKey: Self.transcribeKey) as? Bool ?? true
-        summarises = defaults.object(forKey: Self.summariseKey) as? Bool ?? true
         pairings = Keychain.key(Self.account, service: Self.service)
             .flatMap { try? JSONDecoder().decode([MacLink.Pairing].self, from: Data($0.utf8)) } ?? []
         if pairings.isEmpty { mode = .off }
@@ -66,16 +58,17 @@ final class MacLinkStore {
     // MARK: For the engine
 
     /// The Mac transcribes this recording, or tries to first.
-    var transcribesOnMac: Bool { mode != .off && transcribes && !pairings.isEmpty }
+    var transcribesOnMac: Bool { mode != .off && !pairings.isEmpty }
 
     /// Paired Macs that may transcribe, the ones last seen first.
     var transcribers: [MacLink.Pairing] {
         pairings.filter { can(.transcribe, $0) != false }.sorted { ready($0) && !ready($1) }
     }
 
-    /// A Mac that writes summaries (Meetfacts), when Summaries is on.
+    /// A Mac that writes summaries (Meetfacts). Settings › Summaries decides
+    /// whether it is used: Automatic or Your Mac.
     var summariser: MacLink.Pairing? {
-        guard mode != .off, summarises else { return nil }
+        guard mode != .off else { return nil }
         return pairings.first { can(.summarise, $0) == true } ?? pairings.first { $0.app == .meetfacts && can(.summarise, $0) == nil }
     }
 
@@ -128,7 +121,8 @@ final class MacLinkStore {
 
     func check(_ pairing: MacLink.Pairing) async {
         guard !isFixture else { return }
-        states[pairing.id] = .checking
+        // A Mac that answered keeps its green dot while it is asked again: no flicker.
+        if case .ready? = states[pairing.id] {} else { states[pairing.id] = .checking }
         do {
             let welcome = try await LinkClient.check(pairing, device: Self.device)
             states[pairing.id] = .ready(welcome)
@@ -153,7 +147,12 @@ final class MacLinkStore {
         isFixture = true
         let pairing = MacLink.Pairing(id: "0123456789abcdef", key: Data(count: 32), app: .meetfacts, name: "Studio",
                                       hosts: ["192.168.1.20"], port: MacLink.App.meetfacts.defaultPort)
-        pairings = [pairing]
+        // HoldFn on the same Mac, paired by the same code: one row.
+        let holdfn = MacLink.Pairing(id: "fedcba9876543210", key: Data(count: 32), app: .holdfn, name: "Studio",
+                                     hosts: ["192.168.1.20"], port: MacLink.App.holdfn.defaultPort)
+        pairings = [holdfn, pairing]
+        states[holdfn.id] = .ready(MacLink.Welcome(app: .holdfn, name: "Studio", version: "1.2.38", can: [.transcribe],
+                                                   model: "Parakeet Multilingual", hosts: holdfn.hosts))
         states[pairing.id] = .ready(MacLink.Welcome(app: .meetfacts, name: "Studio", version: "1.4.0",
                                                     can: [.transcribe, .speakers, .summarise, .sync], model: "Parakeet v3",
                                                     hosts: pairing.hosts))
