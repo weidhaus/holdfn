@@ -17,6 +17,8 @@ struct HoldFn: ParsableCommand {
     /// Before any subcommand, because every one of them reads settings, the
     /// licence or the vocabulary out of a directory the rebrand renamed.
     static func main() {
+        // Before anything can touch the keychain (holdfn#82).
+        Keychain.quietUnlessReleased()
         Rebrand.migrateStateDirectories()
         main(nil)
     }
