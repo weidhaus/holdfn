@@ -33,6 +33,8 @@ extension SelfTest {
                   Keychain.combined(errSecInteractionNotAllowed, errSecItemNotFound)],
                  [errSecSuccess, errSecItemNotFound, errSecInteractionNotAllowed],
                  "a delete takes it from either keychain; nothing in both is not found; a refusal is said")
+        c.expect([Keychain.mayPrompt(team: "5SB3S8ESR3"), Keychain.mayPrompt(team: nil), Keychain.mayPrompt(team: "ABCDE12345")],
+                 [true, false, false], "only a build signed by our team may ask for the keychain password; an ad-hoc build never does")
         let plain = Install.entitlements(profiled: false), profiled = Install.entitlements(profiled: true)
         c.expect([plain["com.apple.security.device.audio-input"] as? Bool, profiled["com.apple.security.device.audio-input"] as? Bool],
                  [true, true], "the mic entitlement, with or without a profile")
