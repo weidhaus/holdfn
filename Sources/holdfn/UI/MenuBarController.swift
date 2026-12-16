@@ -256,6 +256,11 @@ final class MenuBarController: NSObject {
         // update is news, and news belongs where it will be seen.
         menu.addItem(updateItem)
 
+        // The lessons again, for anyone past the welcome or who skipped them.
+        let learnItem = NSMenuItem(title: "Learn HoldFn…", action: #selector(learnClicked), keyEquivalent: "")
+        learnItem.target = self
+        menu.addItem(learnItem)
+
         let settingsItem = NSMenuItem(
             title: "Settings…", action: #selector(settingsClicked), keyEquivalent: ",")
         settingsItem.target = self
@@ -509,6 +514,13 @@ final class MenuBarController: NSObject {
 
     @objc private func setupClicked() {
         onFinishSetup?()
+    }
+
+    /// Learn HoldFn…: the lessons alone. Set by the daemon.
+    var onLearn: (() -> Void)?
+
+    @objc private func learnClicked() {
+        onLearn?()
     }
 
     /// HoldFn opened again while it runs: from Finder or the Dock, which

@@ -42,6 +42,8 @@ struct HomePane: View {
 
     let status: Status
     let choose: (HubView.Pane) -> Void
+    /// Learn HoldFn…: the lessons, in their own window.
+    var learn: (() -> Void)?
     @State private var copied = false
 
     var body: some View {
@@ -89,8 +91,14 @@ struct HomePane: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: Studio.Space.m)
-            Button("Change Key…") { choose(.dictation) }
-                .controlSize(.large)
+            VStack(alignment: .trailing, spacing: Studio.Space.s) {
+                Button("Change Key…") { choose(.dictation) }
+                    .controlSize(.large)
+                if let learn {
+                    Button("Learn HoldFn…", action: learn)
+                        .controlSize(.large)
+                }
+            }
         }
         .padding(Studio.Space.xl)
         .frame(maxWidth: .infinity, alignment: .leading)

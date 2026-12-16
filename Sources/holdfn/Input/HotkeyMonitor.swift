@@ -28,8 +28,48 @@ final class HotkeyMonitor {
         didSet {
             guard hotkey != oldValue else { return }
             state = State()
+            active = hotkey
         }
     }
+    /// What a take is for, by the key that began it.
+    enum Intent: Equatable, Sendable { case dictate, rephrase, command }
+
+    /// A key of its own for Rephrase and for Command Mode: held alone, it
+    /// starts a take that is rephrased, or that is a command — the same as
+    /// holding the push-to-talk key with that modifier, for keyboards and
+    /// hands that would rather press one key. Nil when not set. Settable
+    /// live, like `hotkey`; never one that shares a flag with another
+    /// (`FunctionKeys.conflict`).
+    var rephraseKey: Hotkey? {
+        didSet { if rephraseKey != oldValue, active == oldValue { state = State(); active = hotkey } }
+    }
+    var commandKey: Hotkey? {
+        didSet { if commandKey != oldValue, active == oldValue { state = State(); active = hotkey } }
+    }
+
+    /// The key driving the take, or that will: the push-to-talk key unless
+    /// a function key began the one open now.
+    private(set) var active: Hotkey = .default
+    /// What the open take is for (`Intent`).
+    private(set) var intent: Intent = .dictate
+
+    /// Told once a function key has begun a take, after `.pressed`.
+    var onIntent: ((Intent) -> Void)?
+
+    /// Every key that can begin a take, with what it begins. Pure.
+    static func keys(hotkey: Hotkey, rephrase: Hotkey?, command: Hotkey?) -> [(Hotkey, Intent)] {
+        [(hotkey, .dictate)] + [rephrase.map { ($0, .rephrase) }, command.map { ($0, .command) }].compactMap { $0 }
+    }
+
+    /// The key an event of `keyCode` begins a take with, while none is open:
+    /// a function key going down, otherwise the push-to-talk key. Pure.
+    static func starter(
+        keyCode: Int64, flags: CGEventFlags, hotkey: Hotkey, rephrase: Hotkey?, command: Hotkey?
+    ) -> (Hotkey, Intent) {
+        keys(hotkey: hotkey, rephrase: rephrase, command: command).dropFirst()
+            .first { $0.0.keyCode == keyCode && flags.contains($0.0.flag) } ?? (hotkey, .dictate)
+    }
+
     /// The key that latches a take open, or nil when sticky hold is off.
     /// Settable live, like `hotkey`.
     var latch: LatchKey? {
@@ -119,6 +159,7 @@ final class HotkeyMonitor {
         self.hotkey = hotkey
         self.latch = latch
         self.debug = debug
+        active = hotkey
     }
 
     func start(onEvent: @escaping (Event) -> Void) throws {
@@ -188,7 +229,7 @@ final class HotkeyMonitor {
     /// that ends a held take; the caller decides what that take comes to.
     @discardableResult
     func resync(flags: CGEventFlags = CGEventSource.flagsState(.combinedSessionState)) -> Event? {
-        Self.resync(state: &state, hotkey: hotkey, flags: flags)
+        Self.resync(state: &state, hotkey: active, flags: flags)
     }
 
     /// Whether a keyDown is any of HoldFn's business, asked in the tap
@@ -197,15 +238,15 @@ final class HotkeyMonitor {
     /// a Key waits, with any modifier down, which is what makes ⌘W a shortcut
     /// rather than ⌘. Everything else, ordinary typing included, is passed on
     /// unread. Pure.
-    static func wantsKeyDown(flags: CGEventFlags, hotkey: Hotkey, capturing: Bool) -> Bool {
-        capturing ? !held(flags).isEmpty : flags.contains(hotkey.flag)
+    static func wantsKeyDown(flags: CGEventFlags, hotkey: Hotkey, capturing: Bool, also: [Hotkey] = []) -> Bool {
+        capturing ? !held(flags).isEmpty : ([hotkey] + also).contains { flags.contains($0.flag) }
     }
 
     /// A key went down somewhere. Only that, and its keycode: the event
     /// itself never gets here.
     fileprivate func keyWentDown(_ keyCode: Int64) {
         if onCapture != nil { return Self.captureKeyDown(&capture, keyCode: keyCode) }
-        guard Self.isChordKey(keyCode, hotkey: hotkey), Self.chord(state: &state, now: Date())
+        guard Self.isChordKey(keyCode, hotkey: active), Self.chord(state: &state, now: Date())
         else { return }
         if debug { FileHandle.standardError.write(Data("  [chord] a key went down while held — not a take\n".utf8)) }
         onChord?()
@@ -216,6 +257,7 @@ final class HotkeyMonitor {
         tap = nil
         onEvent = nil
         state = State()
+        active = hotkey
     }
 
     /// One event from the tap. Internal, not private, so `selftest` can hand
@@ -231,7 +273,8 @@ final class HotkeyMonitor {
         }
         guard type == .flagsChanged else { return }
         let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
-        if onCapture != nil || keyCode == hotkey.keyCode { readSticky() }
+        let all = Self.keys(hotkey: hotkey, rephrase: rephraseKey, command: commandKey)
+        if onCapture != nil || all.contains(where: { $0.0.keyCode == keyCode }) { readSticky() }
 
         // Recording takes the event instead of the state machine, so the key
         // being chosen cannot also start a take while it is chosen.
@@ -247,16 +290,24 @@ final class HotkeyMonitor {
         }
 
         let was = state.mode
+        // With no take open and no key down, the key this event is about
+        // decides which key the take that may begin answers to.
+        if was == .idle, !state.isPressed {
+            (active, intent) = Self.starter(
+                keyCode: keyCode, flags: event.flags, hotkey: hotkey, rephrase: rephraseKey, command: commandKey)
+        }
         let emitted = Self.step(
             state: &state,
-            hotkey: hotkey,
-            latch: latch,
+            hotkey: active,
+            // Hands-free belongs to the push-to-talk key.
+            latch: active == hotkey ? latch : nil,
             keyCode: keyCode,
             flags: event.flags,
             sticky: sticky)
-        let counts = Self.modifierCounts(event.flags, hotkey: hotkey, was: was, now: state.mode)
+        let counts = Self.modifierCounts(event.flags, hotkey: active, was: was, now: state.mode)
         if counts, was == .locked { onFlags?(event.flags) }
         if let emitted { onEvent?(emitted) }
+        if emitted == .pressed, intent != .dictate { onIntent?(intent) }
         if isLocked, was != .locked { onLock?() }
         if counts, was != .locked { onFlags?(event.flags) }
     }
@@ -582,7 +633,9 @@ func hotkeyCallback(
     // like the rest, so it is weighed after any hotkey press that came
     // before it.
     if type == .keyDown {
-        guard HotkeyMonitor.wantsKeyDown(flags: event.flags, hotkey: monitor.hotkey, capturing: monitor.isCapturing),
+        guard HotkeyMonitor.wantsKeyDown(
+                flags: event.flags, hotkey: monitor.hotkey, capturing: monitor.isCapturing,
+                also: [monitor.rephraseKey, monitor.commandKey].compactMap { $0 }),
             event.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid())
         else {
             return Unmanaged.passUnretained(event)

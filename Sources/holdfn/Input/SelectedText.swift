@@ -27,6 +27,16 @@ enum SelectedText {
     /// those apps animate and lay out windows, so it is not used.
     @MainActor
     static func read(from app: NSRunningApplication) -> Reading {
+        // HoldFn's own window — the Command Mode lesson's box — is read
+        // directly: an Accessibility call into this process from its own
+        // main thread would wait on itself until it timed out.
+        if app.processIdentifier == ProcessInfo.processInfo.processIdentifier {
+            guard let view = NSApp.keyWindow?.firstResponder as? NSTextView else { return .unavailable }
+            let range = view.selectedRange()
+            let all = view.string as NSString
+            guard range.length > 0, NSMaxRange(range) <= all.length else { return .nothingSelected }
+            return .text(all.substring(with: range))
+        }
         let element = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(element, timeout)
         AXUIElementSetAttributeValue(element, "AXManualAccessibility" as CFString, kCFBooleanTrue)

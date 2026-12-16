@@ -442,6 +442,7 @@ struct RephrasePane: View {
         let sticky = Config.bool("sticky_hold") ?? true
         let latch = sticky ? LatchKey.resolve(Config.string("latch_key"), for: key) : nil
         VStack(alignment: .leading, spacing: Studio.Space.xl) {
+            FunctionKeysSection(menuBar: menuBar, hotkey: key, latch: latch, pro: LicenceStore.allowsPro)
             RephraseSection(hotkey: key, latch: latch)
             CommandSection(hotkey: key, latch: latch, pro: LicenceStore.allowsPro)
         }

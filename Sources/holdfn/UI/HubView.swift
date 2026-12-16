@@ -125,7 +125,7 @@ struct HubView: View {
     @ViewBuilder
     private var content: some View {
         switch pane {
-        case .home: HomePane(status: .current(menuBar: menuBar), choose: navigation.choose)
+        case .home: HomePane(status: .current(menuBar: menuBar), choose: navigation.choose, learn: menuBar?.onLearn)
         case .general:
             GeneralPane(appearance: $navigation.appearance) { navigation.themeGeneration += 1 }
         case .dictation: DictationPane(menuBar: menuBar, recording: $navigation.recordingKey)
