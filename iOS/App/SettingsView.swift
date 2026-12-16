@@ -281,7 +281,7 @@ struct AboutPage: View {
             .accessibilityElement(children: .combine)
             StudioSection(help: "Your recordings and transcripts stay on this iPhone, unless you pair your Mac (it transcribes them there and keeps nothing) or choose Claude or ChatGPT for summaries. Recordings are included in this iPhone's backups.") {
                 StudioLink(title: "Acknowledgements", symbol: "doc.text", value: nil) { AcknowledgementsView() }
-                Link(destination: URL(string: "https://holdfn.com/privacy")!) {
+                Link(destination: URL(string: "https://holdfn.com/datenschutz/")!) {
                     HStack(spacing: Studio.Space.m) {
                         Image(systemName: "hand.raised").foregroundStyle(Studio.accentInk).frame(width: 26).accessibilityHidden(true)
                         Text("Privacy Policy").foregroundStyle(Studio.textPrimary)
