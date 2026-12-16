@@ -152,6 +152,13 @@ extension Engine {
 
         case .empty, .library, .onboarding, .cloudConfirm:
             break
+        // Settings › Your Mac with a Meetfacts paired (`-HoldFnScreen settings` / `mac`).
+        case .macPaired:
+            MacLinkStore.shared.showFixture()
+        // A recording transcribed by the Mac, a conversation with Meetfacts' speakers.
+        case .macTranscribing:
+            MacLinkStore.shared.showFixture()
+            phases[writer.write(minutesAgo: 1, seconds: 1480, kind: .conversation)] = .transcribing(0.55)
         }
         engine.showFixture(capture: capture, phases: phases, models: models, parakeet: parakeet, waitsForWiFi: waitsForWiFi,
                            summaryUnavailable: unavailable, summaryChoice: choice, cloudKeys: keys, summaryModel: summaryModel,

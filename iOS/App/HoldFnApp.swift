@@ -47,6 +47,8 @@ struct RootView: View {
     @State private var sheet = Launch.sheet
     @State private var path: [Recording.ID] = []
     @State private var holding = Launch.screen == .hold
+    /// A pairing code just opened HoldFn.
+    @State private var paired: MacLink.Pairing?
     @State private var onboarding = Launch.fixture == .onboarding
         || (Launch.fixture == nil && AVAudioApplication.shared.recordPermission == .undetermined)
 
@@ -107,8 +109,22 @@ struct RootView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await engine.refresh() } }
         }
-        // Open in HoldFn (§6.5), also the URL a cold launch brings.
-        .onOpenURL { url in Task { await engine.open(url) } }
+        // Open in HoldFn (§6.5), also the URL a cold launch brings; a Mac's
+        // pairing code scanned with the Camera app (HoldFn Link).
+        .onOpenURL { url in
+            if let pairing = MacLink.Pairing(url: url) {
+                MacLinkStore.shared.pair(pairing)
+                paired = pairing
+            } else {
+                Task { await engine.open(url) }
+            }
+        }
+        .alert("Paired with \(paired?.name ?? "your Mac")", isPresented: Binding { paired != nil } set: { if !$0 { paired = nil } }) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(paired?.app == .meetfacts ? "Meetfacts on it transcribes and summarises for this iPhone whenever it can be reached."
+                                           : "HoldFn on it transcribes for this iPhone whenever it can be reached.")
+        }
         .alert("HoldFn couldn't open \(engine.couldNotOpen.map { "“\($0.name)”" }.formatted())",
                isPresented: Binding { !engine.couldNotOpen.isEmpty } set: { if !$0 { engine.dismissCouldNotOpen() } }) {
             Button("OK", role: .cancel) {}
@@ -153,6 +169,7 @@ struct RootView: View {
 ///     -HoldFnScreen hold                        the record button held (with a §5.3 fixture)
 ///     -HoldFnScreen lab                         Settings › Call Lab (lab builds only)
 ///     -HoldFnScreen acknowledgements            Settings › About › Acknowledgements
+///     -HoldFnScreen mac|pair                    Settings › Your Mac, its pairing sheet
 ///     -HoldFnTab summary|transcript             the Recording screen's tab
 ///     -HoldFnSearch <terms>                     the Library searching
 ///     -appearance light|dark|system             Settings › Appearance itself
@@ -168,6 +185,8 @@ enum Launch {
         case lab
         /// Settings › About › Acknowledgements.
         case acknowledgements
+        /// Settings › Your Mac; `pair`: its pairing sheet over it.
+        case mac, pair
     }
 
     /// §5.3's states open the Capture sheet by themselves, from the engine's capture.
@@ -176,7 +195,7 @@ enum Launch {
         // With the consent step off (`Ask.isEnabled`), the conversation fixture
         // shows the Capture sheet, as the Conversation button does.
         case .consent: (Ask.isEnabled || fixture != .recording) ? .consent : nil
-        case .settings, .lab, .acknowledgements: .settings
+        case .settings, .lab, .acknowledgements, .mac, .pair: .settings
         case .recording, .hold, nil: nil
         }
     }
@@ -198,4 +217,6 @@ enum Fixture: String, CaseIterable {
     /// for its row); Claude offline; Couldn't summarise by Claude; the one-time alert (`-HoldFnScreen settings`).
     case noKey, summaryModelDownloading, waitingToSummarise, keyRejected, cloudRateLimited, cloudDeclined, cloudConfirm
     case empty, library, onboarding
+    /// Your Mac (HoldFn Link): a paired Meetfacts; a recording it is transcribing.
+    case macPaired, macTranscribing
 }

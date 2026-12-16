@@ -39,6 +39,9 @@ struct RecordingView: View {
                     Text("Playback is off while recording.").font(.subheadline).foregroundStyle(Studio.textSecondary)
                 } else {
                     PlayerView(player: player, duration: r.duration)
+                        .padding(.horizontal, Studio.Space.m)
+                        .padding(.vertical, Studio.Space.s)
+                        .studioCard()
                 }
                 if hasContent {
                     Picker("Show", selection: Binding { shown } set: { tab = $0 }) {
@@ -49,11 +52,18 @@ struct RecordingView: View {
                     .labelsHidden()
                     if shown == .summary {
                         SummarySection(recording: r, status: summary)
+                            .padding(Studio.Space.l)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .studioCard()
                     } else {
+                        // On the page itself, lazily: an hour's transcript is thousands of lines.
                         TranscriptSection(recording: r, transcript: transcript, player: player)
                     }
                 } else {
                     StateSection(recording: r, status: status)
+                        .padding(Studio.Space.l)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .studioCard()
                 }
             }
             .padding(.horizontal, Studio.Space.l)
@@ -61,6 +71,7 @@ struct RecordingView: View {
             .frame(maxWidth: Studio.readingMeasure, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
+        .studioPage()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbar(r, shown: shown, summary: summary) }
         // Separate Speakers rewrites the transcript without changing the folder's meta.json.
@@ -229,6 +240,9 @@ private struct StateSection: View {
             case .waitingToTranscribe:
                 Text("Waiting to transcribe").foregroundStyle(Studio.textPrimary)
                 footer("Transcription continues when HoldFn is open.")
+            case .waitingForMac:
+                Text("Waiting for your Mac").foregroundStyle(Studio.textPrimary)
+                footer("Your Mac transcribes it when it can be reached. Settings › Your Mac.")
             case .transcribing(let fraction):
                 // Measured: the audio covered (§5.8).
                 ProgressView(value: fraction) {
@@ -429,7 +443,9 @@ private struct TranscriptSection: View {
     /// Deutsch · 2 speakers".
     static func provenance(_ transcript: Transcript?, _ recording: Recording) -> String {
         let engine = transcript?.engine == Parakeet.engineName ? "Parakeet" : "Apple"
-        var parts = ["Transcribed by \(engine) on this iPhone", recording.language.name]
+        // Your Mac's (HoldFn Link): "Parakeet v3 on Studio".
+        let mac = transcript.flatMap { $0.engine.hasSuffix("-mac") ? $0.model : nil }
+        var parts = [mac.map { "Transcribed by \($0)" } ?? "Transcribed by \(engine) on this iPhone", recording.language.name]
         let speakers = Set((transcript?.segments ?? []).map(\.speaker).filter { !$0.isEmpty }).count
         if speakers > 1 { parts.append("\(speakers) speakers") }
         return parts.joined(separator: " · ")

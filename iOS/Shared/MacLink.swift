@@ -6,7 +6,7 @@ import Security
 // transcription and summary server.
 //
 // THIS FILE IS SHARED, BYTE FOR BYTE: holdfn/Sources/holdfn/Link/MacLink.swift,
-// holdfn/iOS/App/MacLink.swift and meetfacts/Sources/meetfacts/Link/MacLink.swift.
+// holdfn/iOS/Shared/MacLink.swift and meetfacts/Sources/meetfacts/Link/MacLink.swift.
 // Change all three together (`make link-check` in holdfn compares the two
 // copies it has).
 //
@@ -178,6 +178,15 @@ enum MacLink {
         var engine: String
         var model: String
         var segments: [Segment]
+        /// The Mac labelled the speakers (Meetfacts); nil or false: it didn't try.
+        var speakers: Bool? = nil
+    }
+
+    /// No way to the Mac worked: not on this network, asleep, the server
+    /// off, or a key it no longer takes.
+    struct Unreachable: LocalizedError, Equatable {
+        let name: String
+        var errorDescription: String? { "\(name) can't be reached." }
     }
 
     struct Failure: LocalizedError, Equatable {
@@ -424,7 +433,7 @@ enum LinkClient {
                 group.cancelAll()
                 break
             }
-            guard let winner else { throw MacLink.Failure("Your Mac can't be reached. Is \(pairing.app.name) open with iPhone on?") }
+            guard let winner else { throw MacLink.Unreachable(name: pairing.name) }
             return winner
         }
     }

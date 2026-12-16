@@ -13,9 +13,12 @@ enum Studio {
     // MARK: Surfaces
 
     static let canvas = dynamic(light: 0xF3F5F5, dark: 0x101315)
-    static let sidebar = dynamic(light: 0xE9EDEF, dark: 0x151A1D)
-    static let surface = dynamic(light: 0xF7F8F7, dark: 0x1D2326)
-    static let raised = dynamic(light: 0xFFFFFF, dark: 0x293237)
+    /// The Mac's 1.2.36 light tones (holdfn#111), shared with Meetfacts:
+    /// the page is `surface`, cards are `raised` with a `lineSubtle` edge in
+    /// light, where the two tones alone were 1.06:1.
+    static let sidebar = dynamic(light: 0xE6EAEC, dark: 0x151A1D)
+    static let surface = dynamic(light: 0xF1F3F4, dark: 0x1D2326)
+    static let raised = dynamic(light: 0xFBFCFC, dark: 0x293237)
 
     // MARK: Text
 
@@ -58,6 +61,12 @@ enum Studio {
         static let l: CGFloat = 16
         static let xl: CGFloat = 24
         static let xxl: CGFloat = 32
+    }
+
+    /// The Mac's corners, a step rounder for a finger-sized screen.
+    enum Radius {
+        static let control: CGFloat = 8
+        static let card: CGFloat = 14
     }
 
     /// The transcript is a reading surface, so its measure is capped.

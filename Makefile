@@ -2,6 +2,12 @@
 
 lint:
 	swiftlint lint --strict --quiet
+	@$(MAKE) --no-print-directory link-check
+
+# HoldFn Link's protocol file is one file in three places (MacLink.swift's header).
+link-check:
+	@cmp -s Sources/holdfn/Link/MacLink.swift iOS/Shared/MacLink.swift || \
+		{ echo "iOS/Shared/MacLink.swift differs from Sources/holdfn/Link/MacLink.swift: copy it over" >&2; exit 1; }
 
 test:
 	scripts/lib/identity.sh --selftest

@@ -19,20 +19,26 @@ struct LibraryView: View {
         let shown = matches.map { found in engine.recordings.filter { found[$0.id] != nil } } ?? engine.recordings
         List {
             ForEach(Self.days(shown), id: \.0) { day, recordings in
-                Section(Format.day(day)) {
+                Section {
                     ForEach(recordings) { recording in
                         NavigationLink(value: recording.id) {
                             LibraryRow(recording: recording, match: matches?[recording.id] ?? nil)
                         }
+                        .studioRow()
                         .swipeActions {
                             // No confirmation: Recently Deleted undoes it (§5.2, §7).
                             Button("Delete", systemImage: "trash", role: .destructive) { Task { await engine.delete(recording) } }
                         }
                         .contextMenu { menu(recording) }
                     }
+                } header: {
+                    Text(Format.day(day)).studioHeader()
                 }
             }
         }
+        // The Mac's page: each recording a card on the surface.
+        .listStyle(.plain)
+        .studioPage()
         .overlay {
             if engine.recordings.isEmpty {
                 ContentUnavailableView("No Recordings", systemImage: "mic",
@@ -146,6 +152,7 @@ struct LibraryRow: View {
             case .saving: Text("Saving…")
             case .waitingForModel: Text("Waiting for the speech model")
             case .waitingToTranscribe: Text("Waiting to transcribe")
+            case .waitingForMac: Text("Waiting for your Mac")
             case .transcribing(let fraction): Text("Transcribing… \(Format.percent(fraction))").monospacedDigit()
             case .separatingSpeakers: Text("Separating speakers…")
             case .summarising: Text("Summarising…")

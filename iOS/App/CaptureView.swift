@@ -23,6 +23,7 @@ struct CaptureView: View {
                     .toolbar { toolbar(capture) }
                     .safeAreaBar(edge: .bottom) { bottom(capture) }
                     .scrollEdgeEffectStyle(.soft, for: .bottom)
+                    .studioPage()
                     .task(id: since(capture)) { await ask(capture) }
             }
         }
@@ -272,6 +273,7 @@ struct ConsentSheet: View {
                     Text("If anyone says no, don't record.").foregroundStyle(Studio.textSecondary)
                 }
             }
+            .studioPage()
             .navigationTitle("Record a Conversation")
             // Inline, between Cancel and Everyone Agreed, it is cut to "Record a Co…" at 402 pt.
             .navigationBarTitleDisplayMode(.large)
