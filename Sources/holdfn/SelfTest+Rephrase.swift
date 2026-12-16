@@ -292,7 +292,7 @@ extension SelfTest {
         monitor.readSticky(now: ProcessInfo.processInfo.systemUptime + 20)
 
         print("\nHotkeyMonitor: a key of its own for Rephrase and Command")
-        let rightCommand = Hotkey.named("right-command")!, rightControl = Hotkey.named("right-control")!
+        let rightControl = Hotkey.named("right-control")!
         monitor.rephraseKey = rightOption
         monitor.commandKey = rightControl
         var took: [String] = []
