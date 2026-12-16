@@ -12,15 +12,14 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: probe
-        run: |
-          xcodebuild -version
-          xcrun simctl list runtimes
-          xcrun simctl list devices available | grep -i iphone | head
-          sw_vers
-          xcodebuild -downloadComponent MetalToolchain 2>&1 | tail -5 || true
-          xcrun simctl list devices available | head -3 || true
+      - run: command -v swiftlint || brew install swiftlint
+      - run: command -v gtimeout || brew install coreutils
+      - run: make lint
+      - name: mac build
+        run: swift build -c release 2>&1 | grep -E 'error|warning: .*Link|Compiling|Build complete' | grep -v '^\[' | tail -40; exit ${PIPESTATUS[0]}
+      - name: selftest link
+        run: gtimeout 120 .build/release/holdfn selftest --only link 2>&1 | tail -40 || gtimeout 300 .build/release/holdfn selftest 2>&1 | grep -A30 'MacLink' | tail -50
       - name: ios build
         run: |
           set -o pipefail
-          xcodebuild -project iOS/HoldFn.xcodeproj -scheme HoldFn -destination 'generic/platform=iOS Simulator' -derivedDataPath /tmp/hf-ios-dd build CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E 'error|warning: unre|BUILD|\*\*' | tail -60
+          xcodebuild -project iOS/HoldFn.xcodeproj -scheme HoldFn -destination 'generic/platform=iOS Simulator' -derivedDataPath /tmp/hf-ios-dd build CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E 'error:|\*\* BUILD' | tail -60

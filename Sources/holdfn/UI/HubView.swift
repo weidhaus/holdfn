@@ -14,6 +14,7 @@ struct HubView: View {
         case vocabulary = "Vocabulary"
         case snippets = "Snippets"
         case model = "Model"
+        case iphone = "iPhone"
         case general = "General"
         case licence = "Licence"
         case about = "About"
@@ -30,6 +31,7 @@ struct HubView: View {
             case .snippets: return "text.insert"
             case .tones: return "theatermasks"
             case .model: return "waveform"
+            case .iphone: return "iphone"
             case .licence: return "key"
             case .about: return "info.circle"
             }
@@ -47,7 +49,7 @@ struct HubView: View {
             case .home: return nil
             case .dictation, .rephrase, .tones: return .speaking
             case .vocabulary, .snippets: return .words
-            case .model, .general, .licence, .about: return .app
+            case .model, .iphone, .general, .licence, .about: return .app
             }
         }
 
@@ -61,6 +63,7 @@ struct HubView: View {
             case .vocabulary: return "Names and terms HoldFn should always spell your way."
             case .snippets: return "Say a trigger phrase, get your saved text."
             case .model: return "The speech model, on this Mac or your oMLX."
+            case .iphone: return "Let HoldFn on your iPhone transcribe here."
             case .general: return "Login, theme, appearance, and the settings file."
             case .licence: return "Your plan, your licence key, and what Pro adds."
             case .about: return "Version, updates, and acknowledgements."
@@ -131,6 +134,7 @@ struct HubView: View {
         case .snippets: SnippetsPane()
         case .tones: TonesPane()
         case .model: ModelPane(menuBar: menuBar)
+        case .iphone: IPhonePane()
         case .licence: LicencePane()
         case .about: AboutPane()
         }

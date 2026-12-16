@@ -268,4 +268,33 @@ actor ParakeetTranscriber: Transcriber {
         let result = try await manager.transcribe(audio, decoderState: &state)
         return result.text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
+
+    /// A whole recording from an iPhone (HoldFn Link), in timed lines.
+    /// FluidAudio reads a file over 30 s from disk in chunks and reports
+    /// progress for ones over 15 s.
+    func transcribeFile(_ url: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> [MacLink.Transcript.Segment] {
+        if manager == nil { try await warmUp() }
+        guard let manager, let models else { throw TranscriberError.notLoaded }
+        let stream = await manager.transcriptionProgressStream
+        let watch = Task { for try await fraction in stream { progress(fraction) } }
+        defer { watch.cancel() }
+        var state = try TdtDecoderState(decoderLayers: models.version.decoderLayers)
+        let result = try await manager.transcribe(url, decoderState: &state)
+        let words = buildWordTimings(from: result.tokenTimings ?? []).map {
+            LinkLines.Word(text: $0.word, start: $0.startTime, end: $0.endTime)
+        }
+        guard !words.isEmpty else {
+            let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? [] : [.init(speaker: "", start_ms: 0, end_ms: Int(result.duration * 1000), text: text)]
+        }
+        return LinkLines.segments(from: words)
+    }
+
+    /// Lets the copy made for one phone job go.
+    func release() async {
+        await manager?.cleanup()
+        manager = nil
+        models = nil
+        ready.store(false, ordering: .releasing)
+    }
 }
