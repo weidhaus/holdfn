@@ -334,6 +334,20 @@ struct Run: ParsableCommand {
         monitor.onFlags = { [weak session] flags in
             MainActor.assumeIsolated { session?.flagsChanged(flags) }
         }
+        // A Rephrase or Command key of its own began the take.
+        monitor.onIntent = { [weak session] intent in
+            MainActor.assumeIsolated { session?.intent(intent) }
+        }
+        // Their keys, from the file, now and whenever Settings changes them.
+        let loadFunctionKeys = { [weak monitor] in
+            let keys = FunctionKeys.read(pro: Relaunch.runsPro)
+            monitor?.rephraseKey = keys.rephrase
+            monitor?.commandKey = keys.command
+        }
+        loadFunctionKeys()
+        NotificationCenter.default.addObserver(forName: .functionKeysChanged, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { loadFunctionKeys() }
+        }
         Self.watchAbsence(monitor, session)
 
         // Stay up rather than exiting. As a LaunchAgent the only evidence of an

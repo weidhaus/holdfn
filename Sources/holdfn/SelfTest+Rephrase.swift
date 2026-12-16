@@ -288,6 +288,49 @@ extension SelfTest {
                  "a locked take hears only the event that ends it, and before it ends")
         monitor.onEvent = nil
         monitor.reset()
+        monitor.stickyKeysOn = { false }
+        monitor.readSticky(now: ProcessInfo.processInfo.systemUptime + 20)
+
+        print("\nHotkeyMonitor: a key of its own for Rephrase and Command")
+        let rightCommand = Hotkey.named("right-command")!, rightControl = Hotkey.named("right-control")!
+        monitor.rephraseKey = rightOption
+        monitor.commandKey = rightControl
+        var took: [String] = []
+        monitor.onEvent = { took.append($0 == .pressed ? "pressed" : "released") }
+        monitor.onIntent = { took.append("\($0)") }
+        monitor.onFlags = nil
+        press(61, [.maskAlternate])
+        c.expect(monitor.active, rightOption, "right ⌥ alone begins a take on itself")
+        press(61, up)
+        c.expect(took, ["pressed", "rephrase", "released"], "a rephrase take, ended by letting go of it")
+        took = []
+        press(62, [.maskControl])
+        press(62, up)
+        c.expect(took, ["pressed", "command", "released"], "right ⌃ alone: a command take")
+        took = []
+        press(63, fnDown)
+        c.expect(monitor.active, fn, "the push-to-talk key: back to it")
+        press(61, [.maskSecondaryFn, .maskAlternate])
+        press(61, fnDown)
+        press(63, up)
+        c.expect(took, ["pressed", "released"], "the rephrase key held during an Fn take begins nothing of its own")
+        monitor.onEvent = nil
+        monitor.onIntent = nil
+        monitor.rephraseKey = nil
+        monitor.commandKey = nil
+        c.expect(HotkeyMonitor.starter(keyCode: 61, flags: [.maskAlternate], hotkey: fn, rephrase: nil, command: nil).1,
+                 .dictate, "with none set, nothing else begins a take")
+
+        print("\nFunctionKeys")
+        c.expect(FunctionKeys.conflict(rightCommand, hotkey: Hotkey.named("left-command")!, latch: nil, other: nil) != nil, true,
+                 "a key sharing the push-to-talk key's flag is refused")
+        c.expect(FunctionKeys.conflict(Hotkey.named("right-shift")!, hotkey: fn, latch: shift, other: nil) != nil, true,
+                 "so is one sharing the hands-free key's")
+        c.expect(FunctionKeys.conflict(rightControl, hotkey: fn, latch: shift, other: Hotkey.named("left-control")!) != nil, true,
+                 "and one sharing the other function key's")
+        c.expect(FunctionKeys.conflict(rightOption, hotkey: fn, latch: shift, other: rightControl), nil, "right ⌥ beside Fn is fine")
+        c.expect(FunctionKeys.resolve(rephrase: rightOption, command: Hotkey.named("left-option")!, hotkey: fn, latch: shift),
+                 FunctionKeys.Keys(rephrase: rightOption, command: nil), "a clash in the file: the second is dropped")
     }
 
     private func rephraseProGate(_ c: Checks) {

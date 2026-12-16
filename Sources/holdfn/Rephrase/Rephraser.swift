@@ -73,6 +73,27 @@ final class Rephraser {
         prewarm(.rephrase)
     }
 
+    /// A key of its own began this take (`HotkeyMonitor.Intent`): as if its
+    /// modifier had been held from the first moment.
+    func ask(_ intent: HotkeyMonitor.Intent) {
+        switch intent {
+        case .dictate:
+            return
+        case .rephrase:
+            guard settings != nil, !held else { return }
+            held = true
+            logStamped("  rephrase key: this take will be rephrased")
+            prewarm(.rephrase)
+        case .command:
+            guard command != nil, source == .none else { return }
+            source = .reading
+            logStamped("  command key: this take is a command")
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated { self?.readSelection() }
+            }
+        }
+    }
+
     /// A live preview pass: one that already ends in a trigger word makes
     /// the rewrite likely, so the model is warmed before the key comes up.
     func heard(_ preview: String) {

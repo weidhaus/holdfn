@@ -18,18 +18,24 @@ struct LessonKeys: Equatable {
     var command: String?
     /// This run may use Pro (`Relaunch.runsPro`): trial or licence.
     var pro: Bool
+    /// A key of its own for each (`FunctionKeys`), taught instead of the pair.
+    var rephraseKey: String? = nil
+    var commandKey: String? = nil
 
     static func read(hotkey: Hotkey, pro: Bool) -> LessonKeys {
         let latch = pro ? Config.latch(for: hotkey) : nil
         let rephrase = RephraseSettings.fromFile()
         let commands = CommandSettings.fromFile()
+        let own = FunctionKeys.read(pro: pro)
         let modifier = rephrase.on ? RephraseModifier.resolve(rephrase.modifier, hotkey: hotkey, latch: latch) : nil
         let command = rephrase.on && commands.on
             ? CommandSettings.resolve(commands.modifier, hotkey: hotkey, latch: latch, rephrase: modifier) : nil
         return LessonKeys(
             key: HomePane.Status.capitalised(hotkey.label), rephraseOn: rephrase.on,
             rephrase: modifier.map(symbol), styleWords: styleWords(rephrase.words),
-            command: command.map(symbol), pro: pro)
+            command: command.map(symbol), pro: pro,
+            rephraseKey: rephrase.on ? own.rephrase.map(FunctionKeys.label) : nil,
+            commandKey: rephrase.on && commands.on ? own.command.map(FunctionKeys.label) : nil)
     }
 
     /// "⇧ Shift" drawn on a key is "⇧". Pure.

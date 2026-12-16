@@ -225,12 +225,12 @@ final class TakeSession {
             generation.advance()
             handsFree = false
             focus = FocusTarget.current()
-            key = Self.keyName(monitor.hotkey)
+            key = Self.keyName(monitor.active)
             posted = false
             if pro { tones.refresh() }
             tone = pro ? Tones.current(focus, in: tones.tones) : nil
             rephraser.begin(
-                pro: pro, hotkey: monitor.hotkey, latch: monitor.latch, tone: tone,
+                pro: pro, hotkey: monitor.active, latch: monitor.latch, tone: tone,
                 app: focus.flatMap { NSRunningApplication(processIdentifier: $0.pid) })
             FileHandle.standardError.write(Data("● recording\n".utf8))
             showListening(take: generation.current)
@@ -337,6 +337,11 @@ final class TakeSession {
     /// take, it asks for that take to be rephrased.
     func flagsChanged(_ flags: CGEventFlags) {
         if capture.isRecording { rephraser.flagsChanged(flags) }
+    }
+
+    /// A Rephrase or Command key began this take (`HotkeyMonitor.onIntent`).
+    func intent(_ intent: HotkeyMonitor.Intent) {
+        if capture.isRecording { rephraser.ask(intent) }
     }
 
     private func refreshVocabulary() {
@@ -993,7 +998,7 @@ final class TakeSession {
         var wait = KeyWait(now: ProcessInfo.processInfo.systemUptime)
         while let monitor,
             wait.holdsBack(
-                keyDown: CGEventSource.flagsState(.hidSystemState).contains(monitor.hotkey.flag),
+                keyDown: CGEventSource.flagsState(.hidSystemState).contains(monitor.active.flag),
                 sticky: monitor.sticky, recording: capture.isRecording, now: ProcessInfo.processInfo.systemUptime)
         {
             try? await Task.sleep(for: .milliseconds(50))

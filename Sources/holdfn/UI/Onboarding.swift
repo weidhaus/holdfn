@@ -294,6 +294,10 @@ struct OnboardingView: View {
         .onAppear(perform: plan)
         // A key chosen on Try It is the key the lessons teach.
         .onChange(of: key) { lessonKeys = LessonKeys.read(hotkey: key, pro: pro) }
+        // A key recorded in Settings while a lesson is up shows at once.
+        .onReceive(NotificationCenter.default.publisher(for: .functionKeysChanged)) { _ in
+            lessonKeys = LessonKeys.read(hotkey: key, pro: pro)
+        }
         .onReceive(tick) { _ in refresh() }
         .onReceive(meterTick) { _ in
             guard preview == nil, step == .micCheck, micName != nil else { return }
@@ -418,7 +422,13 @@ struct OnboardingView: View {
         let k = lessonKeys
         switch step {
         case .rephrase:
-            if let modifier = k.rephrase {
+            if let own = k.rephraseKey {
+                screen(
+                    hero: keysHero([own]), title: title(.rephrase),
+                    text: "Hold \(own), ramble, let go. Or end with “\(k.styleWords.first ?? "as email")” or “\(k.styleWords.last ?? "shorter")”.") {
+                    practice(.rephrase, label: "Practice rephrasing")
+                }
+            } else if let modifier = k.rephrase {
                 screen(
                     hero: keysHero([k.key, modifier]), title: title(.rephrase),
                     text: "Hold \(k.key) and \(modifier), ramble, let go. Or end with “\(k.styleWords.first ?? "as email")” or “\(k.styleWords.last ?? "shorter")”.") {
@@ -440,6 +450,12 @@ struct OnboardingView: View {
                     hero: keysHero([k.key, modifier]), title: title(.command), pro: true,
                     text: "Select text in any app, hold \(k.key) and \(modifier), and say the change.") {
                     example(Self.commandSample, said: "“make it friendlier”", after: Self.commandResult)
+                }
+            } else if let own = k.commandKey {
+                screen(
+                    hero: keysHero([own]), title: title(.command),
+                    text: "Select the text below. Hold \(own), say “make it friendlier”, let go.") {
+                    practice(.command, label: "Practice a command")
                 }
             } else if k.command == nil {
                 screen(
@@ -524,6 +540,15 @@ struct OnboardingView: View {
                 .background(Studio.raised, in: RoundedRectangle(cornerRadius: Studio.Radius.control))
                 .overlay(RoundedRectangle(cornerRadius: Studio.Radius.control).stroke(Studio.controlBorder))
             stageLine
+            // A key of its own, instead of the pair: recorded in Settings.
+            if lesson != .snippets {
+                Button(action: { HubWindowController.shared.show(pane: .rephrase) }) {
+                    Text("Choose a Different Key…").underline()
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 12))
+                .foregroundStyle(Studio.accentInk)
+            }
         }
     }
 
