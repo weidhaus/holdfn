@@ -1914,7 +1914,7 @@ extension SelfTest {
         let lessonsAt = all.filter(\.isLesson).compactMap { all.firstIndex(of: $0) }
         c.expect(lessonsAt.first.map { all[$0 - 1] }, .tryIt, "the lessons come after the first sentence")
         c.expect(lessonsAt.last.map { all[$0 + 1] }, .done, "and before the last screen")
-        c.expect(at(all, .command), .command, "closed during a lesson: back to that lesson")
+        c.expect(at(all.filter { !$0.isPermission }, .command), .command, "closed during a lesson: back to that lesson")
         c.expect(LessonKeys.symbol(.shift) + LessonKeys.symbol(.control) + LessonKeys.symbol(.option), "⇧⌃⌥",
                  "a modifier drawn on a key is its symbol")
         c.expect(LessonKeys.styleWords([.email: ["als E-Mail"]]), ["als E-Mail", "shorter"],
