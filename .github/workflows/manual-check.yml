@@ -18,6 +18,8 @@ jobs:
           xcrun simctl list runtimes
           xcrun simctl list devices available | grep -i iphone | head
           sw_vers
+          xcodebuild -downloadComponent MetalToolchain 2>&1 | tail -5 || true
+          xcrun simctl list devices available | head -3 || true
       - name: ios build
         run: |
           set -o pipefail
