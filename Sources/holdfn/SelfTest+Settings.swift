@@ -59,10 +59,10 @@ extension SelfTest {
         }
 
         expect(tabs.tabViewItems.map(\.label), [
-            "Home", "Dictation", "Rephrase & Commands", "Tones", "Vocabulary", "Snippets", "Model", "General", "Licence", "About",
-        ], "ten pages, in the sidebar's order")
+            "Home", "Dictation", "Rephrase & Commands", "Tones", "Vocabulary", "Snippets", "Model", "iPhone", "General", "Licence", "About",
+        ], "eleven pages, in the sidebar's order")
         expect(HubView.Pane.allCases.map { $0.group?.rawValue ?? "-" }, [
-            "-", "Speaking", "Speaking", "Speaking", "Your Words", "Your Words", "HoldFn", "HoldFn", "HoldFn", "HoldFn",
+            "-", "Speaking", "Speaking", "Speaking", "Your Words", "Your Words", "HoldFn", "HoldFn", "HoldFn", "HoldFn", "HoldFn",
         ], "Home above three groups")
         expect(tabs.tabViewItems.map { $0.image != nil }, Array(repeating: true, count: panes.count),
                "each with its SF Symbol")
