@@ -167,7 +167,12 @@ extension Engine {
             MacLinkStore.shared.showFixture()
             LibrarySync.shared.showFixture()
             writer.write(minutesAgo: 25, seconds: 1480, kind: nil, transcript: FixtureWriter.speakers,
-                         summary: FixtureWriter.conversationSummary, audio: false) { $0.files = ["mic": "mic.caf", "system": "system.caf"] }
+                         summary: {
+                             var s = FixtureWriter.conversationSummary
+                             s.engine = "Qwen3 8B on your Mac"
+                             s.parts = 1
+                             return s
+                         }(), audio: false) { $0.files = ["mic": "mic.caf", "system": "system.caf"] }
         }
         engine.showFixture(capture: capture, phases: phases, models: models, parakeet: parakeet, waitsForWiFi: waitsForWiFi,
                            summaryUnavailable: unavailable, summaryChoice: choice, cloudKeys: keys, summaryModel: summaryModel,

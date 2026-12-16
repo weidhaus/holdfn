@@ -117,7 +117,7 @@ struct LibraryRow: View {
     }
 
     /// "👥 11:05 · 24:40 · Deutsch": person.2 for conversations, a tray for
-    /// imports; the language once the transcript says which (§5.8).
+    /// imports, a laptop for meetings synced from the Mac; the language once the transcript says which (§5.8).
     private var metadata: some View {
         var parts = [Format.time(recording.meta.started)]
         if recording.meta.ended != nil { parts.append(Format.duration(recording.duration)) }
@@ -125,6 +125,7 @@ struct LibraryRow: View {
         if recording.meta.recovered == true { parts.append("Recovered") }
         return HStack(spacing: Studio.Space.xs) {
             switch recording.kind {
+            case _ where recording.fromMac: Image(systemName: "laptopcomputer").accessibilityLabel("Recorded on Mac")
             case .conversation: Image(systemName: "person.2").accessibilityLabel("Conversation")
             case .imported: Image(systemName: "square.and.arrow.down").accessibilityLabel("Imported")
             case .note: EmptyView()
