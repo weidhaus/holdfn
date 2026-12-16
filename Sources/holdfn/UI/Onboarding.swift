@@ -501,6 +501,8 @@ struct OnboardingView: View {
                 }
             }
             .fixedSize()
+            // As big as the other screens' heroes.
+            .scaleEffect(1.5)
             .accessibilityElement()
             .accessibilityLabel(keys.joined(separator: " plus ")))
     }
@@ -803,6 +805,8 @@ struct OnboardingView: View {
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
                         .overlay(Capsule().stroke(Studio.accentInk, lineWidth: 1))
+                        // Room for the stroke, which was clipped at its ends.
+                        .padding(1)
                         .accessibilityLabel("Part of HoldFn Pro")
                 }
             }
