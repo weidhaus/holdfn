@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.44 — 2026-12-17
+
+### Added
+
+- Key combinations: hold two or three modifiers together, like ⌃⌥, fn⇧ or ⌘⌥, as your push-to-talk key or as a Rephrase, Command or Translate key. Press Record a Key and hold them together, then let go. HoldFn still only listens to your keyboard and never holds back what you type. A combination that would clash with another key, your hands-free key, or a modifier you hold with the push-to-talk key to rephrase, give a command or translate is refused, and HoldFn says why.
+
 ## 1.2.43 — 2026-12-17
 
 ### Fixed
