@@ -358,9 +358,15 @@ extension OMLX {
 
     /// The ones that answer a chat: text models ("llm"), and vision-language
     /// models ("vlm"), which chat as well — a Mac whose oMLX serves only a
-    /// Qwen VL offered nothing to Rephrase or Translate. Pure.
+    /// Qwen VL offered nothing to Rephrase or Translate. Not an OCR model,
+    /// which only reads text off images. Pure.
     static func chatModels(_ models: [[String: Any]]) -> [String] {
-        models.compactMap { ["llm", "vlm"].contains($0["model_type"] as? String ?? "") ? $0["id"] as? String : nil }
+        models.compactMap {
+            guard ["llm", "vlm"].contains($0["model_type"] as? String ?? ""), let id = $0["id"] as? String,
+                !id.lowercased().contains("ocr")
+            else { return nil }
+            return id
+        }
     }
 
     /// The chat request for one take. The key is handed in, never looked

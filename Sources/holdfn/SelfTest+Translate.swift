@@ -251,10 +251,10 @@ extension SelfTest {
     private func omlxChatModels(_ c: Checks) {
         print("\nOMLX.chatModels")
         let status: [[String: Any]] = [
-            ["id": "qwen3-8b", "model_type": "llm"], ["id": "Qwen-VL", "model_type": "vlm"],
+            ["id": "qwen3-8b", "model_type": "llm"], ["id": "Qwen-VL", "model_type": "vlm"], ["id": "GLM-OCR-bf16", "model_type": "vlm"],
             ["id": "parakeet", "model_type": "audio_stt"], ["id": "embed", "model_type": "embedding"], ["id": "odd"],
         ]
-        c.expect(OMLX.chatModels(status), ["qwen3-8b", "Qwen-VL"], "text and vision-language models chat; speech and embeddings don't")
+        c.expect(OMLX.chatModels(status), ["qwen3-8b", "Qwen-VL"], "text and vision-language models chat; OCR, speech and embeddings don't")
     }
 
     private func translateRun(_ c: Checks) throws {
