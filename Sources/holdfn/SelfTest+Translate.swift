@@ -10,6 +10,7 @@ extension SelfTest {
         try translateTones(c)
         translatePlan(c)
         translateKeys(c)
+        recordFunctionKey(c)
         try translateRun(c)
     }
 
@@ -216,6 +217,34 @@ extension SelfTest {
         c.expect(keyed, "es", "the Translate key translates it all the same")
         c.expect(held, "es", "so does ⌥ held with Fn")
         c.expect(other, nil, "the Rephrase key and ⇧ do not")
+    }
+
+    /// 1.2.41: recording a Rephrase, Command or Translate key used to make
+    /// it the push-to-talk key too.
+    private func recordFunctionKey(_ c: Checks) {
+        print("\nMenuBarController.recordHotkey(asHotkey:)")
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("holdfn-record-\(UUID().uuidString).json")
+        let before = ProcessInfo.processInfo.environment["HOLDFN_CONFIG"]
+        setenv("HOLDFN_CONFIG", scratch.path, 1)
+        defer {
+            if let before { setenv("HOLDFN_CONFIG", before, 1) } else { unsetenv("HOLDFN_CONFIG") }
+            try? FileManager.default.removeItem(at: scratch)
+        }
+        let rightCommand = Hotkey.named("right-command")!
+        let (kept, heard, taken): (Hotkey, [String], Hotkey) = MainActor.assumeIsolated {
+            let menu = MenuBarController(
+                settings: .init(hotkey: .default, deviceUID: nil, idleSeconds: 30, alwaysOn: false, modelID: "parakeet-tdt-0.6b"),
+                statusBar: nil, storedLicence: { (nil, nil) })
+            menu.onRecordHotkey = { done in done(.key(rightCommand)) }
+            var heard: [String] = []
+            menu.recordHotkey(asHotkey: false) { if case .key(let key) = $0 { heard.append(key.label) } }
+            let kept = menu.current.hotkey
+            menu.recordHotkey { _ in }
+            return (kept, heard, menu.current.hotkey)
+        }
+        c.expect(kept, Hotkey.default, "a function key recorded leaves the push-to-talk key alone")
+        c.expect(heard, [rightCommand.label], "and is handed to the page that stores it")
+        c.expect(taken, rightCommand, "recording the push-to-talk key itself still changes it")
     }
 
     private func translateRun(_ c: Checks) throws {
