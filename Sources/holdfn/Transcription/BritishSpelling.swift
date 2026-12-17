@@ -19,11 +19,15 @@ enum BritishSpelling {
         isEnglish(text) ? convert(text, keeping: keeping) : text
     }
 
-    /// English, or too short to tell: one word is the case that needs the
-    /// hint, since "color" alone is Spanish too.
+    /// English, or too short to tell. A word or two is guessed with a lean
+    /// to English, since "color" alone reads as Spanish and "Theater" as
+    /// Dutch; a sentence is read as it is, or the lean would make Spanish
+    /// English too.
     static func isEnglish(_ text: String) -> Bool {
         let recognizer = NLLanguageRecognizer()
-        recognizer.languageHints = [.english: 0.7, .german: 0.15]
+        if wordPattern.numberOfMatches(in: text, range: NSRange(location: 0, length: (text as NSString).length)) <= 2 {
+            recognizer.languageHints = [.english: 0.7, .german: 0.15]
+        }
         recognizer.processString(text)
         guard let found = recognizer.dominantLanguage, found != .undetermined else { return true }
         return found == .english
