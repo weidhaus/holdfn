@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.39 — 2026-12-17
+
+### Added
+
+- Translate (Pro): speak one language, and HoldFn types it in another: German, English, French, Spanish, Italian, Portuguese, Dutch, Polish, Swedish, Danish, Czech, Turkish, Ukrainian, Japanese, Chinese (Simplified) or Korean. Use HoldFn's own model, downloaded once (2.5 GB) and run on this Mac, or a text model from your oMLX. Numbers, names from your vocabulary, addresses and every "not" are checked; if the translation loses one, you get what you said. A take already in that language is typed as it is.
+- Tones can choose the language too: write in French in Mail, as spoken in your code editor.
+- Write In in the menu bar: pick a language, or As Spoken, for the next take.
+
 ## 1.2.38 — 2026-12-16
 
 ### Added
