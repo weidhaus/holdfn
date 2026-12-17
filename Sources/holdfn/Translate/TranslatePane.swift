@@ -155,8 +155,10 @@ struct TranslatePane: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
+            // Not disabled with the switch off: the Translate key uses the
+            // same language and wait, and greyed-out pickers were all but
+            // unreadable in dark mode.
             .padding(.leading, 20)
-            .disabled(!on)
             modifierRow
         }
     }

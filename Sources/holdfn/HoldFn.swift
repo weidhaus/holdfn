@@ -905,6 +905,12 @@ struct Run: ParsableCommand {
         // stays until the restart.
         monitor?.latch = Relaunch.runsPro
             ? Config.latch(for: updated.hotkey) : nil
+        // The function keys are checked against the push-to-talk key: one
+        // dropped while it clashed with the old key is back with the new.
+        let keys = FunctionKeys.read(pro: Relaunch.runsPro)
+        monitor?.rephraseKey = keys.rephrase
+        monitor?.commandKey = keys.command
+        monitor?.translateKey = keys.translate
         guard let capture else { return }
         let deviceChanged = capture.preferredDeviceUID != updated.deviceUID
         let wasAlwaysOn = capture.alwaysOn

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.41 — 2026-12-17
+
+### Fixed
+
+- Recording a Rephrase, Command or Translate key no longer changes your dictation key.
+- A Rephrase, Command or Translate key that clashed with your dictation key works again as soon as you change the dictation key, without a restart.
+- The Translate page is readable in dark mode: Write in and Give up after are no longer greyed out with Translate every take off, since the Translate key uses them too.
+
 ## 1.2.40 — 2026-12-17
 
 ### Added
