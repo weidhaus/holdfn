@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// A key of its own for Rephrase, Command Mode and Translate
@@ -43,13 +44,54 @@ enum FunctionKeys {
     /// Why `key` cannot be a function key, or nil when it can. Two keys that
     /// share a modifier flag cannot be told apart once both are down, so a
     /// key may not share one with the push-to-talk key, the hands-free key
-    /// or the other function keys. Pure.
+    /// or the other function keys. A combination may share some of its
+    /// modifiers, but not hold all of another key's, nor be held inside
+    /// another's: holding fn⇧ goes through fn, which is already a take —
+    /// and fn with ⇧ is Rephrase. Pure.
     static func conflict(_ key: Hotkey, hotkey: Hotkey, latch: LatchKey?, other: Hotkey?...) -> String? {
         if case .refused(let why) = key.fit { return why }
-        if key.flag == hotkey.flag { return "\(label(key)) is too close to your push-to-talk key, \(label(hotkey)). Choose another key." }
-        if let latch, key.flag == latch.flag { return "\(label(key)) is your hands-free key. Choose another key." }
-        if let other = other.compactMap({ $0 }).first(where: { $0.flag == key.flag }) { return "\(label(key)) is too close to \(label(other)), already in use. Choose another key." }
+        if overlaps(key, hotkey) { return "\(label(key)) is too close to your push-to-talk key, \(label(hotkey)). Choose another key." }
+        if let latch, key.flag.contains(latch.flag) {
+            return key.isCombo
+                ? "\(label(key)) holds \(latch.label), your hands-free key. Choose another combination."
+                : "\(label(key)) is your hands-free key. Choose another key."
+        }
+        if let other = other.compactMap({ $0 }).first(where: { overlaps($0, key) }) { return "\(label(key)) is too close to \(label(other)), already in use. Choose another key." }
         return nil
+    }
+
+    /// One holds all of the other's modifiers. Pure.
+    static func overlaps(_ a: Hotkey, _ b: Hotkey) -> Bool { a.flag.contains(b.flag) || b.flag.contains(a.flag) }
+
+    /// Why a combination cannot be the push-to-talk key, or nil when it can:
+    /// it holds a modifier that, held with the push-to-talk key, already
+    /// means something — hands-free, Rephrase, a command, Translate. A
+    /// single key moves those modifiers out of its way instead, as it
+    /// always has. Pure.
+    static func hotkeyClash(_ key: Hotkey, uses: [(meaning: String, flag: CGEventFlags)]) -> String? {
+        guard key.isCombo, let use = uses.first(where: { key.flag.contains($0.flag) }) else { return nil }
+        let symbol = Hotkey(combo: use.flag).label
+        return "\(key.label) holds \(symbol), which you hold with your push-to-talk key \(use.meaning). "
+            + "Choose a combination without it, or change that modifier first."
+    }
+
+    /// The modifiers held with the push-to-talk key that mean something, as
+    /// the settings file has them for `hotkey`.
+    static func modifiersInUse(hotkey: Hotkey, pro: Bool) -> [(meaning: String, flag: CGEventFlags)] {
+        let latch = pro ? Config.latch(for: hotkey) : nil
+        let rephrase = RephraseSettings.fromFile()
+        let rephraseModifier = rephrase.on ? RephraseModifier.resolve(rephrase.modifier, hotkey: hotkey, latch: latch) : nil
+        let commands = CommandSettings.fromFile()
+        let commandModifier = pro && rephrase.on && commands.on
+            ? CommandSettings.resolve(commands.modifier, hotkey: hotkey, latch: latch, rephrase: rephraseModifier) : nil
+        let translateModifier = pro
+            ? TranslateSettings.resolve(
+                TranslateSettings.fromFile().modifier, hotkey: hotkey, latch: latch,
+                taken: [rephraseModifier, commandModifier].compactMap { $0 }) : nil
+        return [
+            latch.map { ("to go hands-free", $0.flag) }, rephraseModifier.map { ("to rephrase", $0.flag) },
+            commandModifier.map { ("for a command", $0.flag) }, translateModifier.map { ("to translate", $0.flag) },
+        ].compactMap { $0 }
     }
 
     static func label(_ key: Hotkey) -> String { key.label.prefix(1).uppercased() + key.label.dropFirst() }

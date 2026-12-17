@@ -225,7 +225,7 @@ struct DictationPane: View {
                         } else if case .warning(let why) = key.fit(voiceOver: NSWorkspace.shared.isVoiceOverEnabled), !recording {
                             keyProblem(why)
                         }
-                        if recording { hubNote("Press one modifier key on its own, then let go.", indented: false) }
+                        if recording { hubNote("Hold one modifier key, or up to three together like ⌃⌥, then let go.", indented: false) }
                         if stickyKeys, !recording { hubNote(StickyKeys.note(key: key), indented: false) }
                     }
 
@@ -387,7 +387,7 @@ struct DictationPane: View {
         guard !recording else { return cancelRecording() }
         refusal = nil
         recording = true
-        AccessibilityNotification.Announcement("Recording. Press one key on its own, then let go.").post()
+        AccessibilityNotification.Announcement("Recording. Hold one modifier key, or up to three together, then let go.").post()
         menuBar.recordHotkey { captured in
             recording = false
             refusal = captured.refusal

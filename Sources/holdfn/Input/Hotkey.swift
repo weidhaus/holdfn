@@ -47,6 +47,34 @@ struct Hotkey: Sendable, Equatable {
 
     static var names: String { all.map(\.name).joined(separator: ", ") }
 
+    /// Modifiers held together — ⌃⌥, fn⇧, ⌘⌥ — as one key: down while all
+    /// of them are, either side of each, up as soon as one is let go. Only
+    /// modifiers, so the tap keeps listening and never has to hold back a
+    /// letter. Its keycode is this, one no key sends.
+    static let comboKeyCode: Int64 = -1
+
+    /// The most modifiers a combination may hold.
+    static let comboLimit = 3
+
+    /// The modifiers of a combination, in the order a Mac menu writes them.
+    static let comboOrder: [(flag: CGEventFlags, name: String, symbol: String)] = [
+        (.maskSecondaryFn, "fn", "fn"), (.maskControl, "control", "⌃"), (.maskAlternate, "option", "⌥"),
+        (.maskShift, "shift", "⇧"), (.maskCommand, "command", "⌘"),
+    ]
+
+    init(combo flags: CGEventFlags) {
+        let parts = Self.comboOrder.filter { flags.contains($0.flag) }
+        keyCode = Self.comboKeyCode
+        flag = CGEventFlags(rawValue: parts.reduce(0) { $0 | $1.flag.rawValue })
+        name = parts.map(\.name).joined(separator: "+")
+    }
+
+    var isCombo: Bool { keyCode == Self.comboKeyCode }
+
+    /// The modifiers it is made of: one for a key, two or more for a
+    /// combination.
+    var flags: [CGEventFlags] { Self.comboOrder.map(\.flag).filter { flag.contains($0) } }
+
     /// The modifier flags a recorded key can carry. Anything outside this set
     /// is not a modifier and cannot be held.
     static let modifierMasks: [CGEventFlags] = [
@@ -80,6 +108,7 @@ struct Hotkey: Sendable, Equatable {
     /// How the key is written in a sentence: "Fn", "Right Option", "F13". A
     /// key nobody has a name for is "the key you chose", never "Key 105".
     var label: String {
+        if isCombo { return Self.comboOrder.filter { flag.contains($0.flag) }.map(\.symbol).joined() }
         guard !name.hasPrefix("key ") else { return "the key you chose" }
         return name.split(separator: "-").map(\.capitalized).joined(separator: " ")
     }
@@ -99,6 +128,12 @@ struct Hotkey: Sendable, Equatable {
     /// VoiceOver command: either as the push-to-talk key opens the mic on
     /// each one.
     func fit(voiceOver: Bool) -> Fit {
+        if isCombo, flags.count > Self.comboLimit {
+            return .refused("That was \(flags.count) modifier keys. Hold up to \(Self.comboLimit) together, then let go.")
+        }
+        if voiceOver, isCombo, flag.contains(.maskControl) || flag.contains(.maskAlternate) {
+            return .warning(Self.voiceOverWarning)
+        }
         if flag == .maskAlphaShift {
             return .refused("Caps Lock switches on and off rather than being held, so it can’t be a push-to-talk key.")
         }
@@ -122,14 +157,19 @@ struct Hotkey: Sendable, Equatable {
 
     /// Why two keys pressed together while recording are not taken.
     static let chordRefusal =
-        "That was a key combination. Press one key on its own, then let go."
+        "That was a shortcut with a letter or other key. Hold one modifier key, or a few together like ⌃⌥, then let go."
+
+    /// Why a combination is not taken with Sticky Keys on: it locks each
+    /// modifier as it is tapped, so several cannot be held and let go.
+    static let stickyComboRefusal =
+        "Sticky Keys is on, so press one key on its own, then let go."
 
     /// What recording a key says, for VoiceOver as well as on screen: the
     /// key now listened for and what it costs, or why it was not taken.
     static func recordedLine(_ captured: HotkeyMonitor.Captured, voiceOver: Bool) -> String {
         if let refusal = captured.refusal { return "Not recorded. \(refusal)" }
         guard case .key(let key) = captured else { return "" }
-        let name = key.label.prefix(1).uppercased() + key.label.dropFirst()
+        let name = key.isCombo ? key.label : key.label.prefix(1).uppercased() + key.label.dropFirst()
         guard case .warning(let why) = key.fit(voiceOver: voiceOver) else { return "Push-to-talk key: \(name)." }
         return "Push-to-talk key: \(name). \(why)"
     }
@@ -156,12 +196,22 @@ struct Hotkey: Sendable, Equatable {
     /// existing install keeps the key it was set to.
     ///
     /// The file is edited by hand, so anything a recording cannot produce is
+    /// A combination is stored the same way, with `comboKeyCode`; a HoldFn
+    /// older than combinations reads it as nothing and uses its default.
+    ///
     /// nil, and the caller's default key: a negative flag trapped in
     /// `UInt64(_:)`, and the LaunchAgent relaunched into the same crash
     /// forever. A keycode no key sends, or a flag that is not one modifier,
     /// would have been a key that can never be pressed, or never let go.
     static func fromStored(_ value: Any?) -> Hotkey? {
         if let name = value as? String { return named(name) }
+        if let object = value as? [String: Any], (object["keyCode"] as? Int) == Int(comboKeyCode) {
+            guard let raw = (object["flag"] as? Int).flatMap(UInt64.init(exactly:)) else { return nil }
+            let combo = Hotkey(combo: CGEventFlags(rawValue: raw))
+            // Every bit one of the modifiers, two to `comboLimit` of them.
+            guard combo.flag.rawValue == raw, (2...comboLimit).contains(combo.flags.count) else { return nil }
+            return combo
+        }
         guard let object = value as? [String: Any],
             let keyCode = (object["keyCode"] as? Int).flatMap(CGKeyCode.init(exactly:)),
             let flag = (object["flag"] as? Int).flatMap(UInt64.init(exactly:)).map(CGEventFlags.init(rawValue:)),
@@ -172,7 +222,7 @@ struct Hotkey: Sendable, Equatable {
 
     /// Latch keys that can be combined with this one. A key cannot latch
     /// itself: holding it would lock the moment the take began.
-    var latchOptions: [LatchKey] { LatchKey.all.filter { $0.flag != flag } }
+    var latchOptions: [LatchKey] { LatchKey.all.filter { !flag.contains($0.flag) } }
 }
 
 /// The second key that latches a take open — sticky hold.

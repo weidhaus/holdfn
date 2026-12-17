@@ -262,6 +262,7 @@ struct SelfTest: ParsableCommand {
             ("vocabulary", vocabulary),
             ("snippets", snippets),
             ("britishSpelling", britishSpelling),
+            ("keyCombos", keyCombos),
             ("link", link),
             ("linkPreviews", linkPreviews),
             ("feedback", feedback),

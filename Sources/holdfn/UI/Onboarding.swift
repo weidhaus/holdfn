@@ -1115,7 +1115,7 @@ struct OnboardingView: View {
     private func recordKey() {
         keyProblem = nil
         recordingKey = true
-        AccessibilityNotification.Announcement("Recording. Press one key on its own, then let go.").post()
+        AccessibilityNotification.Announcement("Recording. Hold one modifier key, or up to three together, then let go.").post()
         menuBar.recordHotkey { captured in
             recordingKey = false
             let line = Hotkey.recordedLine(captured, voiceOver: NSWorkspace.shared.isVoiceOverEnabled)

@@ -84,7 +84,7 @@ enum RephraseModifier: String, CaseIterable, Sendable {
     /// held, it is the take — and not the hands-free latch's, which held
     /// past `HotkeyMonitor.latchDwell` locks the take open instead.
     static func options(hotkey: Hotkey, latch: LatchKey?) -> [RephraseModifier] {
-        allCases.filter { $0.flag != hotkey.flag && $0.flag != latch?.flag }
+        allCases.filter { !hotkey.flag.contains($0.flag) && $0.flag != latch?.flag }
     }
 
     /// The modifier this take listens for: nil when it is switched off

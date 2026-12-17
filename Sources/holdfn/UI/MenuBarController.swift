@@ -356,6 +356,12 @@ final class MenuBarController: NSObject {
     /// for a Rephrase, Command or Translate key, which only `done` stores.
     func recordHotkey(asHotkey: Bool = true, _ done: @escaping (HotkeyMonitor.Captured) -> Void) {
         onRecordHotkey? { [weak self] captured in
+            var captured = captured
+            if asHotkey, case .key(let key) = captured, let self,
+                let clash = FunctionKeys.hotkeyClash(key, uses: FunctionKeys.modifiersInUse(hotkey: self.settings.hotkey, pro: Relaunch.runsPro))
+            {
+                captured = .refused(clash)
+            }
             if asHotkey, case .key(let key) = captured, captured.refusal == nil { self?.choose(hotkey: key) }
             done(captured)
         }
@@ -1349,7 +1355,7 @@ struct MenuProblem: Equatable {
     /// push-to-talk key: every take also opens emoji or switches the input
     /// source. Skipped in the welcome window, this is where it is said. Pure.
     static func fnUsage(hotkey: Hotkey, usage: Int?) -> MenuProblem? {
-        guard hotkey.flag == .maskSecondaryFn, let title = DoctorReport.fnConflict(usage) else { return nil }
+        guard hotkey.flag.contains(.maskSecondaryFn), let title = DoctorReport.fnConflict(usage) else { return nil }
         return MenuProblem(
             id: "fn.usage", title: title,
             detail: "Set “Press 🌐 key to” to Do Nothing in Keyboard settings, so holding Fn only dictates.",
