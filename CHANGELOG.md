@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.40 — 2026-12-17
+
+### Added
+
+- A Translate key of its own (Pro): hold it alone and that take is typed in your Write in language, even with Translate every take off. Record it under Rephrase & Commands › Keys or on the Translate page. Or hold a free modifier with your push-to-talk key, picked on the Translate page.
+
 ## 1.2.39 — 2026-12-17
 
 ### Added
