@@ -952,10 +952,13 @@ extension SelfTest {
         c.expect(run(ready: true, [(61, opt), (61, [])]), [nil, .key(Hotkey.named("right-option")!)],
                  "Right Option pressed and let go alone is recorded")
         c.expect(run(ready: true, [(54, cmd)]), [nil], "and nothing is taken while it is still down")
-        c.expect(run(ready: true, [(59, ctrl), (58, [ctrl, opt]), (58, ctrl), (59, [])]), [nil, nil, nil, .chord],
-                 "Control then Option, let go in press order: a chord, refused")
-        c.expect(run(ready: true, [(59, ctrl), (58, [ctrl, opt]), (59, opt), (58, [])]), [nil, nil, nil, .chord],
-                 "let go in the other order: a chord too")
+        let ctrlOpt = Hotkey(combo: [ctrl, opt])
+        c.expect(run(ready: true, [(59, ctrl), (58, [ctrl, opt]), (58, ctrl), (59, [])]), [nil, nil, nil, .key(ctrlOpt)],
+                 "Control then Option, let go in press order: the combination ⌃⌥")
+        c.expect(run(ready: true, [(59, ctrl), (58, [ctrl, opt]), (59, opt), (58, [])]), [nil, nil, nil, .key(ctrlOpt)],
+                 "let go in the other order: ⌃⌥ too")
+        c.expect(run(ready: true, [(59, ctrl), (58, [ctrl, opt]), (58, ctrl), (59, [])], keysDown: [17]),
+                 [nil, nil, nil, .chord], "⌃⌥ with a letter (⌃⌥T) is a shortcut, refused")
         c.expect(run(ready: true, [(58, opt), (61, opt), (58, opt), (61, [])]), [nil, nil, nil, .chord],
                  "both Options at once is a chord, though the flags never change")
         c.expect(run(ready: true, [(55, cmd), (55, [])], keysDown: [13]), [nil, .chord],
@@ -1220,8 +1223,9 @@ extension SelfTest {
         c.expect(M.capture(&cap, keyCode: 61, flags: [.maskAlternate], sticky: true), .key(opt),
                  "Record a Key with Sticky Keys on: the key is taken as it goes down, as no release is coming")
         cap = M.Capture(ready: true)
-        c.expect(M.capture(&cap, keyCode: 58, flags: [.maskControl, .maskAlternate], sticky: true), .chord,
-                 "with another key latched alongside it, a chord")
+        c.expect(M.capture(&cap, keyCode: 58, flags: [.maskControl, .maskAlternate], sticky: true),
+                 .refused(Hotkey.stickyComboRefusal),
+                 "with another key latched alongside it, no combination: Sticky Keys cannot hold one")
         cap = M.Capture(ready: false)
         c.expect([M.capture(&cap, keyCode: 59, flags: [.maskControl], sticky: true),
                   M.capture(&cap, keyCode: 59, flags: [], sticky: true),

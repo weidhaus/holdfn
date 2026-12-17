@@ -74,7 +74,7 @@ final class HotkeyMonitor {
         keyCode: Int64, flags: CGEventFlags, hotkey: Hotkey, rephrase: Hotkey?, command: Hotkey?, translate: Hotkey? = nil
     ) -> (Hotkey, Intent) {
         keys(hotkey: hotkey, rephrase: rephrase, command: command, translate: translate).dropFirst()
-            .first { $0.0.keyCode == keyCode && flags.contains($0.0.flag) } ?? (hotkey, .dictate)
+            .first { ($0.0.isCombo || $0.0.keyCode == keyCode) && flags.contains($0.0.flag) } ?? (hotkey, .dictate)
     }
 
     /// The key that latches a take open, or nil when sticky hold is off.
@@ -405,8 +405,10 @@ final class HotkeyMonitor {
         // Only the event for our own physical key tells us our key's state —
         // the flag is shared with its left/right twin. Any event that shows
         // the flag clear does prove it is up, though, so honour that too and
-        // we can never latch "down" after a missed release.
-        if keyCode == hotkey.keyCode {
+        // we can never latch "down" after a missed release. A combination
+        // has no key of its own: every modifier event says whether all of
+        // it is down.
+        if keyCode == hotkey.keyCode || hotkey.isCombo {
             state.isPressed = flags.contains(hotkey.flag)
         } else if !flags.contains(hotkey.flag) {
             state.isPressed = false
@@ -477,13 +479,17 @@ extension HotkeyMonitor {
     /// What recording heard: one key on its own, or keys pressed together.
     enum Captured: Equatable {
         case key(Hotkey)
-        /// A shortcut — Control-Option, ⌘W — not one key to hold.
+        /// A shortcut with a key that is not a modifier — ⌘W, ⌃⌥→ — not
+        /// keys to hold.
         case chord
+        /// Not taken, for the reason given.
+        case refused(String)
 
         /// Why it does not become the key, or nil when it does.
         var refusal: String? {
             switch self {
             case .chord: return Hotkey.chordRefusal
+            case .refused(let why): return why
             case .key(let key):
                 if case .refused(let why) = key.fit { return why }
                 return nil
@@ -497,8 +503,12 @@ extension HotkeyMonitor {
         var ready = false
         /// The key that went down, waiting to be let go on its own.
         var candidate: Hotkey?
-        /// Another key went down while it was held.
+        /// A key that is not a modifier went down while it was held, or the
+        /// twin of a held modifier (both ⌥ keys).
         var chord = false
+        /// Every modifier held since the candidate went down: more than one
+        /// makes a combination (`Hotkey(combo:)`).
+        var combo: CGEventFlags = []
     }
 
     /// The modifiers held. Caps Lock is left out: its flag stays set while
@@ -508,10 +518,12 @@ extension HotkeyMonitor {
     }
 
     /// One modifier event while recording. A key is named by the event that
-    /// put it down — a release names nothing — and taken once it is let go
-    /// with nothing pressed alongside it; anything else is a chord. Caps
-    /// Lock is answered at once, because it is never let go; so is any key
-    /// with Sticky Keys on, which keeps it down after the tap. Pure.
+    /// put it down — a release names nothing — and taken once everything is
+    /// let go: on its own the key itself, left or right; with other
+    /// modifiers alongside, the combination of all of them. A key that is
+    /// not a modifier makes it a shortcut (`captureKeyDown`). Caps Lock is
+    /// answered at once, because it is never let go; so is any key with
+    /// Sticky Keys on, which keeps it down after the tap. Pure.
     static func capture(_ c: inout Capture, keyCode: Int64, flags: CGEventFlags, sticky: Bool = false) -> Captured? {
         let down = held(flags)
         guard c.ready else {
@@ -540,18 +552,28 @@ extension HotkeyMonitor {
             let key = Hotkey(captured: keyCode, flag: flag)
             guard !sticky else {
                 c = Capture(ready: true)
-                return down.count > 1 ? .chord : .key(key)
+                return down.count > 1 ? .refused(Hotkey.stickyComboRefusal) : .key(key)
             }
             c.candidate = key
-            c.chord = down.count > 1
+            c.combo = union(down)
             return nil
         }
         guard down.isEmpty else {
-            if down != [candidate.flag] || keyCode != candidate.keyCode { c.chord = true }
+            // The held key's twin (both ⌥ keys), or a key we have no name
+            // for beside it alone: keys that cannot be told apart.
+            if keyCode != candidate.keyCode {
+                if let known = Hotkey.all.first(where: { $0.keyCode == keyCode }) {
+                    if known.flag == candidate.flag { c.chord = true }
+                } else if down == [candidate.flag] {
+                    c.chord = true
+                }
+            }
+            c.combo.formUnion(union(down))
             return nil
         }
         defer { c = Capture(ready: true) }
-        return c.chord ? .chord : .key(candidate)
+        if c.chord { return .chord }
+        return held(c.combo).count > 1 ? .key(Hotkey(combo: c.combo)) : .key(candidate)
     }
 
     /// Any other key going down while one is held for recording makes it a
@@ -562,6 +584,10 @@ extension HotkeyMonitor {
     }
 
     static let capsLockKeyCode: Int64 = 57
+
+    private static func union(_ flags: [CGEventFlags]) -> CGEventFlags {
+        flags.reduce(into: CGEventFlags()) { $0.formUnion($1) }
+    }
 }
 
 /// A listen-only tap on the main run loop, and the one way it is taken
