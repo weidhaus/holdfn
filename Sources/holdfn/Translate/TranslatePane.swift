@@ -5,13 +5,22 @@ import SwiftUI
 /// the speech models are, or a text model on oMLX. Pro.
 struct TranslatePane: View {
     let pro: Bool
+    let menuBar: MenuBarController?
     /// oMLX's text models, given rather than asked for, so a snapshot needs
     /// no server.
     private let preset: [String]?
+    /// Dictation's key and hands-free key, which Translate's modifier
+    /// avoids, as `RephrasePane` reads them.
+    private let hotkey: Hotkey
+    private let latch: LatchKey?
 
-    init(pro: Bool = LicenceStore.allowsPro, preset: [String]? = nil) {
+    init(pro: Bool = LicenceStore.allowsPro, menuBar: MenuBarController? = nil, preset: [String]? = nil) {
         self.pro = pro
+        self.menuBar = menuBar
         self.preset = preset
+        let key = menuBar?.current.hotkey ?? Config.hotkey() ?? .default
+        hotkey = key
+        latch = (Config.bool("sticky_hold") ?? true) ? LatchKey.resolve(Config.string("latch_key"), for: key) : nil
         _served = State(initialValue: preset ?? [])
         _asked = State(initialValue: preset != nil)
     }
@@ -20,6 +29,9 @@ struct TranslatePane: View {
     @State private var target = TranslateSettings().target
     @State private var model = TranslateModel.local.stored
     @State private var timeout = TranslateSettings.defaultTimeout
+    @State private var storedModifier: String?
+    /// Rephrase's and Command Mode's modifiers, which Translate's avoids.
+    @State private var taken: [RephraseModifier] = []
     @State private var served: [String]
     @State private var asked: Bool
     @State private var looking = false
@@ -30,6 +42,11 @@ struct TranslatePane: View {
         VStack(alignment: .leading, spacing: Studio.Space.xl) {
             if pro {
                 settings
+                FunctionKeysSection(
+                    menuBar: menuBar, hotkey: hotkey, latch: latch, pro: pro, translateOnly: true,
+                    note: modifierOptions.isEmpty
+                        ? "Your push-to-talk key, hands-free key, Rephrase and Command already use every modifier, so there is none left to hold with \(FunctionKeys.label(hotkey)) for Translate."
+                        : nil)
                 modelSection
             } else {
                 HubSection(title: "Translate") {
@@ -58,6 +75,55 @@ struct TranslatePane: View {
         target = file.target
         model = file.model.stored
         timeout = file.timeout
+        storedModifier = file.modifier
+        let rephrase = RephraseSettings.fromFile()
+        let rephraseModifier = rephrase.on ? RephraseModifier.resolve(rephrase.modifier, hotkey: hotkey, latch: latch) : nil
+        let commands = CommandSettings.fromFile()
+        let commandModifier = rephrase.on && commands.on
+            ? CommandSettings.resolve(commands.modifier, hotkey: hotkey, latch: latch, rephrase: rephraseModifier) : nil
+        taken = [rephraseModifier, commandModifier].compactMap { $0 }
+    }
+
+    private var modifierOptions: [RephraseModifier] {
+        TranslateSettings.options(hotkey: hotkey, latch: latch, taken: taken)
+    }
+
+    /// Translate's modifier, held with the push-to-talk key: one take
+    /// translated, whatever the switch says.
+    @ViewBuilder
+    private var modifierRow: some View {
+        if !modifierOptions.isEmpty {
+            HStack(alignment: .firstTextBaseline, spacing: Studio.Space.m) {
+                label("Translate one take")
+                Picker("Translate one take", selection: modifierBinding) {
+                    Text("Off").tag(RephraseModifier.off)
+                    ForEach(modifierOptions, id: \.self) { Text($0.label).tag($0.rawValue) }
+                }
+                .labelsHidden()
+                .fixedSize()
+                Text("held with \(FunctionKeys.label(hotkey))")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Studio.textSecondary)
+            }
+            .hubHelp("Hold it with your push-to-talk key to translate that take, even with Translate every take off.")
+        }
+    }
+
+    private var modifierBinding: Binding<String> {
+        Binding(
+            get: {
+                TranslateSettings.resolve(storedModifier, hotkey: hotkey, latch: latch, taken: taken)?.rawValue
+                    ?? RephraseModifier.off
+            },
+            set: {
+                storedModifier = $0
+                do {
+                    try Config.set(TranslateSettings.modifierKey, to: $0)
+                    failure = nil
+                } catch {
+                    failure = error.localizedDescription
+                }
+            })
     }
 
     private var settings: some View {
@@ -91,6 +157,7 @@ struct TranslatePane: View {
             }
             .padding(.leading, 20)
             .disabled(!on)
+            modifierRow
         }
     }
 

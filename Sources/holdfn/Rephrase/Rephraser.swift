@@ -22,6 +22,8 @@ final class Rephraser {
     private var source = CommandSource.none
     /// The app in front as the key went down, whose selection is read.
     private var app: NSRunningApplication?
+    /// The modifiers this take listens for, which Translate's avoids.
+    var modifiers: [RephraseModifier] { [modifier, commandModifier].compactMap { $0 } }
     /// The last command said, run again by a command take with nothing said.
     private(set) var lastInstruction: String?
     /// Where saved commands come from: the file, or none in `selftest`.
@@ -77,7 +79,7 @@ final class Rephraser {
     /// modifier had been held from the first moment.
     func ask(_ intent: HotkeyMonitor.Intent) {
         switch intent {
-        case .dictate:
+        case .dictate, .translate:
             return
         case .rephrase:
             guard settings != nil, !held else { return }

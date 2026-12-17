@@ -89,11 +89,15 @@ struct TranslateSettings: Equatable, Sendable {
     /// Seconds before the take is typed as spoken. Longer than Rephrase's:
     /// the first take after a while loads the model.
     var timeout = TranslateSettings.defaultTimeout
+    /// As stored: the modifier that, held with the push-to-talk key,
+    /// translates that one take (a `RephraseModifier`), "off", or nil for
+    /// the default.
+    var modifier: String?
 
     static let defaultTimeout: Double = 20
 
     static let onKey = "translate", targetKey = "translate_to", modelKey = "translate_model"
-    static let timeoutKey = "translate_timeout"
+    static let timeoutKey = "translate_timeout", modifierKey = "translate_modifier"
 
     static func fromFile() -> TranslateSettings { from(Config.load() ?? [:]) }
 
@@ -106,12 +110,36 @@ struct TranslateSettings: Equatable, Sendable {
         if let seconds = (file[timeoutKey] as? NSNumber)?.doubleValue {
             settings.timeout = min(max(seconds, 3), 120)
         }
+        settings.modifier = file[modifierKey] as? String
         return settings
     }
 
     /// The keys as `from` reads them back.
     var file: [String: Any] {
-        [Self.onKey: on, Self.targetKey: target, Self.modelKey: model.stored, Self.timeoutKey: timeout]
+        var file: [String: Any] = [
+            Self.onKey: on, Self.targetKey: target, Self.modelKey: model.stored, Self.timeoutKey: timeout,
+        ]
+        file[Self.modifierKey] = modifier
+        return file
+    }
+
+    /// The modifier a take listens for to be translated: nil when it is
+    /// off, the stored one while it fits, otherwise the first that does —
+    /// ⌥, then ⌃, then ⇧ — never the push-to-talk key's, the latch's, or
+    /// one Rephrase or Command Mode listens for (`taken`). Pure.
+    static func resolve(
+        _ stored: String?, hotkey: Hotkey, latch: LatchKey?, taken: [RephraseModifier]
+    ) -> RephraseModifier? {
+        guard stored != RephraseModifier.off else { return nil }
+        let fits = options(hotkey: hotkey, latch: latch, taken: taken)
+        if let stored, let chosen = RephraseModifier(rawValue: stored), fits.contains(chosen) { return chosen }
+        return fits.first
+    }
+
+    static func options(hotkey: Hotkey, latch: LatchKey?, taken: [RephraseModifier]) -> [RephraseModifier] {
+        [RephraseModifier.option, .control, .shift].filter {
+            RephraseModifier.options(hotkey: hotkey, latch: latch).contains($0) && !taken.contains($0)
+        }
     }
 }
 
@@ -127,6 +155,19 @@ enum TranslatePlan {
         case Tone.writeInOff?: return nil
         case let code?: return TranslateLanguage.find(code)?.code
         }
+    }
+
+    /// The language a take begun by the Translate key, or its modifier, is
+    /// written in: the tone's own language where it names one, the
+    /// Translate page's otherwise — also with Translate every take off,
+    /// and with a tone that does not translate, since the key asks for it.
+    /// Pro only. Pure.
+    static func asked(pro: Bool, settings: TranslateSettings, tone: Tone?) -> String? {
+        guard pro else { return nil }
+        if let code = tone?.writeIn, code != Tone.writeInOff, let language = TranslateLanguage.find(code) {
+            return language.code
+        }
+        return settings.target
     }
 
     /// The take's own language, or nil when it already is `target` and

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// What one take asks of Translate, fixed as its key goes down.
@@ -12,18 +13,55 @@ struct TranslateRequest: Sendable, Equatable {
 @MainActor
 final class Translator {
     private var request: TranslateRequest?
+    /// What the Translate key, or its modifier, asks for (`ask`).
+    private var asked: TranslateRequest?
+    private var modifier: RephraseModifier?
+    /// Whether the model may start loading as the take begins; not in `selftest`.
+    private var warm = true
     private var running: (race: RephraseRace, text: String)?
     /// What does the translating. A stand-in in `selftest`.
     var engine: @Sendable (String, TranslateLanguage, TranslateLanguage, TranslateModel, Double) async throws -> String = Translation.attempt
 
     /// The key went down: whether this take is translated, from the page's
     /// settings and the app's tone. HoldFn's own model starts loading now.
-    func begin(pro: Bool, tone: Tone?, settings: TranslateSettings = .fromFile(), warm: Bool = true) {
+    /// `hotkey`, `latch` and `taken` (Rephrase's and Command Mode's
+    /// modifiers) decide which modifier asks for a translation.
+    func begin(
+        pro: Bool, tone: Tone?, settings: TranslateSettings = .fromFile(), warm: Bool = true,
+        hotkey: Hotkey = .default, latch: LatchKey? = nil, taken: [RephraseModifier] = []
+    ) {
         let target = TranslatePlan.target(pro: pro, settings: settings, tone: tone).flatMap(TranslateLanguage.find)
         request = target.map { TranslateRequest(target: $0, settings: settings) }
-        if warm, request != nil, settings.model == .local, TranslateGemma.isDownloaded {
-            LocalTranslator.shared.prewarm()
-        }
+        asked = TranslatePlan.asked(pro: pro, settings: settings, tone: tone)
+            .flatMap(TranslateLanguage.find).map { TranslateRequest(target: $0, settings: settings) }
+        modifier = pro ? TranslateSettings.resolve(settings.modifier, hotkey: hotkey, latch: latch, taken: taken) : nil
+        self.warm = warm
+        if warm, request != nil { prewarm() }
+    }
+
+    /// A key of its own began this take (`HotkeyMonitor.Intent`): the
+    /// Translate key's take is translated.
+    func ask(_ intent: HotkeyMonitor.Intent) {
+        if intent == .translate { use("translate key") }
+    }
+
+    /// A modifier event (`TakeSession.flagsChanged`): Translate's
+    /// modifier, held once, translates the take.
+    func flagsChanged(_ flags: CGEventFlags) {
+        guard let modifier, flags.contains(modifier.flag) else { return }
+        use("\(modifier.rawValue) held")
+    }
+
+    private func use(_ why: String) {
+        guard let asked, request != asked else { return }
+        request = asked
+        logStamped("  \(why): this take will be translated to \(asked.target.name)")
+        if warm { prewarm() }
+    }
+
+    private func prewarm() {
+        guard let request, request.settings.model == .local, TranslateGemma.isDownloaded else { return }
+        LocalTranslator.shared.prewarm()
     }
 
     /// This take's request, as its key comes up.

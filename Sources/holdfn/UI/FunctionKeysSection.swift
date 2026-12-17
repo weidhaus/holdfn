@@ -1,44 +1,69 @@
 import AppKit
 import SwiftUI
 
-/// Settings › Rephrase & Commands › Keys: a key of its own for Rephrase and
-/// for Command Mode, recorded as the push-to-talk key is (`FunctionKeys`).
+/// Settings › Rephrase & Commands › Keys: a key of its own for Rephrase,
+/// Command Mode and Translate, recorded as the push-to-talk key is
+/// (`FunctionKeys`). The Translate page shows its row alone (`translateOnly`).
 struct FunctionKeysSection: View {
     let menuBar: MenuBarController?
     let hotkey: Hotkey
     let latch: LatchKey?
     let pro: Bool
+    var translateOnly = false
+    /// Added to the Translate page's ⓘ.
+    var note: String? = nil
 
     @State private var rephrase: Hotkey?
     @State private var command: Hotkey?
+    @State private var translate: Hotkey?
     /// Which row is waiting for a key.
     @State private var recording: String?
     @State private var problem: (row: String, text: String)?
 
-    init(menuBar: MenuBarController?, hotkey: Hotkey, latch: LatchKey?, pro: Bool) {
+    init(
+        menuBar: MenuBarController?, hotkey: Hotkey, latch: LatchKey?, pro: Bool, translateOnly: Bool = false,
+        note: String? = nil
+    ) {
         self.menuBar = menuBar
         self.hotkey = hotkey
         self.latch = latch
         self.pro = pro
+        self.translateOnly = translateOnly
+        self.note = note
         let file = Config.load() ?? [:]
         let keys = FunctionKeys.resolve(
             rephrase: Hotkey.fromStored(file[FunctionKeys.rephraseKey]),
-            command: Hotkey.fromStored(file[FunctionKeys.commandKey]), hotkey: hotkey, latch: latch)
+            command: Hotkey.fromStored(file[FunctionKeys.commandKey]),
+            translate: Hotkey.fromStored(file[FunctionKeys.translateKey]), hotkey: hotkey, latch: latch)
         _rephrase = State(initialValue: keys.rephrase)
         _command = State(initialValue: keys.command)
+        _translate = State(initialValue: keys.translate)
     }
 
     var body: some View {
-        HubSection(
-            title: "Keys",
-            help: "Hold a key on its own to rephrase, or to give a command, instead of holding \(FunctionKeys.label(hotkey)) with a modifier. Both ways work. Any modifier key you don't otherwise use works best."
-        ) {
-            row("Dictate", key: hotkey, name: nil)
-            row("Rephrase", key: rephrase, name: FunctionKeys.rephraseKey)
-            if pro {
-                row("Command", key: command, name: FunctionKeys.commandKey)
+        Group {
+            if translateOnly {
+                HubSection(
+                    title: "Key",
+                    help: "Hold a key on its own to translate that take into the language above, even with Translate every take off. The same key is under Rephrase & Commands."
+                        + (note.map { " " + $0 } ?? "")
+                ) {
+                    row("Translate", key: translate, name: FunctionKeys.translateKey)
+                }
             } else {
-                ProLocked(feature: .commandMode, showsBuy: false)
+                HubSection(
+                    title: "Keys",
+                    help: "Hold a key on its own to rephrase, to give a command\(pro ? ", or to translate" : ""), instead of holding \(FunctionKeys.label(hotkey)) with a modifier. Both ways work. Any modifier key you don't otherwise use works best."
+                ) {
+                    row("Dictate", key: hotkey, name: nil)
+                    row("Rephrase", key: rephrase, name: FunctionKeys.rephraseKey)
+                    if pro {
+                        row("Command", key: command, name: FunctionKeys.commandKey)
+                        row("Translate", key: translate, name: FunctionKeys.translateKey)
+                    } else {
+                        ProLocked(feature: .commandMode, showsBuy: false)
+                    }
+                }
             }
         }
         .onDisappear { if recording != nil { cancel() } }
@@ -101,8 +126,11 @@ struct FunctionKeysSection: View {
                 return
             }
             guard case .key(let key) = captured else { return }
-            let other = name == FunctionKeys.rephraseKey ? command : rephrase
-            if let why = FunctionKeys.conflict(key, hotkey: hotkey, latch: latch, other: other) {
+            let others = [
+                (FunctionKeys.rephraseKey, rephrase), (FunctionKeys.commandKey, command),
+                (FunctionKeys.translateKey, translate),
+            ].filter { $0.0 != name }.map(\.1)
+            if let why = FunctionKeys.conflict(key, hotkey: hotkey, latch: latch, other: others[0], others[1]) {
                 problem = (name, why)
                 AccessibilityNotification.Announcement(why).post()
                 return
@@ -120,7 +148,11 @@ struct FunctionKeysSection: View {
     private func store(_ key: Hotkey?, as name: String) {
         do {
             try FunctionKeys.save(key, as: name)
-            if name == FunctionKeys.rephraseKey { rephrase = key } else { command = key }
+            switch name {
+            case FunctionKeys.rephraseKey: rephrase = key
+            case FunctionKeys.commandKey: command = key
+            default: translate = key
+            }
             problem = nil
         } catch {
             problem = (name, "Not saved: \(error.localizedDescription)")
