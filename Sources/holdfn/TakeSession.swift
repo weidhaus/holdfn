@@ -930,7 +930,7 @@ final class TakeSession {
         let translation = await translated(text, request: translate, take: take)
         text = translation.text
         // The model's own spellings, once Rephrase or Translate wrote it.
-        if text != prepared.text { text = british(text) }
+        text = british(text, unless: prepared.text)
         // The tone's capitals and full stop, with no model, on any take.
         if let tone { text = tone.format(text) }
         if !text.isEmpty {
@@ -1404,9 +1404,10 @@ final class TakeSession {
 
     /// British spelling, when it is on, for anything about to be typed —
     /// again after a model wrote it — leaving the Vocabulary's spellings and
-    /// the snippets' text as they are.
-    private func british(_ text: String) -> String {
-        guard live.british else { return text }
+    /// the snippets' text as they are. Nothing when `text` is still
+    /// `unless`, the take as polish already left it.
+    private func british(_ text: String, unless done: String? = nil) -> String {
+        guard live.british, text != done else { return text }
         let keeping = (vocabulary.corrector?.spellings ?? []) + (pro ? snippets.snippets.map(\.text) : [])
         return BritishSpelling.forTake(text, keeping: keeping)
     }
