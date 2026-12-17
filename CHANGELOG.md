@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.42 — 2026-12-17
+
+### Added
+
+- British spelling (free): colour, organise, centre and travelled instead of the American spellings the speech model writes. Switch it on under Dictation › After a take. It also applies after Rephrase, Translate into English and Command Mode, and leaves your Vocabulary, your Snippets, names and code alone. On by default on Macs set to British, Irish, Australian or New Zealand English.
+
 ## 1.2.41 — 2026-12-17
 
 ### Fixed
