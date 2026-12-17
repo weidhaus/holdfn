@@ -22,8 +22,10 @@ enum TranslateGuard {
     /// a capital inside or in capitals (API, iPhone, HoldFn).
     static func missing(source: String, translation: String, vocabulary: [String] = []) -> [String] {
         var lost: [String] = []
-        let kept = Set(numbers(in: translation).map(\.digits))
-        for number in numbers(in: source) where !kept.contains(number.digits) && !lost.contains(number.text) {
+        // Either way round: "15 Uhr" translated as "3 pm" keeps it too.
+        let kept = Set(numbers(in: translation).flatMap { [$0.digits] + ($0.clock24.map { [$0] } ?? []) })
+        for number in numbers(in: source)
+        where !kept.contains(number.digits) && !(number.clock24.map(kept.contains) ?? false) && !lost.contains(number.text) {
             lost.append(number.text)
         }
         let verbatim = vocabulary.filter { !$0.isEmpty && contains(source, $0) }
@@ -39,12 +41,21 @@ enum TranslateGuard {
     struct Number: Equatable {
         let text: String
         let digits: String
+        /// "3 pm" and "3:00 PM" are 15 in a language that writes the
+        /// 24-hour clock.
+        var clock24: String?
     }
 
     static func numbers(in text: String) -> [Number] {
         text.matches(of: /\d+(?:[.,'’ \u{00A0}\u{202F}]\d+)*/).map { match in
-            let text = String(match.output)
-            return Number(text: text, digits: text.filter(\.isNumber))
+            let written = String(match.output)
+            let digits = written.filter(\.isNumber)
+            let after = text[match.range.upperBound...].prefix(9).lowercased()
+            var clock24: String?
+            if let hour = Int(digits), (1...11).contains(hour), after.range(of: #"^(?::\d\d)?\s?p\.?m\b"#, options: .regularExpression) != nil {
+                clock24 = String(hour + 12)
+            }
+            return Number(text: written, digits: digits, clock24: clock24)
         }
     }
 

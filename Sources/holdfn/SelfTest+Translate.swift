@@ -26,6 +26,11 @@ extension SelfTest {
         c.expect(verdict("The offer is 4,500 euros.", "Das Angebot liegt bei viertausendfünfhundert Euro."),
                  "the translation dropped 4,500", "a number written out is a miss")
         c.expect(verdict("Meet on the 12th at 10.", "Treffen am 12. um 11."), "the translation dropped 10", "a changed number is a miss")
+        c.expect(verdict("Thursday at 3 pm, not Friday.", "Donnerstag um 15 Uhr, nicht Freitag."), nil, "3 pm as 15 Uhr is kept")
+        c.expect(verdict("Thursday at 3 p.m., not Friday.", "Jeudi à 15h, pas vendredi.", to: "fr"), nil, "and 3 p.m. as 15h")
+        c.expect(verdict("Thursday at 3 pm, not Friday.", "Donnerstag um 16 Uhr, nicht Freitag."), "the translation dropped 3", "but not as 16")
+        c.expect(verdict("Room 3 please.", "Raum 15 bitte."), "the translation dropped 3", "and not without pm")
+        c.expect(verdict("Donnerstag um 15 Uhr.", "Thursday at 3:00 PM.", from: "de", to: "en"), nil, "and the other way, 15 Uhr as 3:00 PM")
 
         print("\nTranslateGuard — kept as written")
         c.expect(verdict("Ask Kowalczyk about it.", "Frag Kowalski danach.", vocabulary: ["Kowalczyk"]),

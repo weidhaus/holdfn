@@ -21,6 +21,9 @@ struct TranslateText: ParsableCommand {
     @Flag(name: .long, help: "Print the model's reply as it came, with no guard.")
     var raw = false
 
+    @Option(name: .long, help: "With --raw: run it this many times in one process, timing each (the first loads the model).")
+    var times = 1
+
     @Argument(help: "The text.")
     var text: String
 
@@ -40,9 +43,13 @@ struct TranslateText: ParsableCommand {
         if raw {
             let source = TranslatePlan.source(of: text, target: target.code, fallback: "en") ?? target
             let model = settings.model
-            let reply = try runBlocking { try await Translation.attempt(text, from: source, to: target, model: model, timeout: 120) }
+            for run in 1...max(times, 1) {
+                let started = Date()
+                let reply = try runBlocking { try await Translation.attempt(text, from: source, to: target, model: model, timeout: 120) }
+                FileHandle.standardError.write(Data(String(format: "run %d: %.2fs\n", run, Date().timeIntervalSince(started)).utf8))
+                if run == 1 { print(reply) }
+            }
             LocalTranslator.shared.unload()
-            print(reply)
             return
         }
         let result = try runBlocking { () -> (String, String?, Double) in
