@@ -79,6 +79,10 @@ enum Notices {
           others. Includes ed25519 by Orson Peters (zlib licence).
           https://github.com/sparkle-project/Sparkle
 
+        llama.cpp — MIT License
+          Copyright (c) 2023-2026 The ggml authors. Runs Translate's model.
+          https://github.com/ggml-org/llama.cpp
+
         swift-argument-parser, swift-asn1, swift-collections,
         swift-crypto — Apache License 2.0
           https://github.com/apple/swift-argument-parser
@@ -112,6 +116,18 @@ enum Notices {
         Whisper (Core ML) — MIT License
           OpenAI, converted to Core ML by Argmax.
           https://huggingface.co/argmaxinc/whisperkit-coreml
+
+        Translation model
+
+        Downloaded from Hugging Face only when you press Download on the
+        Translate page, and stored on this Mac. Not redistributed with
+        holdfn.
+
+        TranslateGemma 4B (GGUF, Q4_K_M) — Gemma Terms of Use
+          Google, quantised by mradermacher.
+          https://huggingface.co/mradermacher/translategemma-4b-it-GGUF
+          Gemma is provided under and subject to the Gemma Terms of Use
+          found at ai.google.dev/gemma/terms
         """
 
     /// Written beside the app's other files so it can be opened, quoted in a

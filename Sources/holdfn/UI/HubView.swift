@@ -11,6 +11,7 @@ struct HubView: View {
         case dictation = "Dictation"
         case rephrase = "Rephrase & Commands"
         case tones = "Tones"
+        case translate = "Translate"
         case vocabulary = "Vocabulary"
         case snippets = "Snippets"
         case model = "Model"
@@ -30,6 +31,7 @@ struct HubView: View {
             case .vocabulary: return "character.book.closed"
             case .snippets: return "text.insert"
             case .tones: return "theatermasks"
+            case .translate: return "character.bubble"
             case .model: return "waveform"
             case .iphone: return "iphone"
             case .licence: return "key"
@@ -47,7 +49,7 @@ struct HubView: View {
         var group: Group? {
             switch self {
             case .home: return nil
-            case .dictation, .rephrase, .tones: return .speaking
+            case .dictation, .rephrase, .tones, .translate: return .speaking
             case .vocabulary, .snippets: return .words
             case .model, .iphone, .general, .licence, .about: return .app
             }
@@ -60,6 +62,7 @@ struct HubView: View {
             case .dictation: return "Your key, hands-free, the microphone, each take."
             case .rephrase: return "Rewrite a take, or edit selected text by voice."
             case .tones: return "How you sound in each app: casual in chat, formal in mail."
+            case .translate: return "Speak one language, write in another."
             case .vocabulary: return "Names and terms HoldFn should always spell your way."
             case .snippets: return "Say a trigger phrase, get your saved text."
             case .model: return "The speech model, on this Mac or your oMLX."
@@ -71,7 +74,7 @@ struct HubView: View {
         }
 
         /// A whole page that Pro unlocks: a lock beside it without Pro.
-        var proOnly: Bool { self == .snippets || self == .tones }
+        var proOnly: Bool { self == .snippets || self == .tones || self == .translate }
 
         /// How wide the page's column may grow. Two-column pages and Home
         /// use a wide window's width; a list or a form reads best narrower.
@@ -133,6 +136,7 @@ struct HubView: View {
         case .vocabulary: VocabularyPane()
         case .snippets: SnippetsPane()
         case .tones: TonesPane()
+        case .translate: TranslatePane()
         case .model: ModelPane(menuBar: menuBar)
         case .iphone: IPhonePane()
         case .licence: LicencePane()

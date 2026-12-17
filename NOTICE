@@ -40,6 +40,9 @@ Apache License 2.0
 MIT License
 --------------------------------------------------------------------------------
 
+  llama.cpp             Copyright (c) 2023-2026 The ggml authors
+                        https://github.com/ggml-org/llama.cpp
+
   WhisperKit            Copyright (c) 2024 argmax, inc.
                         https://github.com/argmaxinc/WhisperKit
 
@@ -85,3 +88,13 @@ Model weights
   downloaded by the user, on first use, directly from Hugging Face. Their
   licence terms are set by their publishers and are not covered by this file.
   See MODELS.md.
+
+--------------------------------------------------------------------------------
+Gemma Terms of Use
+--------------------------------------------------------------------------------
+
+  TranslateGemma 4B (downloaded by the user from Hugging Face when Translate's
+  Download is pressed; not redistributed with HoldFn)
+
+  Gemma is provided under and subject to the Gemma Terms of Use found at
+  ai.google.dev/gemma/terms

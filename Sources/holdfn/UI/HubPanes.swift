@@ -1053,7 +1053,7 @@ struct ModelPane: View {
     }
 }
 
-private extension View {
+extension View {
     /// Five rows each with a "Download & Use" were five buttons VoiceOver
     /// and Voice Control could not tell apart: each is named for its model.
     func modelAction(_ action: String, _ model: String) -> some View {
