@@ -191,6 +191,18 @@ struct ToneCard: View {
                     .labelsHidden()
                     .fixedSize()
                 }
+                GridRow {
+                    label("Write in")
+                    Picker("Write in", selection: $tone.writeIn) {
+                        Text("Default").tag(String?.none)
+                        Text("Don’t translate").tag(String?.some(Tone.writeInOff))
+                        Divider()
+                        ForEach(TranslateLanguage.all) { Text($0.name).tag(String?.some($0.code)) }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                    .hubHelp("Default follows the Translate page. A language here translates every take in this place into it, whatever the Translate page says.")
+                }
                 GridRow(alignment: .top) {
                     label("Your rules")
                     TextField("Your rules", text: $tone.instructions, prompt: Text("Sign off with – C. British spelling."), axis: .vertical)

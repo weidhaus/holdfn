@@ -80,6 +80,9 @@ final class MenuBarController: NSObject {
     /// The concept's two switches, over the settings each take reads.
     private let previewItem = NSMenuItem(title: "Live Preview", action: nil, keyEquivalent: "")
     private let fillersItem = NSMenuItem(title: "Clean Up Fillers", action: nil, keyEquivalent: "")
+    /// Translate's language (Pro): "As spoken", or one to write in.
+    private let writeInItem = NSMenuItem(title: "Write In", action: nil, keyEquivalent: "")
+    private let writeInMenu = NSMenu()
     /// "Press 🌐 key to", as last read (`refreshFnUsage`).
     private var fnUsage = DoctorReport.fnUsage()
     /// A header row clicked: done once the menu it is in has closed.
@@ -231,6 +234,8 @@ final class MenuBarController: NSObject {
         fillersItem.action = #selector(fillersClicked)
         fillersItem.target = self
         menu.addItem(fillersItem)
+        writeInItem.submenu = writeInMenu
+        menu.addItem(writeInItem)
 
         stickyHint.isEnabled = false
         menu.addItem(stickyHint)
@@ -438,6 +443,37 @@ final class MenuBarController: NSObject {
         refreshStickyHint()
         deviceMenu.removeAllItems()
         deviceItems().forEach(deviceMenu.addItem)
+        writeInItem.isHidden = !Relaunch.runsPro
+        writeInMenu.removeAllItems()
+        writeInItems(TranslateSettings.fromFile()).forEach(writeInMenu.addItem)
+    }
+
+    /// "As spoken", then the languages, the one in use ticked.
+    private func writeInItems(_ settings: TranslateSettings) -> [NSMenuItem] {
+        let spoken = NSMenuItem(title: "As Spoken", action: #selector(writeInPicked(_:)), keyEquivalent: "")
+        spoken.target = self
+        spoken.representedObject = ""
+        spoken.state = settings.on ? .off : .on
+        let languages = TranslateLanguage.all.map { language in
+            let item = NSMenuItem(title: language.name, action: #selector(writeInPicked(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = language.code
+            item.state = settings.on && settings.target == language.code ? .on : .off
+            return item
+        }
+        return [spoken, .separator()] + languages
+    }
+
+    /// Read by each take, so the next one is written in it.
+    @objc private func writeInPicked(_ sender: NSMenuItem) {
+        guard let code = sender.representedObject as? String else { return }
+        if code.isEmpty {
+            persist(TranslateSettings.onKey, false)
+        } else {
+            persist(TranslateSettings.targetKey, code)
+            persist(TranslateSettings.onKey, true)
+        }
+        rebuildSubmenus()
     }
 
     /// The microphones to choose from, enumerated fresh: devices come and go.

@@ -11,6 +11,15 @@ let package = Package(
         .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.10.0"),
     ],
     targets: [
+        // llama.cpp, for Translate's own model. The release's prebuilt
+        // xcframework, pinned by tag and checksum: it carries its Metal
+        // kernels compiled in, which `swift build` (release.sh) cannot do
+        // for a source package. Embedded beside Sparkle (`Install`).
+        .binaryTarget(
+            name: "llama",
+            url: "https://github.com/ggml-org/llama.cpp/releases/download/b13413/llama-b13413-xcframework.zip",
+            checksum: "ffb5d6fafedef395e5859ed4600485251bbfbc3b9d36fc86aa3306aef66b9e30"
+        ),
         .executableTarget(
             name: "holdfn",
             dependencies: [
@@ -18,6 +27,7 @@ let package = Package(
                 .product(name: "WhisperKit", package: "WhisperKit"),
                 .product(name: "FluidAudio", package: "FluidAudio"),
                 .product(name: "Sparkle", package: "Sparkle"),
+                "llama",
             ],
             exclude: ["Info.plist"],
             // Stated explicitly rather than inherited from the tools version:

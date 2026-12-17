@@ -24,6 +24,7 @@ enum ProFeature: String, CaseIterable, Identifiable {
     case stickyHold
     case commandMode
     case tones
+    case translate
 
     var id: String { rawValue }
 
@@ -36,6 +37,7 @@ enum ProFeature: String, CaseIterable, Identifiable {
         case .stickyHold: return "Hands-free"
         case .commandMode: return "Command Mode"
         case .tones: return "Tones per app"
+        case .translate: return "Translate"
         }
     }
 
@@ -55,6 +57,8 @@ enum ProFeature: String, CaseIterable, Identifiable {
             return "Select text, hold ⌃ with your key and say the change. Checked before it replaces anything."
         case .tones:
             return "Casual in WhatsApp, formal in Mail, du or Sie, your own rules: set per app, kind of app or website."
+        case .translate:
+            return "Speak one language, write in another: German, French, Spanish and more."
         }
     }
 }

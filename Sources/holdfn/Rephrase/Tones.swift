@@ -27,6 +27,12 @@ struct Tone: Codable, Equatable, Identifiable, Sendable {
     /// No full stop after the last sentence, as chat messages are written.
     /// A question or exclamation mark stays.
     var dropFinalPeriod = false
+    /// The language takes here are written in (Translate, Pro): nil for
+    /// the Translate page's choice, `writeInOff` to type them as spoken, or
+    /// a language's code. Absent from a file written before 1.2.39: nil.
+    var writeIn: String?
+
+    static let writeInOff = "off"
 
     enum Target: Codable, Equatable, Hashable, Sendable {
         /// One app, by bundle id, with the name it had when picked.

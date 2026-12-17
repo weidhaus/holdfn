@@ -486,55 +486,18 @@ struct Install: ParsableCommand {
         return exe.path
     }
 
-    /// Put Sparkle.framework in Contents/Frameworks and add the rpath that
-    /// finds it.
+    /// Put Sparkle.framework and llama.framework (Translate's model runner)
+    /// in Contents/Frameworks and add the rpath that finds them.
     ///
-    /// The framework is taken from beside the built executable, where SwiftPM
-    /// leaves it, falling back to the framework already inside the installed
-    /// wrapper when this copy has none beside it.
+    /// Each framework is taken from beside the built executable, where
+    /// SwiftPM leaves it, falling back to the framework already inside the
+    /// installed wrapper when this copy has none beside it.
     private func embedFrameworks(into staging: URL, identity: String) throws {
         let fm = FileManager.default
-        let built = URL(fileURLWithPath: CommandLine.arguments[0])
-            .resolvingSymlinksInPath()
-            .deletingLastPathComponent()
-        // Beside the built executable first, where SwiftPM leaves it, so a
-        // bundle normally carries the framework it was built against. The
-        // installed wrapper is the fallback: a copy in /usr/local/bin has no
-        // framework beside it, and running `install` from there by hand is a
-        // path this command documents and must keep working.
-        let candidates = [
-            built.appendingPathComponent("Sparkle.framework", isDirectory: true),
-            appBundleURL.appendingPathComponent(
-                "Contents/Frameworks/Sparkle.framework", isDirectory: true),
-        ]
-        guard let source = candidates.first(where: { fm.fileExists(atPath: $0.path) }) else {
-            // Nowhere to take it from. Say so rather than producing a bundle
-            // that only fails at launch.
-            let where_ = "beside \(built.path) or in \(appBundleURL.path)"
-            FileHandle.standardError.write(Data(
-                "Sparkle.framework not found \(where_)\n".utf8))
-            throw ExitCode(1)
-        }
-
         let frameworks = staging.appendingPathComponent("Contents/Frameworks", isDirectory: true)
         try fm.createDirectory(at: frameworks, withIntermediateDirectories: true)
-        let destination = frameworks.appendingPathComponent("Sparkle.framework", isDirectory: true)
-        if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
-        // Sparkle ships universal; HoldFn is Apple silicon only. `ditto
-        // --arch arm64` keeps the framework's symlinks, and when the source is
-        // a symlink into SwiftPM's artifacts directory (`resolvingSymlinksInPath`
-        // resolves it so ditto copies the framework tree rather than the link
-        // itself), `thinToArm64` strips any remaining x86_64 slice via `lipo`
-        // before signing.
-        let copied = run(
-            "/usr/bin/ditto",
-            ["--arch", "arm64", source.resolvingSymlinksInPath().path, destination.path])
-        if copied.status != 0 {
-            FileHandle.standardError.write(Data(
-                "ditto could not copy Sparkle.framework:\n\(copied.stderr)\n".utf8))
-            throw ExitCode(1)
-        }
-        try thinToArm64(in: destination)
+        let destination = try copyFramework("Sparkle.framework", into: frameworks)
+        let llama = try copyFramework("llama.framework", into: frameworks)
 
         // @executable_path rather than @loader_path: the executable is what
         // moves into Contents/MacOS, and Frameworks is its sibling.
@@ -576,6 +539,49 @@ struct Install: ParsableCommand {
         for item in nested where fm.fileExists(atPath: item.path) {
             try sign(item, identity: identity, label: item.lastPathComponent)
         }
+        // llama.cpp ships one library and no helpers: its version, signed.
+        try sign(llama.appendingPathComponent("Versions/A", isDirectory: true), identity: identity, label: "llama.framework")
+    }
+
+    /// One framework into `frameworks`, arm64 only. Returns where it went.
+    private func copyFramework(_ name: String, into frameworks: URL) throws -> URL {
+        let fm = FileManager.default
+        let built = URL(fileURLWithPath: CommandLine.arguments[0])
+            .resolvingSymlinksInPath()
+            .deletingLastPathComponent()
+        // Beside the built executable first, where SwiftPM leaves it, so a
+        // bundle normally carries the framework it was built against. The
+        // installed wrapper is the fallback: a copy in /usr/local/bin has no
+        // framework beside it, and running `install` from there by hand is a
+        // path this command documents and must keep working.
+        let candidates = [
+            built.appendingPathComponent(name, isDirectory: true),
+            appBundleURL.appendingPathComponent("Contents/Frameworks/\(name)", isDirectory: true),
+        ]
+        guard let source = candidates.first(where: { fm.fileExists(atPath: $0.path) }) else {
+            // Nowhere to take it from. Say so rather than producing a bundle
+            // that only fails at launch.
+            let where_ = "beside \(built.path) or in \(appBundleURL.path)"
+            FileHandle.standardError.write(Data("\(name) not found \(where_)\n".utf8))
+            throw ExitCode(1)
+        }
+        let destination = frameworks.appendingPathComponent(name, isDirectory: true)
+        if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
+        // Both ship universal; HoldFn is Apple silicon only. `ditto
+        // --arch arm64` keeps the framework's symlinks, and when the source is
+        // a symlink into SwiftPM's artifacts directory (`resolvingSymlinksInPath`
+        // resolves it so ditto copies the framework tree rather than the link
+        // itself), `thinToArm64` strips any remaining x86_64 slice via `lipo`
+        // before signing.
+        let copied = run(
+            "/usr/bin/ditto",
+            ["--arch", "arm64", source.resolvingSymlinksInPath().path, destination.path])
+        if copied.status != 0 {
+            FileHandle.standardError.write(Data("ditto could not copy \(name):\n\(copied.stderr)\n".utf8))
+            throw ExitCode(1)
+        }
+        try thinToArm64(in: destination)
+        return destination
     }
 
     /// Strip non-arm64 slices from any universal Mach-O inside `directory`.

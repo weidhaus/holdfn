@@ -291,6 +291,7 @@ struct SelfTest: ParsableCommand {
             ("r9Shell", r9Shell),
             ("r10", r10),
             ("settings", settings),
+            ("translate", translate),
         ]
     }
 

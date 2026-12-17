@@ -49,6 +49,7 @@ final class TakeSession {
     private let options: Options
     /// Rephrase's part of each take (`Rephrase/`).
     private let rephraser = Rephraser()
+    private let translator = Translator()
 
     /// What the launch settings were, and what the file alone said then: the
     /// difference is what command-line flags set. See `Live.resolve`.
@@ -153,7 +154,13 @@ final class TakeSession {
         try? FileManager.default.removeItem(at: Self.dumpURL)
         NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
-        ) { [rephraser] _ in MainActor.assumeIsolated { rephraser.quitting() } }
+        ) { [rephraser, translator] _ in
+            MainActor.assumeIsolated {
+                rephraser.quitting()
+                translator.quitting()
+                LocalTranslator.shared.unload()
+            }
+        }
     }
 
     /// Pro for a take: as the run started, or since turned on for it — a key
@@ -232,6 +239,7 @@ final class TakeSession {
             rephraser.begin(
                 pro: pro, hotkey: monitor.active, latch: monitor.latch, tone: tone,
                 app: focus.flatMap { NSRunningApplication(processIdentifier: $0.pid) })
+            translator.begin(pro: pro, tone: tone)
             FileHandle.standardError.write(Data("● recording\n".utf8))
             showListening(take: generation.current)
             watchLiveness(take: generation.current)
@@ -573,6 +581,7 @@ final class TakeSession {
         // A long timeout would otherwise outlast an update's wait for the
         // take, and Uninstall's.
         rephraser.cancel()
+        translator.cancel()
         guard capture.isRecording else { return }
         preview.stop()
         previewRunning = false
@@ -807,6 +816,7 @@ final class TakeSession {
         let focus = self.focus
         let live = self.live
         let rephrase = rephraser.request()
+        let translate = translator.take()
         let tone = self.tone
         let transcriber = transcribers.current
         landing += 1
@@ -827,7 +837,7 @@ final class TakeSession {
             }
             await land(
                 heard, take: take, reportable: reportable, seconds: seconds, device: device, focus: focus, live: live,
-                rephrase: rephrase, tone: tone)
+                rephrase: rephrase, tone: tone, translate: translate)
         }
     }
 
@@ -856,7 +866,7 @@ final class TakeSession {
 
     private func land(
         _ heard: Heard, take: Int, reportable: Bool, seconds: Double, device: String, focus: FocusTarget?, live: Live,
-        rephrase: RephraseRequest?, tone: Tone? = nil
+        rephrase: RephraseRequest?, tone: Tone? = nil, translate: TranslateRequest? = nil
     ) async {
         let raw: String
         switch heard.text {
@@ -905,6 +915,10 @@ final class TakeSession {
         // typed as dictation always was.
         let rewritten = rewrite.text != text ? prepared.style : nil
         text = rewrite.text
+        // Written in another language, once rephrased: the model translates
+        // what would have been typed.
+        let translation = await translated(text, request: translate, take: take)
+        text = translation.text
         // The tone's capitals and full stop, with no model, on any take.
         if let tone { text = tone.format(text) }
         if !text.isEmpty {
@@ -919,7 +933,7 @@ final class TakeSession {
             LastTake.outcome = delivery.outcome
         }
         let landed = delivery
-        defer { sayAsSpoken(rewrite.fallback, delivery: landed) }
+        defer { sayAsSpoken(translation.fallback ?? rewrite.fallback, delivery: landed) }
         // Typed while a newer take waits its turn: what the typing did to the
         // window's title — "— Edited", a terminal naming its job — is no move
         // for that take. Read once the title has had time to show it.
@@ -1394,6 +1408,21 @@ final class TakeSession {
         }
         defer { EscapeKey.stop() }
         return await rephraser.rewrite(text, style: style, request: request)
+    }
+
+    /// A take written in another language (`Translator`), while the pill
+    /// says so, as `rephrased` is; or as it was, and why. Not for a take
+    /// the Mac locked on.
+    private func translated(
+        _ text: String, request: TranslateRequest?, take: Int
+    ) async -> (text: String, fallback: RephraseFallback?) {
+        guard let request, !text.isEmpty, take > interruptedThrough else { return (text, nil) }
+        if generation.isCurrent(take) {
+            let escape = overlay != nil && live.overlay && EscapeKey.watch { [translator] in translator.cancel() }
+            present(.rephrasing(Translator.working(request.target), escape: escape))
+        }
+        defer { EscapeKey.stop() }
+        return await translator.translate(text, request: request, vocabulary: vocabulary.corrector?.spellings ?? [])
     }
 
     /// Why the take was not rewritten, once its own pill has had its say,

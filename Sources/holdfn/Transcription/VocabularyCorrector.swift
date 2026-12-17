@@ -85,6 +85,9 @@ struct VocabularyCorrector {
 
     var count: Int { terms.count }
 
+    /// The terms as spelled, for Translate to keep (`TranslateGuard`).
+    var spellings: [String] { terms.map(\.text) }
+
     /// Rewrite matching words/phrases to their canonical spelling, leaving
     /// everything else (punctuation, spacing) untouched.
     func correct(_ text: String) -> String {
