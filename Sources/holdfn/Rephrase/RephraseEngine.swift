@@ -98,6 +98,7 @@ enum Rephrase {
     /// or is cancelled through `race`.
     static func outcome(
         of text: String, timeout: Double, race: RephraseRace = RephraseRace(),
+        clean: @escaping @Sendable (String) -> String = { clean($0) },
         _ attempt: @escaping @Sendable () async throws -> String
     ) async -> (text: String, fallback: RephraseFallback?) {
         let result = await race.run(timeout: timeout) {
@@ -120,8 +121,10 @@ enum Rephrase {
     /// The model's reply as plain text to type: no reasoning block, no code
     /// fence, no "Here is…:" line or "Rewrite:" label, no quotes around the
     /// whole of it, no markdown emphasis or headings. A small model does all
-    /// of these now and then, whatever the prompt says. Pure.
-    static func clean(_ reply: String) -> String {
+    /// of these now and then, whatever the prompt says. `markup`: a command
+    /// asked for a format (`CommandPrompt.wantsMarkup`), so emphasis, code
+    /// and headings stay. Pure.
+    static func clean(_ reply: String, markup: Bool = false) -> String {
         var text = reply.replacingOccurrences(of: #"(?s)<think>.*?</think>"#, with: "", options: .regularExpression)
         text = text.replacingOccurrences(of: #"(?m)^```[\w-]*[ \t]*\n?"#, with: "", options: .regularExpression)
         text = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -151,6 +154,7 @@ enum Rephrase {
         {
             text = String(text.dropFirst().dropLast())
         }
+        if markup { return text.trimmingCharacters(in: .whitespacesAndNewlines) }
         text = text.replacingOccurrences(of: #"\*\*(.+?)\*\*"#, with: "$1", options: .regularExpression)
         text = text.replacingOccurrences(of: #"(?<![\w_])__(.+?)__(?![\w_])"#, with: "$1", options: .regularExpression)
         text = text.replacingOccurrences(of: #"(?m)^#{1,6}[ \t]+"#, with: "", options: .regularExpression)

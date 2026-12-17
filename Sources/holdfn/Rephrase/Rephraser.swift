@@ -17,6 +17,12 @@ final class Rephraser {
     private var tone: Tone?
     /// Command Mode's settings for this take; nil when it may not run.
     private var command: CommandSettings?
+    /// Rephrase on a selection edits it as a command would (Pro): the
+    /// settings it runs with; nil when it may not.
+    private var editing: CommandSettings?
+    /// The selection was read because Rephrase was asked for, not Command:
+    /// with nothing selected, the take is rephrased as before.
+    private var readForRephrase = false
     private var commandModifier: RephraseModifier?
     /// What the command works on, read once its modifier is first held.
     private var source = CommandSource.none
@@ -26,6 +32,9 @@ final class Rephraser {
     var modifiers: [RephraseModifier] { [modifier, commandModifier].compactMap { $0 } }
     /// The last command said, run again by a command take with nothing said.
     private(set) var lastInstruction: String?
+    /// How an app's selection is read: Accessibility, or a stand-in in
+    /// `selftest`.
+    var selected: (NSRunningApplication) -> SelectedText.Reading = { SelectedText.read(from: $0) }
     /// Where saved commands come from: the file, or none in `selftest`.
     var savedCommands: () -> [SavedCommand] = { SavedCommands.read() }
     /// The rewrite running now, and the take it is rewriting (`cancel`,
@@ -48,11 +57,13 @@ final class Rephraser {
         warm = nil
         self.tone = pro && settings != nil ? tone : nil
         let commands = CommandSettings.fromFile()
-        command = pro && settings != nil && commands.on ? commands : nil
+        editing = pro && settings != nil ? commands : nil
+        command = commands.on ? editing : nil
         commandModifier = command.flatMap {
             CommandSettings.resolve($0.modifier, hotkey: hotkey, latch: latch, rephrase: modifier)
         }
         source = .none
+        readForRephrase = false
         self.app = app
     }
 
@@ -62,6 +73,7 @@ final class Rephraser {
     func flagsChanged(_ flags: CGEventFlags) {
         if let commandModifier, source == .none, flags.contains(commandModifier.flag) {
             source = .reading
+            readForRephrase = false
             logStamped("  \(commandModifier.rawValue) held: this take is a command")
             // Off the event tap's callback: Accessibility may take 0.3 s.
             DispatchQueue.main.async { [weak self] in
@@ -73,6 +85,19 @@ final class Rephraser {
         held = true
         logStamped("  \(modifier.rawValue) held: this take will be rephrased")
         prewarm(.rephrase)
+        readForEditing()
+    }
+
+    /// Rephrase asked for with text selected: what is said is what to do to
+    /// the selection — "make it a Slack message, friendlier" — not text to
+    /// type over it. Read now, as a command take reads it.
+    private func readForEditing() {
+        guard editing != nil, source == .none else { return }
+        source = .reading
+        readForRephrase = true
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.readSelection() }
+        }
     }
 
     /// A key of its own began this take (`HotkeyMonitor.Intent`): as if its
@@ -86,9 +111,11 @@ final class Rephraser {
             held = true
             logStamped("  rephrase key: this take will be rephrased")
             prewarm(.rephrase)
+            readForEditing()
         case .command:
             guard command != nil, source == .none else { return }
             source = .reading
+            readForRephrase = false
             logStamped("  command key: this take is a command")
             DispatchQueue.main.async { [weak self] in
                 MainActor.assumeIsolated { self?.readSelection() }
@@ -114,7 +141,15 @@ final class Rephraser {
     /// read warms Apple's model for an edit; none, for writing.
     private func readSelection() {
         guard source == .reading else { return }
-        source = app.map { CommandSource(SelectedText.read(from: $0)) } ?? .unreadable
+        source = app.map { CommandSource(selected($0)) } ?? .unreadable
+        if readForRephrase {
+            guard source.text != nil else {
+                // Nothing to edit: an ordinary Rephrase take.
+                source = .none
+                return
+            }
+            logStamped("  rephrase on a selection: this take is a command")
+        }
         switch source {
         case .selection(let text): logStamped("  command: \(text.count) characters selected")
         case .nothing: logStamped("  command: nothing selected — it writes new text")
@@ -132,7 +167,7 @@ final class Rephraser {
         // Held so late that the read has not run: read now, the selection is
         // still there — nothing has been typed.
         if source == .reading { readSelection() }
-        let asked = source == .none ? nil : command.map {
+        let asked = source == .none ? nil : (readForRephrase ? editing : command).map {
             CommandRequest(settings: $0, source: source, app: app?.localizedName ?? "this app")
         }
         return settings.map { RephraseRequest(settings: $0, modifierHeld: held, warm: warm, tone: tone, command: asked) }
@@ -198,13 +233,22 @@ final class Rephraser {
         let timeout = max(request.settings.timeout, 30)
         let engine = self.engine
         let task = RewriteTask.command(expanded, selection: selection)
-        let result = await Rephrase.outcome(of: selection ?? "", timeout: timeout, race: race) {
+        let result = await Rephrase.outcome(
+            of: selection ?? "", timeout: timeout, race: race, clean: { CommandPrompt.finish($0, instruction: expanded) }
+        ) {
             try await engine(task, model, warm, timeout)
         }
         let took = String(format: "%.2fs", Date().timeIntervalSince(started))
         if let fallback = result.fallback {
             logStamped("  command fell back after \(took): \(fallback)")
             return .fellBack(fallback)
+        }
+        // Apple's small model hands a long selection back as it was more
+        // often than it follows a long instruction: say so, rather than
+        // "Replaced" with nothing changed.
+        if let selection, CommandCheck.unchanged(selection, result.text) {
+            logStamped("  command changed nothing after \(took)")
+            return .failed("the model gave the text back as it was")
         }
         if let selection, command.settings.check,
             let problem = CommandCheck.problem(selection: selection, result: result.text, instruction: expanded)
