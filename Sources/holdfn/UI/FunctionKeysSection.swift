@@ -119,7 +119,8 @@ struct FunctionKeysSection: View {
         problem = nil
         recording = name
         AccessibilityNotification.Announcement("Recording. Press one key on its own, then let go.").post()
-        menuBar.recordHotkey { captured in
+        // Never the push-to-talk key: recording one here used to replace it.
+        menuBar.recordHotkey(asHotkey: false) { captured in
             recording = nil
             if let refusal = captured.refusal {
                 problem = (name, refusal)

@@ -352,9 +352,11 @@ final class MenuBarController: NSObject {
     /// `done` gets whatever was pressed, a refused key or a chord too, so the
     /// window can say why it was not taken; only a key that can work becomes
     /// the hotkey.
-    func recordHotkey(_ done: @escaping (HotkeyMonitor.Captured) -> Void) {
+    /// Wait for one key. `asHotkey`: it becomes the push-to-talk key; off
+    /// for a Rephrase, Command or Translate key, which only `done` stores.
+    func recordHotkey(asHotkey: Bool = true, _ done: @escaping (HotkeyMonitor.Captured) -> Void) {
         onRecordHotkey? { [weak self] captured in
-            if case .key(let key) = captured, captured.refusal == nil { self?.choose(hotkey: key) }
+            if asHotkey, case .key(let key) = captured, captured.refusal == nil { self?.choose(hotkey: key) }
             done(captured)
         }
     }
