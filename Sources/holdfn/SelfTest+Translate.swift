@@ -11,6 +11,7 @@ extension SelfTest {
         translatePlan(c)
         translateKeys(c)
         recordFunctionKey(c)
+        omlxChatModels(c)
         try translateRun(c)
     }
 
@@ -245,6 +246,15 @@ extension SelfTest {
         c.expect(kept, Hotkey.default, "a function key recorded leaves the push-to-talk key alone")
         c.expect(heard, [rightCommand.label], "and is handed to the page that stores it")
         c.expect(taken, rightCommand, "recording the push-to-talk key itself still changes it")
+    }
+
+    private func omlxChatModels(_ c: Checks) {
+        print("\nOMLX.chatModels")
+        let status: [[String: Any]] = [
+            ["id": "qwen3-8b", "model_type": "llm"], ["id": "Qwen-VL", "model_type": "vlm"], ["id": "GLM-OCR-bf16", "model_type": "vlm"],
+            ["id": "parakeet", "model_type": "audio_stt"], ["id": "embed", "model_type": "embedding"], ["id": "odd"],
+        ]
+        c.expect(OMLX.chatModels(status), ["qwen3-8b", "Qwen-VL"], "text and vision-language models chat; OCR, speech and embeddings don't")
     }
 
     private func translateRun(_ c: Checks) throws {

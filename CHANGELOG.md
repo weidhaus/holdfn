@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.43 — 2026-12-17
+
+### Fixed
+
+- Translate and Rephrase now offer oMLX's vision-language models too (such as Qwen VL), which chat like text models. An oMLX serving only those used to offer nothing to pick. OCR models are left out.
+
 ## 1.2.42 — 2026-12-17
 
 ### Added
