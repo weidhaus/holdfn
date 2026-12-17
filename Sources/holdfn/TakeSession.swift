@@ -186,6 +186,8 @@ final class TakeSession {
         /// Keep the last transcript for `holdfn last` and Copy Last
         /// Transcript (`TranscriptRecall`).
         var recall = true
+        /// Respell American spellings the British way (`BritishSpelling`).
+        var british = false
 
         /// The file alone, by the rules `run` applies at launch.
         static func fromFile(pro: Bool) -> Live {
@@ -197,7 +199,8 @@ final class TakeSession {
                 stopPhrase: pro ? Config.stopPhrase() : nil,
                 clipboard: Config.bool("clipboard") ?? false,
                 overlay: Config.bool("overlay") ?? true,
-                recall: Config.bool("transcript_recall") ?? true)
+                recall: Config.bool("transcript_recall") ?? true,
+                british: Config.britishSpelling())
         }
 
         /// Each setting follows the file — unless a command-line flag set it,
@@ -209,7 +212,8 @@ final class TakeSession {
             }
             return Live(
                 preview: pick(\.preview), keepFillers: pick(\.keepFillers), stopPhrase: pick(\.stopPhrase),
-                clipboard: pick(\.clipboard), overlay: pick(\.overlay), recall: pick(\.recall))
+                clipboard: pick(\.clipboard), overlay: pick(\.overlay), recall: pick(\.recall),
+                british: pick(\.british))
         }
     }
 
@@ -925,6 +929,8 @@ final class TakeSession {
         // what would have been typed.
         let translation = await translated(text, request: translate, take: take)
         text = translation.text
+        // The model's own spellings, once Rephrase or Translate wrote it.
+        text = british(text, unless: prepared.text)
         // The tone's capitals and full stop, with no model, on any take.
         if let tone { text = tone.format(text) }
         if !text.isEmpty {
@@ -1386,13 +1392,24 @@ final class TakeSession {
     }
 
     /// Free keeps the fillers, because removing them is the Pro half, and
-    /// expands no snippets; the vocabulary runs on both. Snippets last, so
-    /// the vocabulary never respells what a snippet typed.
+    /// expands no snippets; the vocabulary and British spelling run on both.
+    /// Snippets last, so neither respells what a snippet typed.
     private func polish(_ raw: String, keepFillers: Bool? = nil) -> String {
         var text = keepFillers ?? live.keepFillers ? raw : TextCleaner.removeFillers(raw)
         if let vocabulary = vocabulary.corrector { text = vocabulary.correct(text) }
+        text = british(text)
         if pro { text = Snippets.expand(text, with: snippets.snippets) }
         return text
+    }
+
+    /// British spelling, when it is on, for anything about to be typed —
+    /// again after a model wrote it — leaving the Vocabulary's spellings and
+    /// the snippets' text as they are. Nothing when `text` is still
+    /// `unless`, the take as polish already left it.
+    private func british(_ text: String, unless done: String? = nil) -> String {
+        guard live.british, text != done else { return text }
+        let keeping = (vocabulary.corrector?.spellings ?? []) + (pro ? snippets.snippets.map(\.text) : [])
+        return BritishSpelling.forTake(text, keeping: keeping)
     }
 
     // MARK: - Rephrase
@@ -1482,7 +1499,8 @@ extension TakeSession {
         case .held(let result, let why):
             let copied = TranscriptRecall.copy(result, recovery: true)
             note = copied ? .ready("Not replaced: \(why) · result copied, ⌘V") : .failed("Not replaced: \(why)")
-        case .done(let result, _):
+        case .done(let written, _):
+            let result = british(written)
             if command.source == .unreadable {
                 let copied = TranscriptRecall.copy(result, recovery: true)
                 note = copied
