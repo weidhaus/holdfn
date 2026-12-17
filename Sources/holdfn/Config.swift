@@ -139,6 +139,9 @@ enum Config {
     /// with it.
     static func commandQQuits() -> Bool { bool("cmd_q_quits") ?? false }
 
+    /// Type British spellings (`BritishSpelling`). Free.
+    static func britishSpelling() -> Bool { bool("british_spelling") ?? BritishSpelling.defaultOn }
+
     /// Write a single key, preserving everything else in the file. Throws,
     /// writing nothing, when the file is there and does not read
     /// (`Unreadable`): written back, it would be this one key and nothing

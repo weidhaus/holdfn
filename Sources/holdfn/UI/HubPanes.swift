@@ -173,6 +173,7 @@ struct DictationPane: View {
     @State private var removeFillers = !(Config.bool("keep_fillers") ?? false)
     @State private var clipboard = Config.bool("clipboard") ?? false
     @State private var recall = Config.bool("transcript_recall") ?? true
+    @State private var british = Config.britishSpelling()
     @State private var phraseOn = Config.stopPhrase() != nil
     @State private var phrase = Config.stopPhrase() ?? "over and out"
     /// Read again when HoldFn comes forward, as from Accessibility settings.
@@ -318,6 +319,9 @@ struct DictationPane: View {
                 .hubHelp("Off, HoldFn leaves your clipboard alone. A take it couldn’t type is copied either way, so ⌘V puts it where you meant, and cleared after two minutes. Copies stay on this Mac, not offered to your iPhone or iPad.")
             PasteAccessRow(clipboard: clipboard)
             Divider().overlay(Studio.lineSubtle).padding(.vertical, Studio.Space.xs)
+            Toggle("British spelling", isOn: $british)
+                .onChange(of: british) { save("british_spelling", british) }
+                .hubHelp("Colour, organise, centre, travelled: typed the British way, also after Rephrase, Translate into English and Command Mode. Your Vocabulary and Snippets stay as you wrote them. Words that depend on meaning, such as program and check, are left alone.")
             Toggle("Keep the last transcript for 24 hours", isOn: $recall)
                 .onChange(of: recall) { keepRecall() }
                 .hubHelp("For Copy Last Transcript in the menu. Only the latest take, never a history, on this Mac only. Off, it is deleted now.")
