@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.45 — 2026-12-17
+
+### Fixed
+
+- Rephrase with text selected now does what you say to that text, as Command does: select a message, hold Rephrase and say "make it a friendly Slack message, fix the spelling". It used to type what you said over the selection.
+- Command and Rephrase do every part of a long instruction, and keep Slack or Markdown formatting when you ask for it.
+- A saved command no longer takes over a longer instruction that starts with its word: "fix spelling and make it friendly" is followed as said. Say the saved word alone, or with a pause or "and" before more.
+- When the model hands the text back unchanged, HoldFn says so instead of "Replaced". Apple's on-device model does this with long text; an oMLX, Ollama or LM Studio model under Rephrase › Model follows instructions far better.
+- A numbered list in a result no longer counts as made-up numbers.
+
 ## 1.2.44 — 2026-12-17
 
 ### Added
