@@ -239,7 +239,8 @@ final class TakeSession {
             rephraser.begin(
                 pro: pro, hotkey: monitor.active, latch: monitor.latch, tone: tone,
                 app: focus.flatMap { NSRunningApplication(processIdentifier: $0.pid) })
-            translator.begin(pro: pro, tone: tone)
+            translator.begin(
+                pro: pro, tone: tone, hotkey: monitor.active, latch: monitor.latch, taken: rephraser.modifiers)
             FileHandle.standardError.write(Data("● recording\n".utf8))
             showListening(take: generation.current)
             watchLiveness(take: generation.current)
@@ -342,14 +343,19 @@ final class TakeSession {
     }
 
     /// A modifier went up or down (`HotkeyMonitor.onFlags`): held during a
-    /// take, it asks for that take to be rephrased.
+    /// take, it asks for that take to be rephrased, or translated.
     func flagsChanged(_ flags: CGEventFlags) {
-        if capture.isRecording { rephraser.flagsChanged(flags) }
+        guard capture.isRecording else { return }
+        rephraser.flagsChanged(flags)
+        translator.flagsChanged(flags)
     }
 
-    /// A Rephrase or Command key began this take (`HotkeyMonitor.onIntent`).
+    /// A Rephrase, Command or Translate key began this take
+    /// (`HotkeyMonitor.onIntent`).
     func intent(_ intent: HotkeyMonitor.Intent) {
-        if capture.isRecording { rephraser.ask(intent) }
+        guard capture.isRecording else { return }
+        rephraser.ask(intent)
+        translator.ask(intent)
     }
 
     private func refreshVocabulary() {

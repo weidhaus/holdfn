@@ -336,7 +336,7 @@ struct Run: ParsableCommand {
         monitor.onFlags = { [weak session] flags in
             MainActor.assumeIsolated { session?.flagsChanged(flags) }
         }
-        // A Rephrase or Command key of its own began the take.
+        // A Rephrase, Command or Translate key of its own began the take.
         monitor.onIntent = { [weak session] intent in
             MainActor.assumeIsolated { session?.intent(intent) }
         }
@@ -345,6 +345,7 @@ struct Run: ParsableCommand {
             let keys = FunctionKeys.read(pro: Relaunch.runsPro)
             monitor?.rephraseKey = keys.rephrase
             monitor?.commandKey = keys.command
+            monitor?.translateKey = keys.translate
         }
         loadFunctionKeys()
         NotificationCenter.default.addObserver(forName: .functionKeysChanged, object: nil, queue: .main) { _ in

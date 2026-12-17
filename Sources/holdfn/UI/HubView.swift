@@ -136,7 +136,7 @@ struct HubView: View {
         case .vocabulary: VocabularyPane()
         case .snippets: SnippetsPane()
         case .tones: TonesPane()
-        case .translate: TranslatePane()
+        case .translate: TranslatePane(menuBar: menuBar)
         case .model: ModelPane(menuBar: menuBar)
         case .iphone: IPhonePane()
         case .licence: LicencePane()

@@ -32,7 +32,7 @@ final class HotkeyMonitor {
         }
     }
     /// What a take is for, by the key that began it.
-    enum Intent: Equatable, Sendable { case dictate, rephrase, command }
+    enum Intent: Equatable, Sendable { case dictate, rephrase, command, translate }
 
     /// A key of its own for Rephrase and for Command Mode: held alone, it
     /// starts a take that is rephrased, or that is a command — the same as
@@ -46,6 +46,11 @@ final class HotkeyMonitor {
     var commandKey: Hotkey? {
         didSet { if commandKey != oldValue, active == oldValue { state = State(); active = hotkey } }
     }
+    /// Translate's, alike: its take is translated into the Write in
+    /// language, even with Translate every take off.
+    var translateKey: Hotkey? {
+        didSet { if translateKey != oldValue, active == oldValue { state = State(); active = hotkey } }
+    }
 
     /// The key driving the take, or that will: the push-to-talk key unless
     /// a function key began the one open now.
@@ -57,16 +62,18 @@ final class HotkeyMonitor {
     var onIntent: ((Intent) -> Void)?
 
     /// Every key that can begin a take, with what it begins. Pure.
-    static func keys(hotkey: Hotkey, rephrase: Hotkey?, command: Hotkey?) -> [(Hotkey, Intent)] {
-        [(hotkey, .dictate)] + [rephrase.map { ($0, .rephrase) }, command.map { ($0, .command) }].compactMap { $0 }
+    static func keys(hotkey: Hotkey, rephrase: Hotkey?, command: Hotkey?, translate: Hotkey? = nil) -> [(Hotkey, Intent)] {
+        [(hotkey, .dictate)]
+            + [rephrase.map { ($0, .rephrase) }, command.map { ($0, .command) }, translate.map { ($0, .translate) }]
+            .compactMap { $0 }
     }
 
     /// The key an event of `keyCode` begins a take with, while none is open:
     /// a function key going down, otherwise the push-to-talk key. Pure.
     static func starter(
-        keyCode: Int64, flags: CGEventFlags, hotkey: Hotkey, rephrase: Hotkey?, command: Hotkey?
+        keyCode: Int64, flags: CGEventFlags, hotkey: Hotkey, rephrase: Hotkey?, command: Hotkey?, translate: Hotkey? = nil
     ) -> (Hotkey, Intent) {
-        keys(hotkey: hotkey, rephrase: rephrase, command: command).dropFirst()
+        keys(hotkey: hotkey, rephrase: rephrase, command: command, translate: translate).dropFirst()
             .first { $0.0.keyCode == keyCode && flags.contains($0.0.flag) } ?? (hotkey, .dictate)
     }
 
@@ -273,7 +280,7 @@ final class HotkeyMonitor {
         }
         guard type == .flagsChanged else { return }
         let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
-        let all = Self.keys(hotkey: hotkey, rephrase: rephraseKey, command: commandKey)
+        let all = Self.keys(hotkey: hotkey, rephrase: rephraseKey, command: commandKey, translate: translateKey)
         if onCapture != nil || all.contains(where: { $0.0.keyCode == keyCode }) { readSticky() }
 
         // Recording takes the event instead of the state machine, so the key
@@ -294,7 +301,8 @@ final class HotkeyMonitor {
         // decides which key the take that may begin answers to.
         if was == .idle, !state.isPressed {
             (active, intent) = Self.starter(
-                keyCode: keyCode, flags: event.flags, hotkey: hotkey, rephrase: rephraseKey, command: commandKey)
+                keyCode: keyCode, flags: event.flags, hotkey: hotkey, rephrase: rephraseKey, command: commandKey,
+                translate: translateKey)
         }
         let emitted = Self.step(
             state: &state,
@@ -635,7 +643,7 @@ func hotkeyCallback(
     if type == .keyDown {
         guard HotkeyMonitor.wantsKeyDown(
                 flags: event.flags, hotkey: monitor.hotkey, capturing: monitor.isCapturing,
-                also: [monitor.rephraseKey, monitor.commandKey].compactMap { $0 }),
+                also: [monitor.rephraseKey, monitor.commandKey, monitor.translateKey].compactMap { $0 }),
             event.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid())
         else {
             return Unmanaged.passUnretained(event)
