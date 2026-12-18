@@ -50,13 +50,16 @@ and there's no account to make.
   Ollama, LM Studio or oMLX. Give Rephrase a key of its own if you like. If the
   rewrite drops or adds a number, time, date or name, HoldFn types what you said
   instead. Free.
+- **British spelling, if you like.** Colour, organise, centre and travelled
+  instead of the American spellings the speech model writes. Free.
 - **A misfire isn't a lost thought.** Your last take is kept for 24 hours, so
   **Copy Last Transcript** puts it back where it belonged.
 - **Learn it by trying it.** After your first sentence, short lessons let you
   try Rephrase, Command Mode, Snippets, Vocabulary and Tones right in the
   window. Skip them in one click, or replay them from **Learn HoldFn…**.
 - **`fn`, or the key you choose.** If macOS already uses `fn`, move HoldFn to
-  right option, right command, right control, right shift or left option.
+  right option, right command, right control, right shift or left option, or
+  hold a combination of two or three modifiers, like ⌃⌥.
 
 ## HoldFn Pro
 
@@ -67,6 +70,7 @@ one payment, not a subscription.
 | Feature | What it does |
 |---|---|
 | **Command Mode** | Select text in any app, hold ⌃ with your key (or a Command key of its own) and say the change: "make this shorter", "bullet points", "translate to German", "reply that Thursday works". The result replaces the selection (⌘Z undoes it); with nothing selected it writes new text at the cursor. Before it replaces anything it checks that no "not", number or date was dropped or made up that you didn't ask to change; if one was, your text stays and the result goes to the clipboard. Save your own commands ("bullets" → your full instruction); hold ⌃ and say nothing to run the last one again. |
+| **Translate** | Speak one language and HoldFn types it in another: German, English, French, Spanish, Italian, Portuguese, Dutch, Polish, Swedish, Danish, Czech, Turkish, Ukrainian, Japanese, Chinese (Simplified) or Korean. Every take, only in the apps you choose, or only while you hold a Translate key. It uses HoldFn's own model, downloaded once (2.5 GB) and run on your Mac, or a text model on your oMLX server. If the translation loses a number, a name from your Vocabulary or a "not", you get what you said. |
 | **Tones per app** | Casual in WhatsApp, formal with Sie in Mail, "sign off with – C" in Slack: set a tone, du or Sie and your own rules per app, per kind of app or per website (window title, so Gmail in Chrome counts). Lowercase starts and no full stop at the end of chat messages apply instantly, with no model. |
 | **Snippets** | Say "my email" or "my phone number" (or any phrase you set) and HoldFn types your own text in its place. Set them in Settings › Snippets; they stay on your Mac. |
 | **Clean up fillers** | Um, uh, äh and ähm, dropped before the text lands. |
@@ -97,7 +101,7 @@ nothing from your recordings:
 
 | Connection | When | What is sent |
 |---|---|---|
-| Speech model download | Once per model | A request to Hugging Face |
+| Speech or translation model download | Once per model | A request to Hugging Face |
 | Update check | Once a day; can be switched off | A request to updates.holdfn.com |
 | Licence check | Only if you bought a licence | The key, this Mac's name and the app version, to Polar |
 | Your own oMLX server | Only if you set one up | The recording, or the text of a take you rephrase or a command and its selection |
