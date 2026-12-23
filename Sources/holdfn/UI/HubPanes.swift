@@ -13,6 +13,7 @@ struct GeneralPane: View {
 
     @State private var launchAtLogin = LoginItem.isEnabled
     @State private var commandQQuits = Config.commandQQuits()
+    @State private var languages = SpokenLanguage.fromFile()
     @State private var failure: String?
 
     /// A setting that could not be written says so here, rather than the
@@ -70,6 +71,26 @@ struct GeneralPane: View {
                     .labelsHidden()
                     .onChange(of: appearance) {
                         saveSetting { try Config.set("appearance", to: appearance.rawValue) }
+                    }
+                }
+
+                HubSection(
+                    title: "Languages you speak",
+                    help: "HoldFn’s ready-made voice commands come in these. Commands you changed or added stay as they are. HoldFn’s own text stays English."
+                ) {
+                    ForEach(SpokenLanguage.all) { language in
+                        Toggle(language.name, isOn: Binding(
+                            get: { languages.contains(language.code) },
+                            set: { on in
+                                let now = SpokenLanguage.all.map(\.code).filter {
+                                    $0 == language.code ? on : languages.contains($0)
+                                }
+                                languages = now
+                                saveSetting { try SpokenLanguage.save(now) }
+                            }))
+                        .toggleStyle(.checkbox)
+                        // The last one ticked stays: commands need a language.
+                        .disabled(languages == [language.code])
                     }
                 }
             } trailing: {

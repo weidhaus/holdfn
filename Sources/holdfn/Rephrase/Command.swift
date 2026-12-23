@@ -60,14 +60,53 @@ struct SavedCommand: Codable, Equatable, Identifiable, Sendable {
     var phrase: String
     var instruction: String
 
-    /// Shown, and used, until you save your own.
-    static let starters: [SavedCommand] = [
-        SavedCommand(phrase: "fix", instruction: "Fix only spelling, grammar and punctuation. Change no wording beyond that."),
-        SavedCommand(phrase: "bullets", instruction: "Turn this into a bulleted list, one point per line, each starting with \"- \". Keep every fact."),
-        SavedCommand(phrase: "friendlier", instruction: "Make this warmer and friendlier without making it longer. Keep every fact."),
-        SavedCommand(phrase: "more formal", instruction: "Make this polite and professional. Keep every fact."),
-        SavedCommand(phrase: "Stichpunkte", instruction: "Mach daraus eine Stichpunktliste, ein Punkt pro Zeile, jeweils mit \"- \" am Anfang. Behalte jeden Fakt."),
+    /// Shown, and used, until you save your own: those of the languages
+    /// you speak (`SpokenLanguage`), in their order.
+    static var starters: [SavedCommand] { starters(for: SpokenLanguage.fromFile()) }
+
+    static func starters(for languages: [String]) -> [SavedCommand] {
+        languages.flatMap { startersByLanguage[$0] ?? [] }
+    }
+
+    /// Made once, so a starter keeps its id from one read to the next.
+    /// Phrases differ across languages: "corrige" is French, "corregir"
+    /// Spanish, so choosing both gives two commands, not one said two ways.
+    static let startersByLanguage: [String: [SavedCommand]] = [
+        "en": [
+            SavedCommand(phrase: "fix", instruction: "Fix only spelling, grammar and punctuation. Change no wording beyond that."),
+            SavedCommand(phrase: "bullets", instruction: "Turn this into a bulleted list, one point per line, each starting with \"- \". Keep every fact."),
+            SavedCommand(phrase: "friendlier", instruction: "Make this warmer and friendlier without making it longer. Keep every fact."),
+            SavedCommand(phrase: "more formal", instruction: "Make this polite and professional. Keep every fact."),
+        ],
+        "de": [
+            SavedCommand(phrase: "korrigieren", instruction: "Korrigiere nur Rechtschreibung, Grammatik und Zeichensetzung. Ändere sonst keine Formulierung."),
+            SavedCommand(phrase: "Stichpunkte", instruction: "Mach daraus eine Stichpunktliste, ein Punkt pro Zeile, jeweils mit \"- \" am Anfang. Behalte jeden Fakt."),
+            SavedCommand(phrase: "freundlicher", instruction: "Mach das wärmer und freundlicher, ohne es länger zu machen. Behalte jeden Fakt."),
+            SavedCommand(phrase: "förmlicher", instruction: "Mach das höflich und professionell. Behalte jeden Fakt."),
+        ],
+        "fr": [
+            SavedCommand(phrase: "corrige", instruction: "Corrige uniquement l’orthographe, la grammaire et la ponctuation. Ne change rien d’autre à la formulation."),
+            SavedCommand(phrase: "liste à puces", instruction: "Transforme ce texte en liste à puces, un point par ligne, chacun commençant par \"- \". Garde chaque fait."),
+            SavedCommand(phrase: "plus amical", instruction: "Rends ce texte plus chaleureux et amical sans l’allonger. Garde chaque fait."),
+            SavedCommand(phrase: "plus formel", instruction: "Rends ce texte poli et professionnel. Garde chaque fait."),
+        ],
+        "es": [
+            SavedCommand(phrase: "corregir", instruction: "Corrige solo la ortografía, la gramática y la puntuación. No cambies nada más de la redacción."),
+            SavedCommand(phrase: "viñetas", instruction: "Convierte esto en una lista con viñetas, un punto por línea, cada uno empezando con \"- \". Conserva todos los datos."),
+            SavedCommand(phrase: "más amable", instruction: "Haz esto más cálido y amable sin alargarlo. Conserva todos los datos."),
+            SavedCommand(phrase: "más formal", instruction: "Haz esto cortés y profesional. Conserva todos los datos."),
+        ],
+        "it": [
+            SavedCommand(phrase: "correggi", instruction: "Correggi solo ortografia, grammatica e punteggiatura. Non cambiare altro nella formulazione."),
+            SavedCommand(phrase: "elenco puntato", instruction: "Trasforma questo testo in un elenco puntato, un punto per riga, ognuno che inizia con \"- \". Mantieni ogni fatto."),
+            SavedCommand(phrase: "più cordiale", instruction: "Rendi questo testo più caloroso e cordiale senza allungarlo. Mantieni ogni fatto."),
+            SavedCommand(phrase: "più formale", instruction: "Rendi questo testo cortese e professionale. Mantieni ogni fatto."),
+        ],
     ]
+
+    /// Phrase and instruction, not the id: a starter written to the file
+    /// and read back is still that starter.
+    var sameAs: String { phrase.lowercased() + "\u{0}" + instruction }
 }
 
 enum SavedCommands {
@@ -78,6 +117,30 @@ enum SavedCommands {
     static func read(_ url: URL = defaultURL) -> [SavedCommand] {
         guard let data = try? Data(contentsOf: url) else { return SavedCommand.starters }
         return (try? JSONDecoder().decode([SavedCommand].self, from: data)) ?? SavedCommand.starters
+    }
+
+    /// The languages you speak were chosen: a starter in a language not
+    /// chosen goes, unless you changed it — "Stichpunkte" with English
+    /// alone; those of a language just added join, unless you already use
+    /// the phrase. Anything of your own stays as it is. Pure.
+    static func adopt(_ commands: [SavedCommand], from before: [String], to now: [String]) -> [SavedCommand] {
+        let others = SpokenLanguage.all.map(\.code).filter { !now.contains($0) }
+        let dropped = Set(SavedCommand.starters(for: others).map(\.sameAs))
+        var result = commands.filter { !dropped.contains($0.sameAs) }
+        for starter in SavedCommand.starters(for: now.filter { !before.contains($0) })
+        where !result.contains(where: { $0.phrase.lowercased() == starter.phrase.lowercased() }) {
+            result.append(starter)
+        }
+        return result
+    }
+
+    /// `adopt`, on the file. With no file there is nothing to change: the
+    /// starters shown already follow the languages.
+    static func adopt(from before: [String], to now: [String], at url: URL = defaultURL) throws {
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        let commands = read(url)
+        let adopted = adopt(commands, from: before, to: now)
+        if adopted != commands { try write(adopted, to: url) }
     }
 
     static func write(_ commands: [SavedCommand], to url: URL = defaultURL) throws {
@@ -103,7 +166,7 @@ enum SavedCommands {
         for (command, phrase) in ranked where said.count >= phrase.count && zip(said, phrase).allSatisfy({ $0.text == $1 }) {
             guard said.count > phrase.count else { return command.instruction }
             let between = spoken[said[phrase.count - 1].range.upperBound..<said[phrase.count].range.lowerBound]
-            let joined = ["and", "then", "but", "und", "dann", "aber"].contains(said[phrase.count].text)
+            let joined = ["and", "then", "but", "und", "dann", "aber", "et", "puis", "mais", "y", "luego", "pero", "e", "poi", "ma"].contains(said[phrase.count].text)
             guard joined || between.contains(where: { ",.;:!?–—".contains($0) }) else { continue }
             let rest = spoken[said[phrase.count].range.lowerBound...]
                 .trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))

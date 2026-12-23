@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Setup asks which languages you speak: English, Deutsch, Français, Español, Italiano, as many as you like. Command Mode's ready-made commands come in those languages, so English alone no longer shows a German "Stichpunkte". Change it any time in Settings › General › Languages you speak; commands you changed or added stay as they are. HoldFn's own text stays English.
+
 ## 1.2.46 — 2026-12-23
 
 ### Changed
