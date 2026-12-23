@@ -53,6 +53,57 @@ extension SelfTest {
         c.expect(mode, 0o600, "owner-only")
         try? SavedCommands.write([], to: url)
         c.expect(SavedCommands.read(url), [], "all removed stays removed, not the starters again")
+
+        spokenLanguages(c, folder: folder)
+    }
+
+    private func spokenLanguages(_ c: Checks, folder: URL) {
+        print("\nSpokenLanguage, starters by language, SavedCommands.adopt")
+        c.expect(SpokenLanguage.chosen(stored: nil, preferred: ["de-DE", "en-GB"]), ["en", "de"],
+                 "nothing stored: the Mac's own languages, in the list's order")
+        c.expect(SpokenLanguage.chosen(stored: nil, preferred: ["ja-JP"]), ["en"], "none offered: English")
+        c.expect(SpokenLanguage.chosen(stored: ["de"], preferred: ["en-US"]), ["de"], "stored wins over the Mac")
+        c.expect(SpokenLanguage.chosen(stored: ["xx"], preferred: []), ["en"], "nothing known stored: English")
+        c.expect(SavedCommand.starters(for: ["en"]).map(\.phrase), ["fix", "bullets", "friendlier", "more formal"],
+                 "English alone: no German among them")
+        c.expect(SavedCommand.starters(for: ["de"]).map(\.phrase), ["korrigieren", "Stichpunkte", "freundlicher", "förmlicher"],
+                 "German alone: all German")
+        let phrases = SavedCommand.starters(for: SpokenLanguage.all.map(\.code)).map { $0.phrase.lowercased() }
+        c.expect(Set(phrases).count, phrases.count, "no phrase is a starter in two languages")
+        c.expect(SpokenLanguage.all.allSatisfy { !(SavedCommand.startersByLanguage[$0.code] ?? []).isEmpty }, true,
+                 "every language offered has starters")
+        c.expect(SavedCommand.starters(for: ["de"]).map(\.id), SavedCommand.starters(for: ["de"]).map(\.id),
+                 "a starter keeps its id from one read to the next")
+
+        let en = SavedCommand.starters(for: ["en"]), de = SavedCommand.starters(for: ["de"])
+        // What 1.2.46 and earlier wrote: the English four and Stichpunkte.
+        let legacy = en + [SavedCommand(phrase: "Stichpunkte", instruction: de[1].instruction)]
+        c.expect(SavedCommands.adopt(legacy, from: ["en"], to: ["en"]).map(\.phrase), en.map(\.phrase),
+                 "English alone: the old German starter goes, even with English chosen before")
+        var edited = legacy
+        edited[4].instruction = "Stichpunkte, aber kurz."
+        c.expect(SavedCommands.adopt(edited, from: ["en", "de"], to: ["en"]).map(\.phrase), legacy.map(\.phrase),
+                 "one you changed stays")
+        let mine = SavedCommand(phrase: "tldr", instruction: "Summarise in one line.")
+        c.expect(SavedCommands.adopt(legacy + [mine], from: ["en"], to: ["de"]).map(\.phrase),
+                 ["Stichpunkte", "tldr", "korrigieren", "freundlicher", "förmlicher"],
+                 "German instead: English starters go, yours stay, German joins without a second Stichpunkte")
+        c.expect(SavedCommands.adopt(en, from: ["en", "de"], to: ["en", "de"]).map(\.phrase), en.map(\.phrase),
+                 "a German starter you removed is not brought back while German stays chosen")
+
+        let url = folder.appendingPathComponent("commands-languages.json")
+        try? SpokenLanguage.save(["de"], commands: url)
+        c.expect(SpokenLanguage.fromFile(), ["de"], "the choice is stored")
+        c.expect(FileManager.default.fileExists(atPath: url.path), false, "no file: none is written")
+        c.expect(SavedCommands.read(url).map(\.phrase), de.map(\.phrase), "and the starters shown follow it")
+        try? SavedCommands.write(legacy, to: url)
+        try? SpokenLanguage.save(["en"], commands: url)
+        c.expect(SavedCommands.read(url).map(\.phrase), en.map(\.phrase), "a file there is brought along")
+        c.expect(SavedCommands.expand("Stichpunkte und Daten zuerst", with: de), de[1].instruction + " Also: und Daten zuerst",
+                 "a German starter, said first, takes more")
+        c.expect(SavedCommands.expand("corrige, et garde le ton", with: SavedCommand.starters(for: ["fr"])),
+                 SavedCommand.starters(for: ["fr"])[0].instruction + " Also: et garde le ton", "and a French one")
+        try? Config.remove(SpokenLanguage.key)
     }
 
     private func commandCheck(_ c: Checks) {

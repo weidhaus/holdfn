@@ -176,7 +176,7 @@ struct OnboardingView: View {
     var permissions = Permissions()
 
     enum Step: String, CaseIterable {
-        case welcome, microphone, accessibility, inputMonitoring, globeKey, micCheck, tryIt
+        case welcome, languages, microphone, accessibility, inputMonitoring, globeKey, micCheck, tryIt
         case rephrase, command, snippets, vocabulary, tones
         case done
 
@@ -219,6 +219,9 @@ struct OnboardingView: View {
     @State private var denied: Set<Step> = []
     /// The last screen's "Open HoldFn when you log in", applied by Done.
     @State private var openAtLogin = true
+    /// The languages ticked on their screen (`SpokenLanguage`), stored by
+    /// its Continue.
+    @State private var languages: [String] = ["en"]
     @FocusState private var tryFocused: Bool
     /// The lessons' own: what the keys did, in the box to practise in.
     @State private var lessonKeys = LessonKeys(key: "Fn", rephraseOn: true, rephrase: "⇧", styleWords: [], command: "⌃", pro: false)
@@ -346,6 +349,12 @@ struct OnboardingView: View {
                 hero: AnyView(BrandTile(points: 80)),
                 title: title(.welcome),
                 text: "Your words appear wherever you are typing. Your speech is transcribed on this Mac.")
+        case .languages:
+            screen(
+                symbol: "character.bubble", title: title(.languages),
+                text: "Tick every one you dictate in. HoldFn’s ready-made voice commands come in those languages. You can change this in Settings › General.") {
+                languageChoice
+            }
         case .microphone:
             screen(
                 symbol: "mic", title: title(.microphone),
@@ -670,6 +679,7 @@ struct OnboardingView: View {
     private func title(_ step: Step) -> String {
         switch step {
         case .welcome: return sticky ? "Tap \(keyName). Talk. Tap it again." : "Hold \(keyName). Talk. Let go."
+        case .languages: return "Which languages do you speak?"
         case .microphone: return "Let HoldFn hear you"
         case .accessibility: return "Let HoldFn type for you"
         case .inputMonitoring: return "Let HoldFn notice \(keyName)"
@@ -884,6 +894,40 @@ struct OnboardingView: View {
         .frame(maxWidth: .infinity)
     }
 
+    /// One button a language, ticked or not; the last one ticked stays.
+    private var languageChoice: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 116), spacing: Studio.Space.s)], spacing: Studio.Space.s) {
+            ForEach(SpokenLanguage.all) { language in
+                let on = languages.contains(language.code)
+                Button {
+                    if on {
+                        if languages.count > 1 { languages.removeAll { $0 == language.code } }
+                    } else {
+                        languages = SpokenLanguage.all.map(\.code).filter { languages.contains($0) || $0 == language.code }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(on ? Studio.accentInk : Studio.textSecondary)
+                        Text(language.name)
+                            .foregroundStyle(Studio.textPrimary)
+                    }
+                    .font(.system(size: 14))
+                    .frame(maxWidth: .infinity, minHeight: 34)
+                    .background(on ? Studio.accentFill.opacity(0.18) : Studio.raised,
+                                in: RoundedRectangle(cornerRadius: Studio.Radius.control))
+                    .overlay(RoundedRectangle(cornerRadius: Studio.Radius.control)
+                        .stroke(on ? Studio.accentInk : Studio.controlBorder))
+                    .contentShape(RoundedRectangle(cornerRadius: Studio.Radius.control))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(language.name)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .frame(maxWidth: 380)
+    }
+
     private var meter: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
@@ -943,7 +987,7 @@ struct OnboardingView: View {
 
     private var primaryTitle: String {
         switch step {
-        case .welcome: return "Continue"
+        case .welcome, .languages: return "Continue"
         case .microphone:
             return denied.contains(.microphone) ? "Open System Settings" : "Continue"
         case .accessibility, .inputMonitoring:
@@ -976,12 +1020,14 @@ struct OnboardingView: View {
         sticky = menuBar.stickyKeys()
         denied = readDenied()
         lessonKeys = LessonKeys.read(hotkey: key, pro: pro)
+        languages = SpokenLanguage.fromFile()
         if let existing = Snippets.read().first(where: { $0.trigger.caseInsensitiveCompare(snippetTrigger) == .orderedSame }) {
             snippetText = existing.text
         }
         if let preview {
             steps = lessonsOnly ? Step.lessons : Step.allCases
             index = steps.firstIndex(of: preview) ?? 0
+            if preview == .languages { languages = ["en", "de"] }
             if preview == .micCheck { micName = "MacBook Pro Microphone"; level = 0.62 }
             if preview == .tryIt { tried = "Hello from HoldFn. This sentence was dictated." }
             if preview == .rephrase { practised[.rephrase] = "I think we should move the launch to next week, because the videos aren't ready." }
@@ -1055,6 +1101,15 @@ struct OnboardingView: View {
     private func primary() {
         switch step {
         case .welcome, .micCheck, .tryIt, .rephrase, .command, .snippets, .vocabulary, .tones:
+            advance()
+        case .languages:
+            if preview == nil {
+                do {
+                    try SpokenLanguage.save(languages)
+                } catch {
+                    logStamped("languages were not saved: \(error.localizedDescription)")
+                }
+            }
             advance()
         case .done:
             if offersLogin, openAtLogin, preview == nil {
