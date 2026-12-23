@@ -355,7 +355,11 @@ struct OnboardingView: View {
         case .accessibility:
             screen(
                 symbol: "character.cursor.ibeam", title: title(.accessibility),
-                text: "Accessibility lets it put your words where your cursor is, in any app. Turn on HoldFn in the list that opens.")
+                text: Self.protectionOverride
+                    ? "Accessibility lets it put your words where your cursor is, in any app. macOS now calls it System & App Protection Override."
+                    : "Accessibility lets it put your words where your cursor is, in any app. Turn on HoldFn in the list that opens.") {
+                if Self.protectionOverride { overrideNote }
+            }
         case .inputMonitoring:
             screen(
                 symbol: "keyboard", title: title(.inputMonitoring),
@@ -768,6 +772,35 @@ struct OnboardingView: View {
     private var keyWarning: String? {
         if case .warning(let why) = key.fit(voiceOver: NSWorkspace.shared.isVoiceOverEnabled) { return why }
         return nil
+    }
+
+    /// From macOS 27.3 this permission is granted through System & App
+    /// Protection Override: a red sheet that lists the same rows for every
+    /// app (hidden photos, browsing history, everything typed) and keeps
+    /// Allow grey until each row has its OK. Said here, before it shows.
+    static let protectionOverride = ProcessInfo.processInfo.isOperatingSystemAtLeast(
+        OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0))
+
+    private var overrideNote: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Studio.Space.s) {
+            Image(systemName: "exclamationmark.shield")
+                .foregroundStyle(Studio.accentInk)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("macOS will show a red warning")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Studio.textPrimary)
+                Text("It lists the same things for every app that gets this, like your photos and browsing history. HoldFn never opens those and keeps nothing you type. Press OK on every row, then Allow.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Studio.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(Studio.Space.m)
+        .frame(maxWidth: 400)
+        .studioCard()
+        .accessibilityElement(children: .combine)
     }
 
     /// The last screen names what the first sentence did not show.
