@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- On macOS 27.3 and later, the welcome window warns before Apple's red “System & App Protection Override” sheet: it shows the same rows for every app that gets this permission, HoldFn never opens your photos or browsing history, and each row needs OK before Allow works.
+
 ## 1.2.45 — 2026-12-17
 
 ### Fixed
