@@ -75,6 +75,10 @@ struct SelfTest: ParsableCommand {
         c.expect(
             text("http://box.example:8000/"), "http://box.example:8000",
             "a trailing slash is trimmed, because appending(path:) would double it")
+        c.expect(
+            text("http://127.0.0.1:8000/v1/"), "http://127.0.0.1:8000",
+            "so is /v1, which other apps want and every request here adds itself")
+        c.expect(text("https://box.example/omlx"), "https://box.example/omlx", "any other path is kept")
         c.expect(OMLX.address("[::1]:8000")?.scheme, "http", "a bracketed IPv6 loopback keeps http")
         c.expect(OMLX.isLoopback("::1"), true, "and ::1 is loopback with brackets or without")
 

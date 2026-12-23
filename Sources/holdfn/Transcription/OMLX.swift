@@ -61,7 +61,9 @@ enum OMLX {
     /// - A port outside the legal range, which cannot be the server.
     ///
     /// A trailing slash is trimmed rather than refused: it is a typo with one
-    /// obvious meaning, and `appending(path:)` would otherwise double it.
+    /// obvious meaning, and `appending(path:)` would otherwise double it. So
+    /// is a trailing `/v1`, which most apps want in the address and every
+    /// request here adds itself.
     private static func server(_ typed: URLComponents) -> URL? {
         var parts = typed
         guard let scheme = parts.scheme?.lowercased(), scheme == "http" || scheme == "https"
@@ -76,6 +78,7 @@ enum OMLX {
         // brackets around an IPv6 literal.
         parts.scheme = scheme
         while parts.path.hasSuffix("/") { parts.path.removeLast() }
+        if parts.path == "/v1" { parts.path = "" }
         return parts.url
     }
 
