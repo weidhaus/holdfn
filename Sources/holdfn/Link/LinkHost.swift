@@ -249,13 +249,14 @@ struct HoldFnLinkWork: LinkWork {
             let transcriber = transcribers.current
             let fallback = transcriber is OMLXTranscriber ? OMLXFallback.model : nil
             let chosen: @Sendable () async throws -> [MacLink.Transcript.Segment] = {
-                // One slow status reply is a busy server: `run` asks again.
-                do { try await transcriber.warmUp() } catch OMLX.Trouble.timedOut where fallback != nil {}
+                // With a fallback, only the request itself decides that oMLX failed.
+                do { try await transcriber.warmUp() } catch where fallback != nil {}
                 let text = try await transcriber.transcribe(samples).trimmingCharacters(in: .whitespacesAndNewlines)
                 return text.isEmpty ? [] : [.init(speaker: "", start_ms: 0, end_ms: samples.count / 16, text: text)]
             }
             if let model = fallback {
-                let heard = try await OMLXFallback.run(chosen, backup: {
+                // No status check: nobody waits at a cursor, so a busy oMLX gets its time.
+                let heard = try await OMLXFallback.run(chosen, status: {}, backup: {
                     try await Self.lines(file, by: ParakeetTranscriber(model: model, mayDownload: false), progress: progress)
                 })
                 segments = heard.value

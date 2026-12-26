@@ -72,7 +72,7 @@ extension SelfTest {
             let started = Date()
             _ = stderrText { said = outcome(silent, status: { throw trouble }, backup: { "hi" }) }
             c.expect([said, "\(Date().timeIntervalSince(started) < 5)"], ["parakeet: hi", "true"],
-                     "status \(trouble): the wait ends early")
+                     "status \(trouble): Parakeet does not wait for the request to fail")
         }
         let slow: Work = {
             try await Task.sleep(for: .milliseconds(300))
@@ -93,8 +93,8 @@ extension SelfTest {
         c.expect(said, "parakeet: hi", "a reply after that is ignored")
     }
 
-    /// oMLX's status check times out twice: both transcribe, the first to
-    /// answer is used, and the other is cancelled.
+    /// oMLX's status check times out twice or finds no server: both
+    /// transcribe, the first to answer is used, and the other is cancelled.
     private func fallbackBeside(_ c: Checks) {
         print("\nOMLXFallback.run — Parakeet beside a silent oMLX")
         final class Count: Sendable {
@@ -138,14 +138,16 @@ extension SelfTest {
         c.expect(said, "parakeet: hi", "Parakeet answers first: its words")
         c.expect(cancelledOnce(omlxCancelled), true, "and oMLX is cancelled")
 
-        let parakeetCancelled = Count()
-        _ = stderrText { said = outcome(slow, status: timedOut, backup: long(parakeetCancelled)) }
-        c.expect(said, "omlx: at last", "oMLX answers first: its words")
-        c.expect(cancelledOnce(parakeetCancelled), true, "and Parakeet is cancelled")
+        for trouble in [OMLX.Trouble.unreachable, .timedOut] {
+            let parakeetCancelled = Count()
+            _ = stderrText { said = outcome(slow, status: { throw trouble }, backup: long(parakeetCancelled)) }
+            c.expect(said, "omlx: at last", "status \(trouble), oMLX answers first: its words")
+            c.expect(cancelledOnce(parakeetCancelled), true, "and Parakeet is cancelled")
 
-        for (backup, label) in [({ throw TranscriberError.notLoaded }, "fails"), ({ "" }, "hears nothing")] as [(Work, String)] {
-            _ = stderrText { said = outcome(slow, status: timedOut, backup: backup) }
-            c.expect(said, "omlx: at last", "Parakeet \(label): oMLX is still waited for")
+            for (backup, label) in [({ throw TranscriberError.notLoaded }, "fails"), ({ "" }, "hears nothing")] as [(Work, String)] {
+                _ = stderrText { said = outcome(slow, status: { throw trouble }, backup: backup) }
+                c.expect(said, "omlx: at last", "status \(trouble), Parakeet \(label): oMLX is still waited for")
+            }
         }
         let broken: Work = {
             try await Task.sleep(for: .milliseconds(100))

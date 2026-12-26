@@ -4,7 +4,7 @@
 
 ### Added
 
-- When your oMLX speech model fails (server unreachable, too slow to answer, out of memory or a bad reply), HoldFn transcribes the take with Parakeet Multilingual instead, if you have it downloaded, and the pill says so. A server that can't be reached no longer holds a take for up to five minutes; when one is slow to respond, Parakeet starts beside it and the first answer is used. The next take tries oMLX again. Recordings from the iPhone are covered too. Parakeet covers 25 European languages, so its text is wrong in any other.
+- When your oMLX speech model fails (server unreachable, too slow to answer, out of memory or a bad reply), HoldFn transcribes the take with Parakeet Multilingual instead, if you have it downloaded, and the pill says so. A silent server no longer holds a take for up to five minutes: when it can't be reached or is slow to respond, Parakeet starts beside it and the first answer is used. The next take tries oMLX again. Recordings from the iPhone are covered too, once oMLX itself has failed. Parakeet covers 25 European languages, so its text is wrong in any other.
 
 ### Fixed
 

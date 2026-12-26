@@ -10,9 +10,10 @@ enum OMLXFallback {
     /// long as it takes.
     ///
     /// oMLX's 5 s status check runs beside the request, whose own timeout is
-    /// 300 s for a cold model's sake. Unreachable there ends the wait. Timed
-    /// out twice in a row, `backup` starts beside the request, and the first
-    /// to answer is used: a busy server may still be the only one that does.
+    /// 300 s for a cold model's sake. Unreachable there, or timed out twice in
+    /// a row, `backup` starts beside the request, and the first to answer wins.
+    /// The check never ends the request: one dropped connection looks the same
+    /// as no server, and with no server the request fails by itself.
     /// Any other answer means a server at work, which is waited for.
     /// A cancelled take never falls back.
     ///
@@ -29,7 +30,7 @@ enum OMLXFallback {
         let check = Task {
             var down = await silence(status)
             if down == .timedOut { down = await silence(status) }
-            if let down { ended.yield(.status(down)) }
+            if down != nil { ended.yield(.silent) }
         }
         var parakeet: Task<Void, Never>?
         defer {
@@ -37,7 +38,7 @@ enum OMLXFallback {
             check.cancel()
             parakeet?.cancel()
         }
-        /// Why oMLX is out of it; nil while it may still answer.
+        /// Why the request failed; nil while it may still answer.
         var trouble: OMLX.Trouble?
         var parakeetFailed = false
         for await event in events {
@@ -47,12 +48,9 @@ enum OMLXFallback {
                 return (heard, false)
             case .omlx(.failure(let error)):
                 guard let error = error as? OMLX.Trouble else { throw error }
-                trouble = trouble ?? error
-            case .status(let down):
-                if down == .unreachable {
-                    trouble = trouble ?? down
-                    request.cancel()
-                }
+                trouble = error
+            case .silent:
+                break
             case .parakeet(.success(let heard)) where !heard.isEmpty:
                 return (heard, true)
             case .parakeet(let nothing):
@@ -73,8 +71,8 @@ enum OMLXFallback {
     /// What `run` waits for, in the order it happens.
     private enum Event<T: Sendable>: Sendable {
         case omlx(Result<T, Error>)
-        /// Unreachable, or timed out twice.
-        case status(OMLX.Trouble)
+        /// The status check: unreachable, or timed out twice.
+        case silent
         case parakeet(Result<T, Error>)
     }
 

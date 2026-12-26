@@ -139,10 +139,10 @@ dictation off this Mac — the Models pane says so whenever it is set.
 If oMLX fails on a take, HoldFn transcribes the same recording with Parakeet
 Multilingual on this Mac and the pill says so. It needs that model already
 downloaded, and it does not wait while another Parakeet model downloads;
-otherwise the take fails as before. A server that cannot be reached counts as
-failed at once. One that misses two status checks in a row, 5 seconds each, may
-only be busy: Parakeet then starts beside it, and HoldFn uses whichever answers
-first. A server that answers the check gets the time it needs to load its
+otherwise the take fails as before. While oMLX works on a take, HoldFn checks
+its status. If the check cannot reach the server, or times out twice in a row
+at 5 seconds each, Parakeet starts beside oMLX, and HoldFn uses whichever
+answers first. A server that answers the check gets the time it needs to load its
 model. If Parakeet fails or hears nothing, oMLX's answer or error stands.
 
 Parakeet Multilingual covers 25 European languages. HoldFn does not know which
@@ -153,7 +153,8 @@ remove Parakeet Multilingual in HoldFn → Models to switch the fallback off.
 Your chosen model does not change: the
 next take tries oMLX again, and Parakeet leaves memory once oMLX works. The
 live preview never uses Parakeet this way. Recordings sent from the iPhone
-fall back too.
+fall back too, but only once oMLX has failed: HoldFn runs no status check beside
+them, so a server that stays silent can hold one for five minutes.
 
 ```sh
 holdfn config                  # effective settings, and where each came from
