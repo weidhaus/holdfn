@@ -951,10 +951,10 @@ final class TakeSession {
             LastTake.outcome = delivery.outcome
         }
         let landed = delivery
-        defer {
-            sayAsSpoken(
-                translation.fallback ?? rewrite.fallback, usedParakeet: heard.usedParakeet && !text.isEmpty, delivery: landed)
-        }
+        let fallback = translation.fallback ?? rewrite.fallback
+        let usedParakeet = heard.usedParakeet && !text.isEmpty
+        let aside = Self.aside(fallback, usedParakeet: usedParakeet)
+        defer { sayTyped(Self.landedNote(fallback, usedParakeet: usedParakeet), delivery: landed) }
         // Typed while a newer take waits its turn: what the typing did to the
         // window's title — "— Edited", a terminal naming its job — is no move
         // for that take. Read once the title has had time to show it.
@@ -966,16 +966,11 @@ final class TakeSession {
         }
         guard generation.isCurrent(take) else {
             // A newer take has the pill: this one's word comes once it is done.
-            let copiedAt = TranscriptRecall.board.changeCount
-            if delivery.reason != nil {
-                overlay?.showWhenFree {
-                    Self.earlierLine(delivery, stillOnClipboard: TranscriptRecall.board.changeCount == copiedAt)
-                }
-            }
+            sayEarlier(delivery, aside: aside)
             return
         }
         menuBar.setRecording(false)
-        if let pill = delivery.pill {
+        if let pill = Self.lastWord(delivery: delivery, aside: aside) {
             present(pill)
         } else {
             // A failure or a copy is read out by its pill; a typed take has
@@ -1000,6 +995,14 @@ final class TakeSession {
     private func baseline(_ focus: FocusTarget?, take: Int) -> FocusTarget? {
         guard let landedIn, landedIn.through >= take, let focus else { return focus }
         return FocusTarget.rebased(focus, on: landedIn.target)
+    }
+
+    private func sayEarlier(_ delivery: Delivery, aside: String?) {
+        guard delivery.reason != nil else { return }
+        let copiedAt = TranscriptRecall.board.changeCount
+        overlay?.showWhenFree {
+            Self.earlierLine(delivery, stillOnClipboard: TranscriptRecall.board.changeCount == copiedAt)?.adding(aside)
+        }
     }
 
     /// An earlier take's outcome, said once the newer take that held the pill
@@ -1457,24 +1460,42 @@ final class TakeSession {
         return await translator.translate(text, request: request, vocabulary: vocabulary.corrector?.spellings ?? [])
     }
 
-    /// Why the take was not rewritten, or that Parakeet stood in, once its
-    /// own pill has had its say, as the paste tip is: shown with the pill switched off too, and never
-    /// hidden by the take's end. "copied" when it went to the clipboard —
-    /// focus moved, the Mac locked — and nothing when it went nowhere: its
-    /// own pill says so.
-    private func sayAsSpoken(_ fallback: RephraseFallback?, usedParakeet: Bool, delivery: Delivery) {
-        guard delivery == .typed || delivery.copied,
-            let note = Self.landedNote(fallback, usedParakeet: usedParakeet, copied: delivery.copied)
-        else { return }
+    /// A typed take's note, once its own pill has had its say, as the paste
+    /// tip is: shown with the pill switched off too, and never hidden by the
+    /// take's end. A take that was not typed has it in its own pill
+    /// (`lastWord`), after the reason.
+    private func sayTyped(_ note: String?, delivery: Delivery) {
+        if !Self.pasteTipMayFollow(delivery, note: note) { owedTip = nil }
+        guard delivery == .typed, let note else { return }
         overlay?.showWhenFree { .tip(note) }
     }
 
-    /// One note for both, as a second would replace the first. Where the
-    /// text went comes first. Pure, so `selftest` can drive it.
-    nonisolated static func landedNote(_ fallback: RephraseFallback?, usedParakeet: Bool, copied: Bool) -> String? {
-        guard usedParakeet else { return fallback?.line(copied: copied) }
-        if let fallback { return fallback.line(copied: copied) + " · used Parakeet" }
-        return (copied ? "Copied, ⌘V" : "Typed") + " · oMLX unavailable, used Parakeet"
+    /// The paste tip would replace a note or the reason nothing was typed.
+    /// It is not counted as shown, so a later take owes it again. Pure, so
+    /// `selftest` can drive it.
+    nonisolated static func pasteTipMayFollow(_ delivery: Delivery, note: String?) -> Bool {
+        delivery == .typed && note == nil
+    }
+
+    /// What else to say of a take: why it was not rewritten, and that
+    /// Parakeet stood in. Pure, so `selftest` can drive it.
+    nonisolated static func aside(_ fallback: RephraseFallback?, usedParakeet: Bool) -> String? {
+        guard usedParakeet else { return fallback?.reason }
+        return fallback.map { $0.reason + " · used Parakeet" } ?? "oMLX unavailable, used Parakeet"
+    }
+
+    /// The same, for a typed take, with where the text went first.
+    nonisolated static func landedNote(_ fallback: RephraseFallback?, usedParakeet: Bool) -> String? {
+        aside(fallback, usedParakeet: usedParakeet).map { (fallback == nil ? "Typed · " : "Typed as spoken · ") + $0 }
+    }
+
+    /// The pill a take ends with: a command's own `note`, or why nothing was
+    /// typed, then `aside`. nil for a typed take. Pure, so `selftest` can
+    /// drive it.
+    nonisolated static func lastWord(
+        _ note: RecordingOverlay.State? = nil, delivery: Delivery, aside: String?
+    ) -> RecordingOverlay.State? {
+        (note ?? delivery.pill)?.adding(aside)
     }
 }
 
@@ -1492,6 +1513,8 @@ extension TakeSession {
         _ raw: String, take: Int, focus: FocusTarget?, live: Live, request: RephraseRequest, command: CommandRequest,
         usedParakeet: Bool
     ) async {
+        let aside = Self.aside(nil, usedParakeet: usedParakeet)
+        let typedNote = Self.landedNote(nil, usedParakeet: usedParakeet)
         var said = raw
         if let phrase = live.stopPhrase.flatMap(StopPhrase.init) { said = phrase.strip(from: said) }
         said = polish(said, keepFillers: live.keepFillers)
@@ -1538,19 +1561,22 @@ extension TakeSession {
             LastTake.outcome = delivery.outcome
         }
         guard generation.isCurrent(take) else {
-            if let note { overlay?.showWhenFree { note } }
+            if let note {
+                overlay?.showWhenFree { note.adding(aside) }
+            } else {
+                sayEarlier(delivery, aside: aside)
+                sayTyped(typedNote, delivery: delivery)
+            }
             return
         }
         menuBar.setRecording(false)
-        if let note {
-            present(note)
-        } else if let pill = delivery.pill {
+        if let pill = Self.lastWord(note, delivery: delivery, aside: aside) {
             present(pill)
         } else {
             RecordingOverlay.announce(command.source.text != nil ? "Replaced" : "Typed")
             overlay?.hide()
             post(.typed)
-            sayAsSpoken(nil, usedParakeet: usedParakeet, delivery: delivery)
+            sayTyped(typedNote, delivery: delivery)
         }
     }
 

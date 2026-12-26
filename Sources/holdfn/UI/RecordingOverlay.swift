@@ -517,6 +517,17 @@ extension RecordingOverlay.State {
     /// in the take. What happened is said once the mic has closed.
     var spoken: String? { isListening ? nil : label() }
 
+    /// The take's last word with `aside` after it, in the one pill: a second
+    /// would replace the first.
+    func adding(_ aside: String?) -> Self {
+        guard let aside else { return self }
+        switch self {
+        case .failed(let text): return .failed("\(text) · \(aside)")
+        case .ready(let text): return .ready("\(text) · \(aside)")
+        default: return self
+        }
+    }
+
     /// The mic is open: listening, held or locked hands-free.
     var isListening: Bool {
         switch self {

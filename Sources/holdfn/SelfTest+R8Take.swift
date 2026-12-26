@@ -265,7 +265,7 @@ extension SelfTest {
             .timedOut, .unavailable(AppleRephrase.Problem.off.short), .unavailable(AppleRephrase.Problem.unsupported.short),
             .unavailable("oMLX’s HTTPS couldn’t be verified"), .refused, .empty, .truncated, .cancelled, .failed(server), .kept(note),
         ]
-        let lines = all.flatMap { [$0.line(), $0.line(copied: true)] }
+        let lines = all.map { $0.line() }
         let fits: [Bool] = MainActor.assumeIsolated {
             lines.map { line in
                 let words = line.replacingOccurrences(of: " · ", with: "\u{00A0}· ").split(separator: " ").map(String.init)
@@ -280,8 +280,6 @@ extension SelfTest {
         c.expect(RephraseFallback.failed("model not loaded").line(), "Typed as spoken · couldn’t rephrase: model not loaded",
                  "a short one whole")
         c.expect(RephraseFallback.kept(note).line(), "Typed as spoken · the rewrite dropped halb drei", "the guard's note, capitalised as a line")
-        c.expect(RephraseFallback.kept(note).line(copied: true), "Copied as spoken · the rewrite dropped halb drei",
-                 "and copied, when the take went to the clipboard")
         c.expect(RephraseFallback.unavailable(AppleRephrase.Problem.unsupported.short).line(),
                  "Typed as spoken · this Mac can’t run Apple’s model", "lower case after the dot, as the other tips")
     }

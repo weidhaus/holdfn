@@ -430,7 +430,6 @@ extension SelfTest {
         for fallback in [RephraseFallback.timedOut, .unavailable("Apple Intelligence is off"), .refused, .empty, .truncated, .cancelled,
                          .failed("x"), .kept("the rewrite dropped 3")] {
             c.expect(fallback.line().hasPrefix("Typed as spoken · "), true, "the note for \(fallback) says first that the take was typed as spoken")
-            c.expect(fallback.line(copied: true).hasPrefix("Copied as spoken · "), true, "or copied, when it was (focus moved, the Mac locked)")
         }
         #if canImport(FoundationModels)
             typealias G = LanguageModelSession.GenerationError

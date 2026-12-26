@@ -5,58 +5,91 @@ import Synchronization
 /// for a finished take or a phone's recording, never by the live preview.
 /// The chosen model stays as it is: the next take asks oMLX again.
 enum OMLXFallback {
-    /// oMLX's answer; or, when it fails, `backup`'s; or, when that fails too,
-    /// oMLX's own error. With no `backup`, oMLX alone, as long as it takes.
+    /// oMLX's answer; or, when it fails, `backup`'s; or, when that fails or
+    /// hears nothing too, oMLX's own error. With no `backup`, oMLX alone, as
+    /// long as it takes.
     ///
     /// oMLX's 5 s status check runs beside the request, whose own timeout is
-    /// 300 s for a cold model's sake. Unreachable or timed out there ends the
-    /// wait. Any other answer means a server at work, which is waited for.
+    /// 300 s for a cold model's sake. Unreachable there ends the wait. Timed
+    /// out twice in a row, `backup` starts beside the request, and the first
+    /// to answer is used: a busy server may still be the only one that does.
+    /// Any other answer means a server at work, which is waited for.
     /// A cancelled take never falls back.
-    static func run<T: Sendable>(
+    ///
+    /// Not a task group, which would wait for the loser: Parakeet may not
+    /// stop when cancelled.
+    static func run<T: Collection & Sendable>(
         _ omlx: @escaping @Sendable () async throws -> T,
         status: @escaping @Sendable () async throws -> Void = { _ = try await OMLX.speechModels() },
         backup: (@Sendable () async throws -> T)?
     ) async throws -> (value: T, usedParakeet: Bool) {
         guard let backup else { return (try await omlx(), false) }
-        let trouble: OMLX.Trouble
-        do {
-            return (try await answer(omlx, status: status), false)
-        } catch let error as OMLX.Trouble {
-            trouble = error
+        let (events, ended) = AsyncStream.makeStream(of: Event<T>.self)
+        let request = Task { _ = ended.yield(.omlx(await result(omlx))) }
+        let check = Task {
+            var down = await silence(status)
+            if down == .timedOut { down = await silence(status) }
+            if let down { ended.yield(.status(down)) }
         }
-        // A cancelled request arrives as `.unreachable` (`OMLX.send`).
-        try Task.checkCancellation()
-        logStamped("  oMLX failed (\(trouble)) — transcribing with Parakeet")
-        do {
-            return (try await backup(), true)
-        } catch {
+        var parakeet: Task<Void, Never>?
+        defer {
+            request.cancel()
+            check.cancel()
+            parakeet?.cancel()
+        }
+        /// Why oMLX is out of it; nil while it may still answer.
+        var trouble: OMLX.Trouble?
+        var parakeetFailed = false
+        for await event in events {
             try Task.checkCancellation()
-            logStamped("  Parakeet failed too (\(error))")
-            throw trouble
+            switch event {
+            case .omlx(.success(let heard)):
+                return (heard, false)
+            case .omlx(.failure(let error)):
+                guard let error = error as? OMLX.Trouble else { throw error }
+                trouble = trouble ?? error
+            case .status(let down):
+                if down == .unreachable {
+                    trouble = trouble ?? down
+                    request.cancel()
+                }
+            case .parakeet(.success(let heard)) where !heard.isEmpty:
+                return (heard, true)
+            case .parakeet(let nothing):
+                logStamped("  Parakeet failed too (\(nothing))")
+                parakeetFailed = true
+            }
+            if parakeetFailed {
+                if let trouble { throw trouble }
+            } else if parakeet == nil {
+                logStamped("  oMLX \(trouble.map { "failed (\($0))" } ?? "is not answering") — transcribing with Parakeet")
+                parakeet = Task { _ = ended.yield(.parakeet(await result(backup))) }
+            }
         }
+        // The stream ends only with the task that reads it.
+        throw CancellationError()
     }
 
-    /// The group returns one value, so a reply after the status check has
-    /// ended the wait is dropped, and its request cancelled.
-    private static func answer<T: Sendable>(
-        _ omlx: @escaping @Sendable () async throws -> T, status: @escaping @Sendable () async throws -> Void
-    ) async throws -> T {
-        try await withThrowingTaskGroup(of: T?.self) { group in
-            defer { group.cancelAll() }
-            group.addTask { try await omlx() }
-            group.addTask {
-                do {
-                    try await status()
-                } catch let trouble as OMLX.Trouble where trouble == .unreachable || trouble == .timedOut {
-                    throw trouble
-                } catch {}
-                return nil
-            }
-            while let ended = try await group.next() {
-                if let reply = ended { return reply }
-            }
-            throw CancellationError()
-        }
+    /// What `run` waits for, in the order it happens.
+    private enum Event<T: Sendable>: Sendable {
+        case omlx(Result<T, Error>)
+        /// Unreachable, or timed out twice.
+        case status(OMLX.Trouble)
+        case parakeet(Result<T, Error>)
+    }
+
+    private static func result<T: Sendable>(_ work: @Sendable () async throws -> T) async -> Result<T, Error> {
+        do { return .success(try await work()) } catch { return .failure(error) }
+    }
+
+    /// Why the status check got no answer, or nil when a server is there.
+    private static func silence(_ status: @Sendable () async throws -> Void) async -> OMLX.Trouble? {
+        do {
+            try await status()
+        } catch let trouble as OMLX.Trouble where trouble == .unreachable || trouble == .timedOut {
+            return trouble
+        } catch {}
+        return nil
     }
 
     /// Parakeet Multilingual, when all of it is on disk: a take never waits

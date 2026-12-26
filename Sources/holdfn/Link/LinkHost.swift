@@ -247,12 +247,14 @@ struct HoldFnLinkWork: LinkWork {
             let samples = try AudioFileLoader.load16kMono(path: file.path)
             progress(0.1)
             let transcriber = transcribers.current
+            let fallback = transcriber is OMLXTranscriber ? OMLXFallback.model : nil
             let chosen: @Sendable () async throws -> [MacLink.Transcript.Segment] = {
-                try await transcriber.warmUp()
+                // One slow status reply is a busy server: `run` asks again.
+                do { try await transcriber.warmUp() } catch OMLX.Trouble.timedOut where fallback != nil {}
                 let text = try await transcriber.transcribe(samples).trimmingCharacters(in: .whitespacesAndNewlines)
                 return text.isEmpty ? [] : [.init(speaker: "", start_ms: 0, end_ms: samples.count / 16, text: text)]
             }
-            if transcriber is OMLXTranscriber, let model = OMLXFallback.model {
+            if let model = fallback {
                 let heard = try await OMLXFallback.run(chosen, backup: {
                     try await Self.lines(file, by: ParakeetTranscriber(model: model, mayDownload: false), progress: progress)
                 })

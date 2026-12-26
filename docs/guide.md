@@ -138,9 +138,19 @@ dictation off this Mac — the Models pane says so whenever it is set.
 
 If oMLX fails on a take, HoldFn transcribes the same recording with Parakeet
 Multilingual on this Mac and the pill says so. It needs that model already
-downloaded; otherwise the take fails as before. A server that does not answer
-a status check within 5 seconds counts as failed, while one that answers gets
-the time it needs to load its model. Your chosen model does not change: the
+downloaded, and it does not wait while another Parakeet model downloads;
+otherwise the take fails as before. A server that cannot be reached counts as
+failed at once. One that misses two status checks in a row, 5 seconds each, may
+only be busy: Parakeet then starts beside it, and HoldFn uses whichever answers
+first. A server that answers the check gets the time it needs to load its
+model. If Parakeet fails or hears nothing, oMLX's answer or error stands.
+
+Parakeet Multilingual covers 25 European languages. HoldFn does not know which
+language you speak before it transcribes, so it falls back in any other
+language too, and that text will be wrong. If you dictate in Japanese, say,
+remove Parakeet Multilingual in HoldFn → Models to switch the fallback off.
+
+Your chosen model does not change: the
 next take tries oMLX again, and Parakeet leaves memory once oMLX works. The
 live preview never uses Parakeet this way. Recordings sent from the iPhone
 fall back too.

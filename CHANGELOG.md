@@ -4,7 +4,12 @@
 
 ### Added
 
-- When your oMLX speech model fails (server unreachable, too slow to answer, out of memory or a bad reply), HoldFn transcribes the take with Parakeet Multilingual instead, if you have it downloaded, and the pill says so. A server that doesn't answer at all no longer holds a take for up to five minutes. The next take tries oMLX again. Recordings from the iPhone are covered too.
+- When your oMLX speech model fails (server unreachable, too slow to answer, out of memory or a bad reply), HoldFn transcribes the take with Parakeet Multilingual instead, if you have it downloaded, and the pill says so. A server that can't be reached no longer holds a take for up to five minutes; when one is slow to respond, Parakeet starts beside it and the first answer is used. The next take tries oMLX again. Recordings from the iPhone are covered too. Parakeet covers 25 European languages, so its text is wrong in any other.
+
+### Fixed
+
+- When a take is copied instead of typed and Rephrase or Translate failed on it too, the pill gives both reasons. The second used to replace the first.
+- A command that finishes under a newer take says when its result was not typed, and why.
 
 ## 1.2.46 — 2026-12-23
 

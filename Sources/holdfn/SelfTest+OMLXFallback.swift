@@ -7,6 +7,8 @@ extension SelfTest {
     func omlxFallback(_ c: Checks) {
         fallbackOutcomes(c)
         fallbackStatus(c)
+        fallbackBeside(c)
+        fallbackQueue(c)
         fallbackCancelled(c)
         fallbackInstance(c)
         fallbackNote(c)
@@ -54,6 +56,9 @@ extension SelfTest {
         var both = ""
         _ = stderrText { both = outcome({ throw OMLX.Trouble.unreachable }, backup: { throw TranscriberError.notLoaded }) }
         c.expect(both, "failed: unreachable", "Parakeet fails too: still oMLX's error")
+        _ = stderrText { both = outcome({ throw OMLX.Trouble.unreachable }, backup: { "" }) }
+        c.expect(both, "failed: unreachable", "Parakeet hears nothing: a failed backup, so oMLX's error too")
+        c.expect(outcome({ "" }, backup: parakeet), "omlx: ", "oMLX hears nothing: that is its answer")
     }
 
     private func fallbackStatus(_ c: Checks) {
@@ -86,6 +91,98 @@ extension SelfTest {
         var said = ""
         _ = stderrText { said = outcome(late, status: { throw OMLX.Trouble.timedOut }, backup: { "hi" }) }
         c.expect(said, "parakeet: hi", "a reply after that is ignored")
+    }
+
+    /// oMLX's status check times out twice: both transcribe, the first to
+    /// answer is used, and the other is cancelled.
+    private func fallbackBeside(_ c: Checks) {
+        print("\nOMLXFallback.run — Parakeet beside a silent oMLX")
+        final class Count: Sendable {
+            let value = Mutex(0)
+            @discardableResult func up() -> Int { value.withLock { $0 += 1; return $0 } }
+        }
+        let timedOut: @Sendable () async throws -> Void = { throw OMLX.Trouble.timedOut }
+        let slow: Work = {
+            try await Task.sleep(for: .milliseconds(300))
+            return "at last"
+        }
+        /// 30 s of work that counts being cancelled.
+        func long(_ cancelled: Count) -> Work {
+            {
+                do { try await Task.sleep(for: .seconds(30)) } catch {
+                    cancelled.up()
+                    throw OMLX.Trouble.unreachable
+                }
+                return "too late"
+            }
+        }
+        /// The loser hears of it on another thread, a moment later.
+        func cancelledOnce(_ count: Count) -> Bool {
+            for _ in 0..<200 where count.value.withLock({ $0 }) == 0 { usleep(10_000) }
+            return count.value.withLock { $0 } == 1
+        }
+        var said = ""
+
+        let checks = Count(), backups = Count()
+        _ = stderrText {
+            said = outcome(slow, status: { if checks.up() == 1 { throw OMLX.Trouble.timedOut } }, backup: {
+                backups.up()
+                return "hi"
+            })
+        }
+        c.expect(said, "omlx: at last", "one slow status reply: a busy server is waited for")
+        c.expect([checks.value.withLock { $0 }, backups.value.withLock { $0 }], [2, 0], "asked twice, and Parakeet is not touched")
+
+        let omlxCancelled = Count()
+        _ = stderrText { said = outcome(long(omlxCancelled), status: timedOut, backup: { "hi" }) }
+        c.expect(said, "parakeet: hi", "Parakeet answers first: its words")
+        c.expect(cancelledOnce(omlxCancelled), true, "and oMLX is cancelled")
+
+        let parakeetCancelled = Count()
+        _ = stderrText { said = outcome(slow, status: timedOut, backup: long(parakeetCancelled)) }
+        c.expect(said, "omlx: at last", "oMLX answers first: its words")
+        c.expect(cancelledOnce(parakeetCancelled), true, "and Parakeet is cancelled")
+
+        for (backup, label) in [({ throw TranscriberError.notLoaded }, "fails"), ({ "" }, "hears nothing")] as [(Work, String)] {
+            _ = stderrText { said = outcome(slow, status: timedOut, backup: backup) }
+            c.expect(said, "omlx: at last", "Parakeet \(label): oMLX is still waited for")
+        }
+        let broken: Work = {
+            try await Task.sleep(for: .milliseconds(100))
+            throw OMLX.Trouble.badReply("oMLX returned 503")
+        }
+        _ = stderrText { said = outcome(broken, status: timedOut, backup: { throw TranscriberError.notLoaded }) }
+        c.expect(said, "failed: badReply(\"oMLX returned 503\")", "both fail: oMLX's error")
+        _ = stderrText { said = outcome(broken, status: timedOut, backup: slow) }
+        c.expect(said, "parakeet: at last", "oMLX fails while Parakeet works: Parakeet is waited for")
+    }
+
+    /// The fallback's load behind another Parakeet model's, with neither.
+    private func fallbackQueue(_ c: Checks) {
+        print("\nParakeetTranscriber.oneAtATime — no wait behind a download")
+        /// Loads while another takes 300 ms.
+        func load(behindDownload: Bool, waits: Bool) -> String {
+            let said = try? runBlocking { () -> String in
+                let (started, start) = AsyncStream.makeStream(of: Void.self)
+                let ahead = Task {
+                    try await ParakeetTranscriber.oneAtATime(downloads: behindDownload) {
+                        start.finish()
+                        try await Task.sleep(for: .milliseconds(300))
+                    }
+                }
+                for await _ in started {}
+                let mine: String
+                do {
+                    mine = try await ParakeetTranscriber.oneAtATime(downloads: false, waitsForDownloads: waits) { "loaded" }
+                } catch { mine = "\(error)" }
+                try await ahead.value
+                return mine
+            }
+            return said ?? "nothing"
+        }
+        c.expect(load(behindDownload: true, waits: false), "notLoaded", "the fallback fails rather than wait for a download")
+        c.expect(load(behindDownload: false, waits: false), "loaded", "but waits its turn behind a load from disk")
+        c.expect(load(behindDownload: true, waits: true), "loaded", "and the chosen model waits for either")
     }
 
     private func fallbackCancelled(_ c: Checks) {
@@ -134,10 +231,33 @@ extension SelfTest {
     private func fallbackNote(_ c: Checks) {
         print("\nTakeSession.landedNote")
         let note = TakeSession.landedNote
-        c.expect(note(nil, false, false), nil, "an ordinary take: no note")
-        c.expect(note(nil, true, false), "Typed · oMLX unavailable, used Parakeet", "typed, and by what")
-        c.expect(note(nil, true, true), "Copied, ⌘V · oMLX unavailable, used Parakeet", "or copied")
-        c.expect(note(.timedOut, false, false), RephraseFallback.timedOut.line(), "Rephrase's own note as it was")
-        c.expect(note(.timedOut, true, false), RephraseFallback.timedOut.line() + " · used Parakeet", "both in one note")
+        c.expect(note(nil, false), nil, "an ordinary take: no note")
+        c.expect(note(nil, true), "Typed · oMLX unavailable, used Parakeet", "typed, and by what")
+        c.expect(note(.timedOut, false), RephraseFallback.timedOut.line(), "Rephrase's own note as it was")
+        c.expect(note(.timedOut, true), RephraseFallback.timedOut.line() + " · used Parakeet", "both in one note")
+
+        print("\nTakeSession.lastWord — why nothing was typed stays, and Parakeet after it")
+        let parakeet = TakeSession.aside(nil, usedParakeet: true)
+        let word = { TakeSession.lastWord(delivery: $0, aside: $1) }
+        c.expect(word(.focusMoved(copied: true), parakeet), .ready("Focus moved · copied, ⌘V · oMLX unavailable, used Parakeet"),
+                 "copied: the reason, then by what")
+        c.expect(word(.notEditable(copied: false), parakeet), .failed("No text field · nothing typed · oMLX unavailable, used Parakeet"),
+                 "and when the copy failed")
+        c.expect(word(.focusMoved(copied: true), TakeSession.aside(.timedOut, usedParakeet: true)),
+                 .ready("Focus moved · copied, ⌘V · rephrasing took too long · used Parakeet"), "with Rephrase's reason between")
+        c.expect(word(.focusMoved(copied: true), nil), .ready("Focus moved · copied, ⌘V"), "an ordinary take's pill as it was")
+        c.expect(word(.typed, parakeet), nil, "a typed take has no pill: its note says it")
+        let tip = TakeSession.pasteTipMayFollow
+        c.expect([tip(.typed, nil), tip(.typed, note(nil, true)), tip(.focusMoved(copied: true), nil)], [true, false, false],
+                 "the paste tip replaces neither a note nor the reason")
+
+        print("\nTakeSession.lastWord — a command's")
+        let command = { TakeSession.lastWord($0, delivery: .typed, aside: parakeet) }
+        c.expect(command(.failed("Command: x · nothing changed")),
+                 .failed("Command: x · nothing changed · oMLX unavailable, used Parakeet"), "failed or fell back")
+        c.expect(command(.ready("Not replaced: x · result copied, ⌘V")),
+                 .ready("Not replaced: x · result copied, ⌘V · oMLX unavailable, used Parakeet"), "held back or copied")
+        c.expect(TakeSession.earlierLine(.focusMoved(copied: true), stillOnClipboard: true)?.adding(parakeet),
+                 .ready("Earlier take: Focus moved · copied, ⌘V · oMLX unavailable, used Parakeet"), "or under a newer take")
     }
 }
