@@ -238,9 +238,20 @@ extension SelfTest {
         c.expect(note(.timedOut, false), RephraseFallback.timedOut.line(), "Rephrase's own note as it was")
         c.expect(note(.timedOut, true), RephraseFallback.timedOut.line() + " · used Parakeet", "both in one note")
 
+        print("\nTakeSession.typedLine — whose note it is")
+        let line = { (note: String, earlier: Bool) in
+            MainActor.assumeIsolated { TakeSession.typedLine(note, earlier: earlier) }
+        }
+        c.expect(line("Typed · oMLX unavailable, used Parakeet", false), "Typed · oMLX unavailable, used Parakeet",
+                 "the newest take's note as it is")
+        c.expect(line("Typed · oMLX unavailable, used Parakeet", true), "Earlier take: Typed · oMLX unavailable, used Parakeet",
+                 "an earlier take's names it, a command's too")
+
         print("\nTakeSession.lastWord — why nothing was typed stays, and Parakeet after it")
         let parakeet = TakeSession.aside(nil, usedParakeet: true)
-        let word = { TakeSession.lastWord(delivery: $0, aside: $1) }
+        let word = { (delivery: TakeSession.Delivery, aside: String?) in
+            MainActor.assumeIsolated { TakeSession.lastWord(delivery: delivery, aside: aside) }
+        }
         c.expect(word(.focusMoved(copied: true), parakeet), .ready("Focus moved · copied, ⌘V · oMLX unavailable, used Parakeet"),
                  "copied: the reason, then by what")
         c.expect(word(.notEditable(copied: false), parakeet), .failed("No text field · nothing typed · oMLX unavailable, used Parakeet"),
@@ -254,12 +265,17 @@ extension SelfTest {
                  "the paste tip replaces neither a note nor the reason")
 
         print("\nTakeSession.lastWord — a command's")
-        let command = { TakeSession.lastWord($0, delivery: .typed, aside: parakeet) }
+        let command = { (note: RecordingOverlay.State) in
+            MainActor.assumeIsolated { TakeSession.lastWord(note, delivery: .typed, aside: parakeet) }
+        }
         c.expect(command(.failed("Command: x · nothing changed")),
                  .failed("Command: x · nothing changed · oMLX unavailable, used Parakeet"), "failed or fell back")
         c.expect(command(.ready("Not replaced: x · result copied, ⌘V")),
                  .ready("Not replaced: x · result copied, ⌘V · oMLX unavailable, used Parakeet"), "held back or copied")
-        c.expect(TakeSession.earlierLine(.focusMoved(copied: true), stillOnClipboard: true)?.adding(parakeet),
+        let earlier = MainActor.assumeIsolated {
+            TakeSession.earlierLine(.focusMoved(copied: true), stillOnClipboard: true)?.adding(parakeet)
+        }
+        c.expect(earlier,
                  .ready("Earlier take: Focus moved · copied, ⌘V · oMLX unavailable, used Parakeet"), "or under a newer take")
     }
 }

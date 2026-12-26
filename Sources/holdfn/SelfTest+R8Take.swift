@@ -266,13 +266,10 @@ extension SelfTest {
             .unavailable("oMLX’s HTTPS couldn’t be verified"), .refused, .empty, .truncated, .cancelled, .failed(server), .kept(note),
         ]
         let lines = all.map { $0.line() }
-        let fits: [Bool] = MainActor.assumeIsolated {
-            lines.map { line in
-                let words = line.replacingOccurrences(of: " · ", with: "\u{00A0}· ").split(separator: " ").map(String.init)
-                return RecordingOverlay.lineCount(words, width: OverlayModel.previewWidth - 4) { OverlayModel.measure($0) } <= 2
-            }
-        }
+        let fits: [Bool] = MainActor.assumeIsolated { lines.map { OverlayModel.fits($0) } }
         c.expect(fits, Array(repeating: true, count: lines.count), "each of the \(lines.count) notes fits the pill's two lines")
+        let misfits = MainActor.assumeIsolated { Self.r8JoinedMisfits(all) }
+        c.expect(misfits, [], "every joined note fits too, the outcome and “used Parakeet” both in it")
         c.expect(RephraseFallback.failed(server).line(),
                  "Typed as spoken · couldn’t rephrase: model 'mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit' is n…",
                  "the outcome first, and a server's message cut at 60 characters")
@@ -282,6 +279,46 @@ extension SelfTest {
         c.expect(RephraseFallback.kept(note).line(), "Typed as spoken · the rewrite dropped halb drei", "the guard's note, capitalised as a line")
         c.expect(RephraseFallback.unavailable(AppleRephrase.Problem.unsupported.short).line(),
                  "Typed as spoken · this Mac can’t run Apple’s model", "lower case after the dot, as the other tips")
+    }
+
+    /// The joined notes that do not fit, or lost where the take went or
+    /// that Parakeet was used.
+    @MainActor private static func r8JoinedMisfits(_ all: [RephraseFallback]) -> [String] {
+        typealias State = RecordingOverlay.State
+        func text(_ state: State?) -> String { state?.lines(preview: "").main ?? "" }
+        var bad: [String] = []
+        func check(_ joined: String, starts: String, parakeet: Bool) {
+            if !OverlayModel.fits(joined) || !joined.hasPrefix(starts) || (parakeet && !joined.hasSuffix("used Parakeet")) {
+                bad.append(joined)
+            }
+        }
+        var asides: [(RephraseFallback?, Bool)] = [(nil, true)]
+        for fallback in all { asides += [(fallback, true), (fallback, false)] }
+        for (fallback, parakeet) in asides {
+            let aside = TakeSession.aside(fallback, usedParakeet: parakeet)
+            for copied in [true, false] {
+                let deliveries: [TakeSession.Delivery] = [
+                    .blocked(holder: "1Password", copied: copied), .focusMoved(copied: copied), .failed(copied: copied),
+                    .notEditable(copied: copied), .noAccess(copied: copied), .interrupted(copied: copied),
+                ]
+                for delivery in deliveries {
+                    for state in [delivery.pill, TakeSession.earlierLine(delivery, stillOnClipboard: true)] {
+                        check(text(state?.adding(aside)), starts: text(state), parakeet: parakeet)
+                    }
+                }
+            }
+            let note = TakeSession.landedNote(fallback, usedParakeet: parakeet) ?? ""
+            check(TakeSession.typedLine(note, earlier: false), starts: "Typed", parakeet: parakeet)
+            check(TakeSession.typedLine(note, earlier: true), starts: "Earlier take: Typed", parakeet: parakeet)
+        }
+        // A command's own reason comes first, so it is the part that is cut.
+        let parakeet = TakeSession.aside(nil, usedParakeet: true)
+        for fallback in all {
+            let joined = text(State.failed("Command: \(fallback.reason) · nothing changed").adding(parakeet))
+            check(joined, starts: "Command: ", parakeet: true)
+            if !joined.contains(" · nothing changed · ") { bad.append(joined) }
+        }
+        return bad
     }
 
     /// The ntfy keys come out once, in one atomic write that keeps every

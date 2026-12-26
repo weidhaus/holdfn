@@ -954,7 +954,7 @@ final class TakeSession {
         let fallback = translation.fallback ?? rewrite.fallback
         let usedParakeet = heard.usedParakeet && !text.isEmpty
         let aside = Self.aside(fallback, usedParakeet: usedParakeet)
-        defer { sayTyped(Self.landedNote(fallback, usedParakeet: usedParakeet), delivery: landed) }
+        defer { sayTyped(Self.landedNote(fallback, usedParakeet: usedParakeet), delivery: landed, take: take) }
         // Typed while a newer take waits its turn: what the typing did to the
         // window's title — "— Edited", a terminal naming its job — is no move
         // for that take. Read once the title has had time to show it.
@@ -1464,10 +1464,17 @@ final class TakeSession {
     /// tip is: shown with the pill switched off too, and never hidden by the
     /// take's end. A take that was not typed has it in its own pill
     /// (`lastWord`), after the reason.
-    private func sayTyped(_ note: String?, delivery: Delivery) {
+    private func sayTyped(_ note: String?, delivery: Delivery, take: Int) {
         if !Self.pasteTipMayFollow(delivery, note: note) { owedTip = nil }
         guard delivery == .typed, let note else { return }
-        overlay?.showWhenFree { .tip(note) }
+        let earlier = !generation.isCurrent(take)
+        overlay?.showWhenFree { .tip(Self.typedLine(note, earlier: earlier)) }
+    }
+
+    /// A typed take's note as the pill says it: under a newer take, whose it
+    /// is comes first, as in `earlierLine`.
+    static func typedLine(_ note: String, earlier: Bool) -> String {
+        OverlayModel.fitted((earlier ? "Earlier take: " : "") + note)
     }
 
     /// The paste tip would replace a note or the reason nothing was typed.
@@ -1490,9 +1497,8 @@ final class TakeSession {
     }
 
     /// The pill a take ends with: a command's own `note`, or why nothing was
-    /// typed, then `aside`. nil for a typed take. Pure, so `selftest` can
-    /// drive it.
-    nonisolated static func lastWord(
+    /// typed, then `aside`. nil for a typed take.
+    static func lastWord(
         _ note: RecordingOverlay.State? = nil, delivery: Delivery, aside: String?
     ) -> RecordingOverlay.State? {
         (note ?? delivery.pill)?.adding(aside)
@@ -1565,7 +1571,7 @@ extension TakeSession {
                 overlay?.showWhenFree { note.adding(aside) }
             } else {
                 sayEarlier(delivery, aside: aside)
-                sayTyped(typedNote, delivery: delivery)
+                sayTyped(typedNote, delivery: delivery, take: take)
             }
             return
         }
@@ -1576,7 +1582,7 @@ extension TakeSession {
             RecordingOverlay.announce(command.source.text != nil ? "Replaced" : "Typed")
             overlay?.hide()
             post(.typed)
-            sayTyped(typedNote, delivery: delivery)
+            sayTyped(typedNote, delivery: delivery, take: take)
         }
     }
 

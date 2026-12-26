@@ -519,11 +519,11 @@ extension RecordingOverlay.State {
 
     /// The take's last word with `aside` after it, in the one pill: a second
     /// would replace the first.
-    func adding(_ aside: String?) -> Self {
+    @MainActor func adding(_ aside: String?) -> Self {
         guard let aside else { return self }
         switch self {
-        case .failed(let text): return .failed("\(text) · \(aside)")
-        case .ready(let text): return .ready("\(text) · \(aside)")
+        case .failed(let text): return .failed(OverlayModel.fitted("\(text) · \(aside)"))
+        case .ready(let text): return .ready(OverlayModel.fitted("\(text) · \(aside)"))
         default: return self
         }
     }
@@ -664,6 +664,25 @@ final class OverlayModel: ObservableObject {
     /// pill wider than its panel and was cut off at both ends.
     nonisolated static func wrapWidth(_ text: String, measure: (String) -> CGFloat) -> CGFloat {
         min(previewWidth, ceil(measure(text)) + 2)
+    }
+
+    /// Whether the pill's two lines hold `text`, each "·" kept at the end of
+    /// its line as the pill sets it.
+    static func fits(_ text: String) -> Bool {
+        let words = text.replacingOccurrences(of: " · ", with: "\u{00A0}· ").split(separator: " ").map(String.init)
+        return RecordingOverlay.lineCount(words, width: previewWidth - 4) { measure($0) } <= 2
+    }
+
+    /// `text` cut to fit: the last long part first, which is Rephrase's
+    /// reason when there is one, so where the take went stays. Never the
+    /// part that names Parakeet: the pill would cut that one off the end.
+    static func fitted(_ text: String) -> String {
+        var parts = text.components(separatedBy: " · ")
+        while !fits(parts.joined(separator: " · ")),
+              let long = parts.lastIndex(where: { $0.count > 20 && !$0.hasSuffix("used Parakeet") }) {
+            parts[long] = RephraseFallback.clipped(parts[long], to: parts[long].count - 1)
+        }
+        return parts.joined(separator: " · ")
     }
 }
 
