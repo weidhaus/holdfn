@@ -1473,8 +1473,8 @@ final class TakeSession {
 
     /// A typed take's note as the pill says it: under a newer take, whose it
     /// is comes first, as in `earlierLine`.
-    static func typedLine(_ note: String, earlier: Bool) -> String {
-        OverlayModel.fitted((earlier ? "Earlier take: " : "") + note)
+    nonisolated static func typedLine(_ note: String, earlier: Bool) -> String {
+        (earlier ? "Earlier take: " : "") + note
     }
 
     /// The paste tip would replace a note or the reason nothing was typed.
@@ -1497,8 +1497,9 @@ final class TakeSession {
     }
 
     /// The pill a take ends with: a command's own `note`, or why nothing was
-    /// typed, then `aside`. nil for a typed take.
-    static func lastWord(
+    /// typed, then `aside`. nil for a typed take. Pure, so `selftest` can
+    /// drive it.
+    nonisolated static func lastWord(
         _ note: RecordingOverlay.State? = nil, delivery: Delivery, aside: String?
     ) -> RecordingOverlay.State? {
         (note ?? delivery.pill)?.adding(aside)

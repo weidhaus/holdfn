@@ -270,6 +270,13 @@ extension SelfTest {
         c.expect(fits, Array(repeating: true, count: lines.count), "each of the \(lines.count) notes fits the pill's two lines")
         let misfits = MainActor.assumeIsolated { Self.r8JoinedMisfits(all) }
         c.expect(misfits, [], "every joined note fits too, the outcome and “used Parakeet” both in it")
+        let fallback = RephraseFallback.failed(server)
+        let long = TakeSession.earlierLine(.focusMoved(copied: true), stillOnClipboard: true)?
+            .adding(TakeSession.aside(fallback, usedParakeet: true))
+        let whole = long?.lines(preview: "").main ?? ""
+        c.expect(MainActor.assumeIsolated { OverlayModel.fits(whole) }, false, "a long joined note is cut where the pill draws it")
+        c.expect(long?.spoken, "Earlier take: Focus moved. copied, Command V. \(fallback.reason). used Parakeet",
+                 "and VoiceOver hears it whole")
         c.expect(RephraseFallback.failed(server).line(),
                  "Typed as spoken · couldn’t rephrase: model 'mlx-community/Qwen3-30B-A3B-Instruct-2507-4bit' is n…",
                  "the outcome first, and a server's message cut at 60 characters")
@@ -281,13 +288,14 @@ extension SelfTest {
                  "Typed as spoken · this Mac can’t run Apple’s model", "lower case after the dot, as the other tips")
     }
 
-    /// The joined notes that do not fit, or lost where the take went or
-    /// that Parakeet was used.
+    /// The joined notes that, as the pill draws them, do not fit, or lost
+    /// where the take went or that Parakeet was used.
     @MainActor private static func r8JoinedMisfits(_ all: [RephraseFallback]) -> [String] {
         typealias State = RecordingOverlay.State
         func text(_ state: State?) -> String { state?.lines(preview: "").main ?? "" }
         var bad: [String] = []
-        func check(_ joined: String, starts: String, parakeet: Bool) {
+        func check(_ whole: String, starts: String, parakeet: Bool) {
+            let joined = OverlayModel.fitted(whole)
             if !OverlayModel.fits(joined) || !joined.hasPrefix(starts) || (parakeet && !joined.hasSuffix("used Parakeet")) {
                 bad.append(joined)
             }
@@ -314,9 +322,9 @@ extension SelfTest {
         // A command's own reason comes first, so it is the part that is cut.
         let parakeet = TakeSession.aside(nil, usedParakeet: true)
         for fallback in all {
-            let joined = text(State.failed("Command: \(fallback.reason) · nothing changed").adding(parakeet))
-            check(joined, starts: "Command: ", parakeet: true)
-            if !joined.contains(" · nothing changed · ") { bad.append(joined) }
+            let whole = text(State.failed("Command: \(fallback.reason) · nothing changed").adding(parakeet))
+            check(whole, starts: "Command: ", parakeet: true)
+            if !OverlayModel.fitted(whole).contains(" · nothing changed · ") { bad.append(whole) }
         }
         return bad
     }

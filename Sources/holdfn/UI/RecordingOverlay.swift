@@ -518,12 +518,13 @@ extension RecordingOverlay.State {
     var spoken: String? { isListening ? nil : label() }
 
     /// The take's last word with `aside` after it, in the one pill: a second
-    /// would replace the first.
-    @MainActor func adding(_ aside: String?) -> Self {
+    /// would replace the first. Whole, for VoiceOver: the pill cuts what it
+    /// draws (`OverlayModel.fitted`).
+    func adding(_ aside: String?) -> Self {
         guard let aside else { return self }
         switch self {
-        case .failed(let text): return .failed(OverlayModel.fitted("\(text) · \(aside)"))
-        case .ready(let text): return .ready(OverlayModel.fitted("\(text) · \(aside)"))
+        case .failed(let text): return .failed("\(text) · \(aside)")
+        case .ready(let text): return .ready("\(text) · \(aside)")
         default: return self
         }
     }
@@ -670,7 +671,7 @@ final class OverlayModel: ObservableObject {
     /// its line as the pill sets it.
     static func fits(_ text: String) -> Bool {
         let words = text.replacingOccurrences(of: " · ", with: "\u{00A0}· ").split(separator: " ").map(String.init)
-        return RecordingOverlay.lineCount(words, width: previewWidth - 4) { measure($0) } <= 2
+        return RecordingOverlay.lineCount(words, width: previewWidth - 4, limit: 2) { measure($0) } <= 2
     }
 
     /// `text` cut to fit: the last long part first, which is Rephrase's
@@ -774,13 +775,14 @@ struct OverlayPill: View {
     @ViewBuilder
     private func mainLine(_ text: String) -> some View {
         let isWords = !model.preview.isEmpty && text == model.preview
+        let drawn = isWords ? text : OverlayModel.fitted(text)
         let working = model.state == .transcribing || model.state == .waitingForModel
         HStack(spacing: 5) {
             if isHandsFree, !isWords { lock(11) }
             // The live words are measured as they arrive; anything else —
             // a failure naming a long device — wraps at the same measure,
             // with each "·" kept at the end of its line, not starting one.
-            Text(isWords ? text : text.replacingOccurrences(of: " · ", with: "\u{00A0}· "))
+            Text(isWords ? drawn : drawn.replacingOccurrences(of: " · ", with: "\u{00A0}· "))
                 .font(Font(OverlayModel.previewFont))
                 .monospacedDigit()
                 // New words replace the old at once: crossfaded, the two
@@ -790,7 +792,7 @@ struct OverlayPill: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(
                     width: isWords
-                        ? model.previewTextWidth : OverlayModel.wrapWidth(text) { OverlayModel.measure($0) },
+                        ? model.previewTextWidth : OverlayModel.wrapWidth(drawn) { OverlayModel.measure($0) },
                     alignment: .leading)
         }
         .foregroundStyle(working && isWords ? Studio.textSecondary : Studio.textPrimary)
