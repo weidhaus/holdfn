@@ -17,10 +17,12 @@ extension SelfTest {
     private typealias Work = @Sendable () async throws -> String
 
     /// One take, as text: who transcribed it, or the error it failed with.
-    private func outcome(_ omlx: @escaping Work, status: @escaping @Sendable () async throws -> Void = {}, backup: Work?) -> String {
+    private func outcome(
+        _ omlx: @escaping Work, status: @escaping @Sendable () async throws -> Void = {}, grace: Duration = .seconds(15), backup: Work?
+    ) -> String {
         let said = try? runBlocking { () -> String in
             do {
-                let heard = try await OMLXFallback.run(omlx, status: status, backup: backup)
+                let heard = try await OMLXFallback.run(omlx, status: status, grace: grace, backup: backup)
                 return (heard.usedParakeet ? "parakeet: " : "omlx: ") + heard.value
             } catch {
                 return "failed: \(error)"
@@ -148,9 +150,21 @@ extension SelfTest {
 
             for (backup, label) in [(fails, "fails"), (hearsNothing, "hears nothing")] {
                 _ = stderrText { said = outcome(slow, status: { throw trouble }, backup: backup) }
-                c.expect(said, "omlx: at last", "status \(trouble), Parakeet \(label): oMLX is still waited for")
+                c.expect(said, "omlx: at last", "status \(trouble), Parakeet \(label): oMLX still has time to answer")
             }
         }
+        for (backup, label) in [(fails, "fails"), (hearsNothing, "hears nothing")] {
+            let requestCancelled = Count()
+            let started = Date()
+            _ = stderrText { said = outcome(long(requestCancelled), status: timedOut, grace: .milliseconds(100), backup: backup) }
+            c.expect([said, "\(Date().timeIntervalSince(started) < 5)"], ["failed: timedOut", "true"],
+                     "Parakeet \(label) and oMLX stays silent: the take ends soon after")
+            c.expect(cancelledOnce(requestCancelled), true, "and oMLX is cancelled")
+        }
+        _ = stderrText {
+            said = outcome(slow, status: { throw OMLX.Trouble.unreachable }, grace: .milliseconds(1), backup: hearsNothing)
+        }
+        c.expect(said, "omlx: at last", "a dropped status check never ends the request")
         let broken: Work = {
             try await Task.sleep(for: .milliseconds(100))
             throw OMLX.Trouble.badReply("oMLX returned 503")

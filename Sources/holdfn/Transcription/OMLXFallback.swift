@@ -12,8 +12,10 @@ enum OMLXFallback {
     /// oMLX's 5 s status check runs beside the request, whose own timeout is
     /// 300 s for a cold model's sake. Unreachable there, or timed out twice in
     /// a row, `backup` starts beside the request, and the first to answer wins.
-    /// The check never ends the request: one dropped connection looks the same
-    /// as no server, and with no server the request fails by itself.
+    /// Unreachable never ends the request: one dropped connection looks the
+    /// same as no server, and with no server the request fails by itself.
+    /// Timed out twice, the request gets `grace` more once `backup` has failed
+    /// or heard nothing, then ends as timed out: later takes wait for this one.
     /// Any other answer means a server at work, which is waited for.
     /// A cancelled take never falls back.
     ///
@@ -22,6 +24,7 @@ enum OMLXFallback {
     static func run<T: Collection & Sendable>(
         _ omlx: @escaping @Sendable () async throws -> T,
         status: @escaping @Sendable () async throws -> Void = { _ = try await OMLX.speechModels() },
+        grace: Duration = .seconds(15),
         backup: (@Sendable () async throws -> T)?
     ) async throws -> (value: T, usedParakeet: Bool) {
         guard let backup else { return (try await omlx(), false) }
@@ -30,16 +33,19 @@ enum OMLXFallback {
         let check = Task {
             var down = await silence(status)
             if down == .timedOut { down = await silence(status) }
-            if down != nil { ended.yield(.silent) }
+            if let down { ended.yield(.silent(down)) }
         }
         var parakeet: Task<Void, Never>?
+        var lastWait: Task<Void, Error>?
         defer {
             request.cancel()
             check.cancel()
             parakeet?.cancel()
+            lastWait?.cancel()
         }
         /// Why the request failed; nil while it may still answer.
         var trouble: OMLX.Trouble?
+        var checkTimedOut = false
         var parakeetFailed = false
         for await event in events {
             try Task.checkCancellation()
@@ -49,8 +55,10 @@ enum OMLXFallback {
             case .omlx(.failure(let error)):
                 guard let error = error as? OMLX.Trouble else { throw error }
                 trouble = error
-            case .silent:
-                break
+            case .silent(let why):
+                checkTimedOut = why == .timedOut
+            case .graceOver:
+                throw OMLX.Trouble.timedOut
             case .parakeet(.success(let heard)) where !heard.isEmpty:
                 return (heard, true)
             case .parakeet(let nothing):
@@ -59,6 +67,12 @@ enum OMLXFallback {
             }
             if parakeetFailed {
                 if let trouble { throw trouble }
+                if checkTimedOut {
+                    lastWait = Task {
+                        try await Task.sleep(for: grace)
+                        ended.yield(.graceOver)
+                    }
+                }
             } else if parakeet == nil {
                 logStamped("  oMLX \(trouble.map { "failed (\($0))" } ?? "is not answering") — transcribing with Parakeet")
                 parakeet = Task { _ = ended.yield(.parakeet(await result(backup))) }
@@ -72,8 +86,10 @@ enum OMLXFallback {
     private enum Event<T: Sendable>: Sendable {
         case omlx(Result<T, Error>)
         /// The status check: unreachable, or timed out twice.
-        case silent
+        case silent(OMLX.Trouble)
         case parakeet(Result<T, Error>)
+        /// Parakeet had nothing, and the silent server's extra time is up.
+        case graceOver
     }
 
     private static func result<T: Sendable>(_ work: @Sendable () async throws -> T) async -> Result<T, Error> {
