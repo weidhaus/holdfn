@@ -106,6 +106,8 @@ extension SelfTest {
             try await Task.sleep(for: .milliseconds(300))
             return "at last"
         }
+        let fails: Work = { throw TranscriberError.notLoaded }
+        let hearsNothing: Work = { "" }
         /// 30 s of work that counts being cancelled.
         func long(_ cancelled: Count) -> Work {
             {
@@ -144,7 +146,7 @@ extension SelfTest {
             c.expect(said, "omlx: at last", "status \(trouble), oMLX answers first: its words")
             c.expect(cancelledOnce(parakeetCancelled), true, "and Parakeet is cancelled")
 
-            for (backup, label) in [({ throw TranscriberError.notLoaded }, "fails"), ({ "" }, "hears nothing")] as [(Work, String)] {
+            for (backup, label) in [(fails, "fails"), (hearsNothing, "hears nothing")] {
                 _ = stderrText { said = outcome(slow, status: { throw trouble }, backup: backup) }
                 c.expect(said, "omlx: at last", "status \(trouble), Parakeet \(label): oMLX is still waited for")
             }
