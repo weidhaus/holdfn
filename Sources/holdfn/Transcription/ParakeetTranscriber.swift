@@ -6,6 +6,8 @@ import Synchronization
 actor ParakeetTranscriber: Transcriber {
     let modelID: String
     private let model: TranscriptionModel
+    /// False for oMLX's fallback: a take must not wait for a download.
+    private let mayDownload: Bool
     private var manager: AsrManager?
     private var models: AsrModels?
     private let ready = Atomic<Bool>(false)
@@ -16,9 +18,10 @@ actor ParakeetTranscriber: Transcriber {
 
     nonisolated var isReady: Bool { ready.load(ordering: .acquiring) }
 
-    init(model: TranscriptionModel) {
+    init(model: TranscriptionModel, mayDownload: Bool = true) {
         self.modelID = model.id
         self.model = model
+        self.mayDownload = mayDownload
     }
 
     /// v2 is the English-only release; every other registry id maps to the
@@ -49,16 +52,18 @@ actor ParakeetTranscriber: Transcriber {
         let id = model.id
         let folder = AsrModels.defaultCacheDirectory(for: version)
         let onDisk = AsrModels.modelsExist(at: folder, version: version)
+        guard onDisk || mayDownload else { throw TranscriberError.notLoaded }
         // Not on disk yet: the download is HoldFn's, and once it is whole,
         // Uninstall's to remove — whether or not it then loads.
         defer { if !onDisk, AsrModels.modelsExist(at: folder, version: version) { DownloadedModels.add(id) } }
         let present = onDisk || Self.copyFromMeetfacts(version, into: folder)
         if present, !onDisk { logStamped("\(id): copied from Meetfacts' models instead of downloading") }
         if !present { try ModelSpace.checkRoom(for: model) }
+        let mayDownload = self.mayDownload
         let loaded = try await Self.oneAtATime {
             do {
                 return try await Self.fetch(version, offline: present)
-            } catch where present && !(error is CancellationError) {
+            } catch where present && mayDownload && !(error is CancellationError) {
                 guard try await !AsrModels.isModelValid(version: version) else { throw error }
                 logStamped("\(id): the weights on disk do not open — downloading them again")
                 return try await Self.fetch(version, offline: false)

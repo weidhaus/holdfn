@@ -833,7 +833,9 @@ final class TakeSession {
         lastLanding = Self.inTurn(after: lastLanding) { () -> Heard in
             let started = Date()
             do {
-                return Heard(text: .success(try await transcriber.transcribe(samples)), took: Date().timeIntervalSince(started))
+                let heard = try await OMLXFallback.transcribe(samples, with: transcriber)
+                return Heard(
+                    text: .success(heard.value), took: Date().timeIntervalSince(started), usedParakeet: heard.usedParakeet)
             } catch {
                 return Heard(text: .failure(error), took: Date().timeIntervalSince(started))
             }
@@ -842,7 +844,9 @@ final class TakeSession {
             defer { landing -= 1 }
             // A command take: what was said is an instruction, not text.
             if let rephrase, let command = rephrase.command, case .success(let said) = heard.text {
-                await landCommand(said, take: take, focus: focus, live: live, request: rephrase, command: command)
+                await landCommand(
+                    said, take: take, focus: focus, live: live, request: rephrase, command: command,
+                    usedParakeet: heard.usedParakeet)
                 return
             }
             await land(
@@ -855,6 +859,8 @@ final class TakeSession {
     struct Heard: Sendable {
         let text: Result<String, Error>
         let took: TimeInterval
+        /// oMLX failed and Parakeet stood in (`OMLXFallback`).
+        var usedParakeet = false
     }
 
     /// `work` starts at once, off the main thread — not once the main
@@ -945,7 +951,10 @@ final class TakeSession {
             LastTake.outcome = delivery.outcome
         }
         let landed = delivery
-        defer { sayAsSpoken(translation.fallback ?? rewrite.fallback, delivery: landed) }
+        defer {
+            sayAsSpoken(
+                translation.fallback ?? rewrite.fallback, usedParakeet: heard.usedParakeet && !text.isEmpty, delivery: landed)
+        }
         // Typed while a newer take waits its turn: what the typing did to the
         // window's title — "— Edited", a terminal naming its job — is no move
         // for that take. Read once the title has had time to show it.
@@ -1448,15 +1457,24 @@ final class TakeSession {
         return await translator.translate(text, request: request, vocabulary: vocabulary.corrector?.spellings ?? [])
     }
 
-    /// Why the take was not rewritten, once its own pill has had its say,
-    /// as the paste tip is: shown with the pill switched off too, and never
+    /// Why the take was not rewritten, or that Parakeet stood in, once its
+    /// own pill has had its say, as the paste tip is: shown with the pill switched off too, and never
     /// hidden by the take's end. "copied" when it went to the clipboard —
     /// focus moved, the Mac locked — and nothing when it went nowhere: its
     /// own pill says so.
-    private func sayAsSpoken(_ fallback: RephraseFallback?, delivery: Delivery) {
-        guard let fallback, delivery == .typed || delivery.copied else { return }
-        let note = fallback.line(copied: delivery.copied)
+    private func sayAsSpoken(_ fallback: RephraseFallback?, usedParakeet: Bool, delivery: Delivery) {
+        guard delivery == .typed || delivery.copied,
+            let note = Self.landedNote(fallback, usedParakeet: usedParakeet, copied: delivery.copied)
+        else { return }
         overlay?.showWhenFree { .tip(note) }
+    }
+
+    /// One note for both, as a second would replace the first. Where the
+    /// text went comes first. Pure, so `selftest` can drive it.
+    nonisolated static func landedNote(_ fallback: RephraseFallback?, usedParakeet: Bool, copied: Bool) -> String? {
+        guard usedParakeet else { return fallback?.line(copied: copied) }
+        if let fallback { return fallback.line(copied: copied) + " · used Parakeet" }
+        return (copied ? "Copied, ⌘V" : "Typed") + " · oMLX unavailable, used Parakeet"
     }
 }
 
@@ -1471,7 +1489,8 @@ extension TakeSession {
     /// selection could not be read, goes to the clipboard instead, so text
     /// HoldFn did not see is never overwritten.
     fileprivate func landCommand(
-        _ raw: String, take: Int, focus: FocusTarget?, live: Live, request: RephraseRequest, command: CommandRequest
+        _ raw: String, take: Int, focus: FocusTarget?, live: Live, request: RephraseRequest, command: CommandRequest,
+        usedParakeet: Bool
     ) async {
         var said = raw
         if let phrase = live.stopPhrase.flatMap(StopPhrase.init) { said = phrase.strip(from: said) }
@@ -1531,6 +1550,7 @@ extension TakeSession {
             RecordingOverlay.announce(command.source.text != nil ? "Replaced" : "Typed")
             overlay?.hide()
             post(.typed)
+            sayAsSpoken(nil, usedParakeet: usedParakeet, delivery: delivery)
         }
     }
 

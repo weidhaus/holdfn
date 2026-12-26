@@ -136,6 +136,15 @@ dictate through any of them. Models are installed in oMLX's own dashboard, not
 here. Pointing `omlx_host` at another machine is the one setting that sends
 dictation off this Mac — the Models pane says so whenever it is set.
 
+If oMLX fails on a take, HoldFn transcribes the same recording with Parakeet
+Multilingual on this Mac and the pill says so. It needs that model already
+downloaded; otherwise the take fails as before. A server that does not answer
+a status check within 5 seconds counts as failed, while one that answers gets
+the time it needs to load its model. Your chosen model does not change: the
+next take tries oMLX again, and Parakeet leaves memory once oMLX works. The
+live preview never uses Parakeet this way. Recordings sent from the iPhone
+fall back too.
+
 ```sh
 holdfn config                  # effective settings, and where each came from
 ```

@@ -280,6 +280,7 @@ struct SelfTest: ParsableCommand {
             ("trial", trial),
             ("omlxIdentifiers", omlxIdentifiers),
             ("omlxKey", omlxKey),
+            ("omlxFallback", omlxFallback),
             ("siblingHost", siblingHost),
             ("modelWeights", modelWeights),
             ("hotkeyRecording", hotkeyRecording),
