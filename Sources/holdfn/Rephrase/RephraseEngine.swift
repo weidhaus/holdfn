@@ -24,13 +24,10 @@ enum RephraseFallback: Error, Equatable, Sendable {
     /// The rewrite dropped or made up a fact (`RephraseGuard`): its note.
     case kept(String)
 
-    /// The pill's note, once the take as spoken has landed — typed, or
-    /// `copied` when it could not be — then why. The outcome first: the
-    /// pill holds two lines, and a long server message used to push it off
-    /// the end.
-    func line(copied: Bool = false) -> String {
-        (copied ? "Copied as spoken · " : "Typed as spoken · ") + reason
-    }
+    /// The pill's note, once the take as spoken has been typed, then why.
+    /// The outcome first: the pill holds two lines, and a long server
+    /// message used to push it off the end.
+    func line() -> String { "Typed as spoken · " + reason }
 
     /// Why, in a few words.
     var reason: String {

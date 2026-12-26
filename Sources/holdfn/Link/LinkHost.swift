@@ -238,28 +238,48 @@ struct HoldFnLinkWork: LinkWork {
     func transcribe(_ file: URL, speakers: Bool, language: String?,
                     progress: @escaping @Sendable (Double) -> Void) async throws -> MacLink.Transcript {
         let id = transcribers.modelID
-        let name = Self.name(id)
+        var name = Self.name(id)
         let vocabulary = VocabularyCorrector()
         var segments: [MacLink.Transcript.Segment]
         if let model = Self.model(id), model.engine == .parakeet {
-            // Its own copy of the model, so dictation on the Mac never waits
-            // behind a phone's hour-long recording.
-            let parakeet = ParakeetTranscriber(model: model)
-            segments = try await parakeet.transcribeFile(file, progress: progress)
-            await parakeet.release()
+            segments = try await Self.lines(file, by: ParakeetTranscriber(model: model), progress: progress)
         } else {
             let samples = try AudioFileLoader.load16kMono(path: file.path)
             progress(0.1)
             let transcriber = transcribers.current
-            try await transcriber.warmUp()
-            let text = try await transcriber.transcribe(samples).trimmingCharacters(in: .whitespacesAndNewlines)
-            segments = text.isEmpty ? [] : [.init(speaker: "", start_ms: 0, end_ms: samples.count / 16, text: text)]
+            let fallback = transcriber is OMLXTranscriber ? OMLXFallback.model : nil
+            let chosen: @Sendable () async throws -> [MacLink.Transcript.Segment] = {
+                // With a fallback, the request alone: it loads the model too, and a
+                // silent server would hold the load for its own five minutes first.
+                if fallback == nil { try await transcriber.warmUp() }
+                let text = try await transcriber.transcribe(samples).trimmingCharacters(in: .whitespacesAndNewlines)
+                return text.isEmpty ? [] : [.init(speaker: "", start_ms: 0, end_ms: samples.count / 16, text: text)]
+            }
+            if let model = fallback {
+                let heard = try await OMLXFallback.run(chosen, backup: {
+                    try await Self.lines(file, by: ParakeetTranscriber(model: model, mayDownload: false), progress: progress)
+                })
+                segments = heard.value
+                if heard.usedParakeet { name = model.displayName }
+            } else {
+                segments = try await chosen()
+            }
         }
         if let vocabulary {
             segments = segments.map { .init(speaker: $0.speaker, start_ms: $0.start_ms, end_ms: $0.end_ms, text: vocabulary.correct($0.text)) }
         }
         progress(1)
         return MacLink.Transcript(engine: "holdfn-mac", model: name, segments: segments)
+    }
+
+    /// In timed lines, by a copy of the model made for this job, so dictation
+    /// on the Mac never waits behind a phone's hour-long recording.
+    private static func lines(
+        _ file: URL, by parakeet: ParakeetTranscriber, progress: @escaping @Sendable (Double) -> Void
+    ) async throws -> [MacLink.Transcript.Segment] {
+        let segments = try await parakeet.transcribeFile(file, progress: progress)
+        await parakeet.release()
+        return segments
     }
 
     func summarise(_ transcript: Data, language: String?, stage: @escaping @Sendable (String) -> Void) async throws -> (Data, String) {

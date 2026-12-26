@@ -833,7 +833,9 @@ final class TakeSession {
         lastLanding = Self.inTurn(after: lastLanding) { () -> Heard in
             let started = Date()
             do {
-                return Heard(text: .success(try await transcriber.transcribe(samples)), took: Date().timeIntervalSince(started))
+                let heard = try await OMLXFallback.transcribe(samples, with: transcriber)
+                return Heard(
+                    text: .success(heard.value), took: Date().timeIntervalSince(started), usedParakeet: heard.usedParakeet)
             } catch {
                 return Heard(text: .failure(error), took: Date().timeIntervalSince(started))
             }
@@ -842,7 +844,9 @@ final class TakeSession {
             defer { landing -= 1 }
             // A command take: what was said is an instruction, not text.
             if let rephrase, let command = rephrase.command, case .success(let said) = heard.text {
-                await landCommand(said, take: take, focus: focus, live: live, request: rephrase, command: command)
+                await landCommand(
+                    said, take: take, focus: focus, live: live, request: rephrase, command: command,
+                    usedParakeet: heard.usedParakeet)
                 return
             }
             await land(
@@ -855,6 +859,8 @@ final class TakeSession {
     struct Heard: Sendable {
         let text: Result<String, Error>
         let took: TimeInterval
+        /// oMLX failed and Parakeet stood in (`OMLXFallback`).
+        var usedParakeet = false
     }
 
     /// `work` starts at once, off the main thread — not once the main
@@ -945,7 +951,10 @@ final class TakeSession {
             LastTake.outcome = delivery.outcome
         }
         let landed = delivery
-        defer { sayAsSpoken(translation.fallback ?? rewrite.fallback, delivery: landed) }
+        let fallback = translation.fallback ?? rewrite.fallback
+        let usedParakeet = heard.usedParakeet && !text.isEmpty
+        let aside = Self.aside(fallback, usedParakeet: usedParakeet)
+        defer { sayTyped(Self.landedNote(fallback, usedParakeet: usedParakeet), delivery: landed, take: take) }
         // Typed while a newer take waits its turn: what the typing did to the
         // window's title — "— Edited", a terminal naming its job — is no move
         // for that take. Read once the title has had time to show it.
@@ -957,16 +966,11 @@ final class TakeSession {
         }
         guard generation.isCurrent(take) else {
             // A newer take has the pill: this one's word comes once it is done.
-            let copiedAt = TranscriptRecall.board.changeCount
-            if delivery.reason != nil {
-                overlay?.showWhenFree {
-                    Self.earlierLine(delivery, stillOnClipboard: TranscriptRecall.board.changeCount == copiedAt)
-                }
-            }
+            sayEarlier(delivery, aside: aside)
             return
         }
         menuBar.setRecording(false)
-        if let pill = delivery.pill {
+        if let pill = Self.lastWord(delivery: delivery, aside: aside) {
             present(pill)
         } else {
             // A failure or a copy is read out by its pill; a typed take has
@@ -991,6 +995,14 @@ final class TakeSession {
     private func baseline(_ focus: FocusTarget?, take: Int) -> FocusTarget? {
         guard let landedIn, landedIn.through >= take, let focus else { return focus }
         return FocusTarget.rebased(focus, on: landedIn.target)
+    }
+
+    private func sayEarlier(_ delivery: Delivery, aside: String?) {
+        guard delivery.reason != nil else { return }
+        let copiedAt = TranscriptRecall.board.changeCount
+        overlay?.showWhenFree {
+            Self.earlierLine(delivery, stillOnClipboard: TranscriptRecall.board.changeCount == copiedAt)?.adding(aside)
+        }
     }
 
     /// An earlier take's outcome, said once the newer take that held the pill
@@ -1448,15 +1460,49 @@ final class TakeSession {
         return await translator.translate(text, request: request, vocabulary: vocabulary.corrector?.spellings ?? [])
     }
 
-    /// Why the take was not rewritten, once its own pill has had its say,
-    /// as the paste tip is: shown with the pill switched off too, and never
-    /// hidden by the take's end. "copied" when it went to the clipboard —
-    /// focus moved, the Mac locked — and nothing when it went nowhere: its
-    /// own pill says so.
-    private func sayAsSpoken(_ fallback: RephraseFallback?, delivery: Delivery) {
-        guard let fallback, delivery == .typed || delivery.copied else { return }
-        let note = fallback.line(copied: delivery.copied)
-        overlay?.showWhenFree { .tip(note) }
+    /// A typed take's note, once its own pill has had its say, as the paste
+    /// tip is: shown with the pill switched off too, and never hidden by the
+    /// take's end. A take that was not typed has it in its own pill
+    /// (`lastWord`), after the reason.
+    private func sayTyped(_ note: String?, delivery: Delivery, take: Int) {
+        if !Self.pasteTipMayFollow(delivery, note: note) { owedTip = nil }
+        guard delivery == .typed, let note else { return }
+        let earlier = !generation.isCurrent(take)
+        overlay?.showWhenFree { .tip(Self.typedLine(note, earlier: earlier)) }
+    }
+
+    /// A typed take's note as the pill says it: under a newer take, whose it
+    /// is comes first, as in `earlierLine`.
+    nonisolated static func typedLine(_ note: String, earlier: Bool) -> String {
+        (earlier ? "Earlier take: " : "") + note
+    }
+
+    /// The paste tip would replace a note or the reason nothing was typed.
+    /// It is not counted as shown, so a later take owes it again. Pure, so
+    /// `selftest` can drive it.
+    nonisolated static func pasteTipMayFollow(_ delivery: Delivery, note: String?) -> Bool {
+        delivery == .typed && note == nil
+    }
+
+    /// What else to say of a take: why it was not rewritten, and that
+    /// Parakeet stood in. Pure, so `selftest` can drive it.
+    nonisolated static func aside(_ fallback: RephraseFallback?, usedParakeet: Bool) -> String? {
+        guard usedParakeet else { return fallback?.reason }
+        return fallback.map { $0.reason + " · used Parakeet" } ?? "oMLX unavailable, used Parakeet"
+    }
+
+    /// The same, for a typed take, with where the text went first.
+    nonisolated static func landedNote(_ fallback: RephraseFallback?, usedParakeet: Bool) -> String? {
+        aside(fallback, usedParakeet: usedParakeet).map { (fallback == nil ? "Typed · " : "Typed as spoken · ") + $0 }
+    }
+
+    /// The pill a take ends with: a command's own `note`, or why nothing was
+    /// typed, then `aside`. nil for a typed take. Pure, so `selftest` can
+    /// drive it.
+    nonisolated static func lastWord(
+        _ note: RecordingOverlay.State? = nil, delivery: Delivery, aside: String?
+    ) -> RecordingOverlay.State? {
+        (note ?? delivery.pill)?.adding(aside)
     }
 }
 
@@ -1471,8 +1517,11 @@ extension TakeSession {
     /// selection could not be read, goes to the clipboard instead, so text
     /// HoldFn did not see is never overwritten.
     fileprivate func landCommand(
-        _ raw: String, take: Int, focus: FocusTarget?, live: Live, request: RephraseRequest, command: CommandRequest
+        _ raw: String, take: Int, focus: FocusTarget?, live: Live, request: RephraseRequest, command: CommandRequest,
+        usedParakeet: Bool
     ) async {
+        let aside = Self.aside(nil, usedParakeet: usedParakeet)
+        let typedNote = Self.landedNote(nil, usedParakeet: usedParakeet)
         var said = raw
         if let phrase = live.stopPhrase.flatMap(StopPhrase.init) { said = phrase.strip(from: said) }
         said = polish(said, keepFillers: live.keepFillers)
@@ -1519,18 +1568,22 @@ extension TakeSession {
             LastTake.outcome = delivery.outcome
         }
         guard generation.isCurrent(take) else {
-            if let note { overlay?.showWhenFree { note } }
+            if let note {
+                overlay?.showWhenFree { note.adding(aside) }
+            } else {
+                sayEarlier(delivery, aside: aside)
+                sayTyped(typedNote, delivery: delivery, take: take)
+            }
             return
         }
         menuBar.setRecording(false)
-        if let note {
-            present(note)
-        } else if let pill = delivery.pill {
+        if let pill = Self.lastWord(note, delivery: delivery, aside: aside) {
             present(pill)
         } else {
             RecordingOverlay.announce(command.source.text != nil ? "Replaced" : "Typed")
             overlay?.hide()
             post(.typed)
+            sayTyped(typedNote, delivery: delivery, take: take)
         }
     }
 

@@ -6,6 +6,8 @@ import Synchronization
 actor ParakeetTranscriber: Transcriber {
     let modelID: String
     private let model: TranscriptionModel
+    /// False for oMLX's fallback: a take must not wait for a download.
+    private let mayDownload: Bool
     private var manager: AsrManager?
     private var models: AsrModels?
     private let ready = Atomic<Bool>(false)
@@ -16,9 +18,10 @@ actor ParakeetTranscriber: Transcriber {
 
     nonisolated var isReady: Bool { ready.load(ordering: .acquiring) }
 
-    init(model: TranscriptionModel) {
+    init(model: TranscriptionModel, mayDownload: Bool = true) {
         self.modelID = model.id
         self.model = model
+        self.mayDownload = mayDownload
     }
 
     /// v2 is the English-only release; every other registry id maps to the
@@ -49,21 +52,30 @@ actor ParakeetTranscriber: Transcriber {
         let id = model.id
         let folder = AsrModels.defaultCacheDirectory(for: version)
         let onDisk = AsrModels.modelsExist(at: folder, version: version)
+        guard onDisk || mayDownload else { throw TranscriberError.notLoaded }
         // Not on disk yet: the download is HoldFn's, and once it is whole,
         // Uninstall's to remove — whether or not it then loads.
         defer { if !onDisk, AsrModels.modelsExist(at: folder, version: version) { DownloadedModels.add(id) } }
         let present = onDisk || Self.copyFromMeetfacts(version, into: folder)
         if present, !onDisk { logStamped("\(id): copied from Meetfacts' models instead of downloading") }
         if !present { try ModelSpace.checkRoom(for: model) }
-        let loaded = try await Self.oneAtATime {
+        let mayDownload = self.mayDownload
+        // nil: the weights on disk do not open.
+        var opened = try await Self.oneAtATime(downloads: !present, waitsForDownloads: mayDownload) { () -> AsrModels? in
             do {
                 return try await Self.fetch(version, offline: present)
-            } catch where present && !(error is CancellationError) {
+            } catch where present && mayDownload && !(error is CancellationError) {
                 guard try await !AsrModels.isModelValid(version: version) else { throw error }
-                logStamped("\(id): the weights on disk do not open — downloading them again")
-                return try await Self.fetch(version, offline: false)
+                return nil
             }
         }
+        if opened == nil {
+            logStamped("\(id): the weights on disk do not open — downloading them again")
+            // A turn of its own, behind any load that came meanwhile: one
+            // that must not wait for a download is never caught by this one.
+            opened = try await Self.oneAtATime(downloads: true) { try await Self.fetch(version, offline: false) }
+        }
+        guard let loaded = opened else { throw TranscriberError.notLoaded }
         let asrManager = AsrManager(config: .default)
         try await asrManager.loadModels(loaded)
         models = loaded
@@ -239,13 +251,30 @@ actor ParakeetTranscriber: Transcriber {
 
     /// FluidAudio's offline switch is process-wide, so Parakeet loads take
     /// turns: a model being downloaded never runs with another's switch on.
-    private static let loads = Mutex<Task<Void, Never>?>(nil)
+    private static let loads = Mutex(Loads())
 
-    private static func oneAtATime<T: Sendable>(_ body: @escaping @Sendable () async throws -> T) async throws -> T {
-        let turn = loads.withLock { tail -> Task<T, Error> in
-            let earlier = tail
-            let turn = Task { await earlier?.value; return try await body() }
-            tail = Task { _ = try? await turn.value }
+    private struct Loads {
+        var last: Task<Void, Never>?
+        /// Turns that download, running or waiting.
+        var downloads = 0
+    }
+
+    /// `waitsForDownloads` false: throws at once with a download ahead,
+    /// which can take minutes. A load from disk takes seconds, and is
+    /// waited for all the same.
+    static func oneAtATime<T: Sendable>(
+        downloads: Bool, waitsForDownloads: Bool = true, _ body: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        let turn = try loads.withLock { queue -> Task<T, Error> in
+            guard waitsForDownloads || queue.downloads == 0 else { throw TranscriberError.notLoaded }
+            if downloads { queue.downloads += 1 }
+            let earlier = queue.last
+            let turn = Task<T, Error> {
+                defer { if downloads { loads.withLock { $0.downloads -= 1 } } }
+                await earlier?.value
+                return try await body()
+            }
+            queue.last = Task { _ = try? await turn.value }
             return turn
         }
         return try await turn.value

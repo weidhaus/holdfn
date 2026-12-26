@@ -136,6 +136,27 @@ dictate through any of them. Models are installed in oMLX's own dashboard, not
 here. Pointing `omlx_host` at another machine is the one setting that sends
 dictation off this Mac — the Models pane says so whenever it is set.
 
+If oMLX fails on a take, HoldFn transcribes the same recording with Parakeet
+Multilingual on this Mac and the pill says so. It needs that model already
+downloaded, and it does not wait while another Parakeet model downloads;
+otherwise the take fails as before. While oMLX works on a take, HoldFn checks
+its status. If the check cannot reach the server, or times out twice in a row
+at 5 seconds each, Parakeet starts beside oMLX, and HoldFn uses whichever
+answers first. A server that answers the check gets the time it needs to load its
+model. If Parakeet fails or hears nothing, oMLX's answer or error stands. After
+two timed-out checks, oMLX then gets 15 more seconds before the take fails, so
+later takes are not held back.
+
+Parakeet Multilingual covers 25 European languages. HoldFn does not know which
+language you speak before it transcribes, so it falls back in any other
+language too, and that text will be wrong. If you dictate in Japanese, say,
+remove Parakeet Multilingual in HoldFn → Models to switch the fallback off.
+
+Your chosen model does not change: the
+next take tries oMLX again, and Parakeet leaves memory once oMLX works. The
+live preview never uses Parakeet this way. Recordings sent from the iPhone
+fall back in the same way, with the same status check.
+
 ```sh
 holdfn config                  # effective settings, and where each came from
 ```
